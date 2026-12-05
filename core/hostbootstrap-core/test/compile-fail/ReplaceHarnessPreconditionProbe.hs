@@ -5,4 +5,4 @@ module ReplaceHarnessPreconditionProbe where
 import HostBootstrap.Lifecycle.Mode (HarnessPreconditions)
 
 replaced :: HarnessPreconditions -> HarnessPreconditions
-replaced preconditions = preconditions {harnessPreconditionProbe = pure (Right ())}
+replaced preconditions = preconditions{harnessPreconditionProbe = pure (Right ())}

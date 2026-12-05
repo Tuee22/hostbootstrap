@@ -15,28 +15,28 @@ standard input are the two that must not put a credential in @argv@.
 -}
 module ClusterCommandSpec (tests) where
 
-import Data.List (nub, isInfixOf, isPrefixOf, tails)
-import Data.Foldable (for_)
 import qualified Data.ByteString as ByteString
+import Data.Foldable (for_)
+import Data.List (isInfixOf, isPrefixOf, nub, tails)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified Expect
-import qualified SourceGuard
-import System.FilePath ((</>))
-import System.Exit (ExitCode (ExitSuccess, ExitFailure))
-import HostBootstrap.Cluster.Ownership (clusterCommandBounds)
-import HostBootstrap.Cluster.Report (classifyClusterCommandRun, classifyClusterListing, ClusterReportFault (ClusterCommandUnrun, ClusterCommandExited), clusterReportFaultMessage)
-import HostBootstrap.Cluster.Backend (classifyClusterStatus, ClusterStatusObservation (ClusterStatusProbeFailed))
-import HostBootstrap.Effect.Run (CapturedRun (..), BoundedRun (..), RunBounds (..))
+import HostBootstrap.Cluster.Backend (ClusterStatusObservation (ClusterStatusProbeFailed), classifyClusterStatus)
 import HostBootstrap.Cluster.Command
+import HostBootstrap.Cluster.Ownership (clusterCommandBounds)
+import HostBootstrap.Cluster.Report (ClusterReportFault (ClusterCommandExited, ClusterCommandUnrun), classifyClusterCommandRun, classifyClusterListing, clusterReportFaultMessage)
+import HostBootstrap.Effect.Run (BoundedRun (..), CapturedRun (..), RunBounds (..))
 import HostBootstrap.Effect.Vocabulary (
-    hostCommand,
     EffectFrame (OuterHost),
     EffectStdio (CaptureStreams),
     EffectTarget (ToolTarget),
     HostCommand (commandArguments, commandFrame, commandStdio, commandTarget),
+    hostCommand,
  )
-import HostBootstrap.HostTool (HostTool (Docker, Kind, Kubectl, Nvkind, Helm))
+import HostBootstrap.HostTool (HostTool (Docker, Helm, Kind, Kubectl, Nvkind))
+import qualified SourceGuard
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -179,41 +179,52 @@ shapeTests =
         clusterDriverTools KindDriver @?= [Kind, Docker, Kubectl, Helm]
         clusterDriverTools NvkindDriver @?= [Kind, Nvkind, Docker, Kubectl, Helm]
         for_ [KindDriver, NvkindDriver] $ \driver -> do
-            assertBool "a described command lacks its selected driver's declaration"
+            assertBool
+                "a described command lacks its selected driver's declaration"
                 (all ((`elem` clusterDriverTools driver) . fst) (clusterDriverCommands driver))
-            assertBool "a declared non-chart tool has no representative command"
+            assertBool
+                "a declared non-chart tool has no representative command"
                 (all (\tool -> tool == Helm || tool `elem` map fst (clusterDriverCommands driver)) (clusterDriverTools driver))
     , testCase "physical cluster command sites stay inside their driver tool declarations" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             description <- SourceGuard.readPackageDescription
             sources <- SourceGuard.readLibrarySources packageRoot description
-            let clusterSources = [(name,path,source) | (name,path,source) <- sources, directClusterModule name]
+            let clusterSources = [(name, path, source) | (name, path, source) <- sources, directClusterModule name]
                 declaredNames driver = map show (clusterDriverTools driver)
             assertBool "the actual public and private cluster homes are absent" (length clusterSources > 5)
             for_ ["HostBootstrap.Cluster.Backend", "HostBootstrap.Cluster.Command", "HostBootstrap.Cluster.Ownership"] $ \name ->
-                assertBool ("the actual driver command home is absent: " <> name)
-                    (name `elem` [moduleName | (moduleName,_,_) <- clusterSources])
+                assertBool
+                    ("the actual driver command home is absent: " <> name)
+                    (name `elem` [moduleName | (moduleName, _, _) <- clusterSources])
             directClusterModule "HostBootstrap.Cluster.Backend" @?= True
             directClusterModule "HostBootstrap.Cluster.Command" @?= True
             directClusterModule "HostBootstrap.Cluster.Cordon.Foundation" @?= False
-            for_ clusterSources $ \(name,path,source) ->
+            for_ clusterSources $ \(name, path, source) ->
                 for_ (commandSiteTools source) $ \tool ->
-                    assertBool (path <> " contains an undeclared command target: " <> tool)
-                        (if name == "HostBootstrap.Cluster.Command"
-                            then any (tool `elem`) (map declaredNames [KindDriver,NvkindDriver])
-                            else all (tool `elem`) (map declaredNames [KindDriver,NvkindDriver]))
+                    assertBool
+                        (path <> " contains an undeclared command target: " <> tool)
+                        ( if name == "HostBootstrap.Cluster.Command"
+                            then any (tool `elem`) (map declaredNames [KindDriver, NvkindDriver])
+                            else all (tool `elem`) (map declaredNames [KindDriver, NvkindDriver])
+                        )
             -- The guard's predicate is itself applied to constructed source values.
             commandSiteTools "-- hostCommand UnlistedTool\nexample = hostCommand Docker []"
                 @?= ["Docker"]
             commandSiteTools "example = \"hostCommand UnlistedTool\"" @?= []
             commandSiteTools "example = Effect.hostCommand UnlistedTool []" @?= ["UnlistedTool"]
-            assertBool "an unknown tool would bypass the closed row"
+            assertBool
+                "an unknown tool would bypass the closed row"
                 ("UnlistedTool" `notElem` declaredNames KindDriver)
-            backend <- maybe (assertFailure "the physical cluster backend is absent") pure
-                (lookup "HostBootstrap.Cluster.Backend" [(name,source) | (name,_,source) <- sources])
+            backend <-
+                maybe
+                    (assertFailure "the physical cluster backend is absent")
+                    pure
+                    (lookup "HostBootstrap.Cluster.Backend" [(name, source) | (name, _, source) <- sources])
             discovered <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "discoverStrongClusterBackend" backend)
             SourceGuard.countHaskellTokenSequence
-                (SourceGuard.haskellTokens "requiredTools = clusterDriverTools driver") (unwords discovered) @?= 1
+                (SourceGuard.haskellTokens "requiredTools = clusterDriverTools driver")
+                (unwords discovered)
+                @?= 1
     , testCase "every command names the tool its own question belongs to" $
         map (commandTarget . snd) allCommands @?= map (ToolTarget . fst) allCommands
     , testCase "the tools driven here are exactly the tools declared here" $ do
@@ -236,7 +247,6 @@ shapeTests =
   where
     allCommands = declaredCommands
 
-
 boundedPolicyTests :: [TestTree]
 boundedPolicyTests =
     [ testCase "both creation drivers have a wall beyond their rendered ten-minute wait" $
@@ -244,11 +254,19 @@ boundedPolicyTests =
             let command = createClusterCommand driver "demo" Nothing "/tmp/private-demo.kubeconfig"
             assertBool "the described creation still waits ten minutes" ("10m" `elem` commandArguments command)
             boundWallMicros (clusterCommandBounds command) @?= 660000000
-    , testCase "listing inspection update deletion and API commands have short finite walls" $
-        for_ [listClustersCommand, readKubeconfigCommand "demo", deleteClusterCommand "demo",
-              listNodeContainerCommand "demo-control-plane", readNodeContainerIdCommand "abc123",
-              readNodeContainerRunningCommand "abc123", updateNodeContainerCommand ["--cpus", "2"] "abc123",
-              readApiReadyzCommand "credential", listApiNodesCommand "credential"] $ \command ->
+    , testCase "listing inspection update deletion and API commands have short finite walls"
+        $ for_
+            [ listClustersCommand
+            , readKubeconfigCommand "demo"
+            , deleteClusterCommand "demo"
+            , listNodeContainerCommand "demo-control-plane"
+            , readNodeContainerIdCommand "abc123"
+            , readNodeContainerRunningCommand "abc123"
+            , updateNodeContainerCommand ["--cpus", "2"] "abc123"
+            , readApiReadyzCommand "credential"
+            , listApiNodesCommand "credential"
+            ]
+        $ \command ->
             boundWallMicros (clusterCommandBounds command) @?= 60000000
     , testCase "every command row bounds output and termination grace" $
         for_ (silentCommands <> speakingCommands) $ \(_, command) -> do
@@ -289,7 +307,8 @@ boundedPolicyTests =
             tokens <- Expect.expectRight (SourceGuard.haskellDefinitionTokens "interpretClusterCommand" ownership)
             for_ ["resolveLaunch", "clusterCommandBounds", "RunNamespace", "getCurrentDirectory", "getEnvironment", "runBoundedGroupedWithInput", "effectStdin", "classifyClusterCommandRun"] $ \name ->
                 assertBool ("the actual interpreter retains " <> name) (name `elem` tokens)
-            assertBool "the exact described stdin reaches the grouped runner"
+            assertBool
+                "the exact described stdin reaches the grouped runner"
                 (SourceGuard.haskellTokens "outcome <- runBoundedGroupedWithInput (clusterCommandBounds command) (RunNamespace directory environment) executable arguments (TextEncoding.encodeUtf8 (Text.pack (effectStdin (commandStdio command))))" `isInfixOf` tokens)
             SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens "interpret = interpretClusterCommand") ownership @?= 1
             SourceGuard.countHaskellIdentifier "interpretHostCommand" ownership @?= 0
@@ -298,7 +317,8 @@ boundedPolicyTests =
                 status <- Expect.expectRight (SourceGuard.haskellDefinitionTokens entry backend)
                 assertBool ("the read-only status entry shares the query: " <> entry) ("observeClusterStatus" `elem` status)
             query <- Expect.expectRight (SourceGuard.haskellDefinitionTokens "observeClusterStatus" backend)
-            assertBool "the shared read-only status query reaches bounded ownership dispatch"
+            assertBool
+                "the shared read-only status query reaches bounded ownership dispatch"
                 (SourceGuard.haskellTokens "Owned.interpretClusterCommand" `isInfixOf` query)
             for_ ["runCaptured", "readProcessWithExitCode", "createProcess", "signalProcessGroup"] $ \name ->
                 assertBool ("the domain interpreter delegates rather than duplicates " <> name) (name `notElem` tokens)

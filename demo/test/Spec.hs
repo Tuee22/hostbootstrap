@@ -10,14 +10,18 @@ import GHC.IO.Encoding (getLocaleEncoding, setLocaleEncoding, textEncodingName, 
 import HostBootstrap.DocValidator (findRepoRoot)
 import System.Directory (getCurrentDirectory)
 import System.FilePath ((</>))
-import Test.Tasty (TestTree, defaultMain, testGroup)
+import Test.Tasty (TestTree, defaultMain, localOption, testGroup)
+import Test.Tasty.Runners (NumThreads (NumThreads))
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import qualified WebServerSpec
 
 main :: IO ()
 main = do
     setLocaleEncoding utf8
-    defaultMain $
+    -- One test at a time: the cases open protected stores, bind listeners and read the
+    -- shared source tree, and run concurrently the host-teardown cases were seen to fail
+    -- about one run in eight on a lock another case held (0 of 40 runs with one thread).
+    defaultMain . localOption (NumThreads 1) $
         testGroup
             "hostbootstrap-demo"
             [ AcceleratorSpec.tests

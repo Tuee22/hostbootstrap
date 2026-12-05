@@ -44,14 +44,14 @@ import HostBootstrap.Lifecycle.Plan (
     stablePlanSnapshotDigestKernel,
  )
 import HostBootstrap.Lifecycle.RootedPlan (
-    RootedPlanCatalog,
-    withRootedPlanCatalogEdgeKernel,
-    ParentFrameId (ParentFrameId),
     ChildFrameId (ChildFrameId),
-    RawLiftRoute (RawLiftRoute),
-    StrippedLiftRoute (StrippedLiftRoute),
     ConfigDigest (ConfigDigest),
+    ParentFrameId (ParentFrameId),
     PayloadDigest (PayloadDigest),
+    RawLiftRoute (RawLiftRoute),
+    RootedPlanCatalog,
+    StrippedLiftRoute (StrippedLiftRoute),
+    withRootedPlanCatalogEdgeKernel,
  )
 import HostBootstrap.Lift.Context (LiftContext, liftLayers)
 import HostBootstrap.ProjectPlan.Frame (

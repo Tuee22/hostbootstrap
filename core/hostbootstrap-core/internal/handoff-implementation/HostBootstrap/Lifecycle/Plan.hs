@@ -87,6 +87,7 @@ module HostBootstrap.Lifecycle.Plan (
     runPlannedStepKernel,
     PlannedEffectProposal,
     preflightPlannedStepKernel,
+    preflightDeclaredPlannedStepKernel,
     withPlannedEffectProposalKernel,
     plannedResourceKeyKernel,
     plannedResourceFrameKernel,
@@ -149,6 +150,7 @@ module HostBootstrap.Lifecycle.Plan (
     canonicalPlanSnapshotDigest,
     canonicalPlanResourceMembersKernel,
     canonicalPlanRecoveryFramesKernel,
+    canonicalPlanRecoveryEdgesKernel,
     StepImplementationId,
     stepImplementationId,
     ReverseAdapterId,
@@ -180,11 +182,13 @@ import HostBootstrap.Config.Schema (
 import HostBootstrap.Config.Vocab (Mount (..))
 import HostBootstrap.Digest (sha256Hex)
 import HostBootstrap.HostConfig (HostConfig)
+import HostBootstrap.Lifecycle.Execution (StepExecution, stepExecutionFrame, stepExecutionOperationKey)
 import HostBootstrap.Lifecycle.Prepared.Internal (
-    GateCallDigest (GateCallDigest), GateOperationKey (GateOperationKey), GateUnknownPhase (GateUnknownPhase),
+    GateCallDigest (GateCallDigest),
+    GateOperationKey (GateOperationKey),
+    GateUnknownPhase (GateUnknownPhase),
     renderEffectProposalsKernel,
  )
-import HostBootstrap.Lifecycle.Execution (StepExecution, stepExecutionFrame, stepExecutionOperationKey)
 import HostBootstrap.Lifecycle.Snapshot.Core (
     CanonicalPlanSnapshot (..),
     StablePlanSnapshot (..),
@@ -215,14 +219,15 @@ import HostBootstrap.ProjectRoot (
     canonicalProjectRootPath,
  )
 import HostBootstrap.Step (
+    AliasProbeDescription (..),
+    ClusterObjectProbeDescription (..),
     CoreStepId (..),
     OperationKey,
     ProviderProbeDescription (..),
-    ShareProbeDescription (..),
-    AliasProbeDescription (..),
-    ClusterObjectProbeDescription (..),
     ProviderResourceDeclaration,
+    RecoveryObserver,
     ReversePolicy (..),
+    ShareProbeDescription (..),
     Step,
     StepFrame,
     StepIdentity (..),
@@ -238,12 +243,17 @@ import HostBootstrap.Step (
     mkStepPlan,
     operationKeyText,
     providerResourceDeclarationTargetsChild,
+    recoveryObserverIdentity,
+    recoveryObserverRevision,
     runStep,
+    stepAliasProbeDescriptions,
     stepChartWorkloadResourceDeclarations,
+    stepClusterObjectProbeDescriptions,
     stepDependencies,
     stepDescents,
-    stepFrame,
     stepEffectPreflight,
+    stepEmptyChildFrames,
+    stepFrame,
     stepIdentity,
     stepImplementationRevision,
     stepImplementationRevisionNumber,
@@ -251,21 +261,15 @@ import HostBootstrap.Step (
     stepOperationKey,
     stepPlanSteps,
     stepProjectedOperations,
-    stepProviderResourceDeclarations,
     stepProviderProbeDescriptions,
-    stepShareProbeDescriptions,
-    stepAliasProbeDescriptions,
-    stepClusterObjectProbeDescriptions,
-    stepEmptyChildFrames,
-    RecoveryObserver,
-    recoveryObserverIdentity,
-    recoveryObserverRevision,
+    stepProviderResourceDeclarations,
     stepRecoveryObserver,
     stepReverseAdapterRevision,
     stepReverseAdapterRevisionNumber,
     stepReversePolicy,
     stepReverses,
     stepServiceActivationDeclarations,
+    stepShareProbeDescriptions,
  )
 import System.FilePath (isAbsolute)
 import qualified System.FilePath.Posix as Posix
@@ -658,7 +662,7 @@ admitPersistedCanonicalPlanSnapshotKernel specDigest planDigest maybeConfig mayb
     (formatVersion, remainder1) <-
         maybe (Left "the canonical plan version is malformed") Right (takeWord64BE remainder0)
     require
-        (formatVersion == canonicalPlanSnapshotFormatVersion)
+        (supportedSnapshotVersion formatVersion)
         "the canonical plan version is unsupported"
     remainderAfterRootTag <- consumeCanonicalTag "root" remainder1
     (rootBytes, remainder2) <-
@@ -679,7 +683,7 @@ admitPersistedCanonicalPlanSnapshotKernel specDigest planDigest maybeConfig mayb
         maybe (Left "the canonical step count is malformed") Right (takeWord64BE remainder5)
     require (stepCount > 0) "the canonical step stream is empty"
     require (not (ByteString.null stepBytes)) "the canonical step stream is truncated"
-    trailing <- consumeCanonicalItems "step stream" stepCount consumeCanonicalStep stepBytes
+    trailing <- consumeCanonicalItems "step stream" stepCount (consumeCanonicalStep formatVersion) stepBytes
     require (ByteString.null trailing) "the canonical plan has trailing bytes"
     let expectedDigest = specDigest <> ":" <> sha256Hex bytes
     require (planDigest == expectedDigest) "the canonical plan digest does not match its bytes"
@@ -709,7 +713,7 @@ canonicalPlanResourceMembersKernel snapshot = do
     (formatVersion, remainder1) <-
         maybe (Left "the canonical plan version is malformed") Right (takeWord64BE remainder0)
     requireCanonical
-        (formatVersion == canonicalPlanSnapshotFormatVersion)
+        (supportedSnapshotVersion formatVersion)
         "the canonical plan version is unsupported"
     remainderAfterRoot <- consumeCanonicalTag "root" remainder1
     (_rootBytes, remainder2) <-
@@ -718,7 +722,7 @@ canonicalPlanResourceMembersKernel snapshot = do
     remainder4 <- consumeCanonicalTaggedText "config-digest" remainder3
     remainder5 <- consumeCanonicalTag "steps" remainder4
     (count, stepBytes) <- takeCanonicalWord "steps count" remainder5
-    (members, trailing) <- decodeMembers count stepBytes
+    (members, trailing) <- decodeMembers formatVersion count stepBytes
     requireCanonical (ByteString.null trailing) "the canonical plan has trailing bytes"
     let sorted = List.sort members
     requireCanonical
@@ -726,47 +730,112 @@ canonicalPlanResourceMembersKernel snapshot = do
         "the canonical resource member set contains a duplicate"
     Right sorted
   where
-    decodeMembers 0 input = Right ([], input)
-    decodeMembers remaining input = do
-        (current, trailing) <- decodeStepMembers input
-        (rest, final) <- decodeMembers (remaining - 1) trailing
+    decodeMembers _ 0 input = Right ([], input)
+    decodeMembers version remaining input = do
+        (current, trailing) <- decodeStepMembers version input
+        (rest, final) <- decodeMembers version (remaining - 1) trailing
         Right (current <> rest, final)
 
 {- | Decode the non-secret frame and reverse-adapter coordinates needed by
 configless recovery. The same strict canonical grammar and trailing-byte
 check as resource membership applies.
 -}
-canonicalPlanRecoveryFramesKernel :: CanonicalPlanSnapshot -> Either Text [(Text, Text, Word64)]
-canonicalPlanRecoveryFramesKernel snapshot = do
+canonicalPlanRecoveryFramesKernel :: CanonicalPlanSnapshot -> Either Text [(Text, [Text], Text, Word64)]
+canonicalPlanRecoveryFramesKernel snapshot =
+    map (\(frame, operations, kind, revision, _) -> (frame, operations, kind, revision)) . snd
+        <$> decodeRecoveryRows snapshot
+
+{- | The durable parent-to-child frame edges. Version 11 reads each descent's
+destination frame; the historical version 10 has no destination, so its
+documented linear interpretation (each frame descends into the next) holds.
+Conflicting parents, a root with a parent, and cycles refuse.
+-}
+canonicalPlanRecoveryEdgesKernel :: CanonicalPlanSnapshot -> Either Text [(Text, Text)]
+canonicalPlanRecoveryEdgesKernel snapshot = do
+    (formatVersion, rows) <- decodeRecoveryRows snapshot
+    let names = List.nub [frame | (frame, _, _, _, _) <- rows]
+        declared = List.nub [(frame, child) | (frame, _, _, _, children) <- rows, child <- children]
+        edges
+            | formatVersion == historicalLinearSnapshotFormatVersion = zip names (drop 1 names)
+            | otherwise = declared
+        parents = [(child, parent) | (parent, child) <- edges]
+    requireCanonical
+        (length (List.nub (map fst parents)) == length parents)
+        "the recovered snapshot gives a frame conflicting parents"
+    requireCanonical
+        (all ((`elem` names) . snd) edges && all ((`elem` names) . fst) edges)
+        "the recovered snapshot descends into an undeclared frame"
+    requireCanonical
+        (all (\name -> acyclic parents [name] name) names)
+        "the recovered snapshot descent edges are cyclic"
+    case names of
+        (root : _) -> requireCanonical (root `notElem` map fst parents) "the recovered snapshot's root frame has a parent"
+        [] -> Right ()
+    Right edges
+  where
+    acyclic parents seen name = case lookup name parents of
+        Nothing -> True
+        Just parent -> parent `notElem` seen && acyclic parents (parent : seen) parent
+
+supportedSnapshotVersion :: Word64 -> Bool
+supportedSnapshotVersion version =
+    version == canonicalPlanSnapshotFormatVersion || version == historicalLinearSnapshotFormatVersion
+
+historicalLinearSnapshotFormatVersion :: Word64
+historicalLinearSnapshotFormatVersion = 10
+
+-- | Version 11 descents are records naming the destination frame; version 10's are bare lift contexts.
+consumeCanonicalDescents :: Word64 -> ByteString -> Either Text ByteString
+consumeCanonicalDescents version input
+    | version == historicalLinearSnapshotFormatVersion = consumeCanonicalList "descents" consumeCanonicalLiftContext input
+    | otherwise = snd <$> takeCanonicalDescents input
+
+takeCanonicalDescents :: ByteString -> Either Text ([Text], ByteString)
+takeCanonicalDescents input = do
+    remainder <- consumeCanonicalTag "descents" input
+    (count, items) <- takeCanonicalWord "descents count" remainder
+    go count items
+  where
+    go :: Word64 -> ByteString -> Either Text ([Text], ByteString)
+    go 0 trailing = Right ([], trailing)
+    go remaining bytes = do
+        remainder0 <- consumeCanonicalRecordHeader "descent" 2 bytes
+        (destination, remainder1) <- takeCanonicalTaggedText "destination" remainder0
+        remainder2 <- consumeCanonicalTag "lift" remainder1 >>= consumeCanonicalLiftContext
+        (rest, final) <- go (remaining - 1) remainder2
+        Right (destination : rest, final)
+
+decodeRecoveryRows :: CanonicalPlanSnapshot -> Either Text (Word64, [(Text, [Text], Text, Word64, [Text])])
+decodeRecoveryRows snapshot = do
     remainder0 <-
         maybe (Left "the canonical plan header is malformed") Right $
             ByteString.stripPrefix canonicalPlanMagic (canonicalPlanSnapshotBytes snapshot)
     (formatVersion, remainder1) <- maybe (Left "the canonical plan version is malformed") Right (takeWord64BE remainder0)
-    requireCanonical (formatVersion == canonicalPlanSnapshotFormatVersion) "the canonical plan version is unsupported"
+    requireCanonical (supportedSnapshotVersion formatVersion) "the canonical plan version is unsupported"
     remainderAfterRoot <- consumeCanonicalTag "root" remainder1
     (_rootBytes, remainder2) <- maybe (Left "the canonical project root is malformed") Right (takeLengthFrame remainderAfterRoot)
     remainder3 <- consumeCanonicalTaggedText "spec-digest" remainder2
     remainder4 <- consumeCanonicalTaggedText "config-digest" remainder3
     remainder5 <- consumeCanonicalTag "steps" remainder4
     (count, stepBytes) <- takeCanonicalWord "steps count" remainder5
-    (frames, trailing) <- go count stepBytes
+    (frames, trailing) <- go formatVersion count stepBytes
     requireCanonical (ByteString.null trailing) "the canonical plan has trailing bytes"
-    Right frames
+    Right (formatVersion, frames)
   where
-    go 0 input = Right ([], input)
-    go remaining input = do
-        (frame, trailing) <- decodeRecoveryFrame input
-        (rest, final) <- go (remaining - 1) trailing
+    go _ 0 input = Right ([], input)
+    go version remaining input = do
+        (frame, trailing) <- decodeRecoveryFrame version input
+        (rest, final) <- go version (remaining - 1) trailing
         Right (frame : rest, final)
 
-decodeRecoveryFrame :: ByteString -> Either Text ((Text, Text, Word64), ByteString)
-decodeRecoveryFrame input = do
+decodeRecoveryFrame :: Word64 -> ByteString -> Either Text ((Text, [Text], Text, Word64, [Text]), ByteString)
+decodeRecoveryFrame version input = do
     remainder0 <- consumeCanonicalRecordHeader "step" 20 input
     (_ordinal, remainder1) <- consumeCanonicalTaggedWord "ordinal" remainder0
     remainder2 <- consumeCanonicalTag "identity" remainder1 >>= consumeCanonicalStepIdentity
     remainder3 <- consumeCanonicalTag "implementation" remainder2 >>= consumeCanonicalImplementation
-    remainder4 <- consumeCanonicalTaggedText "operation" remainder3
-    remainder5 <- consumeCanonicalTextList "projected-operations" remainder4
+    (operation, remainder4) <- takeCanonicalTaggedText "operation" remainder3
+    (projected, remainder5) <- takeCanonicalTextList "projected-operations" remainder4
     remainder5a <- consumeCanonicalProviderResources remainder5
     remainder5p <- consumeCanonicalProviderProbes remainder5a
     remainder5s <- consumeCanonicalShareProbes remainder5p >>= consumeCanonicalAliasProbes >>= consumeCanonicalClusterObjectProbes >>= consumeCanonicalEmptyChildFrames >>= consumeCanonicalRecoveryObservers
@@ -778,8 +847,11 @@ decodeRecoveryFrame input = do
     remainder9 <- consumeCanonicalTag "reverse-policy" remainder8 >>= consumeCanonicalReversePolicy
     remainder10 <- consumeCanonicalTag "reverse-adapter" remainder9
     ((kind, revision), remainder11) <- takeCanonicalRecoveryAdapter remainder10
-    trailing <- consumeCanonicalList "descents" consumeCanonicalLiftContext remainder11
-    Right ((frame, kind, revision), trailing)
+    (destinations, trailing) <-
+        if version == historicalLinearSnapshotFormatVersion
+            then (,) [] <$> consumeCanonicalList "descents" consumeCanonicalLiftContext remainder11
+            else takeCanonicalDescents remainder11
+    Right ((frame, operation : projected, kind, revision, destinations), trailing)
 
 takeCanonicalRecoveryAdapter :: ByteString -> Either Text ((Text, Word64), ByteString)
 takeCanonicalRecoveryAdapter input = do
@@ -797,8 +869,8 @@ takeCanonicalRecoveryAdapter input = do
     requireCanonical (revision > 0) "the canonical reverse adapter revision is malformed"
     Right ((kind, revision), trailing)
 
-decodeStepMembers :: ByteString -> Either Text ([(Text, Text)], ByteString)
-decodeStepMembers input = do
+decodeStepMembers :: Word64 -> ByteString -> Either Text ([(Text, Text)], ByteString)
+decodeStepMembers formatVersion input = do
     remainder0 <- consumeCanonicalRecordHeader "step" 20 input
     (_ordinal, remainder1) <- consumeCanonicalTaggedWord "ordinal" remainder0
     remainder2 <- consumeCanonicalTag "identity" remainder1 >>= consumeCanonicalStepIdentity
@@ -817,7 +889,7 @@ decodeStepMembers input = do
     (reverseKind, remainder10) <- takeCanonicalText "reverse policy" remainder9
     remainder11 <- consumeCanonicalEmptyText "reverse policy" remainder10
     remainder12 <- consumeCanonicalTag "reverse-adapter" remainder11 >>= consumeCanonicalReverseAdapter
-    trailing <- consumeCanonicalList "descents" consumeCanonicalLiftContext remainder12
+    trailing <- consumeCanonicalDescents formatVersion remainder12
     let own = [(frame, operation) | reverseKind /= "preserve"]
     Right (own <> map (\operationKey -> (frame, operationKey)) projected, trailing)
 
@@ -1007,8 +1079,8 @@ the unconsumed suffix, which lets the enclosing list prove both its declared
 count and the absence of trailing bytes without manufacturing callbacks or
 semantic graph evidence from durable data.
 -}
-consumeCanonicalStep :: ByteString -> Either Text ByteString
-consumeCanonicalStep input = do
+consumeCanonicalStep :: Word64 -> ByteString -> Either Text ByteString
+consumeCanonicalStep formatVersion input = do
     remainder0 <- consumeCanonicalRecordHeader "step" 20 input
     (ordinal, remainder1) <- consumeCanonicalTaggedWord "ordinal" remainder0
     requireCanonical (ordinal > 0) "the canonical step ordinal is malformed"
@@ -1030,7 +1102,7 @@ consumeCanonicalStep input = do
             remainder7
     remainder9 <- consumeCanonicalTag "reverse-policy" remainder8 >>= consumeCanonicalReversePolicy
     remainder10 <- consumeCanonicalTag "reverse-adapter" remainder9 >>= consumeCanonicalReverseAdapter
-    consumeCanonicalList "descents" consumeCanonicalLiftContext remainder10
+    consumeCanonicalDescents formatVersion remainder10
 
 consumeCanonicalStepIdentity :: ByteString -> Either Text ByteString
 consumeCanonicalStepIdentity input = do
@@ -1433,8 +1505,8 @@ withProspectiveProjectPlanKernel profileName profileEpoch projectName storeIdent
     let snapshot = projectPlanCanonicalSnapshotKernel admitted
     pure (use admitted (mintPlanDigestBindingKernel (projectPlanIndexedSnapshotKernel admitted) (canonicalPlanSnapshotDigest snapshot)) snapshot)
 
-{- | Reconstruct a completed migration under its persisted plan-digest index.
-Every canonical field is compared before the fixed digest binding is minted.
+{- | Reconstruct the caller's persisted plan-digest index under a fresh local
+plan identity. Every canonical field is compared before minting the binding.
 -}
 withCompletedMigrationProjectPlanKernel ::
     Text ->
@@ -1446,7 +1518,7 @@ withCompletedMigrationProjectPlanKernel ::
     ByteString ->
     ValidatedConfig scope specDigest configId (cfg scope) ->
     NonEmpty (PlanDraft scope specDigest (cfg scope)) ->
-    (ProjectPlan scope specDigest planId configId cfg -> PlanDigestBinding scope specDigest planDigest planId -> result) ->
+    (forall planId. ProjectPlan scope specDigest planId configId cfg -> PlanDigestBinding scope specDigest planDigest planId -> result) ->
     Either PlanError result
 withCompletedMigrationProjectPlanKernel profileName profileEpoch projectName storeIdentity expectedPlan expectedConfig expectedBytes config drafts use = do
     admitted <- admitProjectPlanAtRootKernel profileName profileEpoch projectName storeIdentity (internalDraftRoot (NonEmpty.head drafts)) config drafts
@@ -1850,17 +1922,17 @@ forwardKernel
 -- | Project an admitted step plan's forward nodes under one plan digest.
 plannedStepsOfKernel :: Text -> StepPlan -> NonEmpty (PlannedStep scope planId configId config)
 plannedStepsOfKernel digest plan =
-        let firstStep :| remainingSteps = stepPlanSteps plan
-         in PlannedStep digest firstStep [] :| go [firstStep] remainingSteps
-      where
-        go _ [] = []
-        go preceding (step : rest) =
-            PlannedStep digest step (map dependencyView preceding)
-                : go (preceding ++ [step]) rest
-        dependencyView dependency =
-            ( stepOperationKey dependency
-            , Text.pack (frameId (stepFrame dependency))
-            )
+    let firstStep :| remainingSteps = stepPlanSteps plan
+     in PlannedStep digest firstStep [] :| go [firstStep] remainingSteps
+  where
+    go _ [] = []
+    go preceding (step : rest) =
+        PlannedStep digest step (map dependencyView preceding)
+            : go (preceding ++ [step]) rest
+    dependencyView dependency =
+        ( stepOperationKey dependency
+        , Text.pack (frameId (stepFrame dependency))
+        )
 
 -- | Retain raw-step projection inside the kernel and its facade/child consumers.
 plannedStepStepKernel :: PlannedStep scope planId configId config -> Step
@@ -1899,9 +1971,10 @@ plannedStepDependencyOperationsKernel ::
     [(OperationKey, Text)]
 plannedStepDependencyOperationsKernel (PlannedStep _ _ dependencies) = dependencies
 
--- | Resolve closed-family and declared provider dependencies to resource frames
--- from the admitted graph. Synthetic resources need their own projections.
--- A provider declaration may place its resource in the immediate child frame.
+{- | Resolve closed-family and declared provider dependencies to resource frames
+from the admitted graph. Synthetic resources need their own projections.
+A provider declaration may place its resource in the immediate child frame.
+-}
 plannedResourceDependencyFramesKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     PlannedStep scope planId configId (cfg scope) ->
@@ -1926,8 +1999,9 @@ plannedResourceDependencyFramesKernel plan planned@(PlannedStep digest _ depende
         frame <- resourceFrame graph kind step
         pure (key, frame)
 
--- | Retain the plan's resource kind alongside each ordered dependency key.
--- The Boolean marks the provider family, including project-declared providers.
+{- | Retain the plan's resource kind alongside each ordered dependency key.
+The Boolean marks the provider family, including project-declared providers.
+-}
 plannedResourceDependencyKindsKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     PlannedStep scope planId configId (cfg scope) ->
@@ -1944,8 +2018,9 @@ plannedResourceDependencyKindsKernel plan planned = do
             [SomePlannedResourceKind kind] -> Right (name, providerKind kind)
             _ -> Left (PlanResourceBindingMismatch "resource declaration" "one resource kind" "not one")
 
--- | The exact resource-bearing prefix and own resource, with their real
--- resource frames. Non-resource steps remain absent from this authority view.
+{- | The exact resource-bearing prefix and own resource, with their real
+resource frames. Non-resource steps remain absent from this authority view.
+-}
 plannedResourceMembersKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     PlannedStep scope planId configId (cfg scope) ->
@@ -1982,9 +2057,10 @@ resourceKindsForStep step =
     matching = [wrapped | wrapped@(SomePlannedResourceKind kind) <- plannedResourceKinds, key == plannedKindKey kind]
     isProvider (SomePlannedResourceKind kind) = providerKind kind
 
--- | Project only resource identities justified by the admitted node. Existing
--- resources use the same coordinates as newly acquired resources; their
--- existence and readiness are established separately by root-owned probes.
+{- | Project only resource identities justified by the admitted node. Existing
+resources use the same coordinates as newly acquired resources; their
+existence and readiness are established separately by root-owned probes.
+-}
 plannedResourceCoordinatesKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     PlannedStep scope planId configId (cfg scope) ->
@@ -2010,8 +2086,9 @@ plannedResourceCoordinatesKernel plan planned requested
     graph = projectPlanStepPlanKernel plan
     nodeKey = Text.pack (operationKeyText (plannedStepOperationKeyKernel planned))
 
--- | Descriptive identity for a root-selected probe. This value contains no
--- backend observation, callback, readiness evidence, or permission to grant.
+{- | Descriptive identity for a root-selected probe. This value contains no
+backend observation, callback, readiness evidence, or permission to grant.
+-}
 data RootProbeFamily
     = RootProviderProbe
     | RootDurableShareProbe
@@ -2033,8 +2110,9 @@ rootProbeIdentityCoordinatesKernel (RootProbeIdentity digest frame key kind) =
 rootProbeIdentityFamilyKernel :: RootProbeIdentity -> RootProbeFamily
 rootProbeIdentityFamilyKernel (RootProbeIdentity _ _ _ family) = family
 
--- | Reconstruct only the description bound to this exact provider identity.
--- This describes a target and grants no observation or mutation authority.
+{- | Reconstruct only the description bound to this exact provider identity.
+This describes a target and grants no observation or mutation authority.
+-}
 withRootProviderProbeDescriptionKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     RootProbeIdentity ->
@@ -2055,8 +2133,10 @@ withRootProviderProbeDescriptionKernel plan (RootProbeIdentity digest frame key 
 
 -- | Recover descriptive share paths only from the exact admitted share identity.
 withRootShareProbeDescriptionKernel ::
-    ProjectPlan scope specDigest planId configId cfg -> RootProbeIdentity ->
-    (ShareProbeDescription -> result) -> Either PlanError result
+    ProjectPlan scope specDigest planId configId cfg ->
+    RootProbeIdentity ->
+    (ShareProbeDescription -> result) ->
+    Either PlanError result
 withRootShareProbeDescriptionKernel plan (RootProbeIdentity digest frame key family) consume = do
     requireBinding "share root probe plan" (projectPlanDigestKernel plan) digest
     if family /= RootDurableShareProbe
@@ -2070,11 +2150,14 @@ withRootShareProbeDescriptionKernel plan (RootProbeIdentity digest frame key fam
                 [description] -> Right (consume description)
                 _ -> Left (PlanResourceBindingMismatch "share root probe description" "one admitted description" "not one")
 
--- | Recover the guest alias path and link target only from the exact admitted
--- alias identity: the one step projecting it must declare exactly one alias.
+{- | Recover the guest alias path and link target only from the exact admitted
+alias identity: the one step projecting it must declare exactly one alias.
+-}
 withRootAliasProbeDescriptionKernel ::
-    ProjectPlan scope specDigest planId configId cfg -> RootProbeIdentity ->
-    (AliasProbeDescription -> result) -> Either PlanError result
+    ProjectPlan scope specDigest planId configId cfg ->
+    RootProbeIdentity ->
+    (AliasProbeDescription -> result) ->
+    Either PlanError result
 withRootAliasProbeDescriptionKernel plan (RootProbeIdentity digest frame key family) consume = do
     requireBinding "alias root probe plan" (projectPlanDigestKernel plan) digest
     if family /= RootDurableAliasProbe
@@ -2092,8 +2175,9 @@ withRootAliasProbeDescriptionKernel plan (RootProbeIdentity digest frame key fam
                 [description] -> Right (consume description)
                 _ -> Left (PlanResourceBindingMismatch "alias root probe description" "one admitted description" "not one")
 
--- | Select the alias's sole durable-share edge from the admitted graph: the
--- share is the step projecting the alias, so a caller cannot name another.
+{- | Select the alias's sole durable-share edge from the admitted graph: the
+share is the step projecting the alias, so a caller cannot name another.
+-}
 rootAliasShareProbeIdentityKernel ::
     ProjectPlan scope specDigest planId configId cfg -> RootProbeIdentity -> Either PlanError RootProbeIdentity
 rootAliasShareProbeIdentityKernel plan identity = do
@@ -2109,13 +2193,15 @@ rootAliasShareProbeIdentityKernel plan identity = do
         [share] | rootProbeIdentityFamilyKernel share == RootDurableShareProbe -> Right share
         _ -> Left (PlanResourceBindingMismatch "alias root probe share" "one admitted durable share" "not one")
 
--- | The guest-alias probe identities the admitted plan itself declares: each
--- projected guest-alias operation of a step that declares an alias probe.
+{- | The guest-alias probe identities the admitted plan itself declares: each
+projected guest-alias operation of a step that declares an alias probe.
+-}
 plannedRootAliasProbeIdentitiesKernel ::
     ProjectPlan scope specDigest planId configId cfg -> Either PlanError [RootProbeIdentity]
 plannedRootAliasProbeIdentitiesKernel plan =
     fmap concat . sequence $
-        [ fmap (\(identity, _) -> [identity | rootProbeIdentityFamilyKernel identity == RootDurableAliasProbe])
+        [ fmap
+            (\(identity, _) -> [identity | rootProbeIdentityFamilyKernel identity == RootDurableAliasProbe])
             (plannedRootProbeIdentitiesKernel plan node key)
         | node <- NonEmpty.toList (forwardKernel plan)
         , not (null (stepAliasProbeDescriptions (plannedStepStepKernel node)))
@@ -2123,12 +2209,15 @@ plannedRootAliasProbeIdentitiesKernel plan =
         , "/guest-alias" `Text.isSuffixOf` key
         ]
 
--- | Recover the cluster object only from the exact admitted object-store,
--- registry, cluster or chart-workload identity; the step must declare exactly
--- one cluster object.
+{- | Recover the cluster object only from the exact admitted object-store,
+registry, cluster or chart-workload identity; the step must declare exactly
+one cluster object.
+-}
 withRootClusterObjectProbeDescriptionKernel ::
-    ProjectPlan scope specDigest planId configId cfg -> RootProbeIdentity ->
-    (ClusterObjectProbeDescription -> result) -> Either PlanError result
+    ProjectPlan scope specDigest planId configId cfg ->
+    RootProbeIdentity ->
+    (ClusterObjectProbeDescription -> result) ->
+    Either PlanError result
 withRootClusterObjectProbeDescriptionKernel plan identity@(RootProbeIdentity _ _ key RootChartWorkloadProbe) consume = do
     -- The chart identity is checked against the admitted chart resource, its plan and frame.
     _ <- withRootChartProbeResourceKernel plan identity (const ())
@@ -2168,9 +2257,10 @@ rootShareProviderProbeIdentityKernel plan identity = do
         [provider] -> Right provider
         _ -> Left (PlanResourceBindingMismatch "share provider dependency" "one admitted provider" "not one")
 
--- | Reconstruct a chart's declared backend inputs only from the admitted
--- graph and the exact root-selected identity. This projection supplies no
--- backend observation or authority to prepare an effect.
+{- | Reconstruct a chart's declared backend inputs only from the admitted
+graph and the exact root-selected identity. This projection supplies no
+backend observation or authority to prepare an effect.
+-}
 withRootChartProbeResourceKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     RootProbeIdentity ->
@@ -2182,11 +2272,14 @@ withRootChartProbeResourceKernel plan (RootProbeIdentity digest frame key family
         then Left (PlanResourceKindMismatch key "chart workload")
         else do
             step <- maybe (Left (PlanResourceOperationMissing key)) Right (findStep (projectPlanStepPlanKernel plan) key)
-            withProjectChartWorkloadResourceKernel plan (stepOperationKey step)
-                (\chart ->
+            withProjectChartWorkloadResourceKernel
+                plan
+                (stepOperationKey step)
+                ( \chart ->
                     if chartWorkloadResourceFrameKernel chart == frame
                         then Right (consume chart)
-                        else Left (PlanResourceBindingMismatch "chart root probe frame" (chartWorkloadResourceFrameKernel chart) frame))
+                        else Left (PlanResourceBindingMismatch "chart root probe frame" (chartWorkloadResourceFrameKernel chart) frame)
+                )
                 >>= id
 
 rootProbeFamilyName :: RootProbeFamily -> Text
@@ -2209,8 +2302,9 @@ plannedRootProbeFamily kind = case kind of
     RegistryResourceKind -> RootRegistryProbe
     ClusterResourceKind -> RootClusterProbe
 
--- | Bind probe identities to the exact retained plan resource coordinates.
--- Probe execution and conditional-version evidence are separate obligations.
+{- | Bind probe identities to the exact retained plan resource coordinates.
+Probe execution and conditional-version evidence are separate obligations.
+-}
 plannedRootProbeIdentitiesKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     PlannedStep scope planId configId (cfg scope) ->
@@ -2235,9 +2329,10 @@ plannedRootProbeIdentitiesKernel plan planned requested = do
                     [SomePlannedResourceKind kind] -> Right (RootProbeIdentity digest frame key (plannedRootProbeFamily kind))
                     _ -> Left (PlanResourceBindingMismatch "root probe resource kind" "one admitted kind" "not one")
 
--- | Resolve the synthetic guest-alias target and its one durable-share edge.
--- The declaring share and its provider must both belong to the retained plan;
--- arbitrary projected operation keys do not imply a guest-alias resource.
+{- | Resolve the synthetic guest-alias target and its one durable-share edge.
+The declaring share and its provider must both belong to the retained plan;
+arbitrary projected operation keys do not imply a guest-alias resource.
+-}
 plannedGuestAliasCoordinatesKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     PlannedStep scope planId configId (cfg scope) ->
@@ -2324,13 +2419,13 @@ plannedResourceFamilyKeysKernel =
 
 plannedResourceKinds :: [SomePlannedResourceKind]
 plannedResourceKinds =
-        [ SomePlannedResourceKind ProviderResourceKind
-        , SomePlannedResourceKind DurableShareResourceKind
-        , SomePlannedResourceKind DockerResourceKind
-        , SomePlannedResourceKind ObjectStoreResourceKind
-        , SomePlannedResourceKind RegistryResourceKind
-        , SomePlannedResourceKind ClusterResourceKind
-        ]
+    [ SomePlannedResourceKind ProviderResourceKind
+    , SomePlannedResourceKind DurableShareResourceKind
+    , SomePlannedResourceKind DockerResourceKind
+    , SomePlannedResourceKind ObjectStoreResourceKind
+    , SomePlannedResourceKind RegistryResourceKind
+    , SomePlannedResourceKind ClusterResourceKind
+    ]
 
 withProjectPlannedResourceOfKindKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
@@ -2486,7 +2581,7 @@ withCompatibilityNodeResourceOfKindKernel digest resources resourceKind requeste
         Just (_, frame, isProvider)
             | isProvider == providerKind resourceKind
                 && (isProvider || requestedKey == plannedKindKey resourceKind) ->
-                    Right (consume (PlannedResource digest requestedKey frame))
+                Right (consume (PlannedResource digest requestedKey frame))
             | otherwise -> Left (PlanResourceKindMismatch requestedKey (plannedKindName resourceKind))
 
 withCompatibilityNodeGuestAliasProjectionKernel ::
@@ -2723,14 +2818,26 @@ projectPlanDigestKernel = canonicalPlanSnapshotDigest . projectPlanCanonicalSnap
 -- | Evaluate only this node's pure preflight and require its exact ordered operations.
 preflightPlannedStepKernel ::
     PlannedStep scope planId configId config -> HostConfig -> Either Text (PlannedEffectProposal scope planId)
-preflightPlannedStepKernel planned@(PlannedStep _ step _) host = do
-    proposed <- maybe (Left "planned effect preflight: declaration is missing") id (stepEffectPreflight step host)
-    let operation = Text.pack (operationKeyText (plannedStepOperationKeyKernel planned))
-        expected = operation : map (Text.pack . operationKeyText) (plannedStepProjectedOperationKeysKernel planned)
-    if [key | (key, _, _) <- proposed] /= expected
-        then Left "planned effect preflight: operations differ from the admitted node"
-        else do
-            wire <- renderEffectProposalsKernel [(GateOperationKey key, GateUnknownPhase phase, GateCallDigest digest) | (key, phase, digest) <- proposed]
+preflightPlannedStepKernel planned host =
+    maybe (Left "planned effect preflight: declaration is missing") id (preflightDeclaredPlannedStepKernel planned host)
+
+-- | The undeclared route is explicit. A declared refusal must reach the caller.
+preflightDeclaredPlannedStepKernel ::
+    PlannedStep scope planId configId config ->
+    HostConfig ->
+    Maybe (Either Text (PlannedEffectProposal scope planId))
+preflightDeclaredPlannedStepKernel planned@(PlannedStep _ step _) host =
+    fmap (>>= validate) (stepEffectPreflight step host (operation :| projected))
+  where
+    operation = Text.pack (operationKeyText (plannedStepOperationKeyKernel planned))
+    projected = map (Text.pack . operationKeyText) (plannedStepProjectedOperationKeysKernel planned)
+    validate proposed
+        | [key | (key, _, _) <- proposed] /= operation : projected =
+            Left "planned effect preflight: operations differ from the admitted node"
+        | otherwise = do
+            wire <-
+                renderEffectProposalsKernel
+                    [(GateOperationKey key, GateUnknownPhase phase, GateCallDigest digest) | (key, phase, digest) <- proposed]
             pure (PlannedEffectProposal operation (plannedStepFrameIdKernel planned) wire)
 
 -- | Observe the exact node identity and canonical descriptive proposal.
@@ -2750,8 +2857,14 @@ runPlannedStepKernel planned@(PlannedStep _ step _) execution
     | observedOperation /= expectedOperation || observedFrame /= expectedFrame =
         pure $
             StepRefused
-                ( "planned step " <> expectedOperation <> " in frame " <> expectedFrame
-                    <> " cannot run descriptor " <> observedOperation <> " in frame " <> observedFrame
+                ( "planned step "
+                    <> expectedOperation
+                    <> " in frame "
+                    <> expectedFrame
+                    <> " cannot run descriptor "
+                    <> observedOperation
+                    <> " in frame "
+                    <> observedFrame
                 )
     | otherwise = runStep step execution
   where
@@ -3082,7 +3195,7 @@ encodeStep allSteps plan step =
             (stepDependencies plan step)
         , taggedBuilder "reverse-policy" (encodeReversePolicy (stepReversePolicy step))
         , taggedBuilder "reverse-adapter" (encodeReverseAdapterId (reverseAdapterId step))
-        , taggedList "descents" encodeLiftContext (stepDescents step)
+        , taggedList "descents" (encodeDescent (descentDestination plan step)) (stepDescents step)
         ]
   where
     ordinal =
@@ -3102,35 +3215,40 @@ encodeProviderResourceDeclaration declaration =
 
 encodeShareProbeDescription :: ShareProbeDescription -> Builder.Builder
 encodeShareProbeDescription (ShareProbeDescription host guest) =
-    taggedRecord "share-probe"
+    taggedRecord
+        "share-probe"
         [ taggedBuilder "host" (encodeCanonicalRoot host)
         , taggedBuilder "guest" (encodeCanonicalRoot guest)
         ]
 
 encodeAliasProbeDescription :: AliasProbeDescription -> Builder.Builder
 encodeAliasProbeDescription (AliasProbeDescription alias linkTarget) =
-    taggedRecord "alias-probe"
+    taggedRecord
+        "alias-probe"
         [ taggedBuilder "alias" (encodeCanonicalRoot alias)
         , taggedBuilder "target" (encodeCanonicalRoot linkTarget)
         ]
 
 encodeRecoveryObserver :: RecoveryObserver -> Builder.Builder
 encodeRecoveryObserver observer =
-    taggedRecord "recovery-observer"
+    taggedRecord
+        "recovery-observer"
         [ taggedText "identity" (recoveryObserverIdentity observer)
         , taggedWord "revision" (recoveryObserverRevision observer)
         ]
 
 encodeEmptyChildFrame :: StepFrame -> Builder.Builder
 encodeEmptyChildFrame frame =
-    taggedRecord "empty-child-frame"
+    taggedRecord
+        "empty-child-frame"
         [ taggedText "id" (Text.pack (frameId frame))
         , taggedText "label" (Text.pack (frameLabel frame))
         ]
 
 encodeClusterObjectProbeDescription :: ClusterObjectProbeDescription -> Builder.Builder
 encodeClusterObjectProbeDescription (ClusterObjectProbeDescription state cluster namespace kind name) =
-    taggedRecord "cluster-object-probe"
+    taggedRecord
+        "cluster-object-probe"
         [ taggedBuilder "state" (encodeCanonicalRoot state)
         , taggedText "cluster" cluster
         , taggedText "namespace" namespace
@@ -3143,18 +3261,29 @@ encodeProviderProbeDescription description = case description of
     DirectProviderProbe root image ->
         taggedRecord "direct-provider-probe" [path "root" root, taggedText "image" image]
     IncusProviderProbe name image guardPrefix state cpu memory storage ->
-        taggedRecord "incus-provider-probe"
-            [ taggedText "name" name, taggedText "image" image, taggedText "guard" guardPrefix
-            , path "state" state, taggedWord "cpu" cpu, taggedText "memory" memory, taggedText "storage" storage
+        taggedRecord
+            "incus-provider-probe"
+            [ taggedText "name" name
+            , taggedText "image" image
+            , taggedText "guard" guardPrefix
+            , path "state" state
+            , taggedWord "cpu" cpu
+            , taggedText "memory" memory
+            , taggedText "storage" storage
             ]
     LimaProviderProbe name cpu memory storage host guest -> guestProbe "lima-provider-probe" name cpu memory storage host guest
     Wsl2ProviderProbe name cpu memory storage host guest -> guestProbe "wsl2-provider-probe" name cpu memory storage host guest
   where
     path tag = taggedBuilder tag . encodeCanonicalRoot
     guestProbe tag name cpu memory storage host guest =
-        taggedRecord tag
-            [ taggedText "name" name, taggedWord "cpu" cpu, taggedText "memory" memory
-            , taggedText "storage" storage, path "host" host, path "guest" guest
+        taggedRecord
+            tag
+            [ taggedText "name" name
+            , taggedWord "cpu" cpu
+            , taggedText "memory" memory
+            , taggedText "storage" storage
+            , path "host" host
+            , path "guest" guest
             ]
 
 encodeChartWorkloadDeclaration :: (Text, Text, Text, Text, Text, Text, Text, Text, Text, [Text]) -> Builder.Builder
@@ -3256,6 +3385,23 @@ encodeReversePolicy policy =
         PreserveOnReverse -> taggedText "preserve" ""
         CoreManagedReverse -> taggedText "core-managed" ""
         ProjectManagedReverse -> taggedText "project-managed" ""
+
+-- | The frame a step's descent enters: the chain frame after the step's own.
+descentDestination :: StepPlan -> Step -> Text
+descentDestination plan step =
+    case dropWhile ((/= own) . frameId) (NonEmpty.toList (chainFrames plan)) of
+        (_ : next : _) -> Text.pack (frameId next)
+        _ -> Text.pack own
+  where
+    own = frameId (stepFrame step)
+
+encodeDescent :: Text -> LiftContext -> Builder.Builder
+encodeDescent destination context =
+    taggedRecord
+        "descent"
+        [ taggedText "destination" destination
+        , taggedBuilder "lift" (encodeLiftContext context)
+        ]
 
 encodeLiftContext :: LiftContext -> Builder.Builder
 encodeLiftContext context = taggedList "lift-layers" encodeLiftLayer (liftLayers context)

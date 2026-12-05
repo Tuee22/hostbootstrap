@@ -53,10 +53,10 @@ import HostBootstrap.Build (
     buildConfigDigestFromText,
     buildErrorMessage,
     buildProjectNameFromText,
-    buildSpecDigestFromText,
-    coordinatorDigestFromText,
     buildSourceRootFromFilePath,
+    buildSpecDigestFromText,
     builderPathFromFilePath,
+    coordinatorDigestFromText,
     installedBuildVerificationKey,
     readBuildChannel,
     verifyBuildInvocation,
@@ -68,8 +68,10 @@ import HostBootstrap.Cluster.Backend (releaseRecordedClusterExposure, releaseRet
 import HostBootstrap.Cluster.Lifecycle (
     ClusterPlan,
     ClusterProfile (..),
+    durableDataPath,
     profileFromPlanName,
     resolvePlan,
+    retainedClusterProjection,
  )
 import HostBootstrap.Command.LifecycleEntry (
     LifecycleEntry,
@@ -170,6 +172,8 @@ import HostBootstrap.Harness (
  )
 import HostBootstrap.Harness.Lifecycle.Internal (restartingHarnessLifecycle)
 import HostBootstrap.Harness.Ownership (
+    DataParent (..),
+    SiblingDirectory (..),
     acquireOwnedRunConfig,
     ownedHarnessConfigPath,
     protectedProjectRunOwnership,
@@ -230,12 +234,12 @@ import HostBootstrap.Lift (
 import HostBootstrap.ProjectPlan (
     ProjectPlan,
     forward,
-    withProjectPlanPreview,
     plannedStepFrameId,
     plannedStepIdentity,
     renderSnapshot,
     stablePlanSnapshotDigest,
     withChartWorkloadResource,
+    withProjectPlanPreview,
  )
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
 import HostBootstrap.ProjectPlan.Construct (
@@ -304,6 +308,7 @@ import System.Directory (doesFileExist, getCurrentDirectory, makeAbsolute, withC
 import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (die, exitSuccess)
 import System.FilePath (isAbsolute, normalise, takeDirectory, (</>))
+import System.IO (hPutStrLn, stderr)
 import Text.Read (readMaybe)
 
 {- | The context-free @ensure@ reconciler library — the host-configuration
@@ -526,7 +531,7 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                         ScopedConfigVariant
                             (variantDraftId draft)
                             (selectedVariantCaseIds selectedVariant)
-                            (\ownedRoot useLifecycle ->
+                            ( \ownedRoot useLifecycle ->
                                 withOwnedHarnessRoot ownedRoot $ \store ownedProject root closeControl -> do
                                     let authority = harnessRootHarnessAuthority root
                                         runName = V.harnessRunName authority
@@ -567,12 +572,12 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                                                                                 ( \profile -> do
                                                                                     drafts <-
                                                                                         either
-                                                                                            (die . ("project plan: " ++) . show)
+                                                                                            (throwIO . LifecycleFailure . ("project plan: " ++) . show)
                                                                                             pure
                                                                                             (projectPlanDrafts harnessSpec runRoot validated)
                                                                                     planAction <-
                                                                                         either
-                                                                                            (die . ("project plan: " ++) . show)
+                                                                                            (throwIO . LifecycleFailure . ("project plan: " ++) . show)
                                                                                             pure
                                                                                             ( withProjectPlan profile runRoot validated drafts $ \plan ->
                                                                                                 case withCurrentFrame
@@ -604,14 +609,14 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                                                                                                                                     either (throwIO . LifecycleFailure) pure armed
                                                                                                                                     restoreBound $ do
                                                                                                                                         ownedPayload <-
-                                                                                                                                            either die pure
+                                                                                                                                            either (throwIO . LifecycleFailure) pure
                                                                                                                                                 =<< acquireOwnedRunConfig
                                                                                                                                                     ownedRoot
                                                                                                                                                     ( renderScopedProjectConfigBytes
                                                                                                                                                         harnessCodec
                                                                                                                                                         (validatedConfigValue validated)
                                                                                                                                                     )
-                                                                                                                                        cfg <- hostConfig
+                                                                                                                                        cfg <- variantHostConfig
                                                                                                                                         self <- currentSelfRef (InVMSelfPath ("/usr/local/bin/" ++ progName))
                                                                                                                                         rollbackAcquired <- newIORef False
                                                                                                                                         let forwardAction = do
@@ -743,12 +748,12 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                                                                                                                                                                                 either (throwIO . LifecycleFailure) pure rearmed
                                                                                                                                                                                 freshDrafts <-
                                                                                                                                                                                     either
-                                                                                                                                                                                        (die . ("project plan: " ++) . show)
+                                                                                                                                                                                        (throwIO . LifecycleFailure . ("project plan: " ++) . show)
                                                                                                                                                                                         pure
                                                                                                                                                                                         (projectPlanDrafts harnessSpec runRoot validated)
                                                                                                                                                                                 freshPlanAction <-
                                                                                                                                                                                     either
-                                                                                                                                                                                        (die . ("project plan: " ++) . show)
+                                                                                                                                                                                        (throwIO . LifecycleFailure . ("project plan: " ++) . show)
                                                                                                                                                                                         pure
                                                                                                                                                                                         ( withProjectPlan freshProfile runRoot validated freshDrafts $ \freshPlan ->
                                                                                                                                                                                             case withCurrentFrame
@@ -837,7 +842,7 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                                                                                                                                                                                                         pure
                                                                                                                                                                                                         freshLifecycleAdmitted
                                                                                                                                                                                                 ) of
-                                                                                                                                                                                                Left failure -> die ("project frame: " ++ show failure)
+                                                                                                                                                                                                Left failure -> throwIO (LifecycleFailure ("project frame: " ++ show failure))
                                                                                                                                                                                                 Right admittedAction -> admittedAction
                                                                                                                                                                                         )
                                                                                                                                                                                 freshPlanAction
@@ -855,7 +860,7 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                                                                                                                                             `finally` removeGeneratedConfig ownedRoot ownedPayload
                                                                                                                                 )
                                                                                                                         either
-                                                                                                                            (die . ("project snapshot: " ++) . show)
+                                                                                                                            (throwIO . LifecycleFailure . ("project snapshot: " ++) . show)
                                                                                                                             pure
                                                                                                                             persisted
                                                                                                                 )
@@ -864,22 +869,22 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                                                                                                             pure
                                                                                                             lifecycleAdmitted
                                                                                                     ) of
-                                                                                                    Left failure -> die ("project frame: " ++ show failure)
+                                                                                                    Left failure -> throwIO (LifecycleFailure ("project frame: " ++ show failure))
                                                                                                     Right admittedAction -> admittedAction
                                                                                             )
                                                                                     planAction
                                                                                 )
                                                                         either
-                                                                            (die . T.unpack . Authority.authorityErrorMessage)
+                                                                            (throwIO . LifecycleFailure . T.unpack . Authority.authorityErrorMessage)
                                                                             id
                                                                             opened
                                                                 either
-                                                                    (die . ("test run: invalid project root: " ++) . show)
+                                                                    (throwIO . LifecycleFailure . ("test run: invalid project root: " ++) . show)
                                                                     pure
                                                                     scoped
                                                             )
                                                         )
-                                                either die pure assembled
+                                                either (throwIO . LifecycleFailure) pure assembled
                                             )
                             )
                       where
@@ -888,9 +893,9 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                         protectedProjectRunOwnership
                             project
                             ownershipRoot
-                            siblingDirectory
-                            (canonicalProjectRootPath ownershipRoot </> testDataRoot)
-                runSuiteSelection ownership suite (map variantFor selected)
+                            (SiblingDirectory siblingDirectory)
+                            (DataParent (canonicalProjectRootPath ownershipRoot </> testDataRoot))
+                runSuiteSelection (durableDataPath (canonicalProjectRootPath ownershipRoot)) ownership suite (map variantFor selected)
         outcome <-
             either
                 (die . ("test run: invalid project root: " ++) . show)
@@ -903,7 +908,10 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                 unless (allPassed report) (die "test: one or more cases failed")
     removeGeneratedConfig ownedRoot ownedPayload = do
         removed <- releaseOwnedRunConfig ownedRoot ownedPayload
-        either die pure removed
+        -- A release conflict is cleanup, not a broken variant: leave the origin
+        -- record standing so the ownership finalizer's reclaim reports it as
+        -- 'HarnessGeneratedConfigCleanupFailed' instead of raising out of the body.
+        either (hPutStrLn stderr . ("test run: generated config left in place: " ++)) pure removed
     selectionError matrix err =
         case err of
             UnknownSelectedCase cid ->
@@ -1323,78 +1331,78 @@ projectCommandGroup project finalizedSpec progName initBuilder =
             recovered <-
                 withRecoveredProductionPlan store root validated ctx $ \recoveredSpec rootAuthority _modeLease lease verified bound binding plan current _frame admittedContext ->
                     do
-                            lifecycle <-
-                                LifecycleContext.withValidatedLifecycleContext
-                                    root
-                                    store
-                                    plan
-                                    (validatedContextValue admittedContext)
-                                    ( \validatedLifecycle -> do
-                                        cfg <- hostConfig
-                                        self <- currentSelfRef (InVMSelfPath ("/usr/local/bin/" ++ progName))
-                                        runBoundProjectUp
-                                            root
-                                            cfg
-                                            self
-                                            recoveredSpec
-                                            rootAuthority
-                                            lease
-                                            verified
-                                            bound
-                                            binding
-                                            plan
-                                            current
-                                            (validatedContextValue admittedContext)
-                                            validatedLifecycle
-                                    )
-                            either
-                                (die . LifecycleContext.lifecycleContextErrorMessage)
-                                pure
-                                lifecycle
+                        lifecycle <-
+                            LifecycleContext.withValidatedLifecycleContext
+                                root
+                                store
+                                plan
+                                (validatedContextValue admittedContext)
+                                ( \validatedLifecycle -> do
+                                    cfg <- hostConfig
+                                    self <- currentSelfRef (InVMSelfPath ("/usr/local/bin/" ++ progName))
+                                    runBoundProjectUp
+                                        root
+                                        cfg
+                                        self
+                                        recoveredSpec
+                                        rootAuthority
+                                        lease
+                                        verified
+                                        bound
+                                        binding
+                                        plan
+                                        current
+                                        (validatedContextValue admittedContext)
+                                        validatedLifecycle
+                                )
+                        either
+                            (die . LifecycleContext.lifecycleContextErrorMessage)
+                            pure
+                            lifecycle
             case recovered of
                 Right () -> pure ()
                 Left failure
                     | startsFreshProductionInvocation failure ->
                         withFreshProductionPlan store root validated ctx Authority.ProjectUp $ \productionRoot plan current _frame admittedContext ->
                             do
-                                    let rootAuthority = productionRootAuthority productionRoot
-                                        unbound = productionRootUnboundLease productionRoot
-                                    lifecycle <-
-                                        LifecycleContext.withValidatedLifecycleContext
-                                            root
-                                            store
-                                            plan
-                                            (validatedContextValue admittedContext)
-                                            ( \validatedLifecycle -> do
-                                                cfg <- hostConfig
-                                                self <- currentSelfRef (InVMSelfPath ("/usr/local/bin/" ++ progName))
-                                                persisted <-
-                                                    withPersistedPlanSnapshot
-                                                        rootAuthority
-                                                        unbound
-                                                        plan
-                                                        ( \verified bound binding lease _normalRecovery ->
-                                                            runBoundProjectUp
-                                                                root
-                                                                cfg
-                                                                self
-                                                                finalizedSpec
-                                                                rootAuthority
-                                                                lease
-                                                                verified
-                                                                bound
-                                                                binding
-                                                                plan
-                                                                current
-                                                                (validatedContextValue admittedContext)
-                                                                validatedLifecycle
-                                                        )
-                                                either (die . ("project snapshot: " ++) . show) pure persisted
-                                            )
-                                    either
-                                        (die . LifecycleContext.lifecycleContextErrorMessage)
-                                        pure
-                                        lifecycle
+                                let rootAuthority = productionRootAuthority productionRoot
+                                    unbound = productionRootUnboundLease productionRoot
+                                lifecycle <-
+                                    LifecycleContext.withValidatedLifecycleContext
+                                        root
+                                        store
+                                        plan
+                                        (validatedContextValue admittedContext)
+                                        ( \validatedLifecycle -> do
+                                            cfg <- hostConfig
+                                            self <- currentSelfRef (InVMSelfPath ("/usr/local/bin/" ++ progName))
+                                            persisted <-
+                                                withPersistedPlanSnapshot
+                                                    rootAuthority
+                                                    unbound
+                                                    plan
+                                                    ( \verified bound binding lease _normalRecovery ->
+                                                        runBoundProjectUp
+                                                            root
+                                                            cfg
+                                                            self
+                                                            finalizedSpec
+                                                            rootAuthority
+                                                            lease
+                                                            verified
+                                                            bound
+                                                            binding
+                                                            plan
+                                                            current
+                                                            (validatedContextValue admittedContext)
+                                                            validatedLifecycle
+                                                    )
+                                            either (die . ("project snapshot: " ++) . show) pure persisted
+                                        )
+                                either
+                                    (die . LifecycleContext.lifecycleContextErrorMessage)
+                                    pure
+                                    lifecycle
                 Left failure -> die ("project snapshot: " ++ show failure)
     runDown =
         withSiblingValidatedProjectConfigRoot codec (T.pack progName) Context.HostOrchestratorCommand [] $ \_wire validated ctx root -> do
@@ -2066,7 +2074,7 @@ releaseRetainedClusterLifecycle :: HostConfig -> ClusterPlan -> IO ()
 releaseRetainedClusterLifecycle cfg plan = do
     exposure <- releaseRecordedClusterExposure cfg plan
     either (throwIO . LifecycleFailure . show) pure exposure
-    released <- releaseRetainedCluster cfg plan
+    released <- releaseRetainedCluster cfg (retainedClusterProjection plan)
     either (throwIO . LifecycleFailure . show) pure released
 
 verifyExactHarnessDestroyClosure ::
@@ -2304,21 +2312,23 @@ currentFrameOwnsCluster ctx plan =
             && plannedStepIdentity step == CoreStepIdentity DeployKindId
 
 {- | The @service@ lifecycle command (§ AA): the third DSL-driven core command,
-for a project's long-running roles (the @HostDaemon@/service run-model). @init@
-writes a service-configured @<project>.dhall@; @schema@ prints the service config
-schema (the in-scope artifact union, § Q) and the registered variants; @run@
-loads the effective project config and runs its selected role. There is **no
-@service down@** — a service's
-lifetime is owned by its Kubernetes controller and torn down by @project
-destroy@ (§ Y).
+for a project's long-running roles (the @HostDaemon@ run model). @init@ writes a service-configured
+@<project>.dhall@; @schema@ prints the registered variants and the service config
+schema (the in-scope artifact union, § Q); @run@ runs the service variant the
+signed activation names. There is __no @service down@__: a service's lifetime is
+owned by its Kubernetes controller and torn down by @project destroy@ (§ Y).
 
-@service run@ is a **leaf-frame runtime command, never an orchestrator**: the
-context gate first requires 'Context.ServiceCommand', then an explicit kind gate
-requires an actual @cluster-service@ or @daemon@ leaf. Thus even a multi-role
-host/VM/container orchestrator that carries extra service authority — or a missing
-config — fails fast. It then reads the variant from the project's
-  Dhall-owned service config; an absent/unknown variant or empty registry fails
-  fast. There is no variant CLI argument.
+@service run@ reads no project config and has no context-class or leaf-kind gate.
+It takes four absolute platform-installed coordinates —
+@HOSTBOOTSTRAP_SERVICE_ACTIVATION@ (the immutable revision directory),
+@HOSTBOOTSTRAP_ACTIVATION_KEY@, @HOSTBOOTSTRAP_AUTHORITY_STORE@, and
+@HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT@ (under which the engine mints the selected
+service's durable root) — plus exactly
+one measured instance identity. The gate is the activation signature plus the
+measured binary, role wire, private bundle, and instance identity; a missing or
+relative coordinate, an activation naming a service the finalized registry does
+not hold, and a registry whose finalized spec differs from the signed one each
+refuse before the role starts. There is no variant CLI argument.
 -}
 serviceCommandGroup ::
     forall cfg configScope specDigest.
@@ -2348,7 +2358,7 @@ serviceCommandGroup codec progName registry initBuilder =
             "run"
             ( info
                 (pure runServiceRun)
-                (progDesc "Run the config-selected service variant (leaf-frame; needs a service-role config)")
+                (progDesc "Run the service variant the signed activation names (needs the platform activation coordinates)")
             )
     runSchema = do
         putStrLn "service variants:"
@@ -2364,6 +2374,7 @@ serviceCommandGroup codec progName registry initBuilder =
         revisionPath <- requiredAbsoluteRuntimePath "HOSTBOOTSTRAP_SERVICE_ACTIVATION"
         keyPath <- requiredAbsoluteRuntimePath "HOSTBOOTSTRAP_ACTIVATION_KEY"
         authorityPath <- requiredAbsoluteRuntimePath "HOSTBOOTSTRAP_AUTHORITY_STORE"
+        durableCoordinate <- requiredAbsoluteRuntimePath "HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT"
         revision <- either (die . serviceRuntimePrefix . serviceActivationErrorMessage) pure (serviceActivationRevision revisionPath)
         keyBytes <- ByteString.readFile keyPath
         verification <-
@@ -2383,6 +2394,7 @@ serviceCommandGroup codec progName registry initBuilder =
                 revision
                 binaryDigest
                 instanceIdentity
+                durableCoordinate
                 (runIdentity (Dhall.rootDirectory (const (Identity revisionPath)) Dhall.defaultInputSettings))
                 registry
         report <- either (die . serviceRuntimePrefix . serviceRuntimeErrorMessage) pure outcome
@@ -2409,14 +2421,29 @@ serviceCommandGroup codec progName registry initBuilder =
         case (podUid, restartCount, hostNonce) of
             (Just uid, Just rawCount, Nothing)
                 | Just count <- readMaybe rawCount ->
-                    either (die . serviceRuntimePrefix . activationErrorMessage) pure
+                    either
+                        (die . serviceRuntimePrefix . activationErrorMessage)
+                        pure
                         (kubernetesInstance (T.pack uid) count)
             (Nothing, Nothing, Just nonce) ->
-                either (die . serviceRuntimePrefix . activationErrorMessage) pure
+                either
+                    (die . serviceRuntimePrefix . activationErrorMessage)
+                    pure
                     (hostServiceInstance (T.pack nonce))
             _ ->
                 die
                     "service run: supply exactly Kubernetes pod UID plus restart count, or one host-service invocation nonce"
+
+{- | The substrate detection a Harness variant runs: the same detection as 'hostConfig', but a
+failure is the variant's own 'LifecycleFailure' so the report row carries the cause rather than a
+bare @ExitFailure 1@.
+-}
+variantHostConfig :: IO HostConfig
+variantHostConfig = do
+    detected <- detect
+    case detected of
+        Left err -> throwIO (LifecycleFailure err)
+        Right sub -> buildHostConfig sub
 
 hostConfig :: IO HostConfig
 hostConfig = do

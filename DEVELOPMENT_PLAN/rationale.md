@@ -1555,3 +1555,13 @@ even when a writer has left the retained process group.
 Closed stdin is an absent descriptor, so a child can fail a read rather than observe end of file.
 A binary null device opened read-only supplies actual EOF without inheriting the owner's input.
 The shipped tool has no reason to inherit any other supervisor descriptor.
+
+## The numbered-citation check reads comments, not code
+
+A phase or sprint number written as prose rots when phases are renumbered, so documentation and source comments cite the owning phase
+by name and link. The check once read every line of a source file as prose, which refused legal code: a term application whose local
+binder is called `phase` followed by an integer, or a runtime literal that spells the words, is a value and not a citation. It now
+classifies a source file's documentation comments first (Haskell line comments and nested block comments, Python comments and
+docstrings), skips string and character literals so a comment marker inside a quoted string opens no comment, and keeps each
+comment's own line number so a refusal names where the citation is. Markdown stays prose throughout, so the named-link rule is
+unchanged there.

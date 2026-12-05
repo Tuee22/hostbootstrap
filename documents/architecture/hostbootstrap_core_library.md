@@ -295,11 +295,11 @@ These gaps between the tree and the contract this page states are open:
   [development_plan_standards.md § P](../../DEVELOPMENT_PLAN/development_plan_standards.md) forbids. The
   [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owes its deletion and the release of the
   Direct cluster through the authenticated reverse child.
-- `HostBootstrap.Chain` also exports `runChainFromFrame` (with `runChainFromFrameWithDescent` and the
-  `handoffDispatch` renderer), which no command calls and which launches `<self> project up` by argument
-  vector through `liftSubcommandWithStdin` at a descent instead of handing it to the rooted coordinator. The
-  [recursive-lifecycle-command phase](../../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md) owes
-  its deletion.
+- `HostBootstrap.Chain` exports no argument-vector descent. The interpreter that launched `<self> project up` at a
+  descent through `liftSubcommandWithStdin`, and its renderer, were deleted: a descent is handed to the rooted
+  coordinator, and `ChainSpec` pins that the export list carries none of them. The
+  [recursive-lifecycle-command phase](../../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md) closed that
+  deletion.
 
 ## Module Surface
 
@@ -556,45 +556,17 @@ assembles one already-validated draft; it cannot return an empty list or invent/
   transition.
 
 A project binary contributes a chain value plus extension streams, never its own verbs. Its `Main.hs`
-attaches the chain (interleaving core and project step kinds) to the spec and hands it to the entrypoint:
-
-```haskell
-import HostBootstrap.CLI
-  ( addForwardChildPlan, addServices, addSteps, finalizeProjectSpec, projectSpec
-  , runHostBootstrapCLI )
-import HostBootstrap.Substrate (detect)
-import HostBootstrapDemo.Commands
-  (demoArtifacts, demoChainFor, demoCheckCode, demoForwardChildPlan, demoServices, demoTestSuite)
-import HostBootstrapDemo.Config (demoAssemble, demoTestInit, testConfigCodec)
-import System.Exit (die)
-
-main :: IO ()
-main = do
-  -- Detect the host substrate once so the root chain selects its frame shape.
-  substrate <- detect >>= either die pure
-  let builder =
-        addForwardChildPlan demoForwardChildPlan
-          ( addSteps (demoChainFor substrate)
-              ( addServices demoServices
-                  (projectSpec demoTestSuite demoCheckCode demoArtifacts testConfigCodec demoTestInit demoAssemble)
-              )
-          )
-  spec <- either (die . show) pure (finalizeProjectSpec builder)
-  runHostBootstrapCLI "hostbootstrap-demo" spec
-```
-
-This is the core of [`demo/app/Main.hs`](../../demo/app/Main.hs). The shipped file additionally line-buffers
+attaches the chain (interleaving core and project step kinds) to the spec and hands it to the entrypoint. The demo detects the
+host substrate once with `detect`, so the root chain selects its frame shape; builds its spec by applying `addForwardChildPlan`,
+`addSteps` (with `demoChainFor` of that substrate) and `addServices` to a `projectSpec` over its test suite, code check,
+artifacts, test codec, test initializer and assembler; finalizes it with `finalizeProjectSpec`; and passes it to
+`runHostBootstrapCLI` under the program name `hostbootstrap-demo`. That is the core of
+[`demo/app/Main.hs`](../../demo/app/Main.hs). The shipped file additionally line-buffers
 its output, wraps the ordinary command in `withForwardedRegistryAuth`, and intercepts the demo's own
 pre-parser entry (see [Entries before the parser](#entries-before-the-parser)).
 
-The bare `hostbootstrap` binary uses the dedicated bare entrypoint:
-
-```haskell
-main :: IO ()
-main = runBareHostBootstrapCLI "hostbootstrap"
-```
-
-This guarantees the **parser tree and command names** are shared, not that bare and project behavior is
+The bare `hostbootstrap` binary uses the dedicated bare entrypoint, `runBareHostBootstrapCLI` called with the program
+name `hostbootstrap`. This guarantees the **parser tree and command names** are shared, not that bare and project behavior is
 identical. `runBareHostBootstrapCLI` uses the private specification in `HostBootstrap.CLI.Bare`: an empty
 service registry, no project artifacts, a `check-code` that only prints that the bare binary has no project
 checks, and a forward-child projector that refuses. Its Production plan is empty, so a bare `project up`
@@ -627,7 +599,7 @@ flags, the only global option is `--help`, and a bare invocation prints the help
 | `project destroy` | Retain or reconstruct one exact Production plan and drive its `DeleteFrame` reverse projection child-first through authenticated child-to-parent interpretation, exact teardown authorization, and receipt-bound ownership. Host `.data` is carried outside provider disks. Harness restart-spanning cases use the same reverse driver internally, require settled destroy, rotate to a protected fresh invocation, rebind the exact snapshot, and forward again without exposing lifecycle IO to assertions. |
 | `test init [--replace]` | Needs **no** pre-existing `<project>.dhall`; writes `<project>.test.dhall` from the project's test initializer. An existing `<project>.test.dhall` is refused unless `--replace` is given, which overwrites it. In the demo it contains resource overrides plus declarative variant names/messages; compiled Haskell still owns case bodies and lifecycle-free assertions. |
 | `test run <case-id>\|all` | Needs `<project>.test.dhall`; `all` runs the compiled matrix and a case id selects one compiled case. Each variant is assembled as `cfg (Harness projectId runId)` under fresh authority and its matching codec, owns its generated sibling config and project-suffixed protected store, admits one exact Harness `ProjectPlan` and root lifecycle context, and enters its forward action only through the hidden fixed root-Up `LifecycleEntry`. It then runs assertion-only cases and interprets the retained exact reverse projection. An `AssertAcrossRestart` case places its two assertion phases around an engine-owned settled destroy, fresh same-run invocation generation, exact snapshot rebind, and second forward. Settled destroy evidence is required before terminal Harness close. |
-| `service init\|schema\|run` | Run a long-running role. `init` takes the same flags as `project init` with default role `cluster-service`, and never installs root identity. `schema` prints the full schema plus distinct Production/Harness role-wire families (including structured empty families). `run` takes no arguments and does not open the sibling full config: it reads absolute platform-installed revision/key/store coordinates from `HOSTBOOTSTRAP_SERVICE_ACTIVATION`, `HOSTBOOTSTRAP_ACTIVATION_KEY`, and `HOSTBOOTSTRAP_AUTHORITY_STORE`, hashes its own executable and the installed role/private bytes, verifies the signed activation and concrete pod-restart or host-invocation identity, decodes only the narrowed role wire, consumes or exactly reopens the one-use request-indexed role plan, authorizes its declared effect row, and interprets its closed `ServiceProgram` inside Serve with Ready's exact handles. No `service down`. |
+| `service init\|schema\|run` | Run a long-running role. `init` takes the same flags as `project init` with default role `cluster-service`, and never installs root identity. `schema` prints the full schema plus the one role-wire family its registry's scope names, Production or Harness, taken from the codec's own scope index (a structured empty family when the registry holds no service). `run` takes no arguments and does not open the sibling full config: it reads absolute platform-installed revision/key/store/durable-root coordinates from `HOSTBOOTSTRAP_SERVICE_ACTIVATION`, `HOSTBOOTSTRAP_ACTIVATION_KEY`, `HOSTBOOTSTRAP_AUTHORITY_STORE`, and `HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT`, hashes its own executable and the installed role/private bytes, verifies the signed activation and concrete pod-restart or host-invocation identity, decodes only the narrowed role wire, consumes or exactly reopens the one-use request-indexed role plan, authorizes its declared effect row, and interprets its closed `ServiceProgram` inside Serve with Ready's exact handles. No `service down`. |
 | `check-code` | Loads and admits the sibling `<project>.dhall` under the check-code command class, then runs the project's fail-fast code-check action. In an image-build container frame it first verifies the signed build invocation delivered through the build secrets and authorizes the check against it. |
 
 `project up` and `test run` consume the same plan/step representation, not a separate Harness selector.

@@ -14,6 +14,7 @@ module HostBootstrap.Lifecycle.Execution.Core (
     carriedResourceGeneration,
     carriedResourceObservationVersion,
     carriedResourceOwnershipOperation,
+    carriedResourceIsOwned,
     carriedResourceSettlement,
     ResourceCarrierCore,
     newResourceCarrierCore,
@@ -30,8 +31,8 @@ import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Text (Text)
 import Data.Word (Word64)
 
-{- | One managed resource identity, erased of the generative indices that made
-it unforgeable.
+{- | One resource settlement or transferred ownership receipt, erased of its
+generative indices. Only an owned entry can be opened as managed authority.
 
 "HostBootstrap.Reconcile" retains local managed identities with their settlement
 and reopens handles under fresh skolems. "HostBootstrap.Handoff.Process" seeds
@@ -40,7 +41,7 @@ authenticated transferred ownership without the parent frame's settlement;
 A generative handle is never serialised (§ EE), so dependent nodes reopen the
 retained evidence inside one interpretation.
 -}
-data CarriedResource = CarriedResource Text Word64 Word64 Text (Maybe (Text, Maybe ByteString, ByteString))
+data CarriedResource = CarriedResource Text Word64 Word64 Text Bool (Maybe (Text, Maybe ByteString, ByteString))
     deriving (Eq, Show)
 
 {- | Reconstitute authenticated ownership evidence transferred from another
@@ -48,29 +49,32 @@ lifecycle frame without claiming that this frame owns its settlement.
 -}
 mintTransferredCarriedResource :: Text -> Word64 -> Word64 -> Text -> CarriedResource
 mintTransferredCarriedResource key generation version operation =
-    CarriedResource key generation version operation Nothing
+    CarriedResource key generation version operation True Nothing
 
 {- | Retain the exact frame and canonical resource member that Chain must
 publish before acknowledging the matching operation outcome.
 -}
-mintSettledCarriedResource :: Text -> Word64 -> Word64 -> Text -> Text -> Maybe ByteString -> ByteString -> CarriedResource
-mintSettledCarriedResource key generation version frame operation expected bytes =
-    CarriedResource key generation version operation (Just (frame, expected, bytes))
+mintSettledCarriedResource :: Text -> Word64 -> Word64 -> Text -> Text -> Bool -> Maybe ByteString -> ByteString -> CarriedResource
+mintSettledCarriedResource key generation version frame operation owned expected bytes =
+    CarriedResource key generation version operation owned (Just (frame, expected, bytes))
 
 carriedResourceKey :: CarriedResource -> Text
-carriedResourceKey (CarriedResource key _ _ _ _) = key
+carriedResourceKey (CarriedResource key _ _ _ _ _) = key
 
 carriedResourceGeneration :: CarriedResource -> Word64
-carriedResourceGeneration (CarriedResource _ generation _ _ _) = generation
+carriedResourceGeneration (CarriedResource _ generation _ _ _ _) = generation
 
 carriedResourceObservationVersion :: CarriedResource -> Word64
-carriedResourceObservationVersion (CarriedResource _ _ version _ _) = version
+carriedResourceObservationVersion (CarriedResource _ _ version _ _ _) = version
 
 carriedResourceOwnershipOperation :: CarriedResource -> Text
-carriedResourceOwnershipOperation (CarriedResource _ _ _ operation _) = operation
+carriedResourceOwnershipOperation (CarriedResource _ _ _ operation _ _) = operation
+
+carriedResourceIsOwned :: CarriedResource -> Bool
+carriedResourceIsOwned (CarriedResource _ _ _ _ owned _) = owned
 
 carriedResourceSettlement :: CarriedResource -> Maybe (Text, Maybe ByteString, ByteString)
-carriedResourceSettlement (CarriedResource _ _ _ _ settlement) = settlement
+carriedResourceSettlement (CarriedResource _ _ _ _ _ settlement) = settlement
 
 {- | The references shared by one exact plan interpretation.
 
@@ -105,9 +109,8 @@ resourceCarrierCoreRefs ::
     )
 resourceCarrierCoreRefs (ResourceCarrierCore refs) = refs
 
-{- | Carry one managed resource, replacing any earlier entry under the same
-operation key. A node that re-runs mints a fresh handle for the same key, and
-dependency traversal must observe that newest retained identity.
+{- | Keep one entry per resource key. A release replaces any previous owned
+entry, leaving only its settlement for publication.
 -}
 pushCarriedResource :: ResourceCarrierCore scope planId dependencyPayload -> CarriedResource -> IO ()
 pushCarriedResource (ResourceCarrierCore (entries, _, _, _)) entry =

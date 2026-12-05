@@ -28,11 +28,11 @@ Two demo bindings are weaker than that plan contract; the canonical statement is
 [network reachability](../architecture/network_reachability.md#current-status). The registry's S3
 `regionendpoint` is rendered from `objectStoreClusterEndpoint`, a second mint of the same literal the plan's
 store endpoint is minted from, not read from the plan, so the plan and the rendered registry configuration
-agree by convention only. The blob-route observation carries runtime information only in the probe's HTTP
-status and in whether a `Location` was issued: `parseBlobRouteAnswer` copies the service, port, runtime
-identity, and revision from the plan, so nothing in the registry's answer identifies the registry, store,
-plan, or revision. The composition-and-network-algebra phase owns the core side of both gaps and the
-worked-demo phase owns their adoption in the demo.
+agree by convention only. The blob-route observation is minted by `blobRouteObservation` from a fresh relay
+inspection (service, dialled port, relay, generation, operation) and the probe's answer (status and the
+`Location` authority); the answer itself still does not identify the registry, store, plan, or revision beyond
+what the inspection records. The composition-and-network-algebra phase owns the remaining core gap and the
+worked-demo phase owns its adoption in the demo.
 
 The demo's live gate does not pull the pushed image back through the resolved registry exposure, before or
 after a registry pod restart, and has no separate repeated-push case; its persistence case reads only the tag
@@ -205,7 +205,7 @@ The registry topology is checked by:
 
 A successful `GET /v2/` or Deployment Ready condition alone is not proof that the blob route works; the
 canary-blob check above is the route check. It does not identify the registry, store, plan, or revision
-that answered, because the observation's identity fields are copied from the plan (see
+that answered beyond the relay inspection run for the probe (see
 [Current Status](#current-status)). No case pulls the pushed image back through the resolved exposure, before or
 after the registry pod restart, and no case pushes the same image twice (see [Current Status](#current-status)).
 The [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) records the live runs.

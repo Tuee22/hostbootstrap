@@ -127,17 +127,21 @@ mergeOwnershipManifests manifests = mkOwnershipManifest (concatMap ownershipMani
 projectOwnershipManifest :: ByteString.ByteString -> OwnershipManifest -> Either OwnershipFault OwnershipManifest
 projectOwnershipManifest prefix (OwnershipManifest entries)
     | not (validRelative prefix) = Left (OwnershipMalformed "the manifest namespace prefix is not canonical and relative")
-    | otherwise = traverse repath
-        [ (ByteString.drop (ByteString.length opening) (manifestEntryPath value), value)
-        | value <- entries
-        , opening `ByteString.isPrefixOf` manifestEntryPath value
-        ] >>= mkOwnershipManifest
+    | otherwise =
+        traverse
+            repath
+            [ (ByteString.drop (ByteString.length opening) (manifestEntryPath value), value)
+            | value <- entries
+            , opening `ByteString.isPrefixOf` manifestEntryPath value
+            ]
+            >>= mkOwnershipManifest
   where
     opening = prefix <> "/"
 
--- | Return only present entries whose complete retained authority still matches.
--- Canonical manifests are path-sorted, so a merge skips lawful absence while
--- refusing an added or changed entry. Exclusions cover whole raw subtrees.
+{- | Return only present entries whose complete retained authority still matches.
+Canonical manifests are path-sorted, so a merge skips lawful absence while
+refusing an added or changed entry. Exclusions cover whole raw subtrees.
+-}
 admitOwnershipManifestRemainders :: [ByteString.ByteString] -> OwnershipManifest -> OwnershipManifest -> Either OwnershipFault [OwnershipManifestEntry]
 admitOwnershipManifestRemainders exclusions (OwnershipManifest retained) (OwnershipManifest current)
     | not (all validRelative exclusions) = Left (OwnershipMalformed "a manifest subtree exclusion is not canonical and relative")

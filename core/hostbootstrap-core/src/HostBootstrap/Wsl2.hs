@@ -32,7 +32,6 @@ checks that go through 'normalizeWslText'.
 wslListDistros :: String -> [String]
 wslListDistros = words . filter (/= '\0')
 
-
 wslInstallArgs :: String -> String -> [String]
 wslInstallArgs distro vhdSize =
     ["--install", "-d", "Ubuntu-24.04", "--name", distro, "--no-launch", "--vhd-size", vhdSize]

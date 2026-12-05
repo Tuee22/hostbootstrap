@@ -30,4 +30,3 @@ forgedForest = TeardownForest undefined []
 -- would let a project release its mode with resources still acquired.
 forgedSettled :: DestroySettled s p
 forgedSettled = DestroySettled "plan-1" []
-

@@ -57,8 +57,9 @@ tests =
                 @?= ["/usr/local/cuda/bin/nvcc", "/usr/local/cuda-12.10/bin/nvcc", "/usr/local/cuda-12.9/bin/nvcc", "/usr/local/cuda-12.4/bin/nvcc", "/usr/local/cuda-9.2/bin/nvcc"]
         , testCase "the pre-binary minimums have no Haskell mirror" $
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-                let roots = [packageRoot </> directory | directory <- ["src", "internal", "app"]]
-                        <> [takeDirectory (takeDirectory packageRoot) </> "demo" </> "src"]
+                let roots =
+                        [packageRoot </> directory | directory <- ["src", "internal", "app"]]
+                            <> [takeDirectory (takeDirectory packageRoot) </> "demo" </> "src"]
                 sources <- concat <$> traverse SourceGuard.readHaskellSources roots
                 forM_ sources $ \(path, source) -> do
                     SourceGuard.countHaskellIdentifier "checkHostMinimums" source
@@ -124,11 +125,16 @@ enumCases =
                 , Tar
                 , Curl
                 , Virtiofsd
+                , Fourmolu
+                , Hlint
+                , Cabal
                 ]
     , testCase "Curl has the canonical command name" $
         toolCommandName Curl @?= "curl"
     , testCase "Virtiofsd has the canonical command name" $
         toolCommandName Virtiofsd @?= "virtiofsd"
+    , testCase "the check-code tools have their canonical command names" $
+        map toolCommandName [Fourmolu, Hlint, Cabal] @?= ["fourmolu", "hlint", "cabal"]
     ]
 
 resolutionCases :: [TestTree]
@@ -201,7 +207,8 @@ resolutionCases =
                                             (capturedExit run == ExitSuccess && not (null (capturedStdout run)))
                                     Left failure -> assertFailure ("the native Winget alias could not launch: " <> show failure)
                             else assertFailure ("discovery must return an existing file for " <> show tool <> ": " <> path)
-                assertBool ("discovery basename must name " <> show tool <> ": " <> path)
+                assertBool
+                    ("discovery basename must name " <> show tool <> ": " <> path)
                     (isPrefixOf stem (map toLower (takeFileName path)))
     , testCase "accelerator tools resolve only through configured absolute paths" $ do
         sequence_
@@ -282,8 +289,11 @@ windowsResolutionCases =
     ]
   where
     systemToolCase label tool name =
-        conditionalCase ["HostToolSpec", "Windows resolution"] windowsResolutionSupported label
-            (do
+        conditionalCase
+            ["HostToolSpec", "Windows resolution"]
+            windowsResolutionSupported
+            label
+            ( do
                 root <- getEnv "SystemRoot"
                 discovered <- discover tool
                 fmap absExePath discovered @?= Just (root </> "System32" </> name)

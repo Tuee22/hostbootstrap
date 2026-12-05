@@ -99,17 +99,8 @@ Four gaps separate the tree from this page's target contract:
   next `test run` sweeps them. When the body throws, the finalizer's cleanup verdict is discarded with the
   exception. `acquireOwnedRunConfig` does not recheck that an `OwnedHarnessRoot`'s lease is still open, so
   a root returned out of its bracket can install a generated config that no release or sweep reaches.
-  `closeHarnessRun` closes the lease and releases the mode in two protected writes, and
-  `recoverAbandonedHarnessRuns` enumerates only incomplete leases, so a crash between the two writes
-  strands the Harness mode. The target closes the lease and mode on every refused or thrown path, reports
-  the finalizer verdict with the exception, refuses a closed run's root, and has the sweep release a mode
-  stranded behind a closed or absent lease. The [test-harness-and-run-ownership
-  phase](../../DEVELOPMENT_PLAN/phase-19-test-harness-and-run-ownership.md) owns this gap.
-- **Assertions can return engine classifications.** `CaseResult` exports all seven constructors and a
-  `TestSuite` assertion has type `env -> Case -> IO CaseResult`; the engine passes the returned value
-  through unchanged and maps only exceptions to `LifecycleFailed`. A project assertion can therefore
-  return `Refused`, `Conflicted`, `Unsupported`, or `TeardownFailed`. The target narrows the assertion
-  result to a pass/fail verdict that the engine maps into `CaseResult`. The [test-harness-and-run-ownership
+  The target closes the lease and mode on every refused or thrown path, reports the finalizer
+  verdict with the exception, and refuses a closed run's root. The [test-harness-and-run-ownership
   phase](../../DEVELOPMENT_PLAN/phase-19-test-harness-and-run-ownership.md) owns this gap.
 - **Demo consumers read profile and root outside the plan.** The demo's cluster, provider, mount, and
   teardown consumers compute the cluster profile as `clusterProfileOf` of the working configuration and the
@@ -323,7 +314,7 @@ tree holds each item:
 | 3 | the resolved cluster profile is `Harness projectId runId` | implemented: the scope-indexed plan and `withHarnessLifecycleProfile` |
 | 4 | the cluster identity is run-scoped | implemented: derived from the `HarnessRun <runId>` profile |
 | 5 | the resolved durable root is `.test_data/<runId>` | implemented: `HostBootstrap.Harness.DataRoot` |
-| 6 | neither `.data` nor the production cluster is opened, mounted, reconciled, or deleted | implemented by profile derivation only; no runtime tripwire checks it. The owed tripwire ([test-harness-and-run-ownership phase](../../DEVELOPMENT_PLAN/phase-19-test-harness-and-run-ownership.md)) observes changes: it fails a run whose variant changed the `.data` tree or started a production cluster, and read access stays excluded by profile derivation alone |
+| 6 | neither `.data` nor the production cluster is opened, mounted, reconciled, or deleted | held by profile derivation and a runtime tripwire. `runSuiteSelection` observes the project's `.data` tree and the production-cluster probe before and after each variant's ownership bracket; a variant that changed a path or started a cluster gets a `production-state tripwire` row and every later variant is `REFUSED`. The tripwire observes changes only: read access stays excluded by profile derivation alone |
 | 7 | every created resource returns an ownership receipt used by rollback and teardown | implemented inside the exact plan's common interpreter, which the demo adopts through the [worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) |
 | 8 | a pre-effect safety refusal owns no lifecycle resources, while any later failure rolls back every journaled preparation for which this run has an exact receipt | implemented: the two `SafetyRefusal` routes above and the guaranteed reverse |
 | 9 | one project-wide mode compare-and-swap excludes every Production invocation for the full Harness run, and Harness mode is released only after the old run's lease and close effects settle | implemented: `withHarnessRoot` and the terminal close below |
@@ -482,9 +473,11 @@ session/operation manifest; missing/duplicate members, wrong membership, or unre
 neither current-broker admission nor a new session. Completed migration activation also rechecks prior
 session settlement and yields the new revision's admission; the committed-new window cannot open a
 session. The Closing branch
-can resume only the close plan. Only after all are closed does a protected empty-set
-compare-and-swap mint `ClosedAbandonedHarnessRuns`; `withHarnessRoot` consumes that versioned proof
-atomically with fresh allocation. A new run ID or a concurrent sweep cannot bypass an abandoned run.
+can resume only the close plan. The sweep yields `ClosedAbandonedHarnessRuns` only after a protected
+read finds the set empty. `withHarnessRoot` repeats the scan inside its fresh-allocation entry.
+The initial sweep validates the complete Harness lease scan and, in the same protected entry,
+releases a retained Harness mode whose exact lease is closed or absent. It preserves the lease
+record and leaves the Production lease to Production recovery.
 The bound no-resource proof checks both legacy effect markers and the exact plan's canonical resource
 namespace. A canonical record, including a released tombstone (see
 [ownership and idempotence](lifecycle_state_model.md#ownership-and-idempotence)), requires the settled-recovery path rather
@@ -653,18 +646,16 @@ The workflow validation surface is:
   `ClosedProject`/closed-lease/released-mode tuple.
 - The engine-owned same-run lifecycle generation drives the configured durable write→destroy→up→read
   assertion and the live matrix reports every row passing.
+- The abandoned-run sweep recovers Harness mode after an interrupted lease close or mode acquisition.
+  Malformed Harness leases and stale sweep proofs refuse a new root with durable records intact.
 
 Not validated by any test:
 
 - an off-root `test run` or `test init` being refused before any lifecycle read or mutation (the parser
   applies no root gate; see [Current Status](#current-status));
-- a runtime tripwire that fails a run whose variant changed the `.data` tree or started a production
-  cluster — contract item 6 rests on profile derivation alone, and the owed tripwire observes changes, not
-  reads (see the [test-harness-and-run-ownership
-  phase](../../DEVELOPMENT_PLAN/phase-19-test-harness-and-run-ownership.md));
-- a project assertion being unable to return an engine classification;
-- the next sweep recovering a Harness mode stranded by a crash between lease close and mode release (see
-  [Current Status](#current-status)).
+- the tripwire observing a *read* of `.data`: it observes changes only, and read access rests on profile
+  derivation alone;
+- a project assertion being unable to return an engine classification.
 
 Phase status and live-run closure belong in
 [the development-plan index](../../DEVELOPMENT_PLAN/README.md), not this workflow page.

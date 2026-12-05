@@ -19,7 +19,7 @@ import Halogen.HTML.Properties as HP
 import Halogen.VDom.Driver (runUI)
 import HostBootstrapDemo.Web.Api (AcceleratorAddFailure(..), AcceleratorAddResult, BudgetView)
 
--- | The three SPA tabs the Playwright e2e drives.
+-- | The four SPA tabs (Overview, Budget, Status, Accelerator) the Playwright e2e drives.
 data Tab = Overview | Budget | Status | Accelerator
 
 derive instance eqTab :: Eq Tab

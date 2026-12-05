@@ -39,6 +39,7 @@ module HostBootstrap.Lifecycle.Transaction (
     operationTransactionTarget,
     productionIntentTransactionTarget,
     productionLeaseTransactionTarget,
+    productionMigrationRevisionTransactionTarget,
     productionModeTransactionTarget,
     recoverProductionTransactions,
     ensureTransactionCoordinator,
@@ -127,11 +128,12 @@ decodeStampedTarget raw =
                 case TextEncoding.decodeUtf8' (ByteString.drop (ByteString.length targetMagic + 1) header) of
                     Left _ -> invalidId
                     Right number -> case readWord number of
-                        Just value | value > 0 ->
-                            let payload = ByteString.drop 1 rest
-                             in if stampTarget value payload == raw
-                                    then Right (Just value, payload)
-                                    else Left (TransactionMalformed "a stamped target is not canonical")
+                        Just value
+                            | value > 0 ->
+                                let payload = ByteString.drop 1 rest
+                                 in if stampTarget value payload == raw
+                                        then Right (Just value, payload)
+                                        else Left (TransactionMalformed "a stamped target is not canonical")
                         _ -> invalidId
             | otherwise -> Right (Nothing, raw)
   where
@@ -182,6 +184,7 @@ data TxnKind
     | -- Reserved for the Mode integration tranche.
       TxnFinalizeProductionProject
     | TxnFinalizeProductionPreEffect
+    | TxnCommitProductionMigration
     | TxnReopenProductionProject
     deriving (Eq, Show)
 
@@ -191,6 +194,7 @@ data TargetRole
     | OperationTarget
     | ProductionIntentTarget
     | ProductionLeaseTarget
+    | ProductionMigrationRevisionTarget
     | ProductionModeTarget
     deriving (Eq, Show)
 
@@ -240,6 +244,9 @@ productionIntentTransactionTarget = productionTransactionTarget ProductionIntent
 productionLeaseTransactionTarget :: RecordKey -> ProtectedRecord -> ByteString -> TransactionTarget
 productionLeaseTransactionTarget = productionTransactionTarget ProductionLeaseTarget
 
+productionMigrationRevisionTransactionTarget :: RecordKey -> ProtectedRecord -> ByteString -> TransactionTarget
+productionMigrationRevisionTransactionTarget = productionTransactionTarget ProductionMigrationRevisionTarget
+
 productionModeTransactionTarget :: RecordKey -> ProtectedRecord -> TransactionTarget
 productionModeTransactionTarget key record = productionTransactionTarget ProductionModeTarget key record ByteString.empty
 
@@ -269,7 +276,7 @@ recoverProductionTransactions session = do
             Right (Just record) -> case decodeCoordinator (protectedRecordBytes record) of
                 Left failure -> pure (Left failure)
                 Right (CoordinatorApplying descriptor)
-                    | descriptorKind descriptor `elem` [TxnFinalizeProductionProject, TxnFinalizeProductionPreEffect] ->
+                    | descriptorKind descriptor `elem` [TxnFinalizeProductionProject, TxnFinalizeProductionPreEffect, TxnCommitProductionMigration] ->
                         case coordinatorKey (descriptorPlan descriptor) of
                             Right expected | key == expected -> do
                                 recovered <- recoverApplying session key record descriptor
@@ -477,7 +484,8 @@ applyTarget session sequenceNumber target = do
                     )
 
 isProductionTarget :: TargetRole -> Bool
-isProductionTarget role = role `elem` [ProductionIntentTarget, ProductionLeaseTarget, ProductionModeTarget]
+isProductionTarget role =
+    role `elem` [ProductionIntentTarget, ProductionLeaseTarget, ProductionMigrationRevisionTarget, ProductionModeTarget]
 
 applyProductionTarget :: ProtectedSession session -> Word64 -> TransactionTarget -> IO (Either TransactionError ())
 applyProductionTarget session sequenceNumber target = do
@@ -530,7 +538,9 @@ validateTargets plan kind targets
         Left (TransactionInvalidTargets kind "a target key is outside the transaction plan")
     | map targetRole targets /= expectedRoles kind =
         Left (TransactionInvalidTargets kind "the target roles do not match the closed transaction kind")
-    | not (validProductionTargets targets) =
+    | kind == TxnCommitProductionMigration && not (validMigrationTargets plan targets) =
+        Left (TransactionInvalidTargets kind "migration targets do not retain one exact Production lease and revision")
+    | kind /= TxnCommitProductionMigration && not (validProductionTargets targets) =
         Left (TransactionInvalidTargets kind "Production targets do not name one exact project generation")
     | otherwise = Right ()
 
@@ -542,7 +552,8 @@ validProductionTargets targets =
             [mode]
                 | Just project <- Text.stripPrefix "mode." mode
                 , Right canonical <- mkRecordName (recordNameIdentity project)
-                , canonical == project -> all (valid project) raw
+                , canonical == project ->
+                    all (valid project) raw
             _ -> False
   where
     valid project target =
@@ -556,6 +567,30 @@ validProductionTargets targets =
          in key == expectedKey && payloadValid && case targetExpectation target of
                 TargetExact version bytes -> version > 0 && version < maxBound && not (ByteString.null bytes)
                 _ -> False
+
+validMigrationTargets :: Text -> [TransactionTarget] -> Bool
+validMigrationTargets plan [lease, revision]
+    | Just leaseSuffix <- Text.stripPrefix "lease." (recordKeyText (targetKey lease))
+    , Just project <- Text.stripSuffix (recordTupleSeparator <> "production") leaseSuffix
+    , Right canonical <- mkRecordName (recordNameIdentity project)
+    , canonical == project
+    , recordKeyText (targetKey revision) == "migration." <> project <> recordTupleSeparator <> "production"
+    , TargetExact leaseVersion oldLease <- targetExpectation lease
+    , TargetExact revisionVersion oldRevision <- targetExpectation revision
+    , all (\version -> version > 0 && version < maxBound) [leaseVersion, revisionVersion]
+    , Right ("frozen" : fields@[epoch, key, setDigest, oldSpec, oldPlan, newSpec, newPlan]) <- decodeLine oldLease
+    , Just generation <- readWord epoch
+    , generation > 0
+    , oldPlan == plan
+    , newPlan /= oldPlan
+    , all (not . Text.null) [oldSpec, newSpec, newPlan]
+    , Text.length setDigest == 64
+    , Text.all isHexDigit setDigest
+    , key == "production." <> oldPlan <> "." <> newPlan =
+        oldRevision == encodeLine ["incomplete", key]
+            && targetDesiredPayload lease == encodeLine ("migrated" : fields)
+            && targetDesiredPayload revision == encodeLine ["completed", key]
+validMigrationTargets _ _ = False
 
 expectedRoles :: TxnKind -> [TargetRole]
 expectedRoles kind = case kind of
@@ -572,6 +607,7 @@ expectedRoles kind = case kind of
     TxnFinalizeHarnessClose -> []
     TxnFinalizeProductionProject -> [ProjectTarget, ProductionIntentTarget, ProductionLeaseTarget, ProductionModeTarget]
     TxnFinalizeProductionPreEffect -> [ProjectTarget, ProductionLeaseTarget, ProductionModeTarget]
+    TxnCommitProductionMigration -> [ProductionLeaseTarget, ProductionMigrationRevisionTarget]
     TxnReopenProductionProject -> [ProjectTarget]
 
 {- | Whether a target names a record of this plan.
@@ -616,8 +652,9 @@ encodeCoordinator state = case state of
                 : map encodeTarget (descriptorTargets descriptor)
             )
 
--- | Decode canonical coordinator data without minting a permit or applying
--- targets. The decoded plan text is not an authenticated runtime identity.
+{- | Decode canonical coordinator data without minting a permit or applying
+targets. The decoded plan text is not an authenticated runtime identity.
+-}
 decodeCoordinator :: ByteString -> Either TransactionError CoordinatorState
 decodeCoordinator raw = do
     fields <- traverse decodeLine (ByteStringChar8.lines raw)
@@ -715,6 +752,7 @@ kindText kind = case kind of
     TxnFinalizeHarnessClose -> "finalize-harness-close"
     TxnFinalizeProductionProject -> "finalize-production-project"
     TxnFinalizeProductionPreEffect -> "finalize-production-pre-effect"
+    TxnCommitProductionMigration -> "commit-production-migration"
     TxnReopenProductionProject -> "reopen-production-project"
 
 parseKind :: Text -> Maybe TxnKind
@@ -732,6 +770,7 @@ parseKind raw = case raw of
     "finalize-harness-close" -> Just TxnFinalizeHarnessClose
     "finalize-production-project" -> Just TxnFinalizeProductionProject
     "finalize-production-pre-effect" -> Just TxnFinalizeProductionPreEffect
+    "commit-production-migration" -> Just TxnCommitProductionMigration
     "reopen-production-project" -> Just TxnReopenProductionProject
     _ -> Nothing
 
@@ -742,6 +781,7 @@ roleText role = case role of
     OperationTarget -> "operation"
     ProductionIntentTarget -> "production-intent"
     ProductionLeaseTarget -> "production-lease"
+    ProductionMigrationRevisionTarget -> "production-migration-revision"
     ProductionModeTarget -> "production-mode"
 
 parseRole :: Text -> Maybe TargetRole
@@ -751,6 +791,7 @@ parseRole raw = case raw of
     "operation" -> Just OperationTarget
     "production-intent" -> Just ProductionIntentTarget
     "production-lease" -> Just ProductionLeaseTarget
+    "production-migration-revision" -> Just ProductionMigrationRevisionTarget
     "production-mode" -> Just ProductionModeTarget
     _ -> Nothing
 
@@ -788,7 +829,8 @@ readWord raw
             | value >= 0
             , value <= toInteger (maxBound :: Word64)
             , let word = fromInteger value
-            , showWord word == raw -> Just word
+            , showWord word == raw ->
+                Just word
         _ -> Nothing
   where
     asciiDigit character = character >= '0' && character <= '9'

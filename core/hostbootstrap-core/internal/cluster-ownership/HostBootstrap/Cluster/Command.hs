@@ -53,7 +53,7 @@ where
 
 import Data.List (nub)
 import HostBootstrap.Effect.Vocabulary (HostCommand, hostCommand, withCommandStdin)
-import HostBootstrap.HostTool (HostTool (Docker, Kind, Kubectl, Nvkind, Helm))
+import HostBootstrap.HostTool (HostTool (Docker, Helm, Kind, Kubectl, Nvkind))
 
 -- | The closed cluster-creation driver selected by the finalized plan.
 data ClusterDriver = KindDriver | NvkindDriver
@@ -78,8 +78,9 @@ nobody.
 clusterCommandTools :: [HostTool]
 clusterCommandTools = nub [tool | driver <- [KindDriver, NvkindDriver], (tool, _) <- clusterDriverCommands driver]
 
--- | Admission derives its exact tool footprint from the command catalog and chart client.
--- Nvkind creates the cluster; Kind still lists, reads credentials and removes it.
+{- | Admission derives its exact tool footprint from the command catalog and chart client.
+Nvkind creates the cluster; Kind still lists, reads credentials and removes it.
+-}
 clusterDriverTools :: ClusterDriver -> [HostTool]
 clusterDriverTools driver = nub (map fst (clusterDriverCommands driver) <> [Helm])
 
@@ -108,7 +109,6 @@ clusterDriverCommands driver =
     creator = case driver of
         KindDriver -> Kind
         NvkindDriver -> Nvkind
-
 
 -- ---------------------------------------------------------------------------
 -- The cluster driver

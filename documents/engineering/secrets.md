@@ -19,8 +19,8 @@
   project's job, performed at use time, well after the config is decoded.
 - For tests, a project may supply a **project-specific** `test-secrets.dhall` (cleartext fixtures,
   git-ignored), declare it in `psAssemblyInputs`, and read it through restricted `ConfigAssembly`.
-  `TestPlaintext` construction requires the exact generative
-  `HarnessConfigAuthority projectId runId`; the generic harness never resolves it.
+  `testPlaintextSecret` requires the exact generative
+  `HarnessConfigAuthority projectId runId` and builds `ScopedTestPlaintext`; the generic harness never resolves it.
 - Root-local scope construction, mapped codec admission, and canonical config validation are
   implemented. Authenticated config refinement and exact `ChildPlanAuthority` are also implemented;
   authenticated root-scope admission and catalog-matched storeless execution verify the complete child package.
@@ -64,7 +64,8 @@ The guarantee is narrower than "no secret bytes in production config". Each poin
 (`VaultRef`'s `mount`, `path`, and `field`; the transit-key name; the prompt label), and project fields
 outside `SecretRef` are whatever the project declares, so nothing in core stops a secret value being placed
 in one of them. `SecretRef`'s `Show` is not redacted: it shows through `SecretRefView`, so showing a Harness
-reference that holds `TestPlaintext` prints the fixture value.
+reference built by `testPlaintextSecret` shows as `SecretTestPlaintext` through `SecretRefView` and prints the
+fixture value.
 
 ## Implemented root-local scope boundary
 
@@ -138,11 +139,12 @@ standing up the real secret store. That is a **project-specific** file — for e
 
 A project declares this path in `psAssemblyInputs`. Its typed restricted `psAssemble` (see
 [generic_project_model.md](../architecture/generic_project_model.md)) reads it during `HarnessAssembly`,
-then uses the request's matching authority to substitute `TestPlaintext` for selected production pointers.
+then uses the request's matching authority to substitute `testPlaintextSecret` references for selected production pointers.
 
 Core enforces two things here and no more. `psAssemblyInputs` is one allowlist shared by both request kinds,
 so `ProductionAssembly` (run by `project init`) can read the declared test-secrets file too; and only
-`TestPlaintext` construction is Harness-only, because `testPlaintextSecret` needs `HarnessConfigAuthority`.
+`testPlaintextSecret`, which builds `ScopedTestPlaintext`, is the Harness-only construction, because it needs
+`HarnessConfigAuthority`.
 Reading the fixture file only during `HarnessAssembly`, and never copying its cleartext into a pointer label
 or another `Text` field of a production config, is project discipline that core does not check.
 
@@ -194,8 +196,8 @@ and exact reverse path shown above.
 ### Where Harness plaintext lives
 
 Fixture cleartext lives in two places. The first is the project's own test-secrets file. The second is the
-rendered Harness config: `harnessSecretRefWire` renders each `TestPlaintext` back to its plaintext wire
-alternative, so the `<project>.dhall` the harness writes beside the host binary (`./.build/<project>.dhall`,
+rendered Harness config: `harnessSecretRefWire` renders each `ScopedTestPlaintext` back to its `HarnessTestPlaintext` wire
+alternative, which the rendered Dhall spells `TestPlaintext`, so the `<project>.dhall` the harness writes beside the host binary (`./.build/<project>.dhall`,
 see [schema.md](schema.md)) holds the fixture values for the run. Cleanup deletes that file only when its
 bytes still match what the run wrote; otherwise the file, fixtures included, is retained and reported.
 

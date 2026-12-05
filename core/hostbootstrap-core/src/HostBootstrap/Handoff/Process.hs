@@ -355,7 +355,7 @@ withLifecycleChild config route serve =
                                 Exception.bracket_
                                     (pure ())
                                     (terminateChildGroup group child childStdin childStdout)
-                                    (do
+                                    ( do
                                         result <- exchange childStdin childStdout serve
                                         case result of
                                             Right () -> do
@@ -416,10 +416,12 @@ descriptor left open outlives the process that justified it.
 terminateChildGroup :: ChildGroup -> ProcessHandle -> Handle -> Handle -> IO ()
 terminateChildGroup group child childStdin childStdout = do
     alreadyEnded <- awaitChildGroupExit 0 group
-    if alreadyEnded then pure () else do
-        askChildGroupToStop group
-        ended <- awaitChildGroupExit terminationGraceMicros group
-        if ended then pure () else killChildGroup group
+    if alreadyEnded
+        then pure ()
+        else do
+            askChildGroupToStop group
+            ended <- awaitChildGroupExit terminationGraceMicros group
+            if ended then pure () else killChildGroup group
     _ <- Exception.try (waitForProcess child) :: IO (Either Exception.IOException ExitCode)
     closeQuietly childStdin
     closeQuietly childStdout

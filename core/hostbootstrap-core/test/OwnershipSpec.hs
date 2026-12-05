@@ -16,7 +16,6 @@ preserves its namespace and protected envelope before a live retry settles it.
 -}
 module OwnershipSpec (tests) where
 
-import qualified Expect as OwnershipFixture
 import Control.Concurrent (forkFinally, newEmptyMVar, putMVar, takeMVar, throwTo, tryPutMVar)
 import Control.Exception (AssertionFailed (..), AsyncException (ThreadKilled), IOException, MaskingState (Unmasked), SomeException, fromException, getMaskingState, throwIO, try)
 import Data.ByteString (ByteString)
@@ -28,16 +27,17 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
+import qualified Expect as OwnershipFixture
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Ownership.Clause (Bound, Recorded, boundEvidence, recordedEvidence)
 import HostBootstrap.Ownership.Object (
     ConflictReport (ConflictReport, conflictExpected, conflictObserved, conflictSubject),
     ObjectIdentity,
-    Payload,
     ObjectKind (OwnedDirectory, OwnedFile, ReportedObject),
     Origin (OriginAbsent, OriginPresent),
     OriginRecord,
     OwnershipFault (OwnershipConflict, OwnershipMalformed, OwnershipOccupied, OwnershipProbeFailed, OwnershipUnsupported),
+    Payload,
     bindOriginRecord,
     mkObjectIdentity,
     mkOwnerClaim,
@@ -47,8 +47,8 @@ import HostBootstrap.Ownership.Object (
     originRecordKind,
     originRecordOrigin,
     ownershipFaultMessage,
-    payloadDigest,
     parseOriginRecord,
+    payloadDigest,
     renderOriginRecord,
     storeFault,
  )
@@ -56,37 +56,37 @@ import HostBootstrap.Ownership.Primitive
 import HostBootstrap.Ownership.Row (ownershipRowForHost)
 import HostBootstrap.Ownership.Tape (
     OwnershipCarrier (..),
-    RecordTape,
-    readStoredRecordUnder,
-    storedOriginRecord,
-    storedRecordVersion,
     RecordSubject (RecordSubject, subjectBinding, subjectRecord),
+    RecordTape,
     forgetRecord,
     forgetRecordAtVersion,
     publishBoundRecord,
     publishFreshRecord,
-    recordTape,
-    readRecordUnder,
-    readVersionedRecordUnder,
     readRawRecordUnder,
+    readRecordUnder,
+    readStoredRecordUnder,
+    readVersionedRecordUnder,
+    recordTape,
+    storedOriginRecord,
+    storedRecordVersion,
  )
 import HostBootstrap.Protected (
     Expectation (ExpectAbsent, ExpectVersion),
     ProtectedError (..),
     ProtectedRecord (protectedRecordBytes, protectedRecordVersion),
+    ProtectedSession,
+    RecordKey,
+    RecordVersion,
     compareAndSwapProtectedRecord,
+    mkRecordKey,
+    openProtectedStore,
+    protectedErrorMessage,
     readProtectedRecord,
     recordKeyText,
     recordVersionWord,
     sessionStoreRoot,
-    protectedErrorMessage,
-    ProtectedSession,
-    RecordKey,
-    RecordVersion,
-    mkRecordKey,
-    openProtectedStore,
-    withProtectedEntry,
     verifyProtectedSession,
+    withProtectedEntry,
  )
 import qualified SourceGuard
 import System.Directory (createDirectory, doesDirectoryExist, doesPathExist, getCurrentDirectory)
@@ -210,8 +210,12 @@ capabilityGateTests =
             let capabilities = fullCapabilities{holdsDurableParentSync = False}
                 row = pureObserveRow capabilities
             outcome <- enterOwnedObject row session "/owned/target" $ \entered -> do
-                recorded <- recordOwnedOrigin row entered OwnedDirectory
-                    (\_ -> error "a refused origin reached its publication continuation")
+                recorded <-
+                    recordOwnedOrigin
+                        row
+                        entered
+                        OwnedDirectory
+                        (\_ -> error "a refused origin reached its publication continuation")
                 pure (Right (() <$ recorded))
             outcome @?= Right (Left (requiredRefusal capabilities ClauseRecord))
     , testCase "file publication and binding require no-replace before any primitive" $
@@ -223,8 +227,12 @@ capabilityGateTests =
             withRecorded session (OwnedFile (payloadDigest payload)) $ \recorded -> do
                 published <- publishOwnedFile row recorded payload "/owned/target.staging"
                 (() <$ published) @?= Left (requiredRefusal capabilities ClauseBind)
-                bound <- bindOwnedIdentity row recorded identity
-                    (\_ -> error "a refused binding reached its publication continuation")
+                bound <-
+                    bindOwnedIdentity
+                        row
+                        recorded
+                        identity
+                        (\_ -> error "a refused binding reached its publication continuation")
                 (() <$ bound) @?= Left (requiredRefusal capabilities ClauseBind)
     , testCase "opposite kernel object kinds refuse before any primitive" $
         withEntry $ \session -> do
@@ -239,10 +247,17 @@ capabilityGateTests =
     , testCase "a different file payload is refused before any primitive" $
         withEntry $ \session ->
             withRecorded session (OwnedFile (payloadDigest (mkPayload "recorded bytes"))) $ \recorded -> do
-                outcome <- publishOwnedFile (pureObserveRow fullCapabilities) recorded
-                    (mkPayload "different bytes") "/owned/target.staging"
-                (() <$ outcome) @?= Left (OwnershipUnsupported
-                    "the payload offered is not the payload the origin record names")
+                outcome <-
+                    publishOwnedFile
+                        (pureObserveRow fullCapabilities)
+                        recorded
+                        (mkPayload "different bytes")
+                        "/owned/target.staging"
+                (() <$ outcome)
+                    @?= Left
+                        ( OwnershipUnsupported
+                            "the payload offered is not the payload the origin record names"
+                        )
     , testCase "re-observation without identity refuses before any primitive" $
         withEntry $ \session -> do
             identity <- expectIdentity (OwnershipFixture.kernelIdentityWords 7 22)
@@ -259,11 +274,17 @@ capabilityGateTests =
         withEntry $ \session -> do
             identity <- expectIdentity (OwnershipFixture.kernelIdentityWords 7 23)
             withBound session identity $ \bound -> do
-                releasable <- either (assertFailure . show) pure
-                    (reobserveReportedIdentity bound (OriginPresent identity))
+                releasable <-
+                    either
+                        (assertFailure . show)
+                        pure
+                        (reobserveReportedIdentity bound (OriginPresent identity))
                 let capabilities = fullCapabilities{holdsDurableParentSync = False}
-                outcome <- releaseOwnedObject (pureObserveRow capabilities) releasable
-                    (\_ -> error "a refused release reached its forget continuation")
+                outcome <-
+                    releaseOwnedObject
+                        (pureObserveRow capabilities)
+                        releasable
+                        (\_ -> error "a refused release reached its forget continuation")
                 outcome @?= Left (requiredRefusal capabilities ClauseRecord)
     ]
 
@@ -363,26 +384,46 @@ reentryTests =
             bound <- expectBound (bindOriginRecord identity sampleRecord)
             withStoredOrigin session bound $ \stored -> do
                 outcome <-
-                    reenterStoredReportedObject session "/reported/target" stored
+                    reenterStoredReportedObject
+                        session
+                        "/reported/target"
+                        stored
                         (boundEvidence (\target record disclosed -> pure (Right (target, record, disclosed))))
                 outcome @?= Right ("/reported/target", bound, identity)
     , testCase "reported re-entry refuses an unbound record before its continuation" $
         withEntry $ \session ->
             withStoredOrigin session sampleRecord $ \stored -> do
-                outcome <- reenterStoredReportedObject session "/reported/target" stored
-                    (\_ -> error "unbound reported re-entry reached its continuation")
-                outcome @?= (Left (OwnershipMalformed
-                    "this record names no identity binding, so it authorizes no release") :: Either OwnershipFault ())
+                outcome <-
+                    reenterStoredReportedObject
+                        session
+                        "/reported/target"
+                        stored
+                        (\_ -> error "unbound reported re-entry reached its continuation")
+                outcome
+                    @?= ( Left
+                            ( OwnershipMalformed
+                                "this record names no identity binding, so it authorizes no release"
+                            ) ::
+                            Either OwnershipFault ()
+                        )
     , testCase "reported re-entry refuses a bound kernel record before its continuation" $
         withEntry $ \session -> do
             identity <- expectIdentity (OwnershipFixture.kernelIdentityWords 7 11)
             bound <- expectBound (bindOriginRecord identity (originRecord OwnedDirectory OriginAbsent))
             withStoredOrigin session bound $ \stored -> do
-                outcome <- reenterStoredReportedObject session "/reported/target" stored
-                    (\_ -> error "kernel record reached reported re-entry continuation")
-                outcome @?= (Left (OwnershipUnsupported
-                    "this record describes a kernel object, not a reported object") :: Either OwnershipFault ())
-
+                outcome <-
+                    reenterStoredReportedObject
+                        session
+                        "/reported/target"
+                        stored
+                        (\_ -> error "kernel record reached reported re-entry continuation")
+                outcome
+                    @?= ( Left
+                            ( OwnershipUnsupported
+                                "this record describes a kernel object, not a reported object"
+                            ) ::
+                            Either OwnershipFault ()
+                        )
     ]
 
 -- ---------------------------------------------------------------------------
@@ -392,8 +433,12 @@ identityActTests :: [TestTree]
 identityActTests =
     [ testCase "conditional act refuses absence before its continuation" $ do
         expected <- expectIdentity (OwnershipFixture.kernelIdentityWords 11 17)
-        outcome <- withReobservedIdentity (observingRow fullCapabilities (Right Nothing))
-            "/owned/target" expected (\_ -> error "absent conditional act reached its continuation")
+        outcome <-
+            withReobservedIdentity
+                (observingRow fullCapabilities (Right Nothing))
+                "/owned/target"
+                expected
+                (\_ -> error "absent conditional act reached its continuation")
         case (outcome :: Either OwnershipFault ()) of
             Left (OwnershipConflict report) -> do
                 conflictSubject report @?= "/owned/target"
@@ -403,8 +448,12 @@ identityActTests =
     , testCase "conditional act refuses a replacement before its continuation" $ do
         expected <- expectIdentity (OwnershipFixture.kernelIdentityWords 11 17)
         actual <- expectIdentity (OwnershipFixture.kernelIdentityWords 11 19)
-        outcome <- withReobservedIdentity (observingRow fullCapabilities (Right (Just actual)))
-            "/owned/target" expected (\_ -> error "replaced conditional act reached its continuation")
+        outcome <-
+            withReobservedIdentity
+                (observingRow fullCapabilities (Right (Just actual)))
+                "/owned/target"
+                expected
+                (\_ -> error "replaced conditional act reached its continuation")
         case (outcome :: Either OwnershipFault ()) of
             Left (OwnershipConflict report) -> do
                 conflictSubject report @?= "/owned/target"
@@ -414,22 +463,34 @@ identityActTests =
     , testCase "conditional act uses the matching row and preserves its answer" $ do
         expected <- expectIdentity (OwnershipFixture.kernelIdentityWords 11 17)
         let row = observingRow fullCapabilities (Right (Just expected))
-        outcome <- withReobservedIdentity row "/owned/target" expected
-            (\primitives -> rowObserveIdentity primitives "/owned/target")
+        outcome <-
+            withReobservedIdentity
+                row
+                "/owned/target"
+                expected
+                (\primitives -> rowObserveIdentity primitives "/owned/target")
         outcome @?= Right (Just expected)
         let refusal = OwnershipProbeFailed "the conditional act" "refused"
         failed <- withReobservedIdentity row "/owned/target" expected (\_ -> pure (Left refusal))
         failed @?= (Left refusal :: Either OwnershipFault ())
     , testCase "conditional act checks capabilities before any row primitive" $ do
         expected <- expectIdentity (OwnershipFixture.kernelIdentityWords 11 17)
-        outcome <- withReobservedIdentity (unreachableRow noCapabilities) "/owned/target" expected
-            (\_ -> error "unsupported conditional act reached its continuation")
+        outcome <-
+            withReobservedIdentity
+                (unreachableRow noCapabilities)
+                "/owned/target"
+                expected
+                (\_ -> error "unsupported conditional act reached its continuation")
         outcome @?= (Left (requiredRefusal noCapabilities ClauseRelease) :: Either OwnershipFault ())
     , testCase "conditional act preserves an observation failure before its continuation" $ do
         expected <- expectIdentity (OwnershipFixture.kernelIdentityWords 11 17)
         let refusal = OwnershipProbeFailed "observe conditional target" "denied"
-        outcome <- withReobservedIdentity (observingRow fullCapabilities (Left refusal))
-            "/owned/target" expected (\_ -> error "failed observation reached its conditional act")
+        outcome <-
+            withReobservedIdentity
+                (observingRow fullCapabilities (Left refusal))
+                "/owned/target"
+                expected
+                (\_ -> error "failed observation reached its conditional act")
         outcome @?= (Left refusal :: Either OwnershipFault ())
     , testCase "the host wall delegates both conditional namespace acts to the seam" $
         withMainSourceRoot $ \sourceRoot -> do
@@ -437,7 +498,8 @@ identityActTests =
             SourceGuard.countHaskellIdentifier "withConfirmedIdentity" source @?= 0
             for_ ["deleteWallFile", "renameOpenFile"] $ \name -> do
                 tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens name source)
-                assertBool (name <> " must use the seam's conditional act")
+                assertBool
+                    (name <> " must use the seam's conditional act")
                     (elem "withReobservedIdentity" tokens)
     ]
 
@@ -458,8 +520,11 @@ reportedTests =
         withEntry $ \session -> do
             published <- newIORef Nothing
             outcome <- enterReportedObject session "/reported/claim" OriginAbsent $ \entered ->
-                fmap (fmap (const ())) $ recordReportedOrigin entered (mkOwnerClaim "reported")
-                    (\record -> Right () <$ writeIORef published (Just record))
+                fmap (fmap (const ())) $
+                    recordReportedOrigin
+                        entered
+                        (mkOwnerClaim "reported")
+                        (\record -> Right () <$ writeIORef published (Just record))
             outcome @?= Right ()
             recorded <- readIORef published
             fmap originRecordKind recorded @?= Just (ReportedObject (mkOwnerClaim "reported"))
@@ -580,18 +645,25 @@ reportedTests =
                         Nothing -> case clauseRefusal (rowCapabilities row) ClauseRecord of
                             Just fault -> fault
                             Nothing -> fallback
-            for_ [("kernel-recovery-reported", ReportedObject (mkOwnerClaim "reported"), OriginAbsent),
-                  ("kernel-recovery-found", OwnedDirectory, OriginPresent identity)] $ \(name, kind, origin) -> do
-                key <- expectKey name
-                record <- expectBound (bindOriginRecord identity (originRecord kind origin))
-                before <- publishRawTapeRecord session key (renderOriginRecord record)
-                stored <- readStoredOrigin tape key >>= OwnershipFixture.expectRight
-                    >>= maybe (assertFailure "the actual stored policy record vanished") pure
-                outcome <- reenterStoredOwnedObject ownershipRowForHost session (directory </> "missing") stored $ \bound ->
-                    resumeOwnedRemoval ownershipRowForHost bound
-                        (\_ -> assertFailure "a reported or found-state record reached kernel recovery's forget")
-                outcome @?= Left (declared (refused kind origin))
-                readProtectedRecord session key >>= (@?= Right (Just before))
+            for_
+                [ ("kernel-recovery-reported", ReportedObject (mkOwnerClaim "reported"), OriginAbsent)
+                , ("kernel-recovery-found", OwnedDirectory, OriginPresent identity)
+                ]
+                $ \(name, kind, origin) -> do
+                    key <- expectKey name
+                    record <- expectBound (bindOriginRecord identity (originRecord kind origin))
+                    before <- publishRawTapeRecord session key (renderOriginRecord record)
+                    stored <-
+                        readStoredOrigin tape key
+                            >>= OwnershipFixture.expectRight
+                            >>= maybe (assertFailure "the actual stored policy record vanished") pure
+                    outcome <- reenterStoredOwnedObject ownershipRowForHost session (directory </> "missing") stored $ \bound ->
+                        resumeOwnedRemoval
+                            ownershipRowForHost
+                            bound
+                            (\_ -> assertFailure "a reported or found-state record reached kernel recovery's forget")
+                    outcome @?= Left (declared (refused kind origin))
+                    readProtectedRecord session key >>= (@?= Right (Just before))
     , testCase "an interrupted reported removal cleans its record only over fresh absence" $
         withEntry $ \session -> do
             let identity = forceIdentity "removed-instance"
@@ -600,15 +672,22 @@ reportedTests =
             key <- expectKey "interrupted-reported-removal"
             record <- expectBound (bindOriginRecord identity sampleRecord)
             before <- publishRawTapeRecord session key (renderOriginRecord record)
-            stored <- readStoredOrigin tape key
-                >>= OwnershipFixture.expectRight
-                >>= maybe (assertFailure "the actual retained binding disappeared") pure
+            stored <-
+                readStoredOrigin tape key
+                    >>= OwnershipFixture.expectRight
+                    >>= maybe (assertFailure "the actual retained binding disappeared") pure
             result <- reenterStoredReportedObject session "/reported/removed" stored $ \bound -> do
                 for_ [OriginPresent identity, OriginPresent other] $ \present -> do
-                    refused <- resumeReportedRemoval bound present
-                        (\_ -> error "a present instance reached resumed record cleanup")
-                    refused @?= Left (OwnershipConflict
-                        (ConflictReport "/reported/removed" OriginAbsent present))
+                    refused <-
+                        resumeReportedRemoval
+                            bound
+                            present
+                            (\_ -> error "a present instance reached resumed record cleanup")
+                    refused
+                        @?= Left
+                            ( OwnershipConflict
+                                (ConflictReport "/reported/removed" OriginAbsent present)
+                            )
                     readProtectedRecord session key >>= (@?= Right (Just before))
                 resumed <- resumeReportedRemoval bound OriginAbsent $ \actual -> do
                     actual @?= record
@@ -627,8 +706,11 @@ reportedTests =
                     observed <- reobserveOwnedIdentity (observingRow fullCapabilities (Right (Just identity))) bound
                     case observed of
                         Left fault -> pure (Left fault)
-                        Right releasable -> releaseOwnedObject (unreachableRow fullCapabilities) releasable
-                            (\_ -> Right () <$ writeIORef forgotten True)
+                        Right releasable ->
+                            releaseOwnedObject
+                                (unreachableRow fullCapabilities)
+                                releasable
+                                (\_ -> Right () <$ writeIORef forgotten True)
                 outcome @?= Left (OwnershipMalformed "a reported object cannot use kernel removal")
             readIORef forgotten >>= (@?= False)
     , testCase "a kernel producer refuses a record about an object it does not answer for" $
@@ -718,16 +800,26 @@ withBound session identity use = do
 -- | Reported definitions include strict re-entry and its shared bound projection.
 reportedFace :: String -> Either String String
 reportedFace source = do
-    let body = unlines
-            (takeWhile (not . isInfixOf "-- Shared steps")
-                (drop 1 (dropWhile (not . isInfixOf opening) (lines source))))
-    if null body then Left "the reported producer region is absent" else do
-        shared <- traverse (flip SourceGuard.haskellDefinitionTokens source)
-            [ "reenterStoredReportedObject", "reenterBoundRecord"
-            , "enteredEvidenceOf", "recordedEvidenceOf", "releasableEvidenceOf"
-            , "withLiveOwnershipEntry"
-            ]
-        pure (unlines (body : map unwords shared))
+    let body =
+            unlines
+                ( takeWhile
+                    (not . isInfixOf "-- Shared steps")
+                    (drop 1 (dropWhile (not . isInfixOf opening) (lines source)))
+                )
+    if null body
+        then Left "the reported producer region is absent"
+        else do
+            shared <-
+                traverse
+                    (flip SourceGuard.haskellDefinitionTokens source)
+                    [ "reenterStoredReportedObject"
+                    , "reenterBoundRecord"
+                    , "enteredEvidenceOf"
+                    , "recordedEvidenceOf"
+                    , "releasableEvidenceOf"
+                    , "withLiveOwnershipEntry"
+                    ]
+            pure (unlines (body : map unwords shared))
   where
     opening = "-- The five clause producers, over an object an authority reports on"
 
@@ -738,13 +830,34 @@ reportedPrimitiveReferences source = do
 
 reportedPrimitiveVocabulary :: [String]
 reportedPrimitiveVocabulary =
-    [ "OwnershipRow", "OwnershipPrimitive", "OwnershipCapabilities"
-    , "ownershipRow", "withOwnershipRow", "readWholeObject", "ownershipRowForHost", "rowCapabilities", "clauseRefusal"
-    , "rowObserveIdentity", "rowOpenExclusive", "rowCreateDirectory", "rowCreateFile"
-    , "rowLinkNoReplace", "rowReadObject", "rowRemoveObject", "rowCloseHandle", "rowSyncParent"
-    , "identityOfCreated", "enterOwnedObject", "reenterStoredOwnedObject", "recordOwnedOrigin"
-    , "createOwnedDirectory", "publishOwnedFile", "bindOwnedIdentity", "reobserveOwnedIdentity"
-    , "withReobservedIdentity", "releaseOwnedObject"
+    [ "OwnershipRow"
+    , "OwnershipPrimitive"
+    , "OwnershipCapabilities"
+    , "ownershipRow"
+    , "withOwnershipRow"
+    , "readWholeObject"
+    , "ownershipRowForHost"
+    , "rowCapabilities"
+    , "clauseRefusal"
+    , "rowObserveIdentity"
+    , "rowOpenExclusive"
+    , "rowCreateDirectory"
+    , "rowCreateFile"
+    , "rowLinkNoReplace"
+    , "rowReadObject"
+    , "rowRemoveObject"
+    , "rowCloseHandle"
+    , "rowSyncParent"
+    , "identityOfCreated"
+    , "enterOwnedObject"
+    , "reenterStoredOwnedObject"
+    , "recordOwnedOrigin"
+    , "createOwnedDirectory"
+    , "publishOwnedFile"
+    , "bindOwnedIdentity"
+    , "reobserveOwnedIdentity"
+    , "withReobservedIdentity"
+    , "releaseOwnedObject"
     ]
 
 isRight :: Either fault value -> Bool
@@ -835,8 +948,10 @@ tapeTests =
             let path = tapeRecordPath session key
                 raw = "not-a-protected-envelope"
                 tape = recordTape session tapeSubject
-                expected = storeFault "ignored operation"
-                    (ProtectedMalformedRecord (recordKeyText key) "the record has no header terminator")
+                expected =
+                    storeFault
+                        "ignored operation"
+                        (ProtectedMalformedRecord (recordKeyText key) "the record has no header terminator")
             before <- publishRawTapeRecord session key (renderOriginRecord sampleRecord)
             ByteString.writeFile path raw
             readRecordUnder tape key >>= (@?= Left expected)
@@ -889,13 +1004,15 @@ tapeTests =
             forgetRecord tape key
                 >>= (@?= Left (storeFault "read the sample origin record" failure))
             doesDirectoryExist path >>= (@?= True)
-    , testCase "only malformed protected envelopes lose the probe classification" $
-        for_ [ ProtectedInvalid "rejected"
-             , ProtectedVersionMismatch "sample" Nothing Nothing
-             , ProtectedIOFailure "read" "denied"
-             ] $ \failure ->
-                storeFault "operation" failure
-                    @?= OwnershipProbeFailed "operation" (protectedErrorMessage failure)
+    , testCase "only malformed protected envelopes lose the probe classification"
+        $ for_
+            [ ProtectedInvalid "rejected"
+            , ProtectedVersionMismatch "sample" Nothing Nothing
+            , ProtectedIOFailure "read" "denied"
+            ]
+        $ \failure ->
+            storeFault "operation" failure
+                @?= OwnershipProbeFailed "operation" (protectedErrorMessage failure)
     , testCase "forgetting an absent record is the settled state, not a refusal" $
         withEntry $ \session -> do
             let tape = recordTape session tapeSubject
@@ -936,8 +1053,9 @@ tapeTests =
             key <- expectKey "tape-raw-envelope"
             let tape = recordTape session tapeSubject
                 raw = "not-a-protected-envelope"
-                expected = TapeStoreFault
-                    (ProtectedMalformedRecord (recordKeyText key) "the record has no header terminator")
+                expected =
+                    TapeStoreFault
+                        (ProtectedMalformedRecord (recordKeyText key) "the record has no header terminator")
             ByteString.writeFile (tapeRecordPath session key) raw
             readRawRecordUnder tape key >>= (@?= Left expected)
             readRecordUnder tape key >>= (@?= Left expected)
@@ -980,8 +1098,9 @@ tapeTests =
             key <- expectKey "tape-versioned-stale"
             before <- publishRawTapeRecord session key (renderOriginRecord sampleRecord)
             let version = protectedRecordVersion before
-            _ <- OwnershipFixture.expectRight =<<
-                compareAndSwapProtectedRecord session key (ExpectVersion version) (renderOriginRecord otherRecord)
+            _ <-
+                OwnershipFixture.expectRight
+                    =<< compareAndSwapProtectedRecord session key (ExpectVersion version) (renderOriginRecord otherRecord)
             after <- expectTapeRecord session key
             let failure = ProtectedVersionMismatch (recordKeyText key) (Just version) (Just (protectedRecordVersion after))
             forgetRecordAtVersion (recordTape session tapeSubject) key version
@@ -995,24 +1114,32 @@ tapeTests =
                 version = protectedRecordVersion before
             forgetRecord tape key >>= (@?= Right ())
             forgetRecordAtVersion tape key version
-                >>= (@?= Left (storeFault "forget the sample origin record"
-                    (ProtectedVersionMismatch (recordKeyText key) (Just version) Nothing)))
+                >>= ( @?=
+                        Left
+                            ( storeFault
+                                "forget the sample origin record"
+                                (ProtectedVersionMismatch (recordKeyText key) (Just version) Nothing)
+                            )
+                    )
             readProtectedRecord session key >>= (@?= Right Nothing)
     , testCase "Colima reads and forgets its origin records through the tape" $
         SourceGuard.withPackageSourceIn [] $ \driverPackageRoot _ -> do
             raw <- ByteString.readFile (driverPackageRoot </> "internal" </> "colima-ownership" </> "HostBootstrap" </> "Ensure" </> "Colima" </> "Ownership.hs")
             source <- either (assertFailure . show) (pure . Text.unpack) (TextEncoding.decodeUtf8' raw)
-            assertBool "Colima imports the origin record tape"
+            assertBool
+                "Colima imports the origin record tape"
                 (SourceGuard.importsModule "HostBootstrap.Ownership.Tape" source)
             SourceGuard.countHaskellIdentifier "parseOriginRecord" source @?= 0
             SourceGuard.countHaskellIdentifier "compareAndDeleteProtectedRecord" source @?= 2
-            assertBool "the sole direct delete is the separate retained manifest protocol"
+            assertBool
+                "the sole direct delete is the separate retained manifest protocol"
                 (isInfixOf "compareAndDeleteProtectedRecord session (colimaManifestKey keys)" source)
             for_
                 [ ("acquireColimaDirectory", ["readRawRecordUnder"])
                 , ("ensureColimaDirectory", ["readStoredRecordUnder"])
                 , ("releaseColimaDirectory", ["readStoredRecordUnder", "storedRecordVersion", "forgetRecordAtVersion"])
-                ] $ \(name, expected) -> do
+                ]
+                $ \(name, expected) -> do
                     tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens name source)
                     for_ expected $ \identifier ->
                         assertBool (name <> " must use " <> identifier) (elem identifier tokens)
@@ -1075,7 +1202,6 @@ littleEndianReaders =
     , ["HostBootstrap", "Wsl2", "GlobalWall", "Host.hs"]
     ]
 
-
 -- | Actual protected-store writes keep envelope versions independent of tape assertions.
 publishRawTapeRecord :: ProtectedSession session -> RecordKey -> ByteString -> IO ProtectedRecord
 publishRawTapeRecord session key bytes = do
@@ -1096,8 +1222,6 @@ occupiedTapeRecord :: OwnershipFault
 occupiedTapeRecord =
     OwnershipOccupied "the durable record under this key is not the sample origin record this transaction publishes"
 
-
-
 -- | A distinct domain sum proves the raw read keeps its store-error constructor.
 data TapeReadFault
     = TapeClauseFault OwnershipFault
@@ -1107,7 +1231,6 @@ data TapeReadFault
 instance OwnershipCarrier TapeReadFault where
     fromClauseFault = TapeClauseFault
     fromStoreFault = TapeStoreFault
-
 
 tapeSubject :: RecordSubject
 tapeSubject =
@@ -1298,8 +1421,13 @@ storedReentryTests =
             identity <- expectIdentity (OwnershipFixture.kernelIdentityWords 13 19)
             bound <- expectBound (bindOriginRecord identity (originRecord OwnedDirectory OriginAbsent))
             withStoredOrigin session bound $ \stored -> do
-                result <- reenterStoredOwnedObject (unreachableRow fullCapabilities) session "/stored/kernel" stored
-                    (boundEvidence (\target body observed -> pure (Right (target, body, observed))))
+                result <-
+                    reenterStoredOwnedObject
+                        (unreachableRow fullCapabilities)
+                        session
+                        "/stored/kernel"
+                        stored
+                        (boundEvidence (\target body observed -> pure (Right (target, body, observed))))
                 result @?= Right ("/stored/kernel", bound, identity)
     , testCase "stored unbound records mint no token on either face" $
         withEntry $ \session ->
@@ -1312,53 +1440,87 @@ storedReentryTests =
                     >>= (@?= refusal)
     , testCase "stored kernel re-entry checks capability before forcing its stored record" $
         withEntry $ \session -> do
-            result <- try (reenterStoredOwnedObject (unreachableRow noCapabilities) session "/stored/unsupported"
-                (error "the stored record was forced before capability refusal")
-                (\_ -> error "unsupported stored re-entry reached its continuation"))
+            result <-
+                try
+                    ( reenterStoredOwnedObject
+                        (unreachableRow noCapabilities)
+                        session
+                        "/stored/unsupported"
+                        (error "the stored record was forced before capability refusal")
+                        (\_ -> error "unsupported stored re-entry reached its continuation")
+                    )
             expectUnsupported result
     , testCase "stored reported re-entry discloses the actual reported record without a row" $
         withEntry $ \session -> do
             let identity = forceIdentity "stored-reported-identity"
             bound <- expectBound (bindOriginRecord identity sampleRecord)
             withStoredOrigin session bound $ \stored -> do
-                result <- reenterStoredReportedObject session "/stored/reported" stored
-                    (boundEvidence (\target body observed -> pure (Right (target, body, observed))))
+                result <-
+                    reenterStoredReportedObject
+                        session
+                        "/stored/reported"
+                        stored
+                        (boundEvidence (\target body observed -> pure (Right (target, body, observed))))
                 result @?= Right ("/stored/reported", bound, identity)
     , testCase "stored reported re-entry refuses a bound kernel record before its continuation" $
         withEntry $ \session -> do
             identity <- expectIdentity (OwnershipFixture.kernelIdentityWords 13 19)
             bound <- expectBound (bindOriginRecord identity (originRecord OwnedDirectory OriginAbsent))
             withStoredOrigin session bound $ \stored -> do
-                result <- reenterStoredReportedObject session "/stored/kernel" stored
-                    (\_ -> error "a kernel record reached reported re-entry")
+                result <-
+                    reenterStoredReportedObject
+                        session
+                        "/stored/kernel"
+                        stored
+                        (\_ -> error "a kernel record reached reported re-entry")
                 result @?= (Left (OwnershipUnsupported "this record describes a kernel object, not a reported object") :: Either OwnershipFault ())
     , testCase "stored evidence is nominal and its sole mint uses the existing decoder" $
         withCoreSourceRoot $ \sourceRoot -> do
             tape <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Tape.hs")
             primitive <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
             let tokens = SourceGuard.haskellTokens tape
-            assertBool "the stored entry index is nominal"
+            assertBool
+                "the stored entry index is nominal"
                 (isInfixOf ["type", "role", "StoredOriginRecord", "nominal"] tokens)
             mint <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "readStoredRecordUnder" tape)
             assertBool "the mint delegates to the existing versioned decoder" (elem "readVersionedRecordUnder" mint)
             assertBool "the mint seals the actual decoded record" (elem "StoredOriginRecord" mint)
             reported <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "reenterStoredReportedObject" primitive)
-            mapM_ (\name -> assertBool ("reported stored re-entry reaches " <> name) (not (elem name reported)))
-                ["OwnershipRow", "OwnershipPrimitive", "withOwnershipRow", "rowObserveIdentity", "rowOpenExclusive",
-                 "rowCreateDirectory", "rowCreateFile", "rowLinkNoReplace", "rowReadObject", "rowRemoveObject",
-                 "rowCloseHandle", "rowSyncParent", "identityOfCreated"]
-
+            mapM_
+                (\name -> assertBool ("reported stored re-entry reaches " <> name) (not (elem name reported)))
+                [ "OwnershipRow"
+                , "OwnershipPrimitive"
+                , "withOwnershipRow"
+                , "rowObserveIdentity"
+                , "rowOpenExclusive"
+                , "rowCreateDirectory"
+                , "rowCreateFile"
+                , "rowLinkNoReplace"
+                , "rowReadObject"
+                , "rowRemoveObject"
+                , "rowCloseHandle"
+                , "rowSyncParent"
+                , "identityOfCreated"
+                ]
     , testCase "all production re-entry requires the exact stored-evidence boundary" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             let repoRoot = takeDirectory (takeDirectory packageRoot)
-                roots = map (packageRoot </>) ["src", "internal", "app", "provider-live"]
-                    <> [repoRoot </> "demo" </> "src"]
+                roots =
+                    map (packageRoot </>) ["src", "internal", "app", "provider-live"]
+                        <> [repoRoot </> "demo" </> "src"]
             sources <- concat <$> traverse SourceGuard.readHaskellSources roots
-            [(path, names) | (path, source) <- sources,
-                let names = unconstrainedReentryIdentifiers source, not (null names)] @?= []
+            [ (path, names)
+              | (path, source) <- sources
+              , let names = unconstrainedReentryIdentifiers source
+              , not (null names)
+              ]
+                @?= []
             primitive <- readFile (packageRoot </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Primitive.hs")
-            exports <- maybe (assertFailure "the ownership export list is absent") pure
-                (SourceGuard.moduleExportTokens "HostBootstrap.Ownership.Primitive" primitive)
+            exports <-
+                maybe
+                    (assertFailure "the ownership export list is absent")
+                    pure
+                    (SourceGuard.moduleExportTokens "HostBootstrap.Ownership.Primitive" primitive)
             for_ ["reenterStoredOwnedObject", "reenterStoredReportedObject"] $ \name ->
                 assertBool ("the strict producer is exported: " <> name) (elem name exports)
             for_ ["reenterOwnedObject", "reenterReportedObject"] $ \name -> do
@@ -1367,15 +1529,17 @@ storedReentryTests =
                     ("module Violation where\n" <> name <> " session target record use = use record\n")
                     @?= [name]
                 unconstrainedReentryIdentifiers
-                    ("module Violation where\nforged = " <> name
-                        <> " row session target (originRecord OwnedDirectory OriginAbsent) use\n")
+                    ( "module Violation where\nforged = "
+                        <> name
+                        <> " row session target (originRecord OwnedDirectory OriginAbsent) use\n"
+                    )
                     @?= [name]
             unconstrainedReentryIdentifiers
-                "-- reenterOwnedObject\nexample = \"reenterReportedObject\"\n" @?= []
+                "-- reenterOwnedObject\nexample = \"reenterReportedObject\"\n"
+                @?= []
     , testCase "unsupported protected-store clauses remain unsupported ownership" $
         storeFault "outer operation" (ProtectedUnsupported "write the origin" "permission denied")
             @?= OwnershipUnsupported "cannot write the origin: permission denied"
-
     ]
 
 storedCallerAdoptionTests :: [TestTree]
@@ -1409,27 +1573,48 @@ storedCallerAdoptionTests =
             length (filter (== "readStoredRecordUnder") tokens) @?= 2
             leaseTokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "withShippedDirectoryLease" source)
             length (filter (== "readStoredRecordUnder") leaseTokens) @?= 1
-            for_ ["reenterStoredOwnedObject", "storedOriginRecord", "originRecordKind",
-                  "originRecordOrigin", "originRecordBinding"] $ \name ->
-                assertBool ("the directory lease must retain stored evidence and policy: " <> name) (elem name leaseTokens)
+            for_
+                [ "reenterStoredOwnedObject"
+                , "storedOriginRecord"
+                , "originRecordKind"
+                , "originRecordOrigin"
+                , "originRecordBinding"
+                ]
+                $ \name ->
+                    assertBool ("the directory lease must retain stored evidence and policy: " <> name) (elem name leaseTokens)
             SourceGuard.countHaskellTokenSequence
                 (SourceGuard.haskellTokens "giveBack = do stored <- readStoredRecordUnder (shippedTape session) key")
-                source @?= 1
+                source
+                @?= 1
     , testCase "provider claim re-entry retains stored origin evidence" $
         withMainSourceRoot $ \sourceRoot -> do
             source <- readFile (sourceRoot </> "HostBootstrap" </> "Substrate" </> "Provider" </> "Ownership.hs")
             tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "withBoundInstanceClaim" source)
-            for_ ["readStoredRecordUnder", "storedOriginRecord", "reenterStoredReportedObject",
-                  "originRecordKind", "originRecordOrigin", "originRecordBinding"] $ \name ->
-                assertBool ("the provider claim helper must use " <> name) (elem name tokens)
+            for_
+                [ "readStoredRecordUnder"
+                , "storedOriginRecord"
+                , "reenterStoredReportedObject"
+                , "originRecordKind"
+                , "originRecordOrigin"
+                , "originRecordBinding"
+                ]
+                $ \name ->
+                    assertBool ("the provider claim helper must use " <> name) (elem name tokens)
             SourceGuard.countHaskellIdentifier "reenterReportedObject" source @?= 0
     , testCase "cluster node-claim re-entry retains stored origin evidence" $
         SourceGuard.withPackageSourceIn ["internal", "cluster-ownership"] $ \_ sourceRoot -> do
             source <- readFile (sourceRoot </> "HostBootstrap" </> "Cluster" </> "Ownership.hs")
             tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "withBoundNodeClaim" source)
-            for_ ["readStoredRecordUnder", "storedOriginRecord", "reenterStoredReportedObject",
-                  "originRecordKind", "originRecordOrigin", "originRecordBinding"] $ \name ->
-                assertBool ("the cluster node-claim helper must use " <> name) (elem name tokens)
+            for_
+                [ "readStoredRecordUnder"
+                , "storedOriginRecord"
+                , "reenterStoredReportedObject"
+                , "originRecordKind"
+                , "originRecordOrigin"
+                , "originRecordBinding"
+                ]
+                $ \name ->
+                    assertBool ("the cluster node-claim helper must use " <> name) (elem name tokens)
             SourceGuard.countHaskellIdentifier "reenterReportedObject" source @?= 0
     , testCase "Colima re-entry and namespace clearing retain stored parent evidence" $
         SourceGuard.withPackageSourceIn [] $ \driverPackageRoot _ -> do
@@ -1439,18 +1624,37 @@ storedCallerAdoptionTests =
             namespace <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "releaseNamespaceRemainders" source)
             assertBool "Colima cleanup delegates its retained namespace to the shared walker" ("releaseNamespaceRemainders" `elem` cleanup)
             let tokens = cleanup <> namespace
-            for_ ["readStoredRecordUnder", "storedOriginRecord", "storedRecordVersion",
-                  "reenterStoredReportedObject", "reenterStoredOwnedObject", "reobserveOwnedIdentity",
-                  "projectOwnershipManifest", "admitOwnershipManifestRemainders", "releaseManifestRemainder"] $ \name ->
-                assertBool ("Colima cleanup must retain " <> name) (elem name tokens)
+            for_
+                [ "readStoredRecordUnder"
+                , "storedOriginRecord"
+                , "storedRecordVersion"
+                , "reenterStoredReportedObject"
+                , "reenterStoredOwnedObject"
+                , "reobserveOwnedIdentity"
+                , "projectOwnershipManifest"
+                , "admitOwnershipManifestRemainders"
+                , "releaseManifestRemainder"
+                ]
+                $ \name ->
+                    assertBool ("Colima cleanup must retain " <> name) (elem name tokens)
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
                 native <- readFile (packageRoot </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Posix.hs")
                 clauses <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionClauseTokens "posixReleaseManifestEntry" native)
                 let nativeTokens = concat clauses
-                for_ ["expectedRoot", "identityOfStatus", "manifestEntryIdentity", "manifestEntryKind",
-                      "openFdAt", "nofollow", "c_manifestUnlinkAt", "fileSynchronise",
-                      "manifestEntryStatusAt", "isDoesNotExistError"] $ \name ->
-                    assertBool ("raw namespace clearing must retain " <> name) (elem name nativeTokens)
+                for_
+                    [ "expectedRoot"
+                    , "identityOfStatus"
+                    , "manifestEntryIdentity"
+                    , "manifestEntryKind"
+                    , "openFdAt"
+                    , "nofollow"
+                    , "c_manifestUnlinkAt"
+                    , "fileSynchronise"
+                    , "manifestEntryStatusAt"
+                    , "isDoesNotExistError"
+                    ]
+                    $ \name ->
+                        assertBool ("raw namespace clearing must retain " <> name) (elem name nativeTokens)
             SourceGuard.countHaskellIdentifier "reenterOwnedObject" source @?= 0
             SourceGuard.countHaskellIdentifier "bindOriginRecord" source @?= 0
             SourceGuard.countHaskellIdentifier "readVersionedRecordUnder" source @?= 0
@@ -1460,13 +1664,23 @@ storedCallerAdoptionTests =
             for_ ["getSymbolicLinkStatus", "createDirectory", "createLink", "removeDirectory", "removeLink"] $ \name -> do
                 SourceGuard.countHaskellIdentifier name native @?= 0
                 SourceGuard.countHaskellIdentifier name (name <> " target") @?= 1
-            for_ ["posixObserveIdentity", "posixOpenExclusive", "posixCreateDirectory", "posixCreateFile",
-                  "posixLinkNoReplace", "posixRemoveObject", "posixSyncParent",
-                  "posixObserveOwnershipManifest", "posixReleaseManifestEntry"] $ \name -> do
-                clauses <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionClauseTokens name native)
-                let tokens = concat clauses
-                assertBool ("the actual " <> name <> " must retain its parent")
-                    (any (\candidate -> elem candidate tokens) ["withPathParent", "withPathParentResult"])
+            for_
+                [ "posixObserveIdentity"
+                , "posixOpenExclusive"
+                , "posixCreateDirectory"
+                , "posixCreateFile"
+                , "posixLinkNoReplace"
+                , "posixRemoveObject"
+                , "posixSyncParent"
+                , "posixObserveOwnershipManifest"
+                , "posixReleaseManifestEntry"
+                ]
+                $ \name -> do
+                    clauses <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionClauseTokens name native)
+                    let tokens = concat clauses
+                    assertBool
+                        ("the actual " <> name <> " must retain its parent")
+                        (any (\candidate -> elem candidate tokens) ["withPathParent", "withPathParentResult"])
             parent <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "withPathParent" native)
             for_ ["openFdAt", "nofollow", "directory", "cloexec", "bracket", "closeFd"] $ \name ->
                 assertBool ("the shared parent traversal must retain " <> name) (elem name parent)
@@ -1475,68 +1689,89 @@ storedCallerAdoptionTests =
 -- | The same lexical guard is applied to physical production files and violating controls.
 unconstrainedReentryIdentifiers :: String -> [String]
 unconstrainedReentryIdentifiers source =
-    [name | name <- ["reenterOwnedObject", "reenterReportedObject"],
-        SourceGuard.countHaskellIdentifier name source > 0]
-
+    [ name
+    | name <- ["reenterOwnedObject", "reenterReportedObject"]
+    , SourceGuard.countHaskellIdentifier name source > 0
+    ]
 
 computationSiteTests :: [TestTree]
 computationSiteTests =
     [ testCase "physical production sources retain the declared shared computation homes" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-            sources <- concat <$> traverse SourceGuard.readHaskellSources
-                [packageRoot </> "src", packageRoot </> "internal"]
+            sources <-
+                concat
+                    <$> traverse
+                        SourceGuard.readHaskellSources
+                        [packageRoot </> "src", packageRoot </> "internal"]
             let physical = [(SourceGuard.repoRelativePath packageRoot path, source) | (path, source) <- sources]
             SourceGuard.ownershipComputationViolations physical @?= Right []
     , testCase "each shared computation guard rejects its violating module text" $
         for_ controls $ \(label, source, expected) -> do
-            violations <- OwnershipFixture.expectRight
-                (SourceGuard.ownershipComputationViolations [("src/HostBootstrap/Copy.hs", source)])
-            assertBool ("the " <> label <> " guard must bite: " <> show violations)
+            violations <-
+                OwnershipFixture.expectRight
+                    (SourceGuard.ownershipComputationViolations [("src/HostBootstrap/Copy.hs", source)])
+            assertBool
+                ("the " <> label <> " guard must bite: " <> show violations)
                 (any (isInfixOf expected) violations)
     , testCase "ordinary metadata and comment or string mentions are not ownership computations" $ do
-        let source = unlines
-                [ "module HostBootstrap.Metadata where"
-                , "probe path = getFileStatus path"
-                , "-- parseOriginRecord createLink mkKernelObjectIdentity"
-                , "description = \"windows.h CreateHardLinkW\""
-                , "codecName = \"parseOriginRecord\""
-                ]
+        let source =
+                unlines
+                    [ "module HostBootstrap.Metadata where"
+                    , "probe path = getFileStatus path"
+                    , "-- parseOriginRecord createLink mkKernelObjectIdentity"
+                    , "description = \"windows.h CreateHardLinkW\""
+                    , "codecName = \"parseOriginRecord\""
+                    ]
         SourceGuard.ownershipComputationViolations [("src/HostBootstrap/Metadata.hs", source)] @?= Right []
     , testCase "row declarations are neutral but same-named conditional copies are refused" $ do
         let path = "internal/ownership/HostBootstrap/Ownership/Posix.hs"
-            declaration = unlines
-                [ "module Example where"
-                , "refusingPrimitives = OwnershipPrimitive"
-                , "    { rowObserveIdentity = refuse, rowRemoveObject = refuse, rowLinkNoReplace = refuse }"
-                ]
-            effect = unlines
-                [ "module Example where"
-                , "refusingPrimitives row target = do"
-                , "    seen <- rowObserveIdentity row target"
-                , "    rowRemoveObject row target"
-                ]
+            declaration =
+                unlines
+                    [ "module Example where"
+                    , "refusingPrimitives = OwnershipPrimitive"
+                    , "    { rowObserveIdentity = refuse, rowRemoveObject = refuse, rowLinkNoReplace = refuse }"
+                    ]
+            effect =
+                unlines
+                    [ "module Example where"
+                    , "refusingPrimitives row target = do"
+                    , "    seen <- rowObserveIdentity row target"
+                    , "    rowRemoveObject row target"
+                    ]
         SourceGuard.ownershipComputationViolations [(path, declaration)] @?= Right []
-        violations <- OwnershipFixture.expectRight
-            (SourceGuard.ownershipComputationViolations [(path, effect)])
-        assertBool "a refusal-like binding name cannot exempt actual copied effects"
+        violations <-
+            OwnershipFixture.expectRight
+                (SourceGuard.ownershipComputationViolations [(path, effect)])
+        assertBool
+            "a refusal-like binding name cannot exempt actual copied effects"
             (any (isInfixOf "identity-conditional act") violations)
-
     ]
   where
     controls =
-        [ ("kernel identity", "module Copy where\ncopy path = mkKernelObjectIdentity 1 (getFileStatus path)\n",
-            "kernel identity")
+        [
+            ( "kernel identity"
+            , "module Copy where\ncopy path = mkKernelObjectIdentity 1 (getFileStatus path)\n"
+            , "kernel identity"
+            )
         , ("no-replace link", "module Copy where\ncopy = createLink\n", "no-replace link")
-        , ("foreign no-replace link", "module Copy where\nforeign import capi unsafe \"windows.h CreateHardLinkW\" copy :: IO ()\n",
-            "no-replace link")
-        , ("identity act", "module Copy where\ncopy row target = do\n    seen <- rowObserveIdentity row target\n    rowRemoveObject row target\n",
-            "identity-conditional act")
-        , ("act definition", "module Copy where\nreobserveOwnedIdentity token = pure token\n",
-            "shared definition")
+        ,
+            ( "foreign no-replace link"
+            , "module Copy where\nforeign import capi unsafe \"windows.h CreateHardLinkW\" copy :: IO ()\n"
+            , "no-replace link"
+            )
+        ,
+            ( "identity act"
+            , "module Copy where\ncopy row target = do\n    seen <- rowObserveIdentity row target\n    rowRemoveObject row target\n"
+            , "identity-conditional act"
+            )
+        ,
+            ( "act definition"
+            , "module Copy where\nreobserveOwnedIdentity token = pure token\n"
+            , "shared definition"
+            )
         , ("origin codec", "module Copy where\nparseOriginRecord bytes = Right bytes\n", "origin record codec")
         , ("scoped read definition", "module Copy where\nreadWholeObject row target = pure target\n", "shared definition")
         ]
-
 
 creatingOriginTests :: [TestTree]
 creatingOriginTests =
@@ -1571,16 +1806,18 @@ creatingOriginTests =
                 linkFault <- newIORef Nothing
                 let cleanupFault = OwnershipProbeFailed "withdraw fixture staging" "injected refusal"
                     row = withOwnershipRow ownershipRowForHost $ \primitives ->
-                        ownershipRow (primitives
-                            { rowLinkNoReplace = \source destination -> do
-                                outcome <- rowLinkNoReplace primitives source destination
-                                case outcome of
-                                    Left fault -> writeIORef linkFault (Just fault)
-                                    Right () -> pure ()
-                                pure outcome
-                            , rowRemoveObject = \path ->
-                                if refuseCleanup then pure (Left cleanupFault) else rowRemoveObject primitives path
-                            })
+                        ownershipRow
+                            ( primitives
+                                { rowLinkNoReplace = \source destination -> do
+                                    outcome <- rowLinkNoReplace primitives source destination
+                                    case outcome of
+                                        Left fault -> writeIORef linkFault (Just fault)
+                                        Right () -> pure ()
+                                    pure outcome
+                                , rowRemoveObject = \path ->
+                                    if refuseCleanup then pure (Left cleanupFault) else rowRemoveObject primitives path
+                                }
+                            )
                 result <- publishOwnedFile row recorded payload staging
                 observed <- readIORef linkFault >>= maybe (assertFailure "the actual link did not refuse") pure
                 case observed of
@@ -1612,8 +1849,15 @@ creatingOriginTests =
 
 -- | Real observation and durable publication precede each host creating-producer case.
 withHostRecordedFile ::
-    (forall session object. ProtectedSession session -> Recorded session object ->
-        Payload -> FilePath -> FilePath -> RecordKey -> IO ()) ->
+    ( forall session object.
+      ProtectedSession session ->
+      Recorded session object ->
+      Payload ->
+      FilePath ->
+      FilePath ->
+      RecordKey ->
+      IO ()
+    ) ->
     IO ()
 withHostRecordedFile use =
     withEntry $ \session -> do
@@ -1622,8 +1866,12 @@ withHostRecordedFile use =
             payload = mkPayload "managed bytes"
         key <- expectKey "creating-origin"
         result <- enterOwnedObject ownershipRowForHost session target $ \entered -> do
-            saved <- recordOwnedOrigin ownershipRowForHost entered (OwnedFile (payloadDigest payload))
-                (\record -> Right () <$ publishRawTapeRecord session key (renderOriginRecord record))
+            saved <-
+                recordOwnedOrigin
+                    ownershipRowForHost
+                    entered
+                    (OwnedFile (payloadDigest payload))
+                    (\record -> Right () <$ publishRawTapeRecord session key (renderOriginRecord record))
             case saved of
                 Left fault -> pure (Left fault)
                 Right recorded -> Right () <$ use session recorded payload target staging key
@@ -1679,21 +1927,32 @@ entryLifetimeTests =
             held <- withProtectedEntry store $ \session -> do
                 let tape = recordTape session tapeSubject
                 result <- enterOwnedObject row session target $ \entered -> do
-                    recorded <- recordOwnedOrigin row entered (OwnedFile (payloadDigest payload))
-                        (publishFreshRecord tape key) >>= OwnershipFixture.expectRight
+                    recorded <-
+                        recordOwnedOrigin
+                            row
+                            entered
+                            (OwnedFile (payloadDigest payload))
+                            (publishFreshRecord tape key)
+                            >>= OwnershipFixture.expectRight
                     identity <- publishOwnedFile row recorded payload staging >>= OwnershipFixture.expectRight
-                    bound <- bindOwnedIdentity row recorded identity (publishBoundRecord tape key)
-                        >>= OwnershipFixture.expectRight
+                    bound <-
+                        bindOwnedIdentity row recorded identity (publishBoundRecord tape key)
+                            >>= OwnershipFixture.expectRight
                     releasable <- reobserveOwnedIdentity row bound >>= OwnershipFixture.expectRight
                     before <- expectTapeRecord session key
-                    let release = releaseOwnedObject row releasable
-                            (\_ -> forgetRecordAtVersion tape key (protectedRecordVersion before))
+                    let release =
+                            releaseOwnedObject
+                                row
+                                releasable
+                                (\_ -> forgetRecordAtVersion tape key (protectedRecordVersion before))
                     writeIORef deferred (Just release)
                     writeIORef beforeRef (Just before)
                     writeIORef identityRef (Just identity)
                     onForeignThread $
-                        assertEntryRefused "actual foreign-thread release"
-                            "the protected session belongs to another thread" release
+                        assertEntryRefused
+                            "actual foreign-thread release"
+                            "the protected session belongs to another thread"
+                            release
                     ByteString.readFile target >>= (@?= "live entry payload")
                     expectTapeRecord session key >>= (@?= before)
                     withOwnershipRow row (\primitives -> rowObserveIdentity primitives target)
@@ -1712,11 +1971,15 @@ entryLifetimeTests =
             retried <- withProtectedEntry store $ \session -> do
                 readProtectedRecord session key >>= (@?= Right (Just before))
                 let tape = recordTape session tapeSubject
-                stored <- readStoredOrigin tape key >>= OwnershipFixture.expectRight
-                    >>= maybe (assertFailure "the preserved origin disappeared") pure
+                stored <-
+                    readStoredOrigin tape key
+                        >>= OwnershipFixture.expectRight
+                        >>= maybe (assertFailure "the preserved origin disappeared") pure
                 result <- reenterStoredOwnedObject row session target stored $ \bound -> do
                     releasable <- reobserveOwnedIdentity row bound >>= OwnershipFixture.expectRight
-                    releaseOwnedObject row releasable
+                    releaseOwnedObject
+                        row
+                        releasable
                         (\_ -> forgetRecordAtVersion tape key (storedRecordVersion stored))
                 OwnershipFixture.expectRight result
                 readProtectedRecord session key >>= (@?= Right Nothing)
@@ -1753,12 +2016,15 @@ entryLifetimeTests =
             for_ edges $ \(name, next) -> do
                 tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens name primitive)
                 assertBool (name <> " must consume " <> next) (elem next tokens)
-            floorTokens <- OwnershipFixture.expectRight
-                (SourceGuard.haskellDefinitionTokens "verifyProtectedSession" protected)
-            assertBool "the public check consumes the existing runtime floor"
+            floorTokens <-
+                OwnershipFixture.expectRight
+                    (SourceGuard.haskellDefinitionTokens "verifyProtectedSession" protected)
+            assertBool
+                "the public check consumes the existing runtime floor"
                 (elem "withActiveProtectedSession" floorTokens)
             for_ ["Entered", "Recorded", "Bound", "Releasable"] $ \name ->
-                assertBool (name <> " retains the actual nominal session")
+                assertBool
+                    (name <> " retains the actual nominal session")
                     (isInfixOf [name, "(", "ProtectedSession", "session", ")"] (SourceGuard.haskellTokens internal))
     ]
 
@@ -1775,29 +2041,33 @@ entryLifetimeActions session = do
     key <- expectKey "entry-lifetime-stored"
     record <- expectBound (bindOriginRecord identity (originRecord kind OriginAbsent))
     _ <- publishRawTapeRecord session key (renderOriginRecord record)
-    stored <- readStoredOrigin (recordTape session tapeSubject) key
-        >>= OwnershipFixture.expectRight >>= maybe (assertFailure "the actual stored origin disappeared") pure
+    stored <-
+        readStoredOrigin (recordTape session tapeSubject) key
+            >>= OwnershipFixture.expectRight
+            >>= maybe (assertFailure "the actual stored origin disappeared") pure
     result <- enterReportedObject session "/lifetime/target" OriginAbsent $ \entered -> do
         recorded <- recordReportedOrigin entered (mkOwnerClaim "entry-lifetime-owner") (\_ -> pure (Right ())) >>= OwnershipFixture.expectRight
         bound <- bindReportedIdentity recorded identity (\_ -> pure (Right ())) >>= OwnershipFixture.expectRight
         releasable <- OwnershipFixture.expectRight (reobserveReportedIdentity bound (OriginPresent identity))
-        pure (Right
-            [ ("kernel entry", enterOwnedObject row session "/lifetime/kernel" never)
-            , ("reported entry", enterReportedObject session "/lifetime/reported" OriginAbsent never)
-            , ("stored kernel entry", reenterStoredOwnedObject row session "/lifetime/stored-kernel" stored never)
-            , ("stored reported entry", reenterStoredReportedObject session "/lifetime/stored-reported" stored never)
-            , ("kernel record", unitOwnership (recordOwnedOrigin row entered kind never))
-            , ("reported record", unitOwnership (recordReportedOrigin entered (mkOwnerClaim "entry-lifetime-owner") never))
-            , ("directory creation", unitOwnership (createOwnedDirectory row recorded))
-            , ("file publication", unitOwnership (publishOwnedFile row recorded (mkPayload "lifetime bytes") "/lifetime/stage"))
-            , ("kernel binding", unitOwnership (bindOwnedIdentity row recorded identity never))
-            , ("reported binding", unitOwnership (bindReportedIdentity recorded identity never))
-            , ("kernel re-observation", unitOwnership (reobserveOwnedIdentity row bound))
-            , ("kernel release", releaseOwnedObject row releasable never)
-            , ("kernel removal recovery", resumeOwnedRemoval row bound never)
-            , ("reported release", releaseReportedObject releasable OriginAbsent never)
-            , ("resumed reported removal", resumeReportedRemoval bound OriginAbsent never)
-            ])
+        pure
+            ( Right
+                [ ("kernel entry", enterOwnedObject row session "/lifetime/kernel" never)
+                , ("reported entry", enterReportedObject session "/lifetime/reported" OriginAbsent never)
+                , ("stored kernel entry", reenterStoredOwnedObject row session "/lifetime/stored-kernel" stored never)
+                , ("stored reported entry", reenterStoredReportedObject session "/lifetime/stored-reported" stored never)
+                , ("kernel record", unitOwnership (recordOwnedOrigin row entered kind never))
+                , ("reported record", unitOwnership (recordReportedOrigin entered (mkOwnerClaim "entry-lifetime-owner") never))
+                , ("directory creation", unitOwnership (createOwnedDirectory row recorded))
+                , ("file publication", unitOwnership (publishOwnedFile row recorded (mkPayload "lifetime bytes") "/lifetime/stage"))
+                , ("kernel binding", unitOwnership (bindOwnedIdentity row recorded identity never))
+                , ("reported binding", unitOwnership (bindReportedIdentity recorded identity never))
+                , ("kernel re-observation", unitOwnership (reobserveOwnedIdentity row bound))
+                , ("kernel release", releaseOwnedObject row releasable never)
+                , ("kernel removal recovery", resumeOwnedRemoval row bound never)
+                , ("reported release", releaseReportedObject releasable OriginAbsent never)
+                , ("resumed reported removal", resumeReportedRemoval bound OriginAbsent never)
+                ]
+            )
     OwnershipFixture.expectRight result
 
 unitOwnership :: IO (Either OwnershipFault result) -> IO (Either OwnershipFault ())
@@ -1828,19 +2098,22 @@ wholeObjectReadTests =
             withOwnershipRow hostRow $ \primitives -> do
                 probe <- newIORef Nothing
                 callerMask <- getMaskingState
-                let row = ownershipRow (primitives
-                        { rowOpenExclusive = \path -> do
-                            state <- getMaskingState
-                            assertBool "acquisition is masked" (state /= Unmasked)
-                            captureActualRead probe primitives path
-                        , rowReadObject = \handle -> do
-                            getMaskingState >>= (@?= callerMask)
-                            rowReadObject primitives handle
-                        , rowCloseHandle = \handle -> do
-                            state <- getMaskingState
-                            assertBool "cleanup is masked" (state /= Unmasked)
-                            rowCloseHandle primitives handle
-                        })
+                let row =
+                        ownershipRow
+                            ( primitives
+                                { rowOpenExclusive = \path -> do
+                                    state <- getMaskingState
+                                    assertBool "acquisition is masked" (state /= Unmasked)
+                                    captureActualRead probe primitives path
+                                , rowReadObject = \handle -> do
+                                    getMaskingState >>= (@?= callerMask)
+                                    rowReadObject primitives handle
+                                , rowCloseHandle = \handle -> do
+                                    state <- getMaskingState
+                                    assertBool "cleanup is masked" (state /= Unmasked)
+                                    rowCloseHandle primitives handle
+                                }
+                            )
                 readWholeObject row target >>= (@?= Right bytes)
                 assertActualHandleClosed probe
                 ByteString.readFile target >>= (@?= bytes)
@@ -1851,16 +2124,19 @@ wholeObjectReadTests =
                     probe <- newIORef Nothing
                     let readFault = OwnershipProbeFailed "read the fixture" "typed read refusal"
                         closeFault = OwnershipProbeFailed "close the fixture" "typed close refusal"
-                        row = ownershipRow (primitives
-                            { rowOpenExclusive = captureActualRead probe primitives
-                            , rowReadObject = \handle -> do
-                                actual <- rowReadObject primitives handle
-                                actual @?= Right bytes
-                                pure (if failRead then Left readFault else actual)
-                            , rowCloseHandle = \handle -> do
-                                actual <- rowCloseHandle primitives handle
-                                pure (if failClose then Left closeFault else actual)
-                            })
+                        row =
+                            ownershipRow
+                                ( primitives
+                                    { rowOpenExclusive = captureActualRead probe primitives
+                                    , rowReadObject = \handle -> do
+                                        actual <- rowReadObject primitives handle
+                                        actual @?= Right bytes
+                                        pure (if failRead then Left readFault else actual)
+                                    , rowCloseHandle = \handle -> do
+                                        actual <- rowCloseHandle primitives handle
+                                        pure (if failClose then Left closeFault else actual)
+                                    }
+                                )
                     readWholeObject row target >>= (@?= Left (if failRead then readFault else closeFault))
                     assertActualHandleClosed probe
     , testCase "a synchronous read exception retains its primary error even when cleanup throws" $
@@ -1868,17 +2144,20 @@ wholeObjectReadTests =
             withWholeObjectRead $ \hostRow target bytes ->
                 withOwnershipRow hostRow $ \primitives -> do
                     probe <- newIORef Nothing
-                    let row = ownershipRow (primitives
-                            { rowOpenExclusive = captureActualRead probe primitives
-                            , rowReadObject = \handle -> do
-                                rowReadObject primitives handle >>= (@?= Right bytes)
-                                throwIO (userError "primary read exception")
-                            , rowCloseHandle = \handle -> do
-                                actual <- rowCloseHandle primitives handle
-                                if throwCleanup
-                                    then throwIO (AssertionFailed "cleanup must not replace the read exception")
-                                    else pure actual
-                            })
+                    let row =
+                            ownershipRow
+                                ( primitives
+                                    { rowOpenExclusive = captureActualRead probe primitives
+                                    , rowReadObject = \handle -> do
+                                        rowReadObject primitives handle >>= (@?= Right bytes)
+                                        throwIO (userError "primary read exception")
+                                    , rowCloseHandle = \handle -> do
+                                        actual <- rowCloseHandle primitives handle
+                                        if throwCleanup
+                                            then throwIO (AssertionFailed "cleanup must not replace the read exception")
+                                            else pure actual
+                                    }
+                                )
                     outcome <- try (readWholeObject row target)
                     case (outcome :: Either IOException (Either OwnershipFault ByteString)) of
                         Left failure -> ioeGetErrorString failure @?= "primary read exception"
@@ -1891,15 +2170,18 @@ wholeObjectReadTests =
                 ready <- newEmptyMVar
                 gate <- newEmptyMVar
                 completed <- newEmptyMVar
-                let row = ownershipRow (primitives
-                        { rowOpenExclusive = captureActualRead probe primitives
-                        , rowReadObject = \handle -> do
-                            getMaskingState >>= (@?= Unmasked)
-                            actual <- rowReadObject primitives handle
-                            actual @?= Right bytes
-                            putMVar ready ()
-                            takeMVar gate >>= \() -> pure actual
-                        })
+                let row =
+                        ownershipRow
+                            ( primitives
+                                { rowOpenExclusive = captureActualRead probe primitives
+                                , rowReadObject = \handle -> do
+                                    getMaskingState >>= (@?= Unmasked)
+                                    actual <- rowReadObject primitives handle
+                                    actual @?= Right bytes
+                                    putMVar ready ()
+                                    takeMVar gate >>= \() -> pure actual
+                                }
+                            )
                 reader <- forkFinally (readWholeObject row target) $ \outcome -> do
                     _ <- tryPutMVar ready ()
                     putMVar completed outcome
@@ -1920,25 +2202,31 @@ wholeObjectReadTests =
                         _ <- rowCloseHandle primitives handle
                         assertFailure "the absent path unexpectedly opened"
                     Left fault -> do
-                        let row = ownershipRow (primitives
-                                { rowReadObject = \_ -> error "an open refusal reached read"
-                                , rowCloseHandle = \_ -> error "an open refusal reached close"
-                                })
+                        let row =
+                                ownershipRow
+                                    ( primitives
+                                        { rowReadObject = \_ -> error "an open refusal reached read"
+                                        , rowCloseHandle = \_ -> error "an open refusal reached close"
+                                        }
+                                    )
                         readWholeObject row missing >>= (@?= Left fault)
     , testCase "a cleanup exception propagates after a successful actual read" $
         withWholeObjectRead $ \hostRow target bytes ->
             withOwnershipRow hostRow $ \primitives -> do
                 probe <- newIORef Nothing
-                let row = ownershipRow (primitives
-                        { rowOpenExclusive = captureActualRead probe primitives
-                        , rowReadObject = \handle -> do
-                            actual <- rowReadObject primitives handle
-                            actual @?= Right bytes
-                            pure actual
-                        , rowCloseHandle = \handle -> do
-                            _ <- rowCloseHandle primitives handle
-                            throwIO (userError "close exception after a successful read")
-                        })
+                let row =
+                        ownershipRow
+                            ( primitives
+                                { rowOpenExclusive = captureActualRead probe primitives
+                                , rowReadObject = \handle -> do
+                                    actual <- rowReadObject primitives handle
+                                    actual @?= Right bytes
+                                    pure actual
+                                , rowCloseHandle = \handle -> do
+                                    _ <- rowCloseHandle primitives handle
+                                    throwIO (userError "close exception after a successful read")
+                                }
+                            )
                 outcome <- try (readWholeObject row target)
                 case (outcome :: Either IOException (Either OwnershipFault ByteString)) of
                     Left failure -> ioeGetErrorString failure @?= "close exception after a successful read"
@@ -1997,5 +2285,4 @@ scopedReadAdoptionTests =
             assertBool "payload verification uses the shared read" (elem "readWholeObject" checked)
             for_ ["rowOpenExclusive", "rowReadObject", "rowCloseHandle"] $ \name ->
                 SourceGuard.countHaskellIdentifier name source @?= 0
-
     ]

@@ -30,7 +30,6 @@ import qualified Data.Text.Encoding as TextEncoding
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Encoding (getLocaleEncoding, mkTextEncoding, setLocaleEncoding)
 import HostBootstrap.DocValidator (findRepoRoot)
-import HostBootstrap.Effect.ChildGroup (ChildGroup, askChildGroupToStop, awaitChildGroupExit, killChildGroup, withChildGroupProcess)
 import HostBootstrap.Effect (
     BoundedRun (..),
     CapturedRun (..),
@@ -55,6 +54,7 @@ import HostBootstrap.Effect (
     runCaptured,
     workingDirectoryEntryArguments,
  )
+import HostBootstrap.Effect.ChildGroup (ChildGroup, askChildGroupToStop, awaitChildGroupExit, killChildGroup, withChildGroupProcess)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (AbsExe, HostTool (Curl, Docker, Lima, Wsl), hostToolProcessArguments, mkAbsExe)
 import HostBootstrap.Lift (
@@ -72,12 +72,12 @@ import HostBootstrap.Lift (
     mkSelfRef,
     selfCommand,
  )
-import HostBootstrap.Substrate (Arch (Amd64), Substrate (Substrate), SubstrateName (LinuxCpu))
 import HostBootstrap.Lift.Context (emptyVMStack, vmContext)
 import HostBootstrap.Ownership.Posix (posixOwnershipSupported)
+import HostBootstrap.Substrate (Arch (Amd64), Substrate (Substrate), SubstrateName (LinuxCpu))
 import PlatformPath (hostFixturePath)
-import qualified SourceGuard
 import SealedExportInventory (pinnedExportLists)
+import qualified SourceGuard
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, listDirectory)
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (..), exitWith)
@@ -112,28 +112,43 @@ tests =
                 doesFileExist oldPath >>= (@?= False)
                 rawVocabulary <- ByteString.readFile privatePath
                 vocabulary <- either (assertFailure . show) (pure . Text.unpack) (TextEncoding.decodeUtf8' rawVocabulary)
-                private <- maybe (assertFailure "the private command vocabulary unit is absent") pure
-                    (SourceGuard.namedStanza "library effect-command-internal" description)
+                private <-
+                    maybe
+                        (assertFailure "the private command vocabulary unit is absent")
+                        pure
+                        (SourceGuard.namedStanza "library effect-command-internal" description)
                 SourceGuard.fieldValues "visibility" private @?= ["private"]
                 SourceGuard.fieldValues "hs-source-dirs" private @?= ["internal/effect-command"]
                 SourceGuard.fieldModules "exposed-modules" private @?= [vocabularyModule]
                 SourceGuard.fieldValues "build-depends" private
                     @?= ["base", ">=4.18", "&&", "<5", "hostbootstrap-core:handoff-implementation-internal"]
-                public <- maybe (assertFailure "the public library stanza is absent") pure
-                    (SourceGuard.mainLibraryStanza description)
-                assertBool "the public library imports the shared command unit"
+                public <-
+                    maybe
+                        (assertFailure "the public library stanza is absent")
+                        pure
+                        (SourceGuard.mainLibraryStanza description)
+                assertBool
+                    "the public library imports the shared command unit"
                     (elem "hostbootstrap-core:effect-command-internal" (SourceGuard.fieldValues "build-depends" public))
-                assertBool "the main library has no second declaration owner"
+                assertBool
+                    "the main library has no second declaration owner"
                     (notElem vocabularyModule (SourceGuard.fieldModules "exposed-modules" public))
                 length (filter (== vocabularyModule) (SourceGuard.fieldModules "reexported-modules" public)) @?= 1
                 effective <- either assertFailure pure (SourceGuard.effectiveMainExposedModules description)
                 assertBool "the existing module remains public through its reexport" (elem vocabularyModule effective)
-                expected <- maybe (assertFailure "the public vocabulary export pin is absent") pure
-                    (lookup vocabularyModule pinnedExportLists)
+                expected <-
+                    maybe
+                        (assertFailure "the public vocabulary export pin is absent")
+                        pure
+                        (lookup vocabularyModule pinnedExportLists)
                 SourceGuard.moduleExportTokens vocabularyModule vocabulary @?= Just (SourceGuard.haskellTokens expected)
-                testComponent <- maybe (assertFailure "the core test component is absent") pure
-                    (SourceGuard.namedStanza "test-suite hostbootstrap-core-test" description)
-                assertBool "effect consumers compile through the public package"
+                testComponent <-
+                    maybe
+                        (assertFailure "the core test component is absent")
+                        pure
+                        (SourceGuard.namedStanza "test-suite hostbootstrap-core-test" description)
+                assertBool
+                    "effect consumers compile through the public package"
                     (notElem "hostbootstrap-core:effect-command-internal" (SourceGuard.fieldValues "build-depends" testComponent))
         , testCase "the shell quoter has exactly one definition site" $ do
             sources <- commandComposingSources
@@ -146,7 +161,8 @@ tests =
             definitions @?= [("core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Quote.hs", 2)]
         , testCase "a where binding cannot hide a second shell quoter" $
             quoterDefinitions "f = value\n  where shellQuoteArg x = x\n" @?= 1
-        , testGroup "PowerShell single quotes"
+        , testGroup
+            "PowerShell single quotes"
             [ testCase ("U+" ++ show (fromEnum quote)) $
                 powerShellQuoteArg ['O', quote, 'N'] @?= ['\'', 'O', quote, quote, 'N', '\'']
             | quote <- ['\'', '\x2018', '\x2019', '\x201a', '\x201b']
@@ -407,8 +423,7 @@ trackedScriptFiles root = do
                         ]
     collect root
 
-{- | Directory-only exclusions, retaining repository-relative anchored paths.
--}
+-- | Directory-only exclusions, retaining repository-relative anchored paths.
 ignoredDirectoryPatterns :: FilePath -> IO [String]
 ignoredDirectoryPatterns root = do
     patterns <- lines <$> readFile (root </> ".gitignore")
@@ -464,11 +479,12 @@ answer the same question in two places.
 commandComposingSources :: IO [(FilePath, String)]
 commandComposingSources = do
     root <- repoRoot
-    sources <- fmap concat . traverse (SourceGuard.readHaskellSources . (root </>)) $
-        [ "core" </> "hostbootstrap-core" </> "src"
-        , "core" </> "hostbootstrap-core" </> "internal"
-        , "demo" </> "src"
-        ]
+    sources <-
+        fmap concat . traverse (SourceGuard.readHaskellSources . (root </>)) $
+            [ "core" </> "hostbootstrap-core" </> "src"
+            , "core" </> "hostbootstrap-core" </> "internal"
+            , "demo" </> "src"
+            ]
     pure [(SourceGuard.repoRelativePath root path, source) | (path, source) <- sources]
 
 quoterDefinitions :: String -> Int
@@ -487,9 +503,21 @@ hasLaunch :: String -> Bool
 hasLaunch source =
     any
         (\name -> SourceGuard.countHaskellIdentifier name source > 0)
-        [ "createProcess", "withCreateProcess", "spawnProcess", "spawnCommand", "callProcess"
-        , "callCommand", "readProcess", "readProcessWithExitCode", "readCreateProcess"
-        , "readCreateProcessWithExitCode", "rawSystem", "system", "executeFile", "forkProcess", "startProcess"
+        [ "createProcess"
+        , "withCreateProcess"
+        , "spawnProcess"
+        , "spawnCommand"
+        , "callProcess"
+        , "callCommand"
+        , "readProcess"
+        , "readProcessWithExitCode"
+        , "readCreateProcess"
+        , "readCreateProcessWithExitCode"
+        , "rawSystem"
+        , "system"
+        , "executeFile"
+        , "forkProcess"
+        , "startProcess"
         ]
 
 repoRoot :: IO FilePath
@@ -740,11 +768,12 @@ readScopedProbePids :: FilePath -> IO (Maybe (Int, Int))
 readScopedProbePids path = do
     exists <- doesFileExist path
     bytes <- if exists then ByteString.readFile path else pure ByteString.empty
-    pure $ if ByteString.null bytes || ByteString.last bytes /= 10
-        then Nothing
-        else case traverse readMaybe (words (Text.unpack (TextEncoding.decodeUtf8 bytes))) of
-            Just [leader, descendant] | leader > 0 && descendant > 0 -> Just (leader, descendant)
-            _ -> Nothing
+    pure $
+        if ByteString.null bytes || ByteString.last bytes /= 10
+            then Nothing
+            else case traverse readMaybe (words (Text.unpack (TextEncoding.decodeUtf8 bytes))) of
+                Just [leader, descendant] | leader > 0 && descendant > 0 -> Just (leader, descendant)
+                _ -> Nothing
 
 awaitScopedProbePids :: FilePath -> IO (Int, Int)
 awaitScopedProbePids path = go (200 :: Int)
@@ -761,9 +790,12 @@ awaitScopedProbeGone alive subject = go (100 :: Int)
   where
     go remaining = do
         present <- alive
-        if not present then pure () else
-            if remaining == 0 then assertFailure (subject ++ " survived scoped teardown")
-            else threadDelay 25000 >> go (remaining - 1)
+        if not present
+            then pure ()
+            else
+                if remaining == 0
+                    then assertFailure (subject ++ " survived scoped teardown")
+                    else threadDelay 25000 >> go (remaining - 1)
 
 scopedProbeGroup :: Int -> IO Int
 scopedProbeGroupAlive :: Int -> IO Bool
@@ -878,9 +910,12 @@ assertPidsGone path = do
   where
     awaitGone remaining process = do
         alive <- processAlive process
-        if not alive then pure () else
-            if remaining == 0 then assertFailure ("process survived group teardown: " ++ show process)
-            else threadDelay 25000 >> awaitGone (remaining - 1) process
+        if not alive
+            then pure ()
+            else
+                if remaining == 0
+                    then assertFailure ("process survived group teardown: " ++ show process)
+                    else threadDelay 25000 >> awaitGone (remaining - 1) process
 
 processAlive :: Int -> IO Bool
 #if defined(mingw32_HOST_OS)
@@ -913,7 +948,8 @@ effectPolicyCases =
             interpretHostEffects environment FailFast (resolvedConfig []) [RunHostCommand (hostCommand Docker ["ps"]), ReleaseGlobalWslWall ["wall"]]
                 >>= (@?= Left (EffectCommandUnavailable "docker" "docker not found on this host"))
             events >>= (@?= [])
-    , testGroup "BestEffort skip reasons"
+    , testGroup
+        "BestEffort skip reasons"
         [ testCase name $
             withPolicyFixture $ \environment events executable -> do
                 interpretHostEffects environment (BestEffort "teardown") (resolvedConfig []) [RunHostCommand (selfCommand executable (probeArguments ["exit", "7", out, err]))] >>= (@?= Right ())

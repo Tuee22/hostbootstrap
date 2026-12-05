@@ -310,6 +310,15 @@ library network-port-internal
   build-depends:
       base >=4.18 && <5
 
+library network-scope-internal
+  import: warnings
+  visibility: private
+  hs-source-dirs: internal/network-scope
+  exposed-modules:
+      HostBootstrap.Network.Scope
+  build-depends:
+      base >=4.18 && <5
+
 library lifecycle-dependency-internal
   import: warnings
   visibility: private
@@ -361,6 +370,16 @@ library reverse-executor-internal
     , hostbootstrap-core:handoff-implementation-internal
     , hostbootstrap-core:reverse-descent-internal
 
+library service-handle-internal
+  import: warnings
+  visibility: private
+  hs-source-dirs: internal/service-handle
+  exposed-modules: HostBootstrap.Service.Handle.Internal
+  build-depends:
+      base >=4.18 && <5
+    , filepath
+    , text
+
 library handoff-implementation-internal
   import: warnings
   visibility: private
@@ -401,6 +420,7 @@ library handoff-implementation-internal
       HostBootstrap.Lifecycle.Mode
       HostBootstrap.Lifecycle.Plan
       HostBootstrap.Lifecycle.Prepared
+      HostBootstrap.Lifecycle.Prepared.Fixture
       HostBootstrap.Lifecycle.Prepared.Internal
       HostBootstrap.Lifecycle.ResourceRecord
       HostBootstrap.Lifecycle.Rooted
@@ -447,6 +467,7 @@ library handoff-implementation-internal
     , hostbootstrap-core:reverse-root-intent-internal
     , hostbootstrap-core:ownership-internal
     , hostbootstrap-core:plan-resource-internal
+    , hostbootstrap-core:service-handle-internal
     , memory
     , safe-exceptions
     , text
@@ -625,6 +646,7 @@ library
     , hostbootstrap-core:colima-backend-internal
     , hostbootstrap-core:colima-ownership-internal
     , hostbootstrap-core:network-port-internal
+    , hostbootstrap-core:network-scope-internal
     , hostbootstrap-core:ownership-internal
     , hostbootstrap-core:plan-resource-internal
     , hostbootstrap-core:readiness-internal
@@ -784,6 +806,7 @@ test-suite hostbootstrap-core-test
       HarnessSpec
       IncusSpec
       IdentityInstallSpec
+      PrivateFile
       LimaSpec
       Wsl2Spec
       WslDiskSpec
@@ -823,6 +846,7 @@ test-suite hostbootstrap-core-test
     , hostbootstrap-core:harness-lifecycle-internal
     , hostbootstrap-core:harness-close-internal
     , hostbootstrap-core:handoff-implementation-internal
+    , hostbootstrap-core:service-handle-internal
     , hostbootstrap-core:handoff-completion-internal
     , hostbootstrap-core:failed-up-internal
     , hostbootstrap-core:lifecycle-representation-internal
@@ -855,11 +879,13 @@ test-suite hostbootstrap-core-test
         , HostBootstrap.Handoff.Internal
         , HostBootstrap.Handoff.Rooted
         , HostBootstrap.Lifecycle.Plan as TestLifecyclePlan
+        , HostBootstrap.Lifecycle.Execution.Internal as TestExecutionInternal
         , HostBootstrap.Lifecycle.FrameExecutor as TestFrameExecutor
         , HostBootstrap.Lifecycle.Rooted as TestRootedSession
         , HostBootstrap.Lifecycle.Rooted.Node as TestRootedNode
         , HostBootstrap.Lifecycle.Rooted.Receipt as TestRootedReceipt
         , HostBootstrap.Lifecycle.Prepared.Internal as TestPreparedGate
+        , HostBootstrap.Lifecycle.Prepared.Fixture as TestPreparedFixture
         , HostBootstrap.Lifecycle.RootedPlan as TestRootedPlan
         , HostBootstrap.Lifecycle.RootedPlan.Testing as TestCatalogFixtures
         , HostBootstrap.ProjectPlan.Handoff.Internal as TestForwardHandoff
@@ -895,10 +921,13 @@ test-suite hostbootstrap-provider-live-linux-cpu
     , directory
     , filepath
     , hostbootstrap-core
+    , hostbootstrap-core:handoff-implementation-internal
     , hostbootstrap-core:lifecycle-representation-internal
     , process
     , temporary
     , text
+  mixins:
+      hostbootstrap-core:handoff-implementation-internal (HostBootstrap.Lifecycle.Prepared.Fixture)
   -- This suite is compiled everywhere and decides at runtime whether its subject
   -- is available, because a component excluded from the default build is a
   -- component no gate compiles: it went fifteen days without compiling behind a

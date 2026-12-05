@@ -161,9 +161,10 @@ verifyDockerGroupWith runSudo observeSocket user = do
                     (owningGroup, writable) <- socket
                     if owningGroup `notElem` words out
                         then Left (user ++ " is not a member of Docker socket group " ++ owningGroup)
-                        else if not writable
-                            then Left ("Docker socket is not writable by owning group " ++ owningGroup)
-                            else Right ()
+                        else
+                            if not writable
+                                then Left ("Docker socket is not writable by owning group " ++ owningGroup)
+                                else Right ()
     pure (either (Left . ("could not verify Docker group access: " ++) . displayException) id result)
 
 readDockerSocketGroup :: IO (Either String (String, Bool))

@@ -18,7 +18,7 @@ async function navigateToDemo(page: Page): Promise<void> {
 // purescript-bridge types) renders its tabs, and the budget view it fetches
 // from the warp/wai API reports that the demo's pods fit the budget.
 
-test("the SPA renders all three tabs", async ({ page }) => {
+test("the SPA renders all four tabs (Overview, Budget, Status, Accelerator)", async ({ page }) => {
   await navigateToDemo(page);
   await expect(page.getByRole("heading", { name: "hostbootstrap-demo" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Overview" })).toBeVisible();

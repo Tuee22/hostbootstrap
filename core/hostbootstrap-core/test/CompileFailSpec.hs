@@ -4,8 +4,8 @@ module CompileFailSpec (tests, assertNativeLinkNoReplacePreservesDestination, wi
 
 import Control.Exception (onException)
 import Control.Monad (forM, forM_, unless)
+import Data.Aeson ((.!=), (.:), (.:?))
 import qualified Data.Aeson as Aeson
-import Data.Aeson ((.:), (.:?), (.!=))
 import Data.Aeson.Types (Parser, parseEither)
 import qualified Data.ByteString as ByteString
 import Data.Char (isAlphaNum, isDigit, isSpace, isUpper, toUpper)
@@ -28,9 +28,9 @@ import System.Directory (
     findExecutable,
     getCurrentDirectory,
     getModificationTime,
+    getTemporaryDirectory,
     listDirectory,
     removeDirectoryRecursive,
-    getTemporaryDirectory,
     withCurrentDirectory,
  )
 import System.Environment (getEnvironment, getExecutablePath)
@@ -111,14 +111,16 @@ ownershipCompileFailCases rejectsWith =
 
 failedUpCompileFailCases :: (FilePath -> NonEmpty String -> result) -> [result]
 failedUpCompileFailCases rejectsWith =
-    [ rejectsWith "CoerceFailedUpAuthorityRoles.hs"
+    [ rejectsWith
+        "CoerceFailedUpAuthorityRoles.hs"
         ( "Couldn't match type 'FailedScopeA' with 'FailedScopeB' arising from a use of 'coerce'"
             :| [ "Couldn't match type 'FailedPlanA' with 'FailedPlanB' arising from a use of 'coerce'"
                , "Couldn't match type 'FailedBrokerA' with 'FailedBrokerB' arising from a use of 'coerce'"
                , "Couldn't match type 'FailedCatalogA' with 'FailedCatalogB' arising from a use of 'coerce'"
                ]
         )
-    , rejectsWith "OpenFailedUpAuthority.hs"
+    , rejectsWith
+        "OpenFailedUpAuthority.hs"
         ("does not export any children (constructors, class methods or field names) called 'FailedUpUnwindAuthority'" :| [])
     , rejectsWith "FailedUpAsDestroyAuthority.hs" ("Couldn't match type: RootInvocationAuthority" :| [])
     ]
@@ -160,22 +162,26 @@ compileFailCases ::
     (FilePath -> NonEmpty String -> result) ->
     [result]
 compileFailCases rejectsWith =
-    [ rejectsWith "FinalizeProjectSpecWithScopeKind.hs"
+    [ rejectsWith
+        "FinalizeProjectSpecWithScopeKind.hs"
         ("Couldn't match expected type 'ProjectCodec (Production projectId) specDigest cfg' with actual type 'ScopeKind'" :| [])
-    , rejectsWith "SwapForwardChildProjectorFrames.hs"
+    , rejectsWith
+        "SwapForwardChildProjectorFrames.hs"
         ("Couldn't match expected type 'ParentFrameId' with actual type 'ChildFrameId'" :| [])
     , rejectsWith
         "ImportProtectedPublication.hs"
         ("Could not load module 'HostBootstrap.Protected.Publication'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:ownership-internal'" :| [])
-    , rejectsWith "ImportFailedUpAuthority.hs"
+    , rejectsWith
+        "ImportFailedUpAuthority.hs"
         ("Could not load module 'HostBootstrap.Authority.FailedUp.Internal'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:failed-up-internal'" :| [])
     , rejectsWith
         "ImportClusterOwnership.hs"
         ("Could not load module 'HostBootstrap.Cluster.Ownership'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:cluster-ownership-internal'" :| [])
     , rejectsWith
         "ForgeWallReceiptAndAuthority.hs"
-        ("Illegal term-level use of the type constructor 'WallReceipt'"
-            :| ["Illegal term-level use of the type constructor 'WallAuthority'"])
+        ( "Illegal term-level use of the type constructor 'WallReceipt'"
+            :| ["Illegal term-level use of the type constructor 'WallAuthority'"]
+        )
     , rejectsWith
         "ImportRawHostWallLocation.hs"
         ( "Module 'HostBootstrap.Wsl2.GlobalWall.Host' does not export 'openHostWallLocation'"
@@ -430,26 +436,36 @@ compileFailCases rejectsWith =
         (("Module 'HostBootstrap.Lift' does not export 'sanitizedLaunch'") :| ["Module 'HostBootstrap.Lift' does not export 'withLifecycleProcessRouteLaunchKernel'"])
     , rejectsWith
         "OpenFrameExecutorGate.hs"
-        (("Module 'HostBootstrap.Lifecycle.Prepared' does not export 'mintPreparedGate'") :| ["Module 'HostBootstrap.Lifecycle.Prepared' does not export 'readFencedPreparedGatePackageKernel'"
-        , "Module 'HostBootstrap.Lifecycle.Prepared' does not export 'readPreparedGatePackagesKernel'"
-        , "Module 'HostBootstrap.Lifecycle.Prepared' does not export 'renderPreparedNodeKeysKernel'"])
+        ( ("Module 'HostBootstrap.Lifecycle.Prepared' does not export 'mintPreparedGate'")
+            :| [ "Module 'HostBootstrap.Lifecycle.Prepared' does not export 'readFencedPreparedGatePackageKernel'"
+               , "Module 'HostBootstrap.Lifecycle.Prepared' does not export 'readPreparedGatePackagesKernel'"
+               , "Module 'HostBootstrap.Lifecycle.Prepared' does not export 'recordDurableUnknown'"
+               , "Module 'HostBootstrap.Lifecycle.Prepared' does not export 'renderPreparedNodeKeysKernel'"
+               ]
+        )
     , rejectsWith
         "OpenImmediateTargetProjection.hs"
         (("Module 'HostBootstrap.ProjectPlan' does not export 'withImmediateTargetKernel'") :| [])
     , rejectsWith
         "OpenRootedPlanCatalog.hs"
-        (("Module 'HostBootstrap.Lifecycle.Session' does not export 'RootedPlanCatalog'") :| ["Module 'HostBootstrap.Lifecycle.Session' does not export 'rootedPlanCatalogManifestKernel'"
-        , "Module 'HostBootstrap.Lifecycle.Session' does not export 'rootedPlanCatalogManifestMatchesKernel'"
-        , "Module 'HostBootstrap.Lifecycle.Session' does not export 'rootedPlanCatalogRecordIdentityKernel'"
-        , "Module 'HostBootstrap.Lifecycle.Session' does not export 'withRootedPlanCatalogEdgeKernel'"
-        , "Module 'HostBootstrap.Lifecycle.Session' does not export 'withRootedPlanCatalogEntriesKernel'"
-        , "Module 'HostBootstrap.Lifecycle.Session' does not export 'withRootedPlanCatalogFrameKernel'"
-        , "Module 'HostBootstrap.Lifecycle.Session' does not export 'withRootedPlanCatalogKernel'"
-        , "Module 'HostBootstrap.Lifecycle.Session' does not export 'withRootedPlanCatalogRootKernel'"])
+        ( ("Module 'HostBootstrap.Lifecycle.Session' does not export 'RootedPlanCatalog'")
+            :| [ "Module 'HostBootstrap.Lifecycle.Session' does not export 'rootedPlanCatalogManifestKernel'"
+               , "Module 'HostBootstrap.Lifecycle.Session' does not export 'rootedPlanCatalogManifestMatchesKernel'"
+               , "Module 'HostBootstrap.Lifecycle.Session' does not export 'rootedPlanCatalogRecordIdentityKernel'"
+               , "Module 'HostBootstrap.Lifecycle.Session' does not export 'withRootedPlanCatalogEdgeKernel'"
+               , "Module 'HostBootstrap.Lifecycle.Session' does not export 'withRootedPlanCatalogEntriesKernel'"
+               , "Module 'HostBootstrap.Lifecycle.Session' does not export 'withRootedPlanCatalogFrameKernel'"
+               , "Module 'HostBootstrap.Lifecycle.Session' does not export 'withRootedPlanCatalogKernel'"
+               , "Module 'HostBootstrap.Lifecycle.Session' does not export 'withRootedPlanCatalogRootKernel'"
+               ]
+        )
     , rejectsWith
         "OpenCatalogForwardHandoff.hs"
-        (("Module 'HostBootstrap.ProjectPlan' does not export 'CatalogForwardHandoff'") :| ["Module 'HostBootstrap.ProjectPlan' does not export 'withCatalogForwardHandoffKernel'"
-        , "Module 'HostBootstrap.ProjectPlan' does not export 'withCatalogForwardProcessInputsKernel'"])
+        ( ("Module 'HostBootstrap.ProjectPlan' does not export 'CatalogForwardHandoff'")
+            :| [ "Module 'HostBootstrap.ProjectPlan' does not export 'withCatalogForwardHandoffKernel'"
+               , "Module 'HostBootstrap.ProjectPlan' does not export 'withCatalogForwardProcessInputsKernel'"
+               ]
+        )
     , rejectsWith
         "OpenFinalizedForwardChildProjector.hs"
         (("an item called 'FinalizedProjectSpec' is exported, but it does not export any children (constructors, class methods or field names) called 'FinalizedProjectSpec'") :| ["Module 'HostBootstrap.ProjectPlan.Construct' does not export 'withFinalizedForwardChildProjectionKernel'"])
@@ -470,16 +486,22 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'ValidatedLifecycleContext'") :| [])
     , rejectsWith
         "CoerceValidatedLifecycleContextRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'SpecificationA' with 'SpecificationB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ConfigurationA' with 'ConfigurationB' arising from a use of 'coerce'"
-        , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'SpecificationA' with 'SpecificationB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ConfigurationA' with 'ConfigurationB' arising from a use of 'coerce'"
+               , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CrossValidatedLifecycleContextIndices.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB'") :| ["Couldn't match type 'SpecificationA' with 'SpecificationB'"
-        , "Couldn't match type 'PlanA' with 'PlanB'"
-        , "Couldn't match type 'ConfigurationA' with 'ConfigurationB'"
-        , "Couldn't match type 'FrameA' with 'FrameB'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB'")
+            :| [ "Couldn't match type 'SpecificationA' with 'SpecificationB'"
+               , "Couldn't match type 'PlanA' with 'PlanB'"
+               , "Couldn't match type 'ConfigurationA' with 'ConfigurationB'"
+               , "Couldn't match type 'FrameA' with 'FrameB'"
+               ]
+        )
     , rejectsWith
         "EscapeValidatedLifecycleContextFrame.hs"
         (("Couldn't match type 'frame' with 'SelectedFrame'") :| [])
@@ -488,23 +510,32 @@ compileFailCases rejectsWith =
         ("Module 'HostBootstrap.Lifecycle.Context' does not export 'mintValidatedLifecycleContext'" :| ["Module 'HostBootstrap.Lifecycle.Context' does not export 'withValidatedRootLifecycleContext'"])
     , rejectsWith
         "ValidatedLifecycleContextAsAuthority.hs"
-        (("Couldn't match expected type: AcquisitionJournal Scope Plan Broker") :| ["Couldn't match expected type: LifecycleCursor Scope Plan Frame Broker VerbUp ExecutePhase"
-        , "Couldn't match expected type: CommandAuthority Scope Plan Frame Broker VerbUp ExecutePhase"])
+        ( ("Couldn't match expected type: AcquisitionJournal Scope Plan Broker")
+            :| [ "Couldn't match expected type: LifecycleCursor Scope Plan Frame Broker VerbUp ExecutePhase"
+               , "Couldn't match expected type: CommandAuthority Scope Plan Frame Broker VerbUp ExecutePhase"
+               ]
+        )
     , rejectsWith
         "ImportLifecycleContextInternal.hs"
         ("Could not load module 'HostBootstrap.Lifecycle.Context.Internal'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal'." :| [])
     , rejectsWith
         "CoerceLifecycleEntryRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerbUp' with 'VerbDown' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerbUp' with 'VerbDown' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CrossLifecycleEntryIndices.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB'") :| ["Couldn't match type 'PlanA' with 'PlanB'"
-        , "Couldn't match type 'FrameA' with 'FrameB'"
-        , "Couldn't match type 'BrokerA' with 'BrokerB'"
-        , "Couldn't match type 'VerbUp' with 'VerbDown'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB'"
+               , "Couldn't match type 'FrameA' with 'FrameB'"
+               , "Couldn't match type 'BrokerA' with 'BrokerB'"
+               , "Couldn't match type 'VerbUp' with 'VerbDown'"
+               ]
+        )
     , rejectsWith
         "ImportCommandLifecycleEntry.hs"
         (("Could not load module 'HostBootstrap.Command.LifecycleEntry'. it is a hidden module") :| [])
@@ -516,14 +547,17 @@ compileFailCases rejectsWith =
         (("Module 'HostBootstrap.Command' does not export 'withPreparedRootReverseDescentKernel'") :| [])
     , rejectsWith
         "OpenLifecycleEntryEvidence.hs"
-        ("an item called 'LifecycleEntry' is exported, but it does not export any children (constructors, class methods or field names) called 'RootUpLifecycleEntry'" :| ["an item called 'LifecycleEntry' is exported, but it does not export any children (constructors, class methods or field names) called 'RootDownLifecycleEntry'", "an item called 'LifecycleEntry' is exported, but it does not export any children (constructors, class methods or field names) called 'RootDestroyLifecycleEntry'"])
+        ("an item called 'LifecycleEntry' is exported, but it does not export any children (constructors, class methods or field names) called 'RootDestroyLifecycleEntry', 'RootDownLifecycleEntry', 'RootUpLifecycleEntry'" :| [])
     , rejectsWith
         "ValidatedLifecycleContextAsLifecycleEntry.hs"
         (("Couldn't match expected type: LifecycleEntry Scope Plan Frame Broker VerbUp") :| [])
     , rejectsWith
         "LifecycleEntryAsRawEvidence.hs"
-        (("Couldn't match expected type: CommandAuthority Scope Plan Frame Broker VerbUp ExecutePhase") :| ["Couldn't match expected type: AcquisitionJournal Scope Plan Broker"
-        , "Couldn't match expected type: LifecycleCursor Scope Plan Frame Broker VerbUp ExecutePhase"])
+        ( ("Couldn't match expected type: CommandAuthority Scope Plan Frame Broker VerbUp ExecutePhase")
+            :| [ "Couldn't match expected type: AcquisitionJournal Scope Plan Broker"
+               , "Couldn't match expected type: LifecycleCursor Scope Plan Frame Broker VerbUp ExecutePhase"
+               ]
+        )
     , rejectsWith
         "RawReverseInputsAsLifecycleEntry.hs"
         ( "Couldn't match expected type: LifecycleEntry Scope Plan Frame Broker VerbDown with actual type: RootInvocationAuthority Scope Broker VerbDown"
@@ -557,30 +591,42 @@ compileFailCases rejectsWith =
         (("Couldn't match type 'ConfigA' with 'ConfigB'") :| [])
     , rejectsWith
         "CoercePlannedStepObservationRoles.hs"
-        (("Couldn't match type 'ObservationScopeA' with 'ObservationScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'ObservationPlanA' with 'ObservationPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ObservationConfigA' with 'ObservationConfigB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ObservationScopeA' with 'ObservationScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'ObservationPlanA' with 'ObservationPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ObservationConfigA' with 'ObservationConfigB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "ForgePlanResourceProjection.hs"
         (("Illegal term-level use of the type constructor 'PlannedResource'") :| ["Illegal term-level use of the type constructor 'PlannedEdge'"])
     , rejectsWith
         "CoercePlannedResourceRoles.hs"
-        (("Couldn't match type 'ResourceScopeA' with 'ResourceScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'ResourcePlanA' with 'ResourcePlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ResourceIdentityA' with 'ResourceIdentityB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ResourceKindA' with 'ResourceKindB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ResourceFrameA' with 'ResourceFrameB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ResourceScopeA' with 'ResourceScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'ResourcePlanA' with 'ResourcePlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ResourceIdentityA' with 'ResourceIdentityB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ResourceKindA' with 'ResourceKindB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ResourceFrameA' with 'ResourceFrameB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CoercePlannedEdgeRoles.hs"
-        (("Couldn't match type 'EdgeScopeA' with 'EdgeScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'EdgePlanA' with 'EdgePlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'TargetIdentityA' with 'TargetIdentityB' arising from a use of 'coerce'"
-        , "Couldn't match type 'TargetKindA' with 'TargetKindB' arising from a use of 'coerce'"
-        , "Couldn't match type 'TargetFrameA' with 'TargetFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DependencyIdentityA' with 'DependencyIdentityB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DependencyKindA' with 'DependencyKindB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DependencyFrameA' with 'DependencyFrameB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'EdgeScopeA' with 'EdgeScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'EdgePlanA' with 'EdgePlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'TargetIdentityA' with 'TargetIdentityB' arising from a use of 'coerce'"
+               , "Couldn't match type 'TargetKindA' with 'TargetKindB' arising from a use of 'coerce'"
+               , "Couldn't match type 'TargetFrameA' with 'TargetFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DependencyIdentityA' with 'DependencyIdentityB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DependencyKindA' with 'DependencyKindB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DependencyFrameA' with 'DependencyFrameB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CrossPlanFramePlannedProjection.hs"
-        (("Couldn't match type 'ForeignProjectionPlan' with 'ProjectionPlan'") :| ["Couldn't match type 'ForeignTargetFrame' with 'TargetFrame'"
-        , "Couldn't match type 'ForeignDependencyFrame' with 'DependencyFrame'"])
+        ( ("Couldn't match type 'ForeignProjectionPlan' with 'ProjectionPlan'")
+            :| [ "Couldn't match type 'ForeignTargetFrame' with 'TargetFrame'"
+               , "Couldn't match type 'ForeignDependencyFrame' with 'DependencyFrame'"
+               ]
+        )
     , rejectsWith
         "EscapePlannedResourceIndices.hs"
         (("Couldn't match type 'resourceId' with 'ChosenResourceIdentity'") :| ["Couldn't match type 'frame' with 'ChosenResourceFrame'"])
@@ -592,18 +638,24 @@ compileFailCases rejectsWith =
         (("Couldn't match expected type 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal:HostBootstrap.Lifecycle.Plan.PlannedStep Scope Plan ConfigurationIdentity (Configuration Scope)' with actual type 'Step'") :| [])
     , rejectsWith
         "CrossAuthorityChain.hs"
-        (("Couldn't match type 'ForeignScope' with 'Scope'") :| ["Couldn't match type 'AuthorityPlan' with 'Plan'"
-        , "Couldn't match type 'Frame' with 'AuthorityFrame'"
-        , "Couldn't match type 'Broker' with 'AuthorityBroker'"
-        , "Couldn't match type 'VerbDown' with 'VerbUp'"
-        , "Couldn't match type 'PreparePhase' with 'ExecutePhase'"])
+        ( ("Couldn't match type 'ForeignScope' with 'Scope'")
+            :| [ "Couldn't match type 'AuthorityPlan' with 'Plan'"
+               , "Couldn't match type 'Frame' with 'AuthorityFrame'"
+               , "Couldn't match type 'Broker' with 'AuthorityBroker'"
+               , "Couldn't match type 'VerbDown' with 'VerbUp'"
+               , "Couldn't match type 'PreparePhase' with 'ExecutePhase'"
+               ]
+        )
     , rejectsWith
         "CrossCursorChain.hs"
-        (("Couldn't match type 'ForeignScope' with 'Scope'") :| ["Couldn't match type 'CursorPlan' with 'Plan'"
-        , "Couldn't match type 'CursorFrame' with 'Frame'"
-        , "Couldn't match type 'CursorBroker' with 'Broker'"
-        , "Couldn't match type 'VerbDown' with 'VerbUp'"
-        , "Couldn't match type 'PreparePhase' with 'ExecutePhase'"])
+        ( ("Couldn't match type 'ForeignScope' with 'Scope'")
+            :| [ "Couldn't match type 'CursorPlan' with 'Plan'"
+               , "Couldn't match type 'CursorFrame' with 'Frame'"
+               , "Couldn't match type 'CursorBroker' with 'Broker'"
+               , "Couldn't match type 'VerbDown' with 'VerbUp'"
+               , "Couldn't match type 'PreparePhase' with 'ExecutePhase'"
+               ]
+        )
     , rejectsWith
         "CrossPlanCurrentFrameTeardown.hs"
         (("Couldn't match type 'PlanB' with 'PlanA'") :| [])
@@ -630,11 +682,14 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'SubtreeSettled'") :| ["Illegal term-level use of the type constructor 'DestroySettled'"])
     , rejectsWith
         "CoerceSubtreeSettlementRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DestroyScopeA' with 'DestroyScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DestroyPlanA' with 'DestroyPlanB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DestroyScopeA' with 'DestroyScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DestroyPlanA' with 'DestroyPlanB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CrossSubtreeDescentSettlement.hs"
         ( "Couldn't match type 'PlanA' with 'PlanB'"
@@ -665,23 +720,32 @@ compileFailCases rejectsWith =
         ("Couldn't match type: [Char] with: hostbootstrap-core-0.1.0.0:authority-internal:HostBootstrap.Authority.Kernel.ProjectVerb Verb" :| [])
     , rejectsWith
         "CrossFrameTeardownPipeline.hs"
-        (("Couldn't match type 'OpenFrameA' with 'OpenFrameB'") :| ["Couldn't match type 'SuccessorFrameA' with 'SuccessorFrameB'"
-        , "Couldn't match type 'WorkFrameB' with 'WorkFrameA'"
-        , "Couldn't match type 'SettlementFrameB' with 'SettlementFrameA'"])
+        ( ("Couldn't match type 'OpenFrameA' with 'OpenFrameB'")
+            :| [ "Couldn't match type 'SuccessorFrameA' with 'SuccessorFrameB'"
+               , "Couldn't match type 'WorkFrameB' with 'WorkFrameA'"
+               , "Couldn't match type 'SettlementFrameB' with 'SettlementFrameA'"
+               ]
+        )
     , rejectsWith
         "CoerceTeardownFrameRoles.hs"
-        (("Couldn't match type 'ForestFrameA' with 'ForestFrameB' arising from a use of 'coerce'") :| ["Couldn't match type 'ProgressFrameA' with 'ProgressFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CompletedFrameA' with 'CompletedFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'AuthorizationFrameA' with 'AuthorizationFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreDescentFrameA' with 'PreDescentFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ChildrenFrameA' with 'ChildrenFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'WorkFrameA' with 'WorkFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'SettledFrameA' with 'SettledFrameB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ForestFrameA' with 'ForestFrameB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'ProgressFrameA' with 'ProgressFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CompletedFrameA' with 'CompletedFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'AuthorizationFrameA' with 'AuthorizationFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreDescentFrameA' with 'PreDescentFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ChildrenFrameA' with 'ChildrenFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'WorkFrameA' with 'WorkFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'SettledFrameA' with 'SettledFrameB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "ForgeTeardownWork.hs"
-        (("Illegal term-level use of the type constructor 'LocalWork'") :| ["Illegal term-level use of the type constructor 'DescentWork'"
-        , "Data constructor not in scope: LocalTeardownWork"
-        , "Data constructor not in scope: DescentTeardownWork"])
+        ( ("Illegal term-level use of the type constructor 'LocalWork'")
+            :| [ "Illegal term-level use of the type constructor 'DescentWork'"
+               , "Data constructor not in scope: LocalTeardownWork"
+               , "Data constructor not in scope: DescentTeardownWork"
+               ]
+        )
     , rejectsWith
         "LocalWorkAsDescentWork.hs"
         ("Couldn't match type: DescentWork Scope Plan Frame ChildFrame VerbDestroy with: LocalWork Scope Plan Frame VerbDestroy" :| [])
@@ -711,38 +775,47 @@ compileFailCases rejectsWith =
         ("Couldn't match type: TeardownAuthorizationPoint Scope Plan Frame VerbDestroy with: PreDescentStep Scope Plan Frame VerbDestroy" :| [])
     , rejectsWith
         "CoerceTeardownWorkRoles.hs"
-        (("Couldn't match type 'WorkScopeA' with 'WorkScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'WorkPlanA' with 'WorkPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'WorkFrameA' with 'WorkFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'WorkVerbA' with 'WorkVerbB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LocalScopeA' with 'LocalScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LocalPlanA' with 'LocalPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LocalFrameA' with 'LocalFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LocalVerbA' with 'LocalVerbB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DescentScopeA' with 'DescentScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DescentPlanA' with 'DescentPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DescentParentA' with 'DescentParentB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DescentChildA' with 'DescentChildB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DescentVerbA' with 'DescentVerbB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'WorkScopeA' with 'WorkScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'WorkPlanA' with 'WorkPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'WorkFrameA' with 'WorkFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'WorkVerbA' with 'WorkVerbB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LocalScopeA' with 'LocalScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LocalPlanA' with 'LocalPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LocalFrameA' with 'LocalFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LocalVerbA' with 'LocalVerbB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DescentScopeA' with 'DescentScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DescentPlanA' with 'DescentPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DescentParentA' with 'DescentParentB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DescentChildA' with 'DescentChildB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DescentVerbA' with 'DescentVerbB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "ImportTeardownInternal.hs"
         ("Could not load module 'HostBootstrap.Teardown.Internal'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal'." :| [])
     , rejectsWith
         "OpenReverseDescentSubstrate.hs"
-        (("Module 'HostBootstrap.Teardown' does not export 'BoundReverseDescent'") :| ["Module 'HostBootstrap.Teardown' does not export 'PreparedReverseDescent'"
-        , "Module 'HostBootstrap.Teardown' does not export 'ReverseDescent'"
-        , "Module 'HostBootstrap.Teardown' does not export 'withBoundReverseDescentKernel'"
-        , "Module 'HostBootstrap.Teardown' does not export 'withPreparedReverseDescentKernel'"
-        , "Module 'HostBootstrap.Teardown' does not export 'withRehydratedBoundReverseDescentKernel'"
-        , "Module 'HostBootstrap.Teardown' does not export 'withReverseDescentLiftContextKernel'"
-        , "Module 'HostBootstrap.Teardown' does not export 'withVerifiedBoundReverseDescentObservationsKernel'"
-        , "Module 'HostBootstrap.Teardown' does not export 'withVerifiedBoundReverseDescentReportKernel'"])
+        ( ("Module 'HostBootstrap.Teardown' does not export 'BoundReverseDescent'")
+            :| [ "Module 'HostBootstrap.Teardown' does not export 'PreparedReverseDescent'"
+               , "Module 'HostBootstrap.Teardown' does not export 'ReverseDescent'"
+               , "Module 'HostBootstrap.Teardown' does not export 'withBoundReverseDescentKernel'"
+               , "Module 'HostBootstrap.Teardown' does not export 'withPreparedReverseDescentKernel'"
+               , "Module 'HostBootstrap.Teardown' does not export 'withRehydratedBoundReverseDescentKernel'"
+               , "Module 'HostBootstrap.Teardown' does not export 'withReverseDescentLiftContextKernel'"
+               , "Module 'HostBootstrap.Teardown' does not export 'withVerifiedBoundReverseDescentObservationsKernel'"
+               , "Module 'HostBootstrap.Teardown' does not export 'withVerifiedBoundReverseDescentReportKernel'"
+               ]
+        )
     , rejectsWith
         "OpenTeardownForestWithCurrentFrame.hs"
         (("Couldn't match type: TeardownPlan scope0 planId0 frame0 verb0 with: CurrentFrame Scope Plan Frame") :| [])
     , rejectsWith
         "DuplicateCurrentFrameTeardown.hs"
-        (("Couldn't match expected type: CurrentFrame Scope Plan Frame"
-            ++ " -> TeardownPlan Scope Plan Frame VerbDown") :| [])
+        ( ( "Couldn't match expected type: CurrentFrame Scope Plan Frame"
+                ++ " -> TeardownPlan Scope Plan Frame VerbDown"
+          )
+            :| []
+        )
     , rejectsWith
         "CallerFrameNameTeardown.hs"
         ("Couldn't match type: [Char] with: HostBootstrap.ProjectPlan.Frame.CurrentFrame Scope Plan Frame" :| [])
@@ -754,8 +827,11 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'TeardownForest'") :| [])
     , rejectsWith
         "OpenReconcilePlanProjectionProducers.hs"
-        (("Module 'HostBootstrap.Reconcile' does not export 'withPlannedEdge'") :| ["Module 'HostBootstrap.Reconcile' does not export 'withPlannedResourceOfKind'"
-        , "Module 'HostBootstrap.Reconcile' does not export 'withProviderGuestAliasProjection'"])
+        ( ("Module 'HostBootstrap.Reconcile' does not export 'withPlannedEdge'")
+            :| [ "Module 'HostBootstrap.Reconcile' does not export 'withPlannedResourceOfKind'"
+               , "Module 'HostBootstrap.Reconcile' does not export 'withProviderGuestAliasProjection'"
+               ]
+        )
     , rejectsWith
         "CoerceDerivedTopologyPlan.hs"
         (("Couldn't match type 'PlanA' with 'PlanB'") :| [])
@@ -891,10 +967,13 @@ compileFailCases rejectsWith =
         (("Couldn't match type 'VerbDestroy' with 'VerbUp'") :| [])
     , rejectsWith
         "QuantifyRecoveredProductionPlanIdentity.hs"
-        (("Couldn't match type: forall freshPlanId. RecoveredProductionLifecycleProfile"
-            ++ " projectId specDigest planDigest freshPlanId brokerGeneration with:"
-            ++ " RecoveredProductionLifecycleProfile projectId specDigest planDigest planId"
-            ++ " brokerGeneration") :| [])
+        ( ( "Couldn't match type: forall freshPlanId. RecoveredProductionLifecycleProfile"
+                ++ " projectId specDigest planDigest freshPlanId brokerGeneration with:"
+                ++ " RecoveredProductionLifecycleProfile projectId specDigest planDigest planId"
+                ++ " brokerGeneration"
+          )
+            :| []
+        )
     , rejectsWith
         "CrossIndexedRecoveredProductionProfile.hs"
         (("Couldn't match type 'SpecB' with 'SpecA'") :| [])
@@ -912,9 +991,12 @@ compileFailCases rejectsWith =
         (("Couldn't match type: Harness Project Run with: Production Project") :| [])
     , rejectsWith
         "QuantifyRecoveredProjectPlanIdentity.hs"
-        (("Couldn't match type: forall freshPlanId. ProjectPlan"
-            ++ " (Production projectId) specDigest freshPlanId configId cfg with:"
-            ++ " ProjectPlan (Production projectId) specDigest planId configId cfg") :| [])
+        ( ( "Couldn't match type: forall freshPlanId. ProjectPlan"
+                ++ " (Production projectId) specDigest freshPlanId configId cfg with:"
+                ++ " ProjectPlan (Production projectId) specDigest planId configId cfg"
+          )
+            :| []
+        )
     , rejectsWith
         "ReselectReturnedRecoveredProjectPlan.hs"
         (("Couldn't match type 'planId' with 'ChosenPlan'") :| [])
@@ -956,12 +1038,18 @@ compileFailCases rejectsWith =
         ("Could not load module 'HostBootstrap.Service.Internal'. it is a hidden module in the package 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal'" :| [])
     , rejectsWith
         "OpenProjectCodecReindex.hs"
-        (("an item called 'ProjectCodec' is exported, but it does not export any children (constructors, class methods or field names) called 'ProjectCodec'") :| ["Module 'HostBootstrap.Config.Class' does not export 'installedCodecSpecDigest'"
-        , "Module 'HostBootstrap.Config.Class' does not export 'reindexProjectCodecKernel'"])
+        ( ("an item called 'ProjectCodec' is exported, but it does not export any children (constructors, class methods or field names) called 'ProjectCodec'")
+            :| [ "Module 'HostBootstrap.Config.Class' does not export 'installedCodecSpecDigest'"
+               , "Module 'HostBootstrap.Config.Class' does not export 'reindexProjectCodecKernel'"
+               ]
+        )
     , rejectsWith
         "OpenFinalizedServiceRegistryReindex.hs"
-        (("Module 'HostBootstrap.Service' does not export 'FinalizedServiceDefinition'") :| ["an item called 'FinalizedServiceRegistry' is exported, but it does not export any children (constructors, class methods or field names) called 'FinalizedServiceRegistry'"
-        , "Module 'HostBootstrap.Service' does not export 'reindexFinalizedServiceRegistryKernel'"])
+        ( ("Module 'HostBootstrap.Service' does not export 'FinalizedServiceDefinition'")
+            :| [ "an item called 'FinalizedServiceRegistry' is exported, but it does not export any children (constructors, class methods or field names) called 'FinalizedServiceRegistry'"
+               , "Module 'HostBootstrap.Service' does not export 'reindexFinalizedServiceRegistryKernel'"
+               ]
+        )
     , rejectsWith
         "CoerceProjectCodecSpec.hs"
         (("Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'") :| [])
@@ -995,42 +1083,42 @@ compileFailCases rejectsWith =
     , rejectsWith
         "RawReadiness.hs"
         ("Illegal term-level use of the type constructor 'PollPolicy'" :| ["Illegal term-level use of the type constructor 'Micros'", "Illegal term-level use of the type constructor 'Ready'"])
-      , rejectsWith
-          "RawProbe.hs"
-          ("Illegal term-level use of the type constructor 'Probe'" :| [])
-      , rejectsWith
-          "EscapeProbe.hs"
-          ("Couldn't match type 'probeId' with 'EscapedProbe' arising from a use of 'coerce'" :| [])
-      , rejectsWith
-          "DockerProbeForCluster.hs"
-          ("Couldn't match type 'DockerResource' with 'ClusterResource'" :| [])
-      , rejectsWith
-          "CallerMintedBackendProbe.hs"
-          ("Variable not in scope: withBackendProbe" :| [])
-      , rejectsWith
-          "ImportReadinessKernel.hs"
-          ("Could not load module 'HostBootstrap.Readiness.Kernel'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:readiness-internal'" :| [])
-      , rejectsWith
-          "CoerceReadyPlan.hs"
-          ("Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'" :| [])
-      , rejectsWith
-          "CoerceProbePlan.hs"
-          ("Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'" :| [])
+    , rejectsWith
+        "RawProbe.hs"
+        ("Illegal term-level use of the type constructor 'Probe'" :| [])
+    , rejectsWith
+        "EscapeProbe.hs"
+        ("Couldn't match type 'probeId' with 'EscapedProbe' arising from a use of 'coerce'" :| [])
+    , rejectsWith
+        "DockerProbeForCluster.hs"
+        ("Couldn't match type 'DockerResource' with 'ClusterResource'" :| [])
+    , rejectsWith
+        "CallerMintedBackendProbe.hs"
+        ("Variable not in scope: withBackendProbe" :| [])
+    , rejectsWith
+        "ImportReadinessKernel.hs"
+        ("Could not load module 'HostBootstrap.Readiness.Kernel'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:readiness-internal'" :| [])
+    , rejectsWith
+        "CoerceReadyPlan.hs"
+        ("Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'" :| [])
+    , rejectsWith
+        "CoerceProbePlan.hs"
+        ("Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'" :| [])
     , rejectsWith
         "RawBudget.hs"
         (("Illegal term-level use of the type constructor 'ResourceBudget'") :| [])
-      , rejectsWith
-          "RecordUpdateBudget.hs"
-          ("Not in scope: record field 'budgetCpu'" :| [])
-      , rejectsWith
-          "UpdateConfigArtifactSchema.hs"
-          ("Not in scope: record field 'schemaText'" :| [])
-      , rejectsWith
-          "MemorySourceAsCpu.hs"
-          ("Couldn't match expected type 'CpuSource' with actual type 'MemorySource'" :| [])
-      , rejectsWith
-          "ImportWindowsCapacity.hs"
-          ("Could not load module 'HostBootstrap.Cluster.Cordon.WindowsCapacity'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:capacity-internal'" :| [])
+    , rejectsWith
+        "RecordUpdateBudget.hs"
+        ("Not in scope: record field 'budgetCpu'" :| [])
+    , rejectsWith
+        "UpdateConfigArtifactSchema.hs"
+        ("Not in scope: record field 'schemaText'" :| [])
+    , rejectsWith
+        "MemorySourceAsCpu.hs"
+        ("Couldn't match expected type 'CpuSource' with actual type 'MemorySource'" :| [])
+    , rejectsWith
+        "ImportWindowsCapacity.hs"
+        ("Could not load module 'HostBootstrap.Cluster.Cordon.WindowsCapacity'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:capacity-internal'" :| [])
     , rejectsWith
         "CrossPlanBudgetWorkload.hs"
         (("Couldn't match type 'PlanB' with 'PlanA'") :| [])
@@ -1128,55 +1216,64 @@ compileFailCases rejectsWith =
         (("Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'") :| ["Couldn't match type 'OperationA' with 'OperationB' arising from a use of 'coerce'"])
     , rejectsWith
         "CrossPlanColimaConsumer.hs"
-        (("Couldn't match type 'ForeignProviderPlan' with 'ColimaPlan'") :| ["Couldn't match type 'ForeignTopologyPlan' with 'ColimaPlan'"
-        , "Couldn't match type 'ForeignPartitionPlan' with 'ColimaPlan'"
-        , "Couldn't match type 'ForeignReservationPlan' with 'ColimaPlan'"])
+        ( ("Couldn't match type 'ForeignProviderPlan' with 'ColimaPlan'")
+            :| [ "Couldn't match type 'ForeignTopologyPlan' with 'ColimaPlan'"
+               , "Couldn't match type 'ForeignPartitionPlan' with 'ColimaPlan'"
+               , "Couldn't match type 'ForeignReservationPlan' with 'ColimaPlan'"
+               ]
+        )
     , rejectsWith
         "ForgeColimaAuthorities.hs"
-        (("Illegal term-level use of the type constructor 'PreparedColimaWallCall'") :| ["Illegal term-level use of the type constructor 'LiveColimaWall'"
-        , "Illegal term-level use of the type constructor 'ColimaCleanupAuthority'"
-        , "Illegal term-level use of the type constructor 'PreparedColimaCleanupCall'"
-        , "Data constructor not in scope: ColimaOwnedWallObservation"])
+        ( ("Illegal term-level use of the type constructor 'PreparedColimaWallCall'")
+            :| [ "Illegal term-level use of the type constructor 'LiveColimaWall'"
+               , "Illegal term-level use of the type constructor 'ColimaCleanupAuthority'"
+               , "Illegal term-level use of the type constructor 'PreparedColimaCleanupCall'"
+               , "Data constructor not in scope: ColimaOwnedWallObservation"
+               ]
+        )
     , rejectsWith
         "CoerceColimaAuthorityRoles.hs"
-        (("Couldn't match type 'PreparedScopeA' with 'PreparedScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PreparedSpecificationDigestA' with 'PreparedSpecificationDigestB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedPlanA' with 'PreparedPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedConfigurationA' with 'PreparedConfigurationB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedProviderResourceA' with 'PreparedProviderResourceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedProviderFrameA' with 'PreparedProviderFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedBudgetA' with 'PreparedBudgetB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCapabilityA' with 'PreparedCapabilityB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedWallA' with 'PreparedWallB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedWorkloadsA' with 'PreparedWorkloadsB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedPartitionA' with 'PreparedPartitionB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedReservationA' with 'PreparedReservationB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedFenceA' with 'PreparedFenceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LiveScopeA' with 'LiveScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LiveSpecificationDigestA' with 'LiveSpecificationDigestB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LivePlanA' with 'LivePlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LiveConfigurationA' with 'LiveConfigurationB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LiveProviderResourceA' with 'LiveProviderResourceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LiveProviderFrameA' with 'LiveProviderFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LiveWallA' with 'LiveWallB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LiveEpochA' with 'LiveEpochB' arising from a use of 'coerce'"
-        , "Couldn't match type 'LiveFenceA' with 'LiveFenceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CleanupScopeA' with 'CleanupScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CleanupSpecificationDigestA' with 'CleanupSpecificationDigestB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CleanupConfigurationA' with 'CleanupConfigurationB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CleanupProviderResourceA' with 'CleanupProviderResourceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CleanupProviderFrameA' with 'CleanupProviderFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CleanupWallA' with 'CleanupWallB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CleanupEpochA' with 'CleanupEpochB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CleanupFenceA' with 'CleanupFenceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCleanupScopeA' with 'PreparedCleanupScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCleanupSpecificationDigestA' with 'PreparedCleanupSpecificationDigestB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCleanupPlanA' with 'PreparedCleanupPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCleanupConfigurationA' with 'PreparedCleanupConfigurationB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCleanupProviderResourceA' with 'PreparedCleanupProviderResourceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCleanupProviderFrameA' with 'PreparedCleanupProviderFrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCleanupWallA' with 'PreparedCleanupWallB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCleanupEpochA' with 'PreparedCleanupEpochB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCleanupFenceA' with 'PreparedCleanupFenceB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'PreparedScopeA' with 'PreparedScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PreparedSpecificationDigestA' with 'PreparedSpecificationDigestB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedPlanA' with 'PreparedPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedConfigurationA' with 'PreparedConfigurationB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedProviderResourceA' with 'PreparedProviderResourceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedProviderFrameA' with 'PreparedProviderFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedBudgetA' with 'PreparedBudgetB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCapabilityA' with 'PreparedCapabilityB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedWallA' with 'PreparedWallB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedWorkloadsA' with 'PreparedWorkloadsB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedPartitionA' with 'PreparedPartitionB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedReservationA' with 'PreparedReservationB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedFenceA' with 'PreparedFenceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LiveScopeA' with 'LiveScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LiveSpecificationDigestA' with 'LiveSpecificationDigestB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LivePlanA' with 'LivePlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LiveConfigurationA' with 'LiveConfigurationB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LiveProviderResourceA' with 'LiveProviderResourceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LiveProviderFrameA' with 'LiveProviderFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LiveWallA' with 'LiveWallB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LiveEpochA' with 'LiveEpochB' arising from a use of 'coerce'"
+               , "Couldn't match type 'LiveFenceA' with 'LiveFenceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CleanupScopeA' with 'CleanupScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CleanupSpecificationDigestA' with 'CleanupSpecificationDigestB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CleanupConfigurationA' with 'CleanupConfigurationB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CleanupProviderResourceA' with 'CleanupProviderResourceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CleanupProviderFrameA' with 'CleanupProviderFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CleanupWallA' with 'CleanupWallB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CleanupEpochA' with 'CleanupEpochB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CleanupFenceA' with 'CleanupFenceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCleanupScopeA' with 'PreparedCleanupScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCleanupSpecificationDigestA' with 'PreparedCleanupSpecificationDigestB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCleanupPlanA' with 'PreparedCleanupPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCleanupConfigurationA' with 'PreparedCleanupConfigurationB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCleanupProviderResourceA' with 'PreparedCleanupProviderResourceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCleanupProviderFrameA' with 'PreparedCleanupProviderFrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCleanupWallA' with 'PreparedCleanupWallB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCleanupEpochA' with 'PreparedCleanupEpochB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCleanupFenceA' with 'PreparedCleanupFenceB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "ColimaAcquireCallAsCleanupGate.hs"
         (("Couldn't match expected type 'PreparedGate' with actual type 'PreparedColimaWallCall") :| [])
@@ -1191,9 +1288,12 @@ compileFailCases rejectsWith =
         (("Module 'HostBootstrap.Ensure.Colima' does not export 'preparedColimaWallArgs'") :| [])
     , rejectsWith
         "CrossPlanClusterConsumer.hs"
-        (("Couldn't match type 'ForeignClusterPlan' with 'ClusterPlan'") :| ["Couldn't match type 'ForeignProviderPlan' with 'ClusterPlan'"
-        , "Couldn't match type 'ForeignTopologyPlan' with 'ClusterPlan'"
-        , "Couldn't match type 'ForeignSlicePlan' with 'ClusterPlan'"])
+        ( ("Couldn't match type 'ForeignClusterPlan' with 'ClusterPlan'")
+            :| [ "Couldn't match type 'ForeignProviderPlan' with 'ClusterPlan'"
+               , "Couldn't match type 'ForeignTopologyPlan' with 'ClusterPlan'"
+               , "Couldn't match type 'ForeignSlicePlan' with 'ClusterPlan'"
+               ]
+        )
     , rejectsWith
         "RawPlanAsClusterReconcileSource.hs"
         ( "Couldn't match expected type: PlanOwnedClusterConfig scope specDigest0 planId configId0 cfg0 clusterId0 clusterFrame0 providerId providerFrame0 budgetId0 provider0 capabilityId0 wallSpecId0 workloadSetId0 partitionId0 with actual type: ProjectPlan scope specDigest planId configId cfg"
@@ -1211,30 +1311,36 @@ compileFailCases rejectsWith =
         ("Module 'HostBootstrap.Cluster.Reconcile' does not export 'withRecoveredClusterReadiness'" :| [])
     , rejectsWith
         "ForgeClusterAuthorities.hs"
-        (("Illegal term-level use of the type constructor 'PlanOwnedCluster'") :| ["Illegal term-level use of the type constructor 'PlanOwnedClusterConfig'"
-        , "Illegal term-level use of the type constructor 'PreparedClusterReconcile'"
-        , "Data constructor not in scope: ManagedClusterProvision"
-        , "Data constructor not in scope: ForeignClusterProvision"
-        , "Illegal term-level use of the type constructor 'ClusterReconcileCallResult'"
-        , "Illegal term-level use of the type constructor 'PreparedClusterCordon'"
-        , "Illegal term-level use of the type constructor 'ClusterCordonCallResult'"
-        , "Illegal term-level use of the type constructor 'AppliedClusterCordon'"
-        , "Illegal term-level use of the type constructor 'ClusterReadiness'"
-        , "Illegal term-level use of the type constructor 'ClusterReadinessCallResult'"
-        , "Illegal term-level use of the type constructor 'ManagedClusterHandle'"
-        , "Illegal term-level use of the type constructor 'RunningProviderDependency'"])
+        ( ("Illegal term-level use of the type constructor 'PlanOwnedCluster'")
+            :| [ "Illegal term-level use of the type constructor 'PlanOwnedClusterConfig'"
+               , "Illegal term-level use of the type constructor 'PreparedClusterReconcile'"
+               , "Data constructor not in scope: ManagedClusterProvision"
+               , "Data constructor not in scope: ForeignClusterProvision"
+               , "Illegal term-level use of the type constructor 'ClusterReconcileCallResult'"
+               , "Illegal term-level use of the type constructor 'PreparedClusterCordon'"
+               , "Illegal term-level use of the type constructor 'ClusterCordonCallResult'"
+               , "Illegal term-level use of the type constructor 'AppliedClusterCordon'"
+               , "Illegal term-level use of the type constructor 'ClusterReadiness'"
+               , "Illegal term-level use of the type constructor 'ClusterReadinessCallResult'"
+               , "Illegal term-level use of the type constructor 'ManagedClusterHandle'"
+               , "Illegal term-level use of the type constructor 'RunningProviderDependency'"
+               ]
+        )
     , rejectsWith
         "CoerceClusterAuthorityRoles.hs"
-        (("Couldn't match type 'PackagePlanA' with 'PackagePlanB' arising from a use of 'coerce'") :| ["Couldn't match type 'ReconcilePlanA' with 'ReconcilePlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'SettlementPlanA' with 'SettlementPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ReconcileResultPlanA' with 'ReconcileResultPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedCordonPlanA' with 'PreparedCordonPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CordonResultPlanA' with 'CordonResultPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'AppliedCordonPlanA' with 'AppliedCordonPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ReadinessPlanA' with 'ReadinessPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ReadinessResultPlanA' with 'ReadinessResultPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ManagedPlanA' with 'ManagedPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DependencyPlanA' with 'DependencyPlanB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'PackagePlanA' with 'PackagePlanB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'ReconcilePlanA' with 'ReconcilePlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'SettlementPlanA' with 'SettlementPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ReconcileResultPlanA' with 'ReconcileResultPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedCordonPlanA' with 'PreparedCordonPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CordonResultPlanA' with 'CordonResultPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'AppliedCordonPlanA' with 'AppliedCordonPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ReadinessPlanA' with 'ReadinessPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ReadinessResultPlanA' with 'ReadinessResultPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ManagedPlanA' with 'ManagedPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DependencyPlanA' with 'DependencyPlanB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "ImportClusterObservationInternal.hs"
         (("Could not load module 'HostBootstrap.Cluster.Observation.Internal'. it is a hidden module") :| [])
@@ -1255,18 +1361,24 @@ compileFailCases rejectsWith =
         ("Module 'HostBootstrap.Network' does not export 'mkEndpoint'" :| [])
     , rejectsWith
         "CoerceResolvedExposureRoles.hs"
-        (("Couldn't match type 'ResolvedScopeA' with 'ResolvedScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'ResolvedPlanA' with 'ResolvedPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ResolvedClusterA' with 'ResolvedClusterB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ResolvedServiceA' with 'ResolvedServiceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedScopeA' with 'PreparedScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedPlanA' with 'PreparedPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedClusterA' with 'PreparedClusterB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedFrameA' with 'PreparedFrameB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ResolvedScopeA' with 'ResolvedScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'ResolvedPlanA' with 'ResolvedPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ResolvedClusterA' with 'ResolvedClusterB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ResolvedServiceA' with 'ResolvedServiceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedScopeA' with 'PreparedScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedPlanA' with 'PreparedPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedClusterA' with 'PreparedClusterB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedFrameA' with 'PreparedFrameB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CoerceExposureAuthorityRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ClusterA' with 'ClusterB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ServiceA' with 'ServiceB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ClusterA' with 'ClusterB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ServiceA' with 'ServiceB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "OpenClusterBackendExecutor.hs"
         ("Module 'HostBootstrap.Cluster.Backend' does not export 'mkStrongClusterBackend'" :| [])
@@ -1275,8 +1387,11 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'StrongClusterBackend'") :| [])
     , rejectsWith
         "CoerceBudgetEvidenceRoles.hs"
-        (("Couldn't match type 'WorkloadPlanA' with 'WorkloadPlanB' arising from a use of 'coerce'") :| ["Couldn't match type 'SlicePlanA' with 'SlicePlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CapabilityPlanA' with 'CapabilityPlanB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'WorkloadPlanA' with 'WorkloadPlanB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'SlicePlanA' with 'SlicePlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CapabilityPlanA' with 'CapabilityPlanB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "RawReconcile.hs"
         (("Illegal term-level use of the type constructor 'ResourceHandle'") :| [])
@@ -1307,6 +1422,9 @@ compileFailCases rejectsWith =
     , rejectsWith
         "ForgeCompletedMigrationRecoveryProfile.hs"
         (("Illegal term-level use of the type constructor 'CompletedMigrationRecoveryProfile'") :| [])
+    , rejectsWith
+        "CrossMigrationBarrierActivation.hs"
+        ("Couldn't match type 'secondNewPlanDigest' with 'firstNewPlanDigest'" :| [])
     , rejectsWith
         "ForgeRecoveredProjectFrame.hs"
         (("Illegal term-level use of the type constructor 'RecoveredProjectFrame'") :| [])
@@ -1363,11 +1481,14 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'ProviderPhaseAdvance'") :| [])
     , rejectsWith
         "CoerceProviderPhaseAdvanceRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'BackendA' with 'BackendB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ProviderA' with 'ProviderB' arising from a use of 'coerce'"
-        , "Couldn't match type 'SourcePhaseA' with 'SourcePhaseB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PhaseA' with 'PhaseB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'BackendA' with 'BackendB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ProviderA' with 'ProviderB' arising from a use of 'coerce'"
+               , "Couldn't match type 'SourcePhaseA' with 'SourcePhaseB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PhaseA' with 'PhaseB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "ForgeProviderShareSpec.hs"
         (("Illegal term-level use of the type constructor 'ProviderShareSpec'") :| [])
@@ -1391,17 +1512,23 @@ compileFailCases rejectsWith =
         (("Couldn't match type 'backendB' with 'backendA'") :| [])
     , rejectsWith
         "CoerceManagedProviderHandleRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'BackendA' with 'BackendB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ProviderA' with 'ProviderB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PhaseA' with 'PhaseB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'BackendA' with 'BackendB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ProviderA' with 'ProviderB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PhaseA' with 'PhaseB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CoerceManagedProviderShareHandleRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'BackendA' with 'BackendB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ProviderA' with 'ProviderB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ShareA' with 'ShareB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PhaseA' with 'PhaseB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'BackendA' with 'BackendB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ProviderA' with 'ProviderB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ShareA' with 'ShareB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PhaseA' with 'PhaseB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "GenericProviderHandleAsManaged.hs"
         (("Couldn't match type: ManagedProviderHandle scope planId backendId providerId Provisioned with: ResourceHandle scope planId providerId ProviderResource Managed Provisioned") :| [])
@@ -1453,6 +1580,24 @@ compileFailCases rejectsWith =
     , rejectsWith
         "EndpointScopeSubstitution.hs"
         ("Couldn't match type 'ClusterOnly' with 'HostLocal' Expected: Endpoint ClusterOnly -> Endpoint HostLocal Actual: Endpoint ClusterOnly -> Endpoint ClusterOnly" :| [])
+    , rejectsWith
+        "SwapExposureRelayOperation.hs"
+        ("Couldn't match expected type ‘RelayIdentity’ with actual type ‘OwnershipOperation’" :| [])
+    , rejectsWith
+        "ForgeBlobRouteObservation.hs"
+        ("Illegal term-level use of the type constructor ‘BlobRouteObservation’" :| [])
+    , rejectsWith
+        "ForgeAcquiredResource.hs"
+        ("Module ‘HostBootstrap.Service.Program’ does not export ‘readyServiceHandles’" :| [])
+    , rejectsWith
+        "ForgeServiceDurableRoot.hs"
+        ("Module ‘HostBootstrap.Service.Program’ does not export ‘mintServiceDurableRoot’" :| [])
+    , rejectsWith
+        "SwapOwnershipDirectories.hs"
+        ("with actual type ‘DataParent’" :| [])
+    , rejectsWith
+        "FinalizeWithScopeKind.hs"
+        ("with actual type ‘ScopeKind’" :| [])
     , rejectsWith
         "RawRegistryPlan.hs"
         ("Illegal term-level use of the type constructor 'RegistryPlan'" :| [])
@@ -1574,12 +1719,12 @@ compileFailCases rejectsWith =
     , rejectsWith
         "CrossRunPlaintext.hs"
         ("Couldn't match type 'runA' with 'runB' Expected: HarnessConfigAuthority Project runB Actual: HarnessConfigAuthority Project runA" :| [])
-      , rejectsWith
-          "CoerceHarnessAuthorityRun.hs"
-          ("Couldn't match type 'RunA' with 'RunB' arising from a use of 'coerce'" :| [])
-      , rejectsWith
-          "CoerceHarnessConfigAuthorityRun.hs"
-          ("Couldn't match type 'RunA' with 'RunB' arising from a use of 'coerce'" :| [])
+    , rejectsWith
+        "CoerceHarnessAuthorityRun.hs"
+        ("Couldn't match type 'RunA' with 'RunB' arising from a use of 'coerce'" :| [])
+    , rejectsWith
+        "CoerceHarnessConfigAuthorityRun.hs"
+        ("Couldn't match type 'RunA' with 'RunB' arising from a use of 'coerce'" :| [])
     , rejectsWith
         "ProductionPlaintext.hs"
         ("Couldn't match type: HostBootstrap.ProjectScope.Harness Project runId with: Production Project Expected: SecretRef (Production Project) Actual: SecretRef (HostBootstrap.ProjectScope.Harness Project runId)" :| [])
@@ -1676,6 +1821,39 @@ compileFailCases rejectsWith =
     , rejectsWith
         "ForgeVerifiedPlanSnapshot.hs"
         ("an item called 'VerifiedPlanSnapshot' is exported, but it does not export any children (constructors, class methods or field names) called 'VerifiedPlanSnapshot'" :| [])
+    , rejectsWith
+        "ForgeCurrentBrokerSessionAdmission.hs"
+        ("Illegal term-level use of the type constructor 'CurrentBrokerSessionAdmission'" :| [])
+    , rejectsWith
+        "ForgeVerifiedAllSessionsClosed.hs"
+        ("Illegal term-level use of the type constructor 'VerifiedAllSessionsClosed'" :| [])
+    , rejectsWith
+        "ForgeClosedAbandonedHarnessRuns.hs"
+        ("Illegal term-level use of the type constructor 'ClosedAbandonedHarnessRuns'" :| [])
+    , rejectsWith
+        "ForgeVerifiedIncompleteRunLease.hs"
+        ("Illegal term-level use of the type constructor 'VerifiedIncompleteRunLease'" :| [])
+    , rejectsWith
+        "ForgeHarnessCloseRoot.hs"
+        ("Illegal term-level use of the type constructor 'HarnessCloseRoot'" :| [])
+    , rejectsWith
+        "ForgeHarnessCloseAuthorization.hs"
+        ("Illegal term-level use of the type constructor 'HarnessCloseAuthorization'" :| [])
+    , rejectsWith
+        "ForgePlanMigrationBarrier.hs"
+        ("Illegal term-level use of the type constructor 'PlanMigrationBarrier'" :| [])
+    , rejectsWith
+        "ForgeProjectClosureEvidence.hs"
+        ("Illegal term-level use of the type constructor 'ProjectClosureEvidence'" :| [])
+    , rejectsWith
+        "ForgeInvocationCloseKey.hs"
+        ("Illegal term-level use of the type constructor 'InvocationCloseKey'" :| [])
+    , rejectsWith
+        "ForgeRecoveredForestSettled.hs"
+        ("Illegal term-level use of the type constructor 'RecoveredForestSettled'" :| [])
+    , rejectsWith
+        "AssertionReturnsRefused.hs"
+        ("Couldn't match expected type 'HostBootstrap.Harness.AssertionVerdict'" :| [])
     , rejectsWith
         "ForgeAcquisitionJournal.hs"
         (("Illegal term-level use of the type constructor 'AcquisitionJournal'") :| [])
@@ -1792,41 +1970,50 @@ compileFailCases rejectsWith =
         (("Couldn't match type 'ProjectSigningKey' with 'ProjectVerificationKey'") :| [])
     , rejectsWith
         "CrossProtocolSigningKeys.hs"
-        (("Couldn't match type 'ProjectSigningKey' with 'BuildSigningKey'") :| ["Couldn't match type 'ProjectSigningKey' with 'ActivationSigningKey'"
-        , "Couldn't match type 'BuildSigningKey' with 'ProjectSigningKey'"
-        , "Couldn't match type 'BuildSigningKey' with 'ActivationSigningKey'"
-        , "Couldn't match type 'ActivationSigningKey' with 'ProjectSigningKey'"
-        , "Couldn't match type 'ActivationSigningKey' with 'BuildSigningKey'"])
+        ( ("Couldn't match type 'ProjectSigningKey' with 'BuildSigningKey'")
+            :| [ "Couldn't match type 'ProjectSigningKey' with 'ActivationSigningKey'"
+               , "Couldn't match type 'BuildSigningKey' with 'ProjectSigningKey'"
+               , "Couldn't match type 'BuildSigningKey' with 'ActivationSigningKey'"
+               , "Couldn't match type 'ActivationSigningKey' with 'ProjectSigningKey'"
+               , "Couldn't match type 'ActivationSigningKey' with 'BuildSigningKey'"
+               ]
+        )
     , rejectsWith
         "ForgeHandoffOpaqueAuthorities.hs"
-        (("Data constructor not in scope: ProductionHandoffScope") :| ["Illegal term-level use of the type constructor 'HandoffBinding'"
-        , "Illegal term-level use of the type constructor 'RootedPayloadBinding'"
-        , "Illegal term-level use of the type constructor 'RecoveryChildPackage'"
-        , "Illegal term-level use of the type constructor 'AuthenticatedRootScope'"
-        , "Illegal term-level use of the type constructor 'RootBroker'"
-        , "Illegal term-level use of the type constructor 'BrokerRoute'"
-        , "Illegal term-level use of the type constructor 'BrokerRelay'"
-        , "Illegal term-level use of the type constructor 'HandoffOffer'"
-        , "Illegal term-level use of the type constructor 'AuthenticatedConfigPayload'"
-        , "Illegal term-level use of the type constructor 'VerifiedHandoff'"])
+        ( ("Data constructor not in scope: ProductionHandoffScope")
+            :| [ "Illegal term-level use of the type constructor 'HandoffBinding'"
+               , "Illegal term-level use of the type constructor 'RootedPayloadBinding'"
+               , "Illegal term-level use of the type constructor 'RecoveryChildPackage'"
+               , "Illegal term-level use of the type constructor 'AuthenticatedRootScope'"
+               , "Illegal term-level use of the type constructor 'RootBroker'"
+               , "Illegal term-level use of the type constructor 'BrokerRoute'"
+               , "Illegal term-level use of the type constructor 'BrokerRelay'"
+               , "Illegal term-level use of the type constructor 'HandoffOffer'"
+               , "Illegal term-level use of the type constructor 'AuthenticatedConfigPayload'"
+               , "Illegal term-level use of the type constructor 'VerifiedHandoff'"
+               ]
+        )
     , rejectsWith
         "CoerceHandoffOpaqueRoles.hs"
-        (("Couldn't match type 'HandoffScopeA' with 'HandoffScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'BindingScopeA' with 'BindingScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'BindingBrokerA' with 'BindingBrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RootedBindingScopeA' with 'RootedBindingScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RootedBindingBrokerA' with 'RootedBindingBrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'AuthenticatedScopeA' with 'AuthenticatedScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RootScopeA' with 'RootScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RootBrokerA' with 'RootBrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RootVerbA' with 'RootVerbB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RouteScopeA' with 'RouteScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RouteBrokerA' with 'RouteBrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RelayScopeA' with 'RelayScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RelayBrokerA' with 'RelayBrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'OfferScopeA' with 'OfferScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'OfferBrokerA' with 'OfferBrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PayloadScopeA' with 'PayloadScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PayloadBrokerA' with 'PayloadBrokerB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'HandoffScopeA' with 'HandoffScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'BindingScopeA' with 'BindingScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'BindingBrokerA' with 'BindingBrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RootedBindingScopeA' with 'RootedBindingScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RootedBindingBrokerA' with 'RootedBindingBrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'AuthenticatedScopeA' with 'AuthenticatedScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RootScopeA' with 'RootScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RootBrokerA' with 'RootBrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RootVerbA' with 'RootVerbB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RouteScopeA' with 'RouteScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RouteBrokerA' with 'RouteBrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RelayScopeA' with 'RelayScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RelayBrokerA' with 'RelayBrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'OfferScopeA' with 'OfferScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'OfferBrokerA' with 'OfferBrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PayloadScopeA' with 'PayloadScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PayloadBrokerA' with 'PayloadBrokerB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "EscapeParsedHandoffGeneration.hs"
         (("Couldn't match type 'brokerGeneration' with 'CallerChosenGeneration'") :| [])
@@ -1895,8 +2082,11 @@ compileFailCases rejectsWith =
         ("Could not load module 'HostBootstrap.Handoff.TerminalReport'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:handoff-completion-internal'." :| [])
     , rejectsWith
         "HandoffLifecycleCompletionType.hs"
-        (("Module 'HostBootstrap.Handoff' does not export 'ForwardLifecycleCompletion'") :| ["Module 'HostBootstrap.Handoff' does not export 'LifecycleCompletion'"
-        , "Module 'HostBootstrap.Handoff' does not export 'ReverseLifecycleCompletion'"])
+        ( ("Module 'HostBootstrap.Handoff' does not export 'ForwardLifecycleCompletion'")
+            :| [ "Module 'HostBootstrap.Handoff' does not export 'LifecycleCompletion'"
+               , "Module 'HostBootstrap.Handoff' does not export 'ReverseLifecycleCompletion'"
+               ]
+        )
     , rejectsWith
         "HandoffLifecycleProducers.hs"
         ("Module 'HostBootstrap.Handoff' does not export 'withAcknowledgedBoundReverseLifecycleCompletionKernel'" :| ["Module 'HostBootstrap.Handoff' does not export 'withAcknowledgedForwardLifecycleCompletionKernel'"])
@@ -1905,16 +2095,22 @@ compileFailCases rejectsWith =
         ("Module 'HostBootstrap.Handoff' does not export 'BrokerLink'" :| ["Module 'HostBootstrap.Handoff' does not export 'ChildProtocolState'", "Module 'HostBootstrap.Handoff' does not export 'ProtocolError'", "Module 'HostBootstrap.Handoff' does not export 'ProtocolMessage'", "Module 'HostBootstrap.Handoff' does not export 'ProtocolTag'", "Module 'HostBootstrap.Handoff' does not export 'adoptLifecycleAcknowledgementThroughLink'", "Module 'HostBootstrap.Handoff' does not export 'prepareLifecycleAcknowledgementThroughLink'", "Module 'HostBootstrap.Handoff' does not export 'protocolMessage'"])
     , rejectsWith
         "HandoffFormerChannelProducers.hs"
-        (("Module 'HostBootstrap.Handoff' does not export 'HandoffChannel'") :| ["Module 'HostBootstrap.Handoff' does not export 'channelReceive'"
-        , "Module 'HostBootstrap.Handoff' does not export 'channelSend'"
-        , "Module 'HostBootstrap.Handoff' does not export 'handoffChannel'"
-        , "Module 'HostBootstrap.Handoff' does not export 'protocolMessageRequestId'"
-        , "Module 'HostBootstrap.Handoff' does not export 'readProtocolMessage'"
-        , "Module 'HostBootstrap.Handoff' does not export 'writeProtocolMessage'"])
+        ( ("Module 'HostBootstrap.Handoff' does not export 'HandoffChannel'")
+            :| [ "Module 'HostBootstrap.Handoff' does not export 'channelReceive'"
+               , "Module 'HostBootstrap.Handoff' does not export 'channelSend'"
+               , "Module 'HostBootstrap.Handoff' does not export 'handoffChannel'"
+               , "Module 'HostBootstrap.Handoff' does not export 'protocolMessageRequestId'"
+               , "Module 'HostBootstrap.Handoff' does not export 'readProtocolMessage'"
+               , "Module 'HostBootstrap.Handoff' does not export 'writeProtocolMessage'"
+               ]
+        )
     , rejectsWith
         "HandoffRecoverySigningCapability.hs"
-        (("Module 'HostBootstrap.Handoff' does not export 'RecoverySigningKernel'") :| ["Module 'HostBootstrap.Handoff' does not export 'consumeRecoverySigningKernel'"
-        , "Module 'HostBootstrap.Handoff' does not export 'recoverySigningKernel'"])
+        ( ("Module 'HostBootstrap.Handoff' does not export 'RecoverySigningKernel'")
+            :| [ "Module 'HostBootstrap.Handoff' does not export 'consumeRecoverySigningKernel'"
+               , "Module 'HostBootstrap.Handoff' does not export 'recoverySigningKernel'"
+               ]
+        )
     , rejectsWith
         "CoerceHandoffRecoverySigningCapability.hs"
         ("Couldn't match representation of type '()' with that of 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal:HostBootstrap.Handoff.Internal.RecoverySigningKernel' arising from a use of 'coerce'" :| [])
@@ -1953,8 +2149,11 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'VerifiedConfigWire'") :| [])
     , rejectsWith
         "CoerceVerifiedConfigWireRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "EscapeVerifiedConfigWireIdentity.hs"
         (("Couldn't match type 'configDigest' with 'ChosenWireDigest'") :| ["Couldn't match type 'configId' with 'ChosenConfigIdentity'"])
@@ -1966,18 +2165,24 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'VerifiedConfigHandoff'") :| [])
     , rejectsWith
         "CoerceVerifiedConfigHandoffRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PhaseA' with 'PhaseB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PhaseA' with 'PhaseB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "EscapeVerifiedConfigHandoffIndices.hs"
-        (("Couldn't match type 'planDigest' with 'ChosenHandoffPlan'") :| ["Couldn't match type 'parentFrame' with 'ChosenHandoffParent'"
-        , "Couldn't match type 'childFrame' with 'ChosenHandoffChild'"
-        , "Couldn't match type 'phase' with 'ChosenHandoffPhase'"])
+        ( ("Couldn't match type 'planDigest' with 'ChosenHandoffPlan'")
+            :| [ "Couldn't match type 'parentFrame' with 'ChosenHandoffParent'"
+               , "Couldn't match type 'childFrame' with 'ChosenHandoffChild'"
+               , "Couldn't match type 'phase' with 'ChosenHandoffPhase'"
+               ]
+        )
     , rejectsWith
         "ImportProjectPlanChildInternal.hs"
         (("Could not load module 'HostBootstrap.ProjectPlan.Child.Internal'. it is a hidden module") :| [])
@@ -1989,15 +2194,18 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'ChildPlanAuthority'") :| [])
     , rejectsWith
         "CoerceChildPlanAuthorityRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
-        , "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PhaseA' with 'PhaseB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
+               , "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PhaseA' with 'PhaseB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "EscapeChildProjectPlanIdentity.hs"
         (("Couldn't match type 'planId' with 'ChosenPlan'") :| [])
@@ -2024,23 +2232,32 @@ compileFailCases rejectsWith =
         ("Not in scope: record field 'requestedRecoveryChildFrame'" :| [])
     , rejectsWith
         "CoerceRecoveryProjectionBindingInputRoles.hs"
-        (("Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'") :| ["Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "EscapeRecoveryProjectionInput.hs"
-        (("Couldn't match type 'planDigest' with 'CallerChosenRecoveryPlan'") :| ["Couldn't match type 'parentFrame' with 'CallerChosenRecoveryParent'"
-        , "Couldn't match type 'childFrame' with 'CallerChosenRecoveryChild'"])
+        ( ("Couldn't match type 'planDigest' with 'CallerChosenRecoveryPlan'")
+            :| [ "Couldn't match type 'parentFrame' with 'CallerChosenRecoveryParent'"
+               , "Couldn't match type 'childFrame' with 'CallerChosenRecoveryChild'"
+               ]
+        )
     , rejectsWith
         "ForgeRecoveryProjectionBinding.hs"
         (("Illegal term-level use of the type constructor 'RecoveryProjectionBinding'") :| [])
     , rejectsWith
         "CoerceRecoveryProjectionBindingRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "EscapeRecoveryProjectionWireDigest.hs"
         (("Couldn't match type 'recoveryWireDigest' with 'CallerChosenRecoveryWireDigest'") :| [])
@@ -2049,23 +2266,29 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'RecoveryWireGrant'") :| [])
     , rejectsWith
         "CoerceRecoveryWireGrantRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "ForgeVerifiedRecoveryWire.hs"
         (("Illegal term-level use of the type constructor 'VerifiedRecoveryWire'") :| [])
     , rejectsWith
         "CoerceVerifiedRecoveryWireRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
-        , "Couldn't match type 'WireA' with 'WireB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
+               , "Couldn't match type 'WireA' with 'WireB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "EscapeVerifiedRecoveryWireIdentity.hs"
         (("Couldn't match type 'recoveryWireId' with 'CallerChosenVerifiedRecoveryWire'") :| [])
@@ -2074,13 +2297,16 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'VerifiedRecoveryHandoff'") :| [])
     , rejectsWith
         "CoerceVerifiedRecoveryHandoffRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
-        , "Couldn't match type 'WireA' with 'WireB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ParentA' with 'ParentB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ChildA' with 'ChildB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
+               , "Couldn't match type 'WireA' with 'WireB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "EscapeVerifiedRecoveryHandoffIdentity.hs"
         (("Couldn't match type 'recoveryWireId' with 'CallerChosenVerifiedRecoveryHandoff'") :| [])
@@ -2169,6 +2395,21 @@ compileFailCases rejectsWith =
         "CoerceOldPermitsFencedScope.hs"
         ("Couldn't match type 'Scope' with 'ScopeAlias' arising from a use of 'coerce'" :| [])
     , rejectsWith
+        "CoerceCurrentBrokerAdmissionScope.hs"
+        ("Couldn't match type 'Scope' with 'ScopeAlias' arising from a use of 'coerce'" :| [])
+    , rejectsWith
+        "CoerceCurrentBrokerAdmissionPlan.hs"
+        ("Couldn't match type 'Plan' with 'PlanAlias' arising from a use of 'coerce'" :| [])
+    , rejectsWith
+        "CoerceCurrentBrokerAdmissionBroker.hs"
+        ("Couldn't match type 'Broker' with 'BrokerAlias' arising from a use of 'coerce'" :| [])
+    , rejectsWith
+        "CoerceSessionManifestPlan.hs"
+        ("Couldn't match type 'Plan' with 'PlanAlias' arising from a use of 'coerce'" :| [])
+    , rejectsWith
+        "CoerceInterpretedRecoveryPlan.hs"
+        ("Couldn't match type 'Plan' with 'PlanAlias' arising from a use of 'coerce'" :| [])
+    , rejectsWith
         "CoerceOldPermitsFencedPlan.hs"
         ("Couldn't match type 'Plan' with 'PlanAlias' arising from a use of 'coerce'" :| [])
     , rejectsWith
@@ -2215,12 +2456,15 @@ compileFailCases rejectsWith =
         (("Couldn't match type 'coordinatorId' with 'ChosenCoordinator'") :| [])
     , rejectsWith
         "EscapeVerifiedBuildInvocation.hs"
-        (("Couldn't match type 'project' with 'ChosenBuildProject'") :| ["Couldn't match type 'spec' with 'ChosenBuildSpec'"
-        , "Couldn't match type 'config' with 'ChosenBuildConfig'"
-        , "Couldn't match type 'frame' with 'ChosenBuildFrame'"
-        , "Couldn't match type 'build' with 'ChosenBuildIdentity'"
-        , "Couldn't match type 'source' with 'ChosenBuildSource'"
-        , "Couldn't match type 'builder' with 'ChosenBuildBuilder'"])
+        ( ("Couldn't match type 'project' with 'ChosenBuildProject'")
+            :| [ "Couldn't match type 'spec' with 'ChosenBuildSpec'"
+               , "Couldn't match type 'config' with 'ChosenBuildConfig'"
+               , "Couldn't match type 'frame' with 'ChosenBuildFrame'"
+               , "Couldn't match type 'build' with 'ChosenBuildIdentity'"
+               , "Couldn't match type 'source' with 'ChosenBuildSource'"
+               , "Couldn't match type 'builder' with 'ChosenBuildBuilder'"
+               ]
+        )
     , rejectsWith
         "BuildCoordinatorCannotExportVerificationKey.hs"
         ("Module 'HostBootstrap.Build' does not export 'coordinatorSigningKey'" :| [])
@@ -2235,20 +2479,29 @@ compileFailCases rejectsWith =
         (("Couldn't match type 'CoordinatorA' with 'CoordinatorB' arising from a use of 'coerce'") :| [])
     , rejectsWith
         "CoerceImageBuildFrameRoles.hs"
-        (("Couldn't match type 'ProjectA' with 'ProjectB' arising from a use of 'coerce'") :| ["Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"
-        , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ProjectA' with 'ProjectB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"
+               , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CoerceBuildInvocationAuthorityRoles.hs"
-        (("Couldn't match type 'ProjectA' with 'ProjectB' arising from a use of 'coerce'") :| ["Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"
-        , "Couldn't match type 'BuildA' with 'BuildB' arising from a use of 'coerce'"
-        , "Couldn't match type 'SourceA' with 'SourceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'BuilderA' with 'BuilderB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ProjectA' with 'ProjectB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"
+               , "Couldn't match type 'BuildA' with 'BuildB' arising from a use of 'coerce'"
+               , "Couldn't match type 'SourceA' with 'SourceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'BuilderA' with 'BuilderB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CoerceBuildCommandAuthorityRoles.hs"
-        (("Couldn't match type 'ProjectA' with 'ProjectB' arising from a use of 'coerce'") :| ["Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ProjectA' with 'ProjectB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ConfigA' with 'ConfigB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "ForgeActivationSigningKey.hs"
         (("Illegal term-level use of the type constructor 'ActivationSigningKey'") :| [])
@@ -2281,24 +2534,33 @@ compileFailCases rejectsWith =
         (("Couldn't match type 'BuildVerificationKey' with 'ActivationVerificationKey'") :| [])
     , rejectsWith
         "CoerceActivationBrokerRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'BrokerA' with 'BrokerB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerbA' with 'VerbB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CoerceVerifiedRuntimeRoleActivationRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'"
-        , "Couldn't match type 'BinaryA' with 'BinaryB' arising from a use of 'coerce'"
-        , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RevisionA' with 'RevisionB' arising from a use of 'coerce'"
-        , "Couldn't match type 'InstanceA' with 'InstanceB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'SpecA' with 'SpecB' arising from a use of 'coerce'"
+               , "Couldn't match type 'BinaryA' with 'BinaryB' arising from a use of 'coerce'"
+               , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RevisionA' with 'RevisionB' arising from a use of 'coerce'"
+               , "Couldn't match type 'InstanceA' with 'InstanceB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "EscapeVerifiedRuntimeRoleActivationFrame.hs"
-        (("Couldn't match type 'scope' with 'CallerActivationScope'") :| ["Couldn't match type 'planDigest' with 'CallerActivationPlan'"
-        , "Couldn't match type 'specDigest' with 'CallerActivationSpec'"
-        , "Couldn't match type 'binaryDigest' with 'CallerActivationBinary'"
-        , "Couldn't match type 'frame' with 'CallerActivationFrame'"
-        , "Couldn't match type 'revision' with 'CallerActivationRevision'"
-        , "Couldn't match type 'instanceId' with 'CallerActivationInstance'"])
+        ( ("Couldn't match type 'scope' with 'CallerActivationScope'")
+            :| [ "Couldn't match type 'planDigest' with 'CallerActivationPlan'"
+               , "Couldn't match type 'specDigest' with 'CallerActivationSpec'"
+               , "Couldn't match type 'binaryDigest' with 'CallerActivationBinary'"
+               , "Couldn't match type 'frame' with 'CallerActivationFrame'"
+               , "Couldn't match type 'revision' with 'CallerActivationRevision'"
+               , "Couldn't match type 'instanceId' with 'CallerActivationInstance'"
+               ]
+        )
     , rejectsWith
         "ConstructActivationManifest.hs"
         ("Illegal term-level use of the type constructor 'ActivationManifest'" :| [])
@@ -2448,34 +2710,46 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'ReservedRoleAdmission'") :| [])
     , rejectsWith
         "CoerceReservedRoleAdmissionRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RevisionA' with 'RevisionB' arising from a use of 'coerce'"
-        , "Couldn't match type 'InstanceA' with 'InstanceB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RevisionA' with 'RevisionB' arising from a use of 'coerce'"
+               , "Couldn't match type 'InstanceA' with 'InstanceB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "ForgeVerifiedRolePlanDraft.hs"
         (("Illegal term-level use of the type constructor 'VerifiedRolePlanDraft'") :| [])
     , rejectsWith
         "CoerceVerifiedRolePlanDraftRoles.hs"
-        (("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RevisionA' with 'RevisionB' arising from a use of 'coerce'"
-        , "Couldn't match type 'InstanceA' with 'InstanceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ScopeA' with 'ScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'PlanA' with 'PlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'FrameA' with 'FrameB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RevisionA' with 'RevisionB' arising from a use of 'coerce'"
+               , "Couldn't match type 'InstanceA' with 'InstanceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DigestA' with 'DigestB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "ForgeRoleCursor.hs"
-        (("Illegal term-level use of the type constructor 'RoleCursor'") :| ["Illegal term-level use of the type constructor 'RolePlan'"
-        , "Illegal term-level use of the type constructor 'VerifiedServicePlacement'"
-        , "Illegal term-level use of the type constructor 'VerifiedNoRoleResources'"
-        , "Illegal term-level use of the type constructor 'ReadyRoleHandles'"
-        , "Illegal term-level use of the type constructor 'RolePlanDigestBinding'"])
+        ( ("Illegal term-level use of the type constructor 'RoleCursor'")
+            :| [ "Illegal term-level use of the type constructor 'RolePlan'"
+               , "Illegal term-level use of the type constructor 'VerifiedServicePlacement'"
+               , "Illegal term-level use of the type constructor 'VerifiedNoRoleResources'"
+               , "Illegal term-level use of the type constructor 'ReadyRoleHandles'"
+               , "Illegal term-level use of the type constructor 'RolePlanDigestBinding'"
+               ]
+        )
     , rejectsWith
         "CoerceRoleLifecycleAuthorityRoles.hs"
         ("Couldn't match type 'CursorScopeA' with 'CursorScopeB' arising from a use of 'coerce'" :| ["Couldn't match type 'CursorPlanA' with 'CursorPlanB' arising from a use of 'coerce'", "Couldn't match type 'CursorFrameA' with 'CursorFrameB' arising from a use of 'coerce'", "Couldn't match type 'CursorInstanceA' with 'CursorInstanceB' arising from a use of 'coerce'", "Couldn't match type 'CursorPhaseA' with 'CursorPhaseB' arising from a use of 'coerce'", "Couldn't match type 'PlanScopeA' with 'PlanScopeB' arising from a use of 'coerce'", "Couldn't match type 'PlanSpecA' with 'PlanSpecB' arising from a use of 'coerce'", "Couldn't match type 'PlanIdentityA' with 'PlanIdentityB' arising from a use of 'coerce'", "Couldn't match type 'PlanConfigA' with 'PlanConfigB' arising from a use of 'coerce'", "Couldn't match type 'PlanSecretA' with 'PlanSecretB' arising from a use of 'coerce'", "Couldn't match type 'PlanFrameA' with 'PlanFrameB' arising from a use of 'coerce'", "Couldn't match type 'PlanRevisionA' with 'PlanRevisionB' arising from a use of 'coerce'", "Couldn't match type 'PlanInstanceA' with 'PlanInstanceB' arising from a use of 'coerce'", "Couldn't match type 'BindingScopeA' with 'BindingScopeB' arising from a use of 'coerce'", "Couldn't match type 'BindingSpecA' with 'BindingSpecB' arising from a use of 'coerce'", "Couldn't match type 'BindingPlanDigestA' with 'BindingPlanDigestB' arising from a use of 'coerce'", "Couldn't match type 'BindingRoleDigestA' with 'BindingRoleDigestB' arising from a use of 'coerce'", "Couldn't match type 'BindingPlanA' with 'BindingPlanB' arising from a use of 'coerce'", "Couldn't match type 'PlacementScopeA' with 'PlacementScopeB' arising from a use of 'coerce'", "Couldn't match type 'PlacementSpecA' with 'PlacementSpecB' arising from a use of 'coerce'", "Couldn't match type 'PlacementPlanA' with 'PlacementPlanB' arising from a use of 'coerce'", "Couldn't match type 'PlacementFrameA' with 'PlacementFrameB' arising from a use of 'coerce'", "Couldn't match type 'PlacementRevisionA' with 'PlacementRevisionB' arising from a use of 'coerce'", "Couldn't match type 'PlacementInstanceA' with 'PlacementInstanceB' arising from a use of 'coerce'", "Couldn't match type 'PlacementServiceA' with 'PlacementServiceB' arising from a use of 'coerce'", "Couldn't match type 'PlacementEffectsA' with 'PlacementEffectsB' arising from a use of 'coerce'", "Couldn't match type 'AuthorizationScopeA' with 'AuthorizationScopeB' arising from a use of 'coerce'", "Couldn't match type 'AuthorizationSpecA' with 'AuthorizationSpecB' arising from a use of 'coerce'", "Couldn't match type 'AuthorizationPlanA' with 'AuthorizationPlanB' arising from a use of 'coerce'", "Couldn't match type 'AuthorizationFrameA' with 'AuthorizationFrameB' arising from a use of 'coerce'", "Couldn't match type 'AuthorizationRevisionA' with 'AuthorizationRevisionB' arising from a use of 'coerce'", "Couldn't match type 'AuthorizationInstanceA' with 'AuthorizationInstanceB' arising from a use of 'coerce'", "Couldn't match type 'AuthorizationServiceA' with 'AuthorizationServiceB' arising from a use of 'coerce'", "Couldn't match type 'authorizationEffectsA' with 'authorizationEffectsB' arising from a use of 'coerce'"])
     , rejectsWith
         "ForgeTeardownForest.hs"
-        (("Couldn't match type 'VerbDown' with 'VerbDestroy'") :| ["Illegal term-level use of the type constructor 'TeardownForest'"
-        , "Illegal term-level use of the type constructor 'DestroySettled'"])
+        ( ("Couldn't match type 'VerbDown' with 'VerbDestroy'")
+            :| [ "Illegal term-level use of the type constructor 'TeardownForest'"
+               , "Illegal term-level use of the type constructor 'DestroySettled'"
+               ]
+        )
     , rejectsWith
         "ForgeTeardownAuthorizationPoint.hs"
         ("Illegal term-level use of the type constructor 'TeardownAuthorizationPoint'" :| [])
@@ -2535,64 +2809,85 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'StepExecution'") :| ["Data constructor not in scope: ExecutionNode"])
     , rejectsWith
         "CoerceExecutionRoles.hs"
-        (("Couldn't match type 'ExecutionScopeA' with 'ExecutionScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'ExecutionPlanA' with 'ExecutionPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RuntimeScopeA' with 'RuntimeScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'RuntimePlanA' with 'RuntimePlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CarrierScopeA' with 'CarrierScopeB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CarrierPlanA' with 'CarrierPlanB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ExecutionScopeA' with 'ExecutionScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'ExecutionPlanA' with 'ExecutionPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RuntimeScopeA' with 'RuntimeScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'RuntimePlanA' with 'RuntimePlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CarrierScopeA' with 'CarrierScopeB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CarrierPlanA' with 'CarrierPlanB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CoerceResourceHandleRoles.hs"
-        (("Couldn't match type 'HandleScopeA' with 'HandleScopeB' arising from a use of 'coerce'") :| ["Couldn't match type 'HandlePlanA' with 'HandlePlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'HandleIdentityA' with 'HandleIdentityB' arising from a use of 'coerce'"
-        , "Couldn't match type 'HandleResourceA' with 'HandleResourceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'HandleOwnershipA' with 'HandleOwnershipB' arising from a use of 'coerce'"
-        , "Couldn't match type 'HandlePhaseA' with 'HandlePhaseB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'HandleScopeA' with 'HandleScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'HandlePlanA' with 'HandlePlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'HandleIdentityA' with 'HandleIdentityB' arising from a use of 'coerce'"
+               , "Couldn't match type 'HandleResourceA' with 'HandleResourceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'HandleOwnershipA' with 'HandleOwnershipB' arising from a use of 'coerce'"
+               , "Couldn't match type 'HandlePhaseA' with 'HandlePhaseB' arising from a use of 'coerce'"
+               ]
+        )
+    , rejectsWith
+        "SettleStoppedProviderAsRunning.hs"
+        ("Couldn't match type 'Stopped' with 'Running'" :| [])
     , rejectsWith
         "CoerceReconcilePlanRoles.hs"
-        (("Couldn't match type 'ReceiptPlanA' with 'ReceiptPlanB' arising from a use of 'coerce'") :| ["Couldn't match type 'ForeignOriginPlanA' with 'ForeignOriginPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'AdoptionPlanA' with 'AdoptionPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DescriptorPlanA' with 'DescriptorPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ProbePlanA' with 'ProbePlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'SnapshotPlanA' with 'SnapshotPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedOperationPlanA' with 'PreparedOperationPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedPreconditionsPlanA' with 'PreparedPreconditionsPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ResultPlanA' with 'ResultPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'JournalRecordPlanA' with 'JournalRecordPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'CommitProofPlanA' with 'CommitProofPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'TransitionPlanA' with 'TransitionPlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerifiedPhasePlanA' with 'VerifiedPhasePlanB' arising from a use of 'coerce'"
-        , "Couldn't match type 'AdvancePlanA' with 'AdvancePlanB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ReceiptPlanA' with 'ReceiptPlanB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'ForeignOriginPlanA' with 'ForeignOriginPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'AdoptionPlanA' with 'AdoptionPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DescriptorPlanA' with 'DescriptorPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ProbePlanA' with 'ProbePlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'SnapshotPlanA' with 'SnapshotPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedOperationPlanA' with 'PreparedOperationPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedPreconditionsPlanA' with 'PreparedPreconditionsPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ResultPlanA' with 'ResultPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'JournalRecordPlanA' with 'JournalRecordPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'CommitProofPlanA' with 'CommitProofPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'TransitionPlanA' with 'TransitionPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerifiedPhasePlanA' with 'VerifiedPhasePlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'AdvancePlanA' with 'AdvancePlanB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CoerceReconcileEvidenceRoles.hs"
-        (("Couldn't match type 'ReceiptIdentityA' with 'ReceiptIdentityB' arising from a use of 'coerce'") :| ["Couldn't match type 'ReceiptResourceA' with 'ReceiptResourceB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DescriptorFromA' with 'DescriptorFromB' arising from a use of 'coerce'"
-        , "Couldn't match type 'DescriptorToA' with 'DescriptorToB' arising from a use of 'coerce'"
-        , "Couldn't match type 'TransitionFromA' with 'TransitionFromB' arising from a use of 'coerce'"
-        , "Couldn't match type 'TransitionToA' with 'TransitionToB' arising from a use of 'coerce'"
-        , "Couldn't match type 'ResultPhaseA' with 'ResultPhaseB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ReceiptIdentityA' with 'ReceiptIdentityB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'ReceiptResourceA' with 'ReceiptResourceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DescriptorFromA' with 'DescriptorFromB' arising from a use of 'coerce'"
+               , "Couldn't match type 'DescriptorToA' with 'DescriptorToB' arising from a use of 'coerce'"
+               , "Couldn't match type 'TransitionFromA' with 'TransitionFromB' arising from a use of 'coerce'"
+               , "Couldn't match type 'TransitionToA' with 'TransitionToB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ResultPhaseA' with 'ResultPhaseB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "CoerceReconcileSemanticRoles.hs"
-        (("Couldn't match type 'ForeignOriginA' with 'ForeignOriginB' arising from a use of 'coerce'") :| ["Couldn't match type 'AdoptionOriginA' with 'AdoptionOriginB' arising from a use of 'coerce'"
-        , "Couldn't match type 'AdoptionOperationA' with 'AdoptionOperationB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedOperationKeyA' with 'PreparedOperationKeyB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedOperationCallA' with 'PreparedOperationCallB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedOperationAttemptA' with 'PreparedOperationAttemptB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedOperationJournalA' with 'PreparedOperationJournalB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedPreconditionsKeyA' with 'PreparedPreconditionsKeyB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedPreconditionsCallA' with 'PreparedPreconditionsCallB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedPreconditionsAttemptA' with 'PreparedPreconditionsAttemptB' arising from a use of 'coerce'"
-        , "Couldn't match type 'PreparedPreconditionsJournalA' with 'PreparedPreconditionsJournalB' arising from a use of 'coerce'"
-        , "Couldn't match type 'VerifiedPhaseA' with 'VerifiedPhaseB' arising from a use of 'coerce'"
-        , "Couldn't match type 'AdvancePhaseA' with 'AdvancePhaseB' arising from a use of 'coerce'"])
+        ( ("Couldn't match type 'ForeignOriginA' with 'ForeignOriginB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'AdoptionOriginA' with 'AdoptionOriginB' arising from a use of 'coerce'"
+               , "Couldn't match type 'AdoptionOperationA' with 'AdoptionOperationB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedOperationKeyA' with 'PreparedOperationKeyB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedOperationCallA' with 'PreparedOperationCallB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedOperationAttemptA' with 'PreparedOperationAttemptB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedOperationJournalA' with 'PreparedOperationJournalB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedPreconditionsKeyA' with 'PreparedPreconditionsKeyB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedPreconditionsCallA' with 'PreparedPreconditionsCallB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedPreconditionsAttemptA' with 'PreparedPreconditionsAttemptB' arising from a use of 'coerce'"
+               , "Couldn't match type 'PreparedPreconditionsJournalA' with 'PreparedPreconditionsJournalB' arising from a use of 'coerce'"
+               , "Couldn't match type 'VerifiedPhaseA' with 'VerifiedPhaseB' arising from a use of 'coerce'"
+               , "Couldn't match type 'AdvancePhaseA' with 'AdvancePhaseB' arising from a use of 'coerce'"
+               ]
+        )
     , rejectsWith
         "MismatchPreparedPairRoles.hs"
         (("Couldn't match type 'PairOperationB' with 'PairOperationA'") :| ["Couldn't match type 'PairAttemptB' with 'PairAttemptA'"])
     , rejectsWith
         "ForgeDetachedLaunch.hs"
-        (("Illegal term-level use of the type constructor 'DetachedLaunch'") :| ["Illegal term-level use of the type constructor 'DetachedChild'"
-        , "Illegal term-level use of the type constructor 'DetachedWorkingDirectory'"
-        , "Illegal term-level use of the type constructor 'DetachedOutputSink'"
-        , "Variable not in scope: detachedProcess :: DetachedLaunch -> CreateProcess"])
+        ( ("Illegal term-level use of the type constructor 'DetachedLaunch'")
+            :| [ "Illegal term-level use of the type constructor 'DetachedChild'"
+               , "Illegal term-level use of the type constructor 'DetachedWorkingDirectory'"
+               , "Illegal term-level use of the type constructor 'DetachedOutputSink'"
+               , "Variable not in scope: detachedProcess :: DetachedLaunch -> CreateProcess"
+               ]
+        )
     , rejectsWith
         "RelabelDetachedLaunch.hs"
         (("Not in scope: record field 'dlArguments'") :| [])
@@ -2634,7 +2929,8 @@ fixtureInventoryCases =
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             let directory = packageRoot </> "test" </> "compile-fail"
             files <- map (SourceGuard.repoRelativePath directory) <$> SourceGuard.listHaskellSources directory
-            registrationProblems files
+            registrationProblems
+                files
                 ( compileFailCases (\name _ -> name)
                     <> privateCompileFailCases (\name _ -> name)
                     <> representationCompileFailCases (\name _ -> name)
@@ -2642,7 +2938,8 @@ fixtureInventoryCases =
                     <> failedUpCompileFailCases (\name _ -> name)
                     <> rootedCatalogCompileFailCases (\name _ -> name)
                     <> handoffNewCompileFailCases (\name _ -> name)
-                ) @?= []
+                )
+                @?= []
     , testCase "every first-party import probes live library definitions" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             description <- SourceGuard.readPackageDescription
@@ -2664,16 +2961,22 @@ fixtureInventoryCases =
         <> definitionInventoryCases
   where
     definitionNames packageRoot (name, path, source) =
-        either (assertFailure . ((name <> " (" <> SourceGuard.repoRelativePath packageRoot path <> "): ") <>)) pure
+        either
+            (assertFailure . ((name <> " (" <> SourceGuard.repoRelativePath packageRoot path <> "): ") <>))
+            pure
             (SourceGuard.haskellDefinitionNames source)
     importProblems directory modules names (path, source) = do
-        imports <- either (assertFailure . ((SourceGuard.repoRelativePath directory path <> ": ") <>)) pure
-            (SourceGuard.firstPartyImportItems source)
+        imports <-
+            either
+                (assertFailure . ((SourceGuard.repoRelativePath directory path <> ": ") <>))
+                pure
+                (SourceGuard.firstPartyImportItems source)
         pure
             [ SourceGuard.repoRelativePath directory path <> ": " <> imported <> ": " <> problem
             | (imported, items) <- imports
-            , problem <- ["module has no library source" | imported `Set.notMember` modules]
-                <> ["identifier has no library definition: " <> name | name <- items, name `Set.notMember` names]
+            , problem <-
+                ["module has no library source" | imported `Set.notMember` modules]
+                    <> ["identifier has no library definition: " <> name | name <- items, name `Set.notMember` names]
             ]
 
 registrationProblems :: [FilePath] -> [FilePath] -> [String]
@@ -2696,13 +2999,16 @@ importInventoryCases =
             "import HostBootstrap.One (\nf,\nParent (Child, field,),\n)\nimport HostBootstrap.Two"
             @?= Right [("HostBootstrap.One", ["f", "Parent", "Child", "field"]), ("HostBootstrap.Two", [])]
     , testCase "external prefixes, comments and literals do not manufacture first-party imports" $
-        SourceGuard.firstPartyImportItems (unlines
-            [ "import qualified Data.Text as Text"
-            , "import HostBootstrapper.Fake (Ghost)"
-            , "-- import HostBootstrap.Fake (Ghost)"
-            , "{- nested {- import HostBootstrap.Fake (Ghost) -} comment -}"
-            , "text = \"import HostBootstrap.Fake (Ghost)\""
-            ]) @?= Right []
+        SourceGuard.firstPartyImportItems
+            ( unlines
+                [ "import qualified Data.Text as Text"
+                , "import HostBootstrapper.Fake (Ghost)"
+                , "-- import HostBootstrap.Fake (Ghost)"
+                , "{- nested {- import HostBootstrap.Fake (Ghost) -} comment -}"
+                , "text = \"import HostBootstrap.Fake (Ghost)\""
+                ]
+            )
+            @?= Right []
     ]
         <> [ testCase ("unsupported first-party import " <> label) $
                 assertLeft (SourceGuard.firstPartyImportItems source)
@@ -2767,15 +3073,17 @@ definitionInventoryCases =
                 ]
            ]
 
-assertLeft :: Show result => Either String result -> IO ()
+assertLeft :: (Show result) => Either String result -> IO ()
 assertLeft (Left _) = pure ()
 assertLeft result = assertFailure ("unsupported syntax was accepted: " <> show result)
 
 diagnosticMatcherCases :: [TestTree]
 diagnosticMatcherCases =
     [ testCase "wrapped text and typographic quotes preserve the diagnostic" $
-        matchDiagnosticPhrases ("Couldn't match type 'A' with 'B'" :| [])
-            (diagnostic "Fixture.hs:1:2" "Couldn't match type \8216A\8217\n    with \8216B\8217") @?= Right ()
+        matchDiagnosticPhrases
+            ("Couldn't match type 'A' with 'B'" :| [])
+            (diagnostic "Fixture.hs:1:2" "Couldn't match type \8216A\8217\n    with \8216B\8217")
+            @?= Right ()
     , testCase "phrases cannot cross diagnostic boundaries" $
         assertBool "a split phrase matched separate errors" $
             isLeft (matchDiagnosticPhrases ("alpha beta" :| []) (diagnostic "A.hs:1:2" "alpha" <> diagnostic "A.hs:2:2" "beta"))
@@ -2783,8 +3091,10 @@ diagnosticMatcherCases =
         assertBool "one error satisfied two expectations" $
             isLeft (matchDiagnosticPhrases ("alpha" :| ["beta"]) (diagnostic "A.hs:1:2" "alpha beta"))
     , testCase "assignment backtracks instead of choosing greedily" $
-        matchDiagnosticPhrases ("alpha" :| ["beta", "gamma"])
-            (diagnostic "A.hs:1:2" "alpha beta gamma" <> diagnostic "A.hs:2:2" "alpha" <> diagnostic "A.hs:3:2" "beta gamma") @?= Right ()
+        matchDiagnosticPhrases
+            ("alpha" :| ["beta", "gamma"])
+            (diagnostic "A.hs:1:2" "alpha beta gamma" <> diagnostic "A.hs:2:2" "alpha" <> diagnostic "A.hs:3:2" "beta gamma")
+            @?= Right ()
     , testCase "blank phrases refuse before matching" $
         matchDiagnosticPhrases (" \n\t" :| ["alpha"]) (diagnostic "A.hs:1:2" "alpha")
             @?= Left "an expected diagnostic phrase is blank"
@@ -2798,9 +3108,10 @@ diagnosticMatcherCases =
         assertBool "an arbitrary marker was accepted as a compiler header" $
             isLeft (matchDiagnosticPhrases ("wanted" :| []) "unrelated: error: wanted\n")
     ]
-        <> [testCase ("diagnostic location " <> location) $
+        <> [ testCase ("diagnostic location " <> location) $
                 matchDiagnosticPhrases ("wanted" :| []) (diagnostic location "wanted") @?= Right ()
-           | location <- ["A.hs:1:2", "A.hs:1:2-8", "A.hs:1:2-3:8", "A.hs:(1,2)-(3,8)", "C:\\work dir\\A.hs:1:2", "C:\\work dir\\A.hs:(1,2)-(3,8)", "<no location info>"]]
+           | location <- ["A.hs:1:2", "A.hs:1:2-8", "A.hs:1:2-3:8", "A.hs:(1,2)-(3,8)", "C:\\work dir\\A.hs:1:2", "C:\\work dir\\A.hs:(1,2)-(3,8)", "<no location info>"]
+           ]
   where
     diagnostic location body = location <> ": error: [GHC-00000]\n    " <> body <> "\n"
     isLeft (Left _) = True
@@ -2837,14 +3148,17 @@ diagnosticHeader :: String -> Maybe (Bool, String)
 diagnosticHeader [] = Nothing
 diagnosticHeader line@(first : _)
     | isSpace first = Nothing
-    | otherwise = listToMaybe
-        [(isError, body)
-        | (marker, isError) <- [(": error:", True), (": warning:", False)]
-        , Just (location, body) <- [splitMarker marker line]
-        , validLocation location]
+    | otherwise =
+        listToMaybe
+            [ (isError, body)
+            | (marker, isError) <- [(": error:", True), (": warning:", False)]
+            , Just (location, body) <- [splitMarker marker line]
+            , validLocation location
+            ]
   where
-    validLocation location = location `elem` ["<no location info>", "<command line>", "ghc"]
-        || any validSpan (colonSuffixes location)
+    validLocation location =
+        location `elem` ["<no location info>", "<command line>", "ghc"]
+            || any validSpan (colonSuffixes location)
     colonSuffixes [] = []
     colonSuffixes (':' : remaining) = remaining : colonSuffixes remaining
     colonSuffixes (_ : remaining) = colonSuffixes remaining
@@ -2922,8 +3236,11 @@ parseExposureBuildInfo :: Aeson.Value -> Parser ExposureBuildInfo
 parseExposureBuildInfo = Aeson.withObject "Cabal build information" $ \object -> do
     libraryVersion <- object .: "cabal-lib-version"
     compiler <- object .: "compiler"
-    (compilerId, compilerPath) <- Aeson.withObject "build-information compiler"
-        (\value -> (,) <$> value .: "compiler-id" <*> value .: "path") compiler
+    (compilerId, compilerPath) <-
+        Aeson.withObject
+            "build-information compiler"
+            (\value -> (,) <$> value .: "compiler-id" <*> value .: "path")
+            compiler
     components <- object .: "components" >>= traverse parseComponent
     pure (ExposureBuildInfo libraryVersion compilerId compilerPath components)
   where
@@ -2986,44 +3303,56 @@ resolveHandoffTestCompiler (CompilerPaths pinnedCompiler _ _) = do
     unless present (fail ("actual test build information is missing: " <> path))
     ExposureBuildInfo infoLibrary infoCompiler compiler components <- readExposureJson path parseExposureBuildInfo
     ExposureBuildComponent _ infoUnit sourceDirectory cabalFile arguments <-
-        onlyExposureValue "matching test build-information component"
+        onlyExposureValue
+            "matching test build-information component"
             [entry | entry@(ExposureBuildComponent name _ _ _ _) <- components, name == component]
-    unless (infoUnit == testUnit && infoCompiler == planCompiler && infoLibrary == planLibrary)
+    unless
+        (infoUnit == testUnit && infoCompiler == planCompiler && infoLibrary == planLibrary)
         (fail "test build information disagrees with its current plan compiler, Cabal library, or unit identity")
     actualCompiler <- canonicalizePath compiler
     (actualVersion, actualLibrary) <- compilerInstallationIdentity actualCompiler
     (pinnedVersion, pinnedLibrary) <- compilerInstallationIdentity pinnedCompiler
-    unless (actualVersion == pinnedVersion && actualVersion == planCompiler && equalFilePath actualLibrary pinnedLibrary)
+    unless
+        (actualVersion == pinnedVersion && actualVersion == planCompiler && equalFilePath actualLibrary pinnedLibrary)
         (fail "test build information selects a compiler different from the pinned fixture compiler")
     packageRoot <- canonicalizePath (root </> "core" </> "hostbootstrap-core")
     actualSource <- canonicalizePath sourceDirectory
     actualCabal <- canonicalizePath (sourceDirectory </> cabalFile)
-    unless (equalFilePath actualSource packageRoot && equalFilePath actualCabal (packageRoot </> "hostbootstrap-core.cabal"))
+    unless
+        (equalFilePath actualSource packageRoot && equalFilePath actualCabal (packageRoot </> "hostbootstrap-core.cabal"))
         (fail "test build information names a different package source or Cabal description")
     infoTime <- getModificationTime path
     configuredTime <- getModificationTime (takeDirectory path </> "setup-config")
-    unless (infoTime >= configuredTime)
+    unless
+        (infoTime >= configuredTime)
         (fail "test build information predates its actual configured component")
-    unless ("-hide-all-packages" `elem` arguments && "-no-user-package-db" `elem` arguments)
+    unless
+        ("-hide-all-packages" `elem` arguments && "-no-user-package-db" `elem` arguments)
         (fail "actual test compiler arguments do not carry Cabal's explicit package isolation")
     let packageDbs = exposureOptionValues "-package-db" arguments
         localPackageDb = projectRoot </> "dist-newstyle" </> "packagedb" </> planCompiler
     canonicalDbs <- traverse canonicalizePath packageDbs
     canonicalLocal <- canonicalizePath localPackageDb
-    unless (any (`equalFilePath` canonicalLocal) canonicalDbs)
+    unless
+        (any (`equalFilePath` canonicalLocal) canonicalDbs)
         (fail "actual test compiler arguments omit their current project's package database")
-    ExposurePlanUnit mainUnit _ _ mainInfo <- onlyExposureValue "actual Main library plan row"
-        [entry | entry@(ExposurePlanUnit _ name _ _) <- units, name == "lib"]
+    ExposurePlanUnit mainUnit _ _ mainInfo <-
+        onlyExposureValue
+            "actual Main library plan row"
+            [entry | entry@(ExposurePlanUnit _ name _ _) <- units, name == "lib"]
     mainInfoPath <- maybe (fail "the Main library has no actual build-information path") pure mainInfo
     ExposureBuildInfo mainLibrary mainCompiler mainCompilerPath mainComponents <- readExposureJson mainInfoPath parseExposureBuildInfo
     ExposureBuildComponent _ mainInfoUnit mainSource mainCabal _ <-
-        onlyExposureValue "actual Main library build-information component"
+        onlyExposureValue
+            "actual Main library build-information component"
             [entry | entry@(ExposureBuildComponent name _ _ _ _) <- mainComponents, name == "lib"]
     canonicalMainCompiler <- canonicalizePath mainCompilerPath
     canonicalMainSource <- canonicalizePath mainSource
     canonicalMainCabal <- canonicalizePath (mainSource </> mainCabal)
     unless
-        ( mainInfoUnit == mainUnit && mainLibrary == planLibrary && mainCompiler == planCompiler
+        ( mainInfoUnit == mainUnit
+            && mainLibrary == planLibrary
+            && mainCompiler == planCompiler
             && equalFilePath canonicalMainCompiler actualCompiler
             && equalFilePath canonicalMainSource packageRoot
             && equalFilePath canonicalMainCabal (packageRoot </> "hostbootstrap-core.cabal")
@@ -3051,7 +3380,8 @@ resolveHandoffTestCompiler (CompilerPaths pinnedCompiler _ _) = do
             }
   where
     unitFor name units =
-        onlyExposureValue ("configured unit " <> name)
+        onlyExposureValue
+            ("configured unit " <> name)
             [unitId | ExposurePlanUnit unitId component _ _ <- units, component == name]
 
 exposureOptionValues :: String -> [String] -> [String]
@@ -3079,35 +3409,44 @@ assertNativeLinkNoReplacePreservesDestination = do
             executable = directory </> "native-link-proof.exe"
             sourcePath = directory </> "source"
             destination = directory </> "destination"
-            source = unlines
-                [ "{-# LANGUAGE TypeApplications #-}"
-                , "module Main (main) where"
-                , "import Control.Exception (IOException, try)"
-                , "import qualified Data.ByteString as ByteString"
-                , "import HostBootstrap.Config.Install.Native (linkNoReplace)"
-                , "import System.Environment (getArgs)"
-                , "main :: IO ()"
-                , "main = do"
-                , "    paths <- getArgs"
-                , "    case paths of"
-                , "        [source,destination] -> do"
-                , "            outcome <- try @IOException (linkNoReplace source destination)"
-                , "            original <- ByteString.readFile source"
-                , "            kept <- ByteString.readFile destination"
-                , "            case outcome of"
-                , "                Left _ | original == ByteString.pack [110,101,119]"
-                , "                    && kept == ByteString.pack [111,108,100] -> pure ()"
-                , "                _ -> fail (\"taken destination changed or publication succeeded: \" ++ show outcome)"
-                , "        _ -> fail \"expected source and destination\""
-                ]
-            outputs = concatMap (\flag -> [flag, directory])
-                ["-outputdir", "-odir", "-hidir", "-hiedir", "-stubdir", "-tmpdir"]
-            arguments = handoffCompilerArguments context
-                <> [ "-package-id"
-                   , handoffImplementationUnit context <> " (HostBootstrap.Config.Install.Native)"
-                   , "--make", "-main-is", "Main", "-o", executable
-                   ]
-                <> outputs <> [path]
+            source =
+                unlines
+                    [ "{-# LANGUAGE TypeApplications #-}"
+                    , "module Main (main) where"
+                    , "import Control.Exception (IOException, try)"
+                    , "import qualified Data.ByteString as ByteString"
+                    , "import HostBootstrap.Config.Install.Native (linkNoReplace)"
+                    , "import System.Environment (getArgs)"
+                    , "main :: IO ()"
+                    , "main = do"
+                    , "    paths <- getArgs"
+                    , "    case paths of"
+                    , "        [source,destination] -> do"
+                    , "            outcome <- try @IOException (linkNoReplace source destination)"
+                    , "            original <- ByteString.readFile source"
+                    , "            kept <- ByteString.readFile destination"
+                    , "            case outcome of"
+                    , "                Left _ | original == ByteString.pack [110,101,119]"
+                    , "                    && kept == ByteString.pack [111,108,100] -> pure ()"
+                    , "                _ -> fail (\"taken destination changed or publication succeeded: \" ++ show outcome)"
+                    , "        _ -> fail \"expected source and destination\""
+                    ]
+            outputs =
+                concatMap
+                    (\flag -> [flag, directory])
+                    ["-outputdir", "-odir", "-hidir", "-hiedir", "-stubdir", "-tmpdir"]
+            arguments =
+                handoffCompilerArguments context
+                    <> [ "-package-id"
+                       , handoffImplementationUnit context <> " (HostBootstrap.Config.Install.Native)"
+                       , "--make"
+                       , "-main-is"
+                       , "Main"
+                       , "-o"
+                       , executable
+                       ]
+                    <> outputs
+                    <> [path]
         ByteString.writeFile path (TextEncoding.encodeUtf8 (Text.pack source))
         ByteString.writeFile sourcePath (ByteString.pack [110, 101, 119])
         ByteString.writeFile destination (ByteString.pack [111, 108, 100])
@@ -3119,7 +3458,6 @@ assertNativeLinkNoReplacePreservesDestination = do
         (executed, observed, failure) <- readProcessWithExitCode executable [sourcePath, destination] ""
         assertEqual (observed <> failure) ExitSuccess executed
         assertBool (observed <> failure) (null failure)
-
 
 -- Link an actual hidden Main-unit kernel into a temporary control.
 -- The regular test component and public hidden-module refusals stay intact.
@@ -3146,7 +3484,8 @@ withPrivateMainKernel requiredModule source use =
         pure resource
     cleanup (parent, directory, _) = do
         actual <- canonicalizePath directory
-        unless (equalFilePath (takeDirectory actual) parent && "hostbootstrap-private-kernel-control" `isPrefixOf` takeFileName actual)
+        unless
+            (equalFilePath (takeDirectory actual) parent && "hostbootstrap-private-kernel-control" `isPrefixOf` takeFileName actual)
             (fail "private kernel control cleanup escaped its exact temporary parent")
         removeDirectoryRecursive actual
 
@@ -3154,11 +3493,12 @@ compilePrivateBudgetKernel :: String -> HandoffTestCompiler -> FilePath -> FileP
 compilePrivateBudgetKernel requiredModule context directory executable source = do
     description <- SourceGuard.readPackageDescription
     stanza <- maybe (fail "the budget settlement control has no Main library stanza") pure (SourceGuard.mainLibraryStanza description)
-    let modules = Set.toList . Set.fromList $
-            SourceGuard.fieldModules "exposed-modules" stanza
-                <> SourceGuard.fieldModules "other-modules" stanza
-                <> SourceGuard.fieldModules "autogen-modules" stanza
-                <> ["Paths_hostbootstrap_core"]
+    let modules =
+            Set.toList . Set.fromList $
+                SourceGuard.fieldModules "exposed-modules" stanza
+                    <> SourceGuard.fieldModules "other-modules" stanza
+                    <> SourceGuard.fieldModules "autogen-modules" stanza
+                    <> ["Paths_hostbootstrap_core"]
         interfaces = directory </> "interfaces"
         objects = directory </> "objects"
         compilerTemp = directory </> "compiler-temp"
@@ -3216,60 +3556,69 @@ shareDescriptorRuntimeControl getCompiler =
         withSystemTempDirectory "hostbootstrap-provider-share-descriptor-proof" $ \directory -> do
             let path = directory </> "ProviderShareDescriptorProof.hs"
                 executable = directory </> "provider-share-descriptor-proof.exe"
-                source = unlines
-                    [ "{-# LANGUAGE RankNTypes #-}"
-                    , "{-# LANGUAGE OverloadedStrings #-}"
-                    , "module Main (main) where"
-                    , ""
-                    , "import qualified HostBootstrap.Lifecycle.Execution.Internal as Internal"
-                    , "import ProviderReconcileSpec (shareDescriptorRefusalCaseWith)"
-                    , "import qualified FakeProvider"
-                    , "import System.Environment (getArgs, lookupEnv)"
-                    , "import GHC.IO.Encoding (setLocaleEncoding, utf8)"
-                    , ""
-                    , "withoutProviderDependency ::"
-                    , "    Internal.StepExecution scope planId ->"
-                    , "    Internal.StepExecution scope planId"
-                    , "withoutProviderDependency execution ="
-                    , "    Internal.mintStepExecution"
-                    , "        (Internal.stepExecutionHostConfig execution)"
-                    , "        changedPackage"
-                    , "        (Internal.stepExecutionRuntime execution)"
-                    , "  where"
-                    , "    package = Internal.stepExecutionPackage execution"
-                    , "    node = Internal.planExecutionPackageNode package"
-                    , "    changedPackage ="
-                    , "        Internal.mintPlanExecutionPackage"
-                    , "            (Internal.planExecutionPackageSpecDigest package)"
-                    , "            (Internal.planExecutionPackagePlanDigest package)"
-                    , "            (Internal.planExecutionPackageConfigDigest package)"
-                    , "            (Internal.planExecutionPackageNodeIdentity package)"
-                    , "            (Internal.planExecutionPackageProfile package)"
-                    , "            (Internal.planExecutionPackageGeneration package)"
-                    , "            (Internal.planExecutionPackageProject package)"
-                    , "            (Internal.planExecutionPackageRoot package)"
-                    , "            node{Internal.executionNodeDependencies = []}"
-                    , "            (fmap (filter ((/= \"core:deploy-vm\") . fst)) (Internal.planExecutionPackageResourceDependencies package))"
-                    , "            (fmap (filter (\\(key, _, _) -> key /= \"core:deploy-vm\")) (Internal.planExecutionPackageResourceMembers package))"
-                    , ""
-                    , "main :: IO ()"
-                    , "main = do"
-                    , "    setLocaleEncoding utf8"
-                    , "    arguments <- getArgs"
-                    , "    fixture <- lookupEnv FakeProvider.fakeProviderVariable"
-                    , "    case fixture of"
-                    , "        Just root -> FakeProvider.runFakeProviderClient FakeProvider.aliasGuest root arguments"
-                    , "        Nothing -> shareDescriptorRefusalCaseWith withoutProviderDependency"
-                    ]
-                outputs = concatMap (\flag -> [flag, directory])
-                    ["-outputdir", "-odir", "-hidir", "-hiedir", "-stubdir", "-tmpdir"]
-                arguments = handoffCompilerArguments context
-                    <> [ "-package-id"
-                       , handoffImplementationUnit context <> " (HostBootstrap.Lifecycle.Execution.Internal)"
-                       , "--make", "-main-is", "Main", "-o", executable
-                       ]
-                    <> outputs <> [path]
-                    <> ["test" </> name <> ".hs" | name <- ["Expect", "Fixture", "PlatformPath", "PrepareFixture", "FakeProvider", "ProviderReconcileSpec", "SourceGuard"]]
+                source =
+                    unlines
+                        [ "{-# LANGUAGE RankNTypes #-}"
+                        , "{-# LANGUAGE OverloadedStrings #-}"
+                        , "module Main (main) where"
+                        , ""
+                        , "import qualified HostBootstrap.Lifecycle.Execution.Internal as Internal"
+                        , "import ProviderReconcileSpec (shareDescriptorRefusalCaseWith)"
+                        , "import qualified FakeProvider"
+                        , "import System.Environment (getArgs, lookupEnv)"
+                        , "import GHC.IO.Encoding (setLocaleEncoding, utf8)"
+                        , ""
+                        , "withoutProviderDependency ::"
+                        , "    Internal.StepExecution scope planId ->"
+                        , "    Internal.StepExecution scope planId"
+                        , "withoutProviderDependency execution ="
+                        , "    Internal.mintStepExecution"
+                        , "        (Internal.stepExecutionHostConfig execution)"
+                        , "        changedPackage"
+                        , "        (Internal.stepExecutionRuntime execution)"
+                        , "  where"
+                        , "    package = Internal.stepExecutionPackage execution"
+                        , "    node = Internal.planExecutionPackageNode package"
+                        , "    changedPackage ="
+                        , "        Internal.mintPlanExecutionPackage"
+                        , "            (Internal.planExecutionPackageSpecDigest package)"
+                        , "            (Internal.planExecutionPackagePlanDigest package)"
+                        , "            (Internal.planExecutionPackageConfigDigest package)"
+                        , "            (Internal.planExecutionPackageNodeIdentity package)"
+                        , "            (Internal.planExecutionPackageProfile package)"
+                        , "            (Internal.planExecutionPackageGeneration package)"
+                        , "            (Internal.planExecutionPackageProject package)"
+                        , "            (Internal.planExecutionPackageRoot package)"
+                        , "            node{Internal.executionNodeDependencies = []}"
+                        , "            (fmap (filter ((/= \"core:deploy-vm\") . fst)) (Internal.planExecutionPackageResourceDependencies package))"
+                        , "            (fmap (filter (\\(key, _, _) -> key /= \"core:deploy-vm\")) (Internal.planExecutionPackageResourceMembers package))"
+                        , ""
+                        , "main :: IO ()"
+                        , "main = do"
+                        , "    setLocaleEncoding utf8"
+                        , "    arguments <- getArgs"
+                        , "    fixture <- lookupEnv FakeProvider.fakeProviderVariable"
+                        , "    case fixture of"
+                        , "        Just root -> FakeProvider.runFakeProviderClient FakeProvider.aliasGuest root arguments"
+                        , "        Nothing -> shareDescriptorRefusalCaseWith withoutProviderDependency"
+                        ]
+                outputs =
+                    concatMap
+                        (\flag -> [flag, directory])
+                        ["-outputdir", "-odir", "-hidir", "-hiedir", "-stubdir", "-tmpdir"]
+                arguments =
+                    handoffCompilerArguments context
+                        <> [ "-package-id"
+                           , handoffImplementationUnit context <> " (HostBootstrap.Lifecycle.Execution.Internal)"
+                           , "--make"
+                           , "-main-is"
+                           , "Main"
+                           , "-o"
+                           , executable
+                           ]
+                        <> outputs
+                        <> [path]
+                        <> ["test" </> name <> ".hs" | name <- ["Expect", "Fixture", "PlatformPath", "PrepareFixture", "FakeProvider", "ProviderReconcileSpec", "SourceGuard"]]
             ByteString.writeFile path (TextEncoding.encodeUtf8 (Text.pack source))
             (compiled, output, diagnostic) <-
                 withCurrentDirectory (handoffCompilerDirectory context) $
@@ -3280,11 +3629,11 @@ shareDescriptorRuntimeControl getCompiler =
             assertEqual (observed <> failure) ExitSuccess executed
             assertBool (observed <> failure) (null failure)
 
-
 providerOriginRuntimeControls :: IO HandoffTestCompiler -> TestTree
 providerOriginRuntimeControls getCompiler =
     withResource (getCompiler >>= buildProviderOriginProgram) cleanupProviderOriginProgram $ \getProgram ->
-        testGroup "provider-bound origin runtime controls"
+        testGroup
+            "provider-bound origin runtime controls"
             [ testCase label $ do
                 (_, _, executable) <- getProgram
                 (code, output, diagnostic) <- readProcessWithExitCode executable [argument] ""
@@ -3309,14 +3658,16 @@ providerAliasPlanRuntimeControl getCompiler =
 nodeAliasRuntimeControls :: IO HandoffTestCompiler -> TestTree
 nodeAliasRuntimeControls getCompiler =
     withResource (getCompiler >>= buildProviderOriginProgram) cleanupProviderOriginProgram $ \getProgram ->
-        testGroup "node guest alias refusal runtime controls"
+        testGroup
+            "node guest alias refusal runtime controls"
             [ testCase label $ do
                 (_, _, executable) <- getProgram
                 (code, output, diagnostic) <- readProcessWithExitCode executable ["node-alias", argument] ""
                 assertEqual (output <> diagnostic) ExitSuccess code
                 let expected =
                         "  [host-orchestrator-0] copy-source — refusing managed guest alias node: refused: "
-                            <> show (ProviderBackendSpec.nodeAliasRefusalExpected argument) <> "\n"
+                            <> show (ProviderBackendSpec.nodeAliasRefusalExpected argument)
+                            <> "\n"
                 assertEqual "the Chain reports the exact terminal refusal" expected (output <> diagnostic)
             | (label, argument) <-
                 [ ("the Chain alias node refuses a missing provider dependency", "missing-provider")
@@ -3349,11 +3700,12 @@ compileProviderOriginProgram :: HandoffTestCompiler -> FilePath -> FilePath -> I
 compileProviderOriginProgram context directory executable = do
     description <- SourceGuard.readPackageDescription
     stanza <- maybe (fail "the provider-origin control has no Main library stanza") pure (SourceGuard.mainLibraryStanza description)
-    let modules = Set.toList . Set.fromList $
-            SourceGuard.fieldModules "exposed-modules" stanza
-                <> SourceGuard.fieldModules "other-modules" stanza
-                <> SourceGuard.fieldModules "autogen-modules" stanza
-                <> ["Paths_hostbootstrap_core"]
+    let modules =
+            Set.toList . Set.fromList $
+                SourceGuard.fieldModules "exposed-modules" stanza
+                    <> SourceGuard.fieldModules "other-modules" stanza
+                    <> SourceGuard.fieldModules "autogen-modules" stanza
+                    <> ["Paths_hostbootstrap_core"]
         interfaces = directory </> "interfaces"
         objects = directory </> "objects"
         compilerTemp = directory </> "compiler-temp"
@@ -3397,111 +3749,112 @@ compileProviderOriginProgram context directory executable = do
                     ""
             assertEqual (output <> diagnostic) ExitSuccess code
             assertBool (output <> diagnostic) (null diagnostic)
-        source = unlines
-            [ "{-# LANGUAGE OverloadedStrings #-}"
-            , "{-# LANGUAGE RankNTypes #-}"
-            , "module Main (main) where"
-            , ""
-            , "import HostBootstrap.Reconcile (ConflictDetail (ConflictDetail))"
-            , "import HostBootstrap.Substrate.Provider.Observation.Internal"
-            , "    ( ManagedProviderHandle (ManagedProviderHandle)"
-            , "    , ProviderBackendBinding (ProviderBackendBinding)"
-            , "    , ProviderOriginBinding (providerOriginResourceKey, providerOriginGeneration, providerOriginBackendBinding)"
-            , "    )"
-            , "import ProviderBackendSpec (providerOriginRefusalCaseWith, aliasPlanRefusalCaseWith, nodeAliasRefusalCaseWith, backendGuest)"
-            , "import qualified FakeProvider"
-            , "import qualified HostBootstrap.Lifecycle.Execution.Internal as Execution"
-            , "import HostBootstrap.Plan.Resource (PlannedResource (PlannedResource))"
-            , "import System.Environment (getArgs, lookupEnv)"
-            , "import GHC.IO.Encoding (setLocaleEncoding, utf8)"
-            , ""
-            , "main :: IO ()"
-            , "main = do"
-            , "    setLocaleEncoding utf8"
-            , "    arguments <- getArgs"
-            , "    fixture <- lookupEnv FakeProvider.fakeProviderVariable"
-            , "    case fixture of"
-            , "        Just root -> FakeProvider.runFakeProviderClient backendGuest root arguments"
-            , "        Nothing -> runCase arguments"
-            , ""
-            , "runCase :: [String] -> IO ()"
-            , "runCase arguments ="
-            , "    case arguments of"
-            , "        [\"resource-key\"] ->"
-            , "            providerOriginRefusalCaseWith"
-            , "                (\\(ProviderBackendBinding semantic realization) -> (semantic, realization))"
-            , "                (ConflictDetail \"core:deploy-vm\" \"other-provider\" \"core:deploy-vm\""
-            , "                    \"use the provider authority settled from this exact origin\")"
-            , "                (\\_ (ManagedProviderHandle origin handle receipt) ->"
-            , "                    ManagedProviderHandle (origin{providerOriginResourceKey = \"other-provider\"}) handle receipt)"
-            , "        [\"generation\"] ->"
-            , "            providerOriginRefusalCaseWith"
-            , "                (\\(ProviderBackendBinding semantic realization) -> (semantic, realization))"
-            , "                (ConflictDetail \"core:deploy-vm\" \"18\" \"17\""
-            , "                    \"use the provider authority settled from this exact generation\")"
-            , "                (\\_ (ManagedProviderHandle origin handle receipt) ->"
-            , "                    ManagedProviderHandle (origin{providerOriginGeneration = 18}) handle receipt)"
-            , "        [\"realization\"] ->"
-            , "            providerOriginRefusalCaseWith"
-            , "                (\\(ProviderBackendBinding semantic realization) -> (semantic, realization))"
-            , "                (ConflictDetail \"core:deploy-vm\" \"the retained provider backend realization\""
-            , "                    \"a different provider backend realization\""
-            , "                    \"use the strong backend that minted this managed provider authority\")"
-            , "                (\\(semantic, realization) (ManagedProviderHandle origin handle receipt) ->"
-            , "                    ManagedProviderHandle"
-            , "                        (origin{providerOriginBackendBinding = ProviderBackendBinding semantic realization})"
-            , "                        handle receipt)"
-            , "        [\"alias-plan\"] ->"
-            , "            aliasPlanRefusalCaseWith"
-            , "                (\\(PlannedResource _ key frame) -> PlannedResource \"another-alias-plan\" key frame)"
-            , "        [\"node-alias\", \"missing-provider\"] ->"
-            , "            nodeAliasRefusalCaseWith \"missing-provider\""
-            , "                (changeNode (\\node -> node{Execution.executionNodeDependencies ="
-            , "                    filter ((/= \"core:deploy-vm\") . fst) (Execution.executionNodeDependencies node)})) id id asProvider"
-            , "        [\"node-alias\", \"missing-share\"] ->"
-            , "            nodeAliasRefusalCaseWith \"missing-share\""
-            , "                (changeNode (\\node -> node{Execution.executionNodeOperationKey = \"project:unrelated\"})) id id asProvider"
-            , "        [\"node-alias\", \"provider-key\"] ->"
-            , "            nodeAliasRefusalCaseWith \"provider-key\" id"
-            , "                (\\(PlannedResource digest _ frame) -> PlannedResource digest \"project:other-provider\" frame) id asProvider"
-            , "        [\"node-alias\", \"share-key\"] ->"
-            , "            nodeAliasRefusalCaseWith \"share-key\" id id"
-            , "                (\\(PlannedResource digest _ frame) -> PlannedResource digest \"project:other-share\" frame) asProvider"
-            , "        [\"node-alias\", \"stale-generation\"] ->"
-            , "            nodeAliasRefusalCaseWith \"stale-generation\" id id id asProvider"
-            , "        [\"node-alias\", \"share-origin\"] ->"
-            , "            nodeAliasRefusalCaseWith \"share-origin\" id id id asProvider"
-            , "        _ -> fail \"expected one provider authority control case\""
-            , ""
-            , "changeNode :: (Execution.ExecutionNode -> Execution.ExecutionNode) ->"
-            , "    Execution.StepExecution scope planId -> Execution.StepExecution scope planId"
-            , "changeNode change execution ="
-            , "    let package = Execution.stepExecutionPackage execution"
-            , "        node = change (Execution.planExecutionPackageNode package)"
-            , "        hasDependency key = key `elem` map fst (Execution.executionNodeDependencies node)"
-            , "        hasMember key = key == Execution.executionNodeOperationKey node || hasDependency key"
-            , "        changed = Execution.mintPlanExecutionPackage"
-            , "            (Execution.planExecutionPackageSpecDigest package)"
-            , "            (Execution.planExecutionPackagePlanDigest package)"
-            , "            (Execution.planExecutionPackageConfigDigest package)"
-            , "            (Execution.planExecutionPackageNodeIdentity package)"
-            , "            (Execution.planExecutionPackageProfile package)"
-            , "            (Execution.planExecutionPackageGeneration package)"
-            , "            (Execution.planExecutionPackageProject package)"
-            , "            (Execution.planExecutionPackageRoot package)"
-            , "            node"
-            , "            (fmap (filter (hasDependency . fst)) (Execution.planExecutionPackageResourceDependencies package))"
-            , "            (fmap (filter (\\(key, _, _) -> hasMember key)) (Execution.planExecutionPackageResourceMembers package))"
-            , "    in Execution.mintStepExecution (Execution.stepExecutionHostConfig execution) changed"
-            , "        (Execution.stepExecutionRuntime execution)"
-            , ""
-            , "asProvider :: Execution.StepExecution scope planId -> Execution.StepExecution scope planId"
-            , "asProvider = changeNode (\\node -> node"
-            , "    { Execution.executionNodeOperationKey = \"core:deploy-vm\""
-            , "    , Execution.executionNodeDependencies = []"
-            , "    , Execution.executionNodeProjectedKeys = []"
-            , "    })"
-            ]
+        source =
+            unlines
+                [ "{-# LANGUAGE OverloadedStrings #-}"
+                , "{-# LANGUAGE RankNTypes #-}"
+                , "module Main (main) where"
+                , ""
+                , "import HostBootstrap.Reconcile (ConflictDetail (ConflictDetail))"
+                , "import HostBootstrap.Substrate.Provider.Observation.Internal"
+                , "    ( ManagedProviderHandle (ManagedProviderHandle)"
+                , "    , ProviderBackendBinding (ProviderBackendBinding)"
+                , "    , ProviderOriginBinding (providerOriginResourceKey, providerOriginGeneration, providerOriginBackendBinding)"
+                , "    )"
+                , "import ProviderBackendSpec (providerOriginRefusalCaseWith, aliasPlanRefusalCaseWith, nodeAliasRefusalCaseWith, backendGuest)"
+                , "import qualified FakeProvider"
+                , "import qualified HostBootstrap.Lifecycle.Execution.Internal as Execution"
+                , "import HostBootstrap.Plan.Resource (PlannedResource (PlannedResource))"
+                , "import System.Environment (getArgs, lookupEnv)"
+                , "import GHC.IO.Encoding (setLocaleEncoding, utf8)"
+                , ""
+                , "main :: IO ()"
+                , "main = do"
+                , "    setLocaleEncoding utf8"
+                , "    arguments <- getArgs"
+                , "    fixture <- lookupEnv FakeProvider.fakeProviderVariable"
+                , "    case fixture of"
+                , "        Just root -> FakeProvider.runFakeProviderClient backendGuest root arguments"
+                , "        Nothing -> runCase arguments"
+                , ""
+                , "runCase :: [String] -> IO ()"
+                , "runCase arguments ="
+                , "    case arguments of"
+                , "        [\"resource-key\"] ->"
+                , "            providerOriginRefusalCaseWith"
+                , "                (\\(ProviderBackendBinding semantic realization) -> (semantic, realization))"
+                , "                (ConflictDetail \"core:deploy-vm\" \"other-provider\" \"core:deploy-vm\""
+                , "                    \"use the provider authority settled from this exact origin\")"
+                , "                (\\_ (ManagedProviderHandle origin handle receipt) ->"
+                , "                    ManagedProviderHandle (origin{providerOriginResourceKey = \"other-provider\"}) handle receipt)"
+                , "        [\"generation\"] ->"
+                , "            providerOriginRefusalCaseWith"
+                , "                (\\(ProviderBackendBinding semantic realization) -> (semantic, realization))"
+                , "                (ConflictDetail \"core:deploy-vm\" \"18\" \"17\""
+                , "                    \"use the provider authority settled from this exact generation\")"
+                , "                (\\_ (ManagedProviderHandle origin handle receipt) ->"
+                , "                    ManagedProviderHandle (origin{providerOriginGeneration = 18}) handle receipt)"
+                , "        [\"realization\"] ->"
+                , "            providerOriginRefusalCaseWith"
+                , "                (\\(ProviderBackendBinding semantic realization) -> (semantic, realization))"
+                , "                (ConflictDetail \"core:deploy-vm\" \"the retained provider backend realization\""
+                , "                    \"a different provider backend realization\""
+                , "                    \"use the strong backend that minted this managed provider authority\")"
+                , "                (\\(semantic, realization) (ManagedProviderHandle origin handle receipt) ->"
+                , "                    ManagedProviderHandle"
+                , "                        (origin{providerOriginBackendBinding = ProviderBackendBinding semantic realization})"
+                , "                        handle receipt)"
+                , "        [\"alias-plan\"] ->"
+                , "            aliasPlanRefusalCaseWith"
+                , "                (\\(PlannedResource _ key frame) -> PlannedResource \"another-alias-plan\" key frame)"
+                , "        [\"node-alias\", \"missing-provider\"] ->"
+                , "            nodeAliasRefusalCaseWith \"missing-provider\""
+                , "                (changeNode (\\node -> node{Execution.executionNodeDependencies ="
+                , "                    filter ((/= \"core:deploy-vm\") . fst) (Execution.executionNodeDependencies node)})) id id asProvider"
+                , "        [\"node-alias\", \"missing-share\"] ->"
+                , "            nodeAliasRefusalCaseWith \"missing-share\""
+                , "                (changeNode (\\node -> node{Execution.executionNodeOperationKey = \"project:unrelated\"})) id id asProvider"
+                , "        [\"node-alias\", \"provider-key\"] ->"
+                , "            nodeAliasRefusalCaseWith \"provider-key\" id"
+                , "                (\\(PlannedResource digest _ frame) -> PlannedResource digest \"project:other-provider\" frame) id asProvider"
+                , "        [\"node-alias\", \"share-key\"] ->"
+                , "            nodeAliasRefusalCaseWith \"share-key\" id id"
+                , "                (\\(PlannedResource digest _ frame) -> PlannedResource digest \"project:other-share\" frame) asProvider"
+                , "        [\"node-alias\", \"stale-generation\"] ->"
+                , "            nodeAliasRefusalCaseWith \"stale-generation\" id id id asProvider"
+                , "        [\"node-alias\", \"share-origin\"] ->"
+                , "            nodeAliasRefusalCaseWith \"share-origin\" id id id asProvider"
+                , "        _ -> fail \"expected one provider authority control case\""
+                , ""
+                , "changeNode :: (Execution.ExecutionNode -> Execution.ExecutionNode) ->"
+                , "    Execution.StepExecution scope planId -> Execution.StepExecution scope planId"
+                , "changeNode change execution ="
+                , "    let package = Execution.stepExecutionPackage execution"
+                , "        node = change (Execution.planExecutionPackageNode package)"
+                , "        hasDependency key = key `elem` map fst (Execution.executionNodeDependencies node)"
+                , "        hasMember key = key == Execution.executionNodeOperationKey node || hasDependency key"
+                , "        changed = Execution.mintPlanExecutionPackage"
+                , "            (Execution.planExecutionPackageSpecDigest package)"
+                , "            (Execution.planExecutionPackagePlanDigest package)"
+                , "            (Execution.planExecutionPackageConfigDigest package)"
+                , "            (Execution.planExecutionPackageNodeIdentity package)"
+                , "            (Execution.planExecutionPackageProfile package)"
+                , "            (Execution.planExecutionPackageGeneration package)"
+                , "            (Execution.planExecutionPackageProject package)"
+                , "            (Execution.planExecutionPackageRoot package)"
+                , "            node"
+                , "            (fmap (filter (hasDependency . fst)) (Execution.planExecutionPackageResourceDependencies package))"
+                , "            (fmap (filter (\\(key, _, _) -> hasMember key)) (Execution.planExecutionPackageResourceMembers package))"
+                , "    in Execution.mintStepExecution (Execution.stepExecutionHostConfig execution) changed"
+                , "        (Execution.stepExecutionRuntime execution)"
+                , ""
+                , "asProvider :: Execution.StepExecution scope planId -> Execution.StepExecution scope planId"
+                , "asProvider = changeNode (\\node -> node"
+                , "    { Execution.executionNodeOperationKey = \"core:deploy-vm\""
+                , "    , Execution.executionNodeDependencies = []"
+                , "    , Execution.executionNodeProjectedKeys = []"
+                , "    })"
+                ]
         path = directory </> "ProviderOriginControl.hs"
         helpers = ["ConditionalCase", "Expect", "PlatformPath", "SourceGuard", "FakeProvider", "Fixture", "PrepareFixture", "ProviderBackendSpec"]
     ByteString.writeFile path (TextEncoding.encodeUtf8 (Text.pack source))
@@ -3517,11 +3870,21 @@ runHandoffCompiler context directory path extraArguments =
         readProcessWithExitCode
             (handoffCompilerPath context)
             ( handoffCompilerArguments context
-                <> [ "-fno-code", "-fno-diagnostics-show-caret"
-                   , "-outputdir", directory, "-odir", directory, "-hidir", directory
-                   , "-hiedir", directory, "-stubdir", directory
+                <> [ "-fno-code"
+                   , "-fno-diagnostics-show-caret"
+                   , "-outputdir"
+                   , directory
+                   , "-odir"
+                   , directory
+                   , "-hidir"
+                   , directory
+                   , "-hiedir"
+                   , directory
+                   , "-stubdir"
+                   , directory
                    ]
-                <> extraArguments <> [path]
+                <> extraArguments
+                <> [path]
             )
             ""
 
@@ -3563,7 +3926,8 @@ rejectsHandoffFixture getCompiler fixture expectedDiagnostics =
                 case code of
                     ExitSuccess -> assertFailure ("actual test-context negative compiled: " <> fixture <> "\n" <> output)
                     ExitFailure _ -> do
-                        assertBool ("wrong compiler category for " <> fixture <> ":\n" <> diagnostic)
+                        assertBool
+                            ("wrong compiler category for " <> fixture <> ":\n" <> diagnostic)
                             (category `isInfixOf` diagnostic)
                         either
                             (\failure -> assertFailure (fixture <> ": " <> failure <> "\n" <> diagnostic))
@@ -3572,16 +3936,18 @@ rejectsHandoffFixture getCompiler fixture expectedDiagnostics =
 
 handoffTestContextCases :: IO HandoffTestCompiler -> TestTree
 handoffTestContextCases getCompiler =
-    testGroup "actual handoff implementation test exposure"
+    testGroup
+        "actual handoff implementation test exposure"
         ( [ testCase name $ do
-            context <- getCompiler
-            (code, output, diagnostic) <- compileHandoffSource context name source []
-            case code of
-                ExitSuccess -> pure ()
-                ExitFailure _ -> assertFailure ("actual test-component positive failed:\n" <> output <> diagnostic)
+                context <- getCompiler
+                (code, output, diagnostic) <- compileHandoffSource context name source []
+                case code of
+                    ExitSuccess -> pure ()
+                    ExitFailure _ -> assertFailure ("actual test-component positive failed:\n" <> output <> diagnostic)
           | (name, source) <- handoffExposurePositives
           ]
-            <> [ testGroup "selected compiler fixture successes"
+            <> [ testGroup
+                    "selected compiler fixture successes"
                     [ testCase "ImportHandoffRooted.hs" $ do
                         context <- getCompiler
                         SourceGuard.withPackageSourceIn [] $ \packageRoot _ ->
@@ -3595,17 +3961,21 @@ handoffTestContextCases getCompiler =
                ]
             <> [testGroup "wrapped module-map parser" moduleMapParserCases]
             <> [shareDescriptorRuntimeControl getCompiler, providerOriginRuntimeControls getCompiler, providerAliasPlanRuntimeControl getCompiler, nodeAliasRuntimeControls getCompiler]
-            <> [testGroup "exact thinned compiler refusals"
+            <> [ testGroup
+                    "exact thinned compiler refusals"
                     ( handoffExistingCompileFailCases (rejectsHandoffFixture getCompiler)
                         <> handoffNewCompileFailCases (rejectsHandoffFixture getCompiler)
-                    )]
+                    )
+               ]
             <> [ withResource (getCompiler >>= actualHandoffModuleMap) (const (pure ())) $ \getMap ->
-                    testGroup "actual per-unit module origins"
+                    testGroup
+                        "actual per-unit module origins"
                         [ testCase name $ do
                             context <- getCompiler
                             actualMap <- getMap
-                            annotations <- either assertFailure pure $
-                                moduleOriginAnnotations name (handoffImplementationUnit context) actualMap
+                            annotations <-
+                                either assertFailure pure $
+                                    moduleOriginAnnotations name (handoffImplementationUnit context) actualMap
                             assertBool
                                 (name <> " exposes the Main-only implementation origin: " <> show annotations)
                                 (not (moduleOriginSelected annotations))
@@ -3616,17 +3986,19 @@ handoffTestContextCases getCompiler =
 
 handoffExposurePositives :: [(String, String)]
 handoffExposurePositives =
-    [ ( "HandoffProtocolSharedChannel"
-      , unlines
+    [
+        ( "HandoffProtocolSharedChannel"
+        , unlines
             [ "module HandoffProtocolSharedChannel (retained) where"
             , "import HostBootstrap.Handoff.Protocol (HandoffChannel, handoffChannel)"
             , "import System.IO (Handle)"
             , "retained :: Handle -> Handle -> IO HandoffChannel"
             , "retained = handoffChannel"
             ]
-      )
-    , ( "HandoffReceiverSharesPublicInputs"
-      , unlines
+        )
+    ,
+        ( "HandoffReceiverSharesPublicInputs"
+        , unlines
             [ "{-# LANGUAGE RankNTypes #-}"
             , "module HandoffReceiverSharesPublicInputs (retained) where"
             , "import HostBootstrap.Authority (InstalledProjectIdentity)"
@@ -3637,9 +4009,10 @@ handoffExposurePositives =
             , "    (\\_ _ _ -> pure (Right ())) (\\_ _ -> pure (Right ()))"
             , "    (\\_ _ _ -> pure (Right ())) (\\_ _ -> pure (Right ()))"
             ]
-      )
-    , ( "HandoffRelaySharesPublicOffer"
-      , unlines
+        )
+    ,
+        ( "HandoffRelaySharesPublicOffer"
+        , unlines
             [ "module HandoffRelaySharesPublicOffer (retained) where"
             , "import Data.ByteString (ByteString)"
             , "import Data.Word (Word64)"
@@ -3649,9 +4022,10 @@ handoffExposurePositives =
             , "retained :: BrokerLink scope generation -> HandoffChannel -> Word64 -> HandoffBindingInput -> ByteString -> ()"
             , "retained link channel request input payload = seq (offerHandoffEdge link channel request input payload) ()"
             ]
-      )
-    , ( "HandoffInternalSharesPublicResponse"
-      , unlines
+        )
+    ,
+        ( "HandoffInternalSharesPublicResponse"
+        , unlines
             [ "module HandoffInternalSharesPublicResponse (retained) where"
             , "import Data.ByteString (ByteString)"
             , "import HostBootstrap.Handoff (RootedLifecycleResponse)"
@@ -3659,9 +4033,10 @@ handoffExposurePositives =
             , "retained :: RecoverySigningKernel -> (broker -> ByteString -> ByteString -> IO (Either failure RootedLifecycleResponse)) -> broker -> ByteString -> ByteString -> IO (Either failure RootedLifecycleResponse)"
             , "retained = consumeRootedLifecycleResponseSigningKernel"
             ]
-      )
-    , ( "HandoffRootedSharesPublicOpaqueValues"
-      , unlines
+        )
+    ,
+        ( "HandoffRootedSharesPublicOpaqueValues"
+        , unlines
             [ "module HandoffRootedSharesPublicOpaqueValues (binding, response) where"
             , "import HostBootstrap.Handoff (RootedPayloadBinding, RootedLifecycleResponse)"
             , "import qualified HostBootstrap.Handoff.Rooted as Rooted"
@@ -3670,9 +4045,10 @@ handoffExposurePositives =
             , "response :: Rooted.RootedLifecycleResponse -> RootedLifecycleResponse"
             , "response = id"
             ]
-      )
-    , ( "RootedPayloadDigestTypedInput"
-      , unlines
+        )
+    ,
+        ( "RootedPayloadDigestTypedInput"
+        , unlines
             [ "module RawTextAsRootedPayloadDigest (bind, PayloadDigest) where"
             , ""
             , "import Data.ByteString (ByteString)"
@@ -3683,9 +4059,10 @@ handoffExposurePositives =
             , "bind edge payload config signature ="
             , "    rootedPayloadBindingKernel edge payload config signature"
             ]
-      )
-    , ( "RootedPayloadChildConfigTypedInputs"
-      , unlines
+        )
+    ,
+        ( "RootedPayloadChildConfigTypedInputs"
+        , unlines
             [ "module SwapRootedPayloadDigests where"
             , ""
             , "import Data.ByteString (ByteString)"
@@ -3696,9 +4073,10 @@ handoffExposurePositives =
             , "swapped edge payload child signature ="
             , "    rootedPayloadBindingKernel edge payload child signature"
             ]
-      )
-    , ( "RootedRequestDigestTypedInput"
-      , unlines
+        )
+    ,
+        ( "RootedRequestDigestTypedInput"
+        , unlines
             [ "module RawTextAsRootedRequestDigest (build, RequestDigest) where"
             , ""
             , "import Data.ByteString (ByteString)"
@@ -3708,9 +4086,10 @@ handoffExposurePositives =
             , "build :: RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> ByteString -> Either Text ByteString"
             , "build digest = rootedDescendResponseUnsignedKernel digest"
             ]
-      )
-    , ( "RootedRequestDigestDistinctPayloadInput"
-      , unlines
+        )
+    ,
+        ( "RootedRequestDigestDistinctPayloadInput"
+        , unlines
             [ "module PayloadDigestAsRootedRequestDigest (build, PayloadDigest, RequestDigest) where"
             , ""
             , "import Data.ByteString (ByteString)"
@@ -3720,9 +4099,10 @@ handoffExposurePositives =
             , "build :: RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> ByteString -> Either Text ByteString"
             , "build digest = rootedDescendResponseUnsignedKernel digest"
             ]
-      )
-    , ( "RootedLifecycleSessionTypedInput"
-      , unlines
+        )
+    ,
+        ( "RootedLifecycleSessionTypedInput"
+        , unlines
             [ "module RawTextAsRootedLifecycleSession (build, LifecycleSession) where"
             , ""
             , "import Data.ByteString (ByteString)"
@@ -3732,9 +4112,10 @@ handoffExposurePositives =
             , "build :: RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> ByteString -> Either Text ByteString"
             , "build digest path session = rootedDescendResponseUnsignedKernel digest path session"
             ]
-      )
-    , ( "RootedLifecycleSessionStageTypedInputs"
-      , unlines
+        )
+    ,
+        ( "RootedLifecycleSessionStageTypedInputs"
+        , unlines
             [ "module SwapLifecycleSessionStage where"
             , ""
             , "import Data.ByteString (ByteString)"
@@ -3745,9 +4126,10 @@ handoffExposurePositives =
             , "swapped digest path session stage ordinal nonce body ="
             , "    rootedSettledResponseUnsignedKernel digest path session stage ordinal nonce body"
             ]
-      )
-    , ( "RootedLifecycleStageTypedInput"
-      , unlines
+        )
+    ,
+        ( "RootedLifecycleStageTypedInput"
+        , unlines
             [ "module RawTextAsRootedLifecycleStage (build, LifecycleStage) where"
             , ""
             , "import Data.ByteString (ByteString)"
@@ -3757,9 +4139,10 @@ handoffExposurePositives =
             , "build :: RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> ByteString -> Either Text ByteString"
             , "build digest path session stage = rootedSettledResponseUnsignedKernel digest path session stage"
             ]
-      )
-    , ( "RootedLifecycleOrdinalTypedInput"
-      , unlines
+        )
+    ,
+        ( "RootedLifecycleOrdinalTypedInput"
+        , unlines
             [ "module RawWord64AsRootedLifecycleOrdinal (build, LifecycleOrdinal, Word64) where"
             , ""
             , "import Data.ByteString (ByteString)"
@@ -3770,9 +4153,10 @@ handoffExposurePositives =
             , "build :: RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> ByteString -> Either Text ByteString"
             , "build digest path session stage ordinal = rootedDescendResponseUnsignedKernel digest path session stage ordinal"
             ]
-      )
-    , ( "RootedPredecessorDigestTypedInput"
-      , unlines
+        )
+    ,
+        ( "RootedPredecessorDigestTypedInput"
+        , unlines
             [ "module RawTextAsRootedPredecessorDigest (build, PredecessorDigest) where"
             , ""
             , "import Data.ByteString (ByteString)"
@@ -3783,9 +4167,10 @@ handoffExposurePositives =
             , "build digest path session stage ordinal nonce completion ="
             , "    rootedReceiptRecordedResponseUnsignedKernel digest path session stage ordinal nonce completion"
             ]
-      )
-    , ( "RootedPredecessorDigestDistinctRequestInput"
-      , unlines
+        )
+    ,
+        ( "RootedPredecessorDigestDistinctRequestInput"
+        , unlines
             [ "module RequestDigestAsRootedPredecessorDigest (build, PredecessorDigest) where"
             , ""
             , "import Data.ByteString (ByteString)"
@@ -3796,16 +4181,17 @@ handoffExposurePositives =
             , "build digest path session stage ordinal nonce completion ="
             , "    rootedReceiptRecordedResponseUnsignedKernel digest path session stage ordinal nonce completion"
             ]
-      )
-    , ( "MainCarrierUsesProductionDependency"
-      , unlines
+        )
+    ,
+        ( "MainCarrierUsesProductionDependency"
+        , unlines
             [ "module MainCarrierUsesProductionDependency (retained) where"
             , "import Data.Text (Text)"
             , "import HostBootstrap.Lifecycle.Execution (ResourceCarrier, carriedResourceKeys)"
             , "retained :: ResourceCarrier scope planId -> IO [Text]"
             , "retained = carriedResourceKeys"
             ]
-      )
+        )
     ]
 
 -- Existing subjects retain their one canonical inventory registration above;
@@ -3840,81 +4226,107 @@ handoffNewCompileFailCases rejectsWith =
         , ("ImportResourceRecordFromHandoffTest.hs", "HostBootstrap.Lifecycle.ResourceRecord")
         ]
     ]
-        <> [ rejectsWith "DataDependencyAsProductionCarrier.hs"
+        <> [ rejectsWith
+                "DataDependencyAsProductionCarrier.hs"
                 ( "Note: 'RuntimeDependencyPackage' is defined in 'HostBootstrap.Lifecycle.Dependency.Internal' in package 'hostbootstrap-core-0.1.0.0:lifecycle-dependency-internal' 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal:HostBootstrap.Lifecycle.Dependency.Internal.RuntimeDependencyPackage' is defined in 'HostBootstrap.Lifecycle.Dependency.Internal' in package 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal'."
                     :| []
                 )
-           , rejectsWith "RawTextAsRootedPayloadDigest.hs"
+           , rejectsWith
+                "RawTextAsRootedPayloadDigest.hs"
                 ("Couldn't match expected type 'PayloadDigest' with actual type 'Text'" :| [])
-           , rejectsWith "CoerceRootedPayloadDigest.hs"
+           , rejectsWith
+                "CoerceRootedPayloadDigest.hs"
                 ( "Couldn't match representation of type 'Text' with that of 'PayloadDigest' arising from a use of 'coerce' The data constructor 'HostBootstrap.Handoff.Rooted.PayloadDigest' of newtype 'PayloadDigest' is not in scope"
                     :| []
                 )
-           , rejectsWith "ForgeRootedPayloadDigest.hs"
+           , rejectsWith
+                "ForgeRootedPayloadDigest.hs"
                 ("Illegal term-level use of the type constructor 'PayloadDigest'" :| [])
-           , rejectsWith "SwapRootedPayloadDigests.hs"
+           , rejectsWith
+                "SwapRootedPayloadDigests.hs"
                 ( "Couldn't match expected type 'PayloadDigest' with actual type 'ChildConfigDigest'"
                     :| ["Couldn't match expected type 'ChildConfigDigest' with actual type 'PayloadDigest'"]
                 )
-           , rejectsWith "CoerceRootedChildConfigDigest.hs"
+           , rejectsWith
+                "CoerceRootedChildConfigDigest.hs"
                 ( "Couldn't match representation of type 'Text' with that of 'ChildConfigDigest' arising from a use of 'coerce' The data constructor 'HostBootstrap.Handoff.Rooted.ChildConfigDigest' of newtype 'ChildConfigDigest' is not in scope"
                     :| []
                 )
-           , rejectsWith "ForgeRootedChildConfigDigest.hs"
+           , rejectsWith
+                "ForgeRootedChildConfigDigest.hs"
                 ("Illegal term-level use of the type constructor 'ChildConfigDigest'" :| [])
-           , rejectsWith "RawTextAsRootedRequestDigest.hs"
+           , rejectsWith
+                "RawTextAsRootedRequestDigest.hs"
                 ("Couldn't match expected type 'RequestDigest' with actual type 'Text'" :| [])
-           , rejectsWith "PayloadDigestAsRootedRequestDigest.hs"
+           , rejectsWith
+                "PayloadDigestAsRootedRequestDigest.hs"
                 ("Couldn't match expected type 'RequestDigest' with actual type 'PayloadDigest'" :| [])
-           , rejectsWith "CoerceRootedRequestDigest.hs"
+           , rejectsWith
+                "CoerceRootedRequestDigest.hs"
                 ( "Couldn't match representation of type 'Text' with that of 'RequestDigest' arising from a use of 'coerce' The data constructor 'HostBootstrap.Handoff.Rooted.RequestDigest' of newtype 'RequestDigest' is not in scope"
                     :| []
                 )
-           , rejectsWith "ForgeRootedRequestDigest.hs"
+           , rejectsWith
+                "ForgeRootedRequestDigest.hs"
                 ("Illegal term-level use of the type constructor 'RequestDigest'" :| [])
-           , rejectsWith "RawTextAsRootedLifecycleSession.hs"
+           , rejectsWith
+                "RawTextAsRootedLifecycleSession.hs"
                 ("Couldn't match expected type 'LifecycleSession' with actual type 'Text'" :| [])
-           , rejectsWith "CoerceRootedLifecycleSession.hs"
+           , rejectsWith
+                "CoerceRootedLifecycleSession.hs"
                 ( "Couldn't match representation of type 'Text' with that of 'LifecycleSession' arising from a use of 'coerce' The data constructor 'HostBootstrap.Handoff.Rooted.LifecycleSession' of newtype 'LifecycleSession' is not in scope"
                     :| []
                 )
-           , rejectsWith "ForgeRootedLifecycleSession.hs"
+           , rejectsWith
+                "ForgeRootedLifecycleSession.hs"
                 ("Illegal term-level use of the type constructor 'LifecycleSession'" :| [])
-           , rejectsWith "SwapLifecycleSessionStage.hs"
+           , rejectsWith
+                "SwapLifecycleSessionStage.hs"
                 ( "Couldn't match expected type 'LifecycleSession' with actual type 'LifecycleStage'"
                     :| ["Couldn't match expected type 'LifecycleStage' with actual type 'LifecycleSession'"]
                 )
-           , rejectsWith "RawTextAsRootedLifecycleStage.hs"
+           , rejectsWith
+                "RawTextAsRootedLifecycleStage.hs"
                 ("Couldn't match expected type 'LifecycleStage' with actual type 'Text'" :| [])
-           , rejectsWith "CoerceRootedLifecycleStage.hs"
+           , rejectsWith
+                "CoerceRootedLifecycleStage.hs"
                 ( "Couldn't match representation of type 'Text' with that of 'LifecycleStage' arising from a use of 'coerce' The data constructor 'HostBootstrap.Handoff.Rooted.LifecycleStage' of newtype 'LifecycleStage' is not in scope"
                     :| []
                 )
-           , rejectsWith "ForgeRootedLifecycleStage.hs"
+           , rejectsWith
+                "ForgeRootedLifecycleStage.hs"
                 ("Illegal term-level use of the type constructor 'LifecycleStage'" :| [])
-           , rejectsWith "RawWord64AsRootedLifecycleOrdinal.hs"
+           , rejectsWith
+                "RawWord64AsRootedLifecycleOrdinal.hs"
                 ("Couldn't match expected type 'LifecycleOrdinal' with actual type 'Word64'" :| [])
-           , rejectsWith "CoerceRootedLifecycleOrdinal.hs"
+           , rejectsWith
+                "CoerceRootedLifecycleOrdinal.hs"
                 ( "Couldn't match representation of type 'Word64' with that of 'LifecycleOrdinal' arising from a use of 'coerce' The data constructor 'HostBootstrap.Handoff.Rooted.LifecycleOrdinal' of newtype 'LifecycleOrdinal' is not in scope"
                     :| []
                 )
-           , rejectsWith "ForgeRootedLifecycleOrdinal.hs"
+           , rejectsWith
+                "ForgeRootedLifecycleOrdinal.hs"
                 ("Illegal term-level use of the type constructor 'LifecycleOrdinal'" :| [])
-           , rejectsWith "RawTextAsRootedPredecessorDigest.hs"
+           , rejectsWith
+                "RawTextAsRootedPredecessorDigest.hs"
                 ("Couldn't match expected type 'PredecessorDigest' with actual type 'Text'" :| [])
-           , rejectsWith "RequestDigestAsRootedPredecessorDigest.hs"
+           , rejectsWith
+                "RequestDigestAsRootedPredecessorDigest.hs"
                 ("Couldn't match expected type 'PredecessorDigest' with actual type 'RequestDigest'" :| [])
-           , rejectsWith "CoerceRootedPredecessorDigest.hs"
+           , rejectsWith
+                "CoerceRootedPredecessorDigest.hs"
                 ( "Couldn't match representation of type 'Text' with that of 'PredecessorDigest' arising from a use of 'coerce' The data constructor 'HostBootstrap.Handoff.Rooted.PredecessorDigest' of newtype 'PredecessorDigest' is not in scope"
                     :| []
                 )
-           , rejectsWith "ForgeRootedPredecessorDigest.hs"
+           , rejectsWith
+                "ForgeRootedPredecessorDigest.hs"
                 ("Illegal term-level use of the type constructor 'PredecessorDigest'" :| [])
            ]
 
 handoffHiddenImportDiagnostic :: String -> String
 handoffHiddenImportDiagnostic moduleName =
-    "Could not load module '" <> moduleName
+    "Could not load module '"
+        <> moduleName
         <> "'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal'."
 
 handoffMainOnlyModules :: [String]
@@ -3942,7 +4354,9 @@ handoffMainOnlyModules =
 actualHandoffModuleMap :: HandoffTestCompiler -> IO [(String, String)]
 actualHandoffModuleMap context = do
     (code, output, diagnostic) <-
-        compileHandoffSource context "HandoffComponentModuleMap"
+        compileHandoffSource
+            context
+            "HandoffComponentModuleMap"
             "module HandoffComponentModuleMap (retained) where\nretained :: ()\nretained = ()\n"
             ["-ddump-mod-map"]
     case code of
@@ -3950,17 +4364,24 @@ actualHandoffModuleMap context = do
         ExitSuccess -> do
             let actualMap = moduleMapBlocks (output <> "\n" <> diagnostic)
             forM_
-                [ "HostBootstrap.Handoff.Protocol", "HostBootstrap.Handoff.Receiver"
-                , "HostBootstrap.Handoff.Relay", "HostBootstrap.Handoff.Internal"
+                [ "HostBootstrap.Handoff.Protocol"
+                , "HostBootstrap.Handoff.Receiver"
+                , "HostBootstrap.Handoff.Relay"
+                , "HostBootstrap.Handoff.Internal"
                 , "HostBootstrap.Handoff.Rooted"
-                ] $ \name -> do
-                    annotations <- either assertFailure pure $
-                        moduleOriginAnnotations name (handoffImplementationUnit context) actualMap
-                    assertBool (name <> " lacks the actual selected private origin: " <> show annotations)
+                ]
+                $ \name -> do
+                    annotations <-
+                        either assertFailure pure $
+                            moduleOriginAnnotations name (handoffImplementationUnit context) actualMap
+                    assertBool
+                        (name <> " lacks the actual selected private origin: " <> show annotations)
                         (moduleOriginSelected annotations)
-            dataAnnotations <- either assertFailure pure $
-                moduleOriginAnnotations "HostBootstrap.Lifecycle.Dependency.Internal" (handoffDependencyDataUnit context) actualMap
-            assertBool "the independent same-name dependency DATA origin is not actually selected"
+            dataAnnotations <-
+                either assertFailure pure $
+                    moduleOriginAnnotations "HostBootstrap.Lifecycle.Dependency.Internal" (handoffDependencyDataUnit context) actualMap
+            assertBool
+                "the independent same-name dependency DATA origin is not actually selected"
                 (moduleOriginSelected dataAnnotations)
             pure actualMap
 
@@ -4000,7 +4421,8 @@ moduleOriginAnnotations name unitId actualMap = do
                 _ -> Left ("unsupported unit origin in module map for " <> name)
             (annotation, rest) <- closeAnnotation 1 [] afterOpening
             let annotations = map (unwords . words) (commaFields annotation)
-            unless (all knownAnnotation annotations)
+            unless
+                (all knownAnnotation annotations)
                 (Left ("unsupported origin annotation in module map for " <> name))
             others <- parseOrigins rest
             pure ((origin, annotations) : others)
@@ -4021,8 +4443,10 @@ moduleOriginAnnotations name unitId actualMap = do
 moduleOriginSelected :: [String] -> Bool
 moduleOriginSelected = any selected
   where
-    selected annotation = annotation == "exposed package" || annotation == "package flag"
-        || "reexport by " `isPrefixOf` annotation
+    selected annotation =
+        annotation == "exposed package"
+            || annotation == "package flag"
+            || "reexport by " `isPrefixOf` annotation
 
 moduleMapParserCases :: [TestTree]
 moduleMapParserCases =
@@ -4041,15 +4465,31 @@ moduleMapParserCases =
         moduleOriginSelected ["hidden package", "reexport by main-unit"] @?= True
         moduleOriginSelected ["hidden package", "hidden reexport by other-unit"] @?= False
     , testCase "origin lookup does not accept another unit with the same prefix" $
-        assertLeft (moduleOriginAnnotations "HostBootstrap.One" "implementation"
-            (moduleMapBlocks "HostBootstrap.One implementation-extra (hidden package)\n"))
+        assertLeft
+            ( moduleOriginAnnotations
+                "HostBootstrap.One"
+                "implementation"
+                (moduleMapBlocks "HostBootstrap.One implementation-extra (hidden package)\n")
+            )
     , testCase "duplicate and incomplete origins refuse instead of becoming hidden evidence" $ do
-        assertLeft (moduleOriginAnnotations "HostBootstrap.One" "implementation"
-            (moduleMapBlocks "HostBootstrap.One implementation (hidden package) implementation (package flag)\n"))
-        assertLeft (moduleOriginAnnotations "HostBootstrap.One" "implementation"
-            (moduleMapBlocks "HostBootstrap.One implementation (hidden package\n"))
-        assertLeft (moduleOriginAnnotations "HostBootstrap.One" "implementation"
-            (moduleMapBlocks "HostBootstrap.One implementation (unrecognized availability)\n"))
+        assertLeft
+            ( moduleOriginAnnotations
+                "HostBootstrap.One"
+                "implementation"
+                (moduleMapBlocks "HostBootstrap.One implementation (hidden package) implementation (package flag)\n")
+            )
+        assertLeft
+            ( moduleOriginAnnotations
+                "HostBootstrap.One"
+                "implementation"
+                (moduleMapBlocks "HostBootstrap.One implementation (hidden package\n")
+            )
+        assertLeft
+            ( moduleOriginAnnotations
+                "HostBootstrap.One"
+                "implementation"
+                (moduleMapBlocks "HostBootstrap.One implementation (unrecognized availability)\n")
+            )
     ]
 
 operationAdvancePayloadControl :: IO PublicCompiler -> TestTree
@@ -4058,17 +4498,18 @@ operationAdvancePayloadControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-operation-advance-payload" $ \directory -> do
             let path = directory </> "OperationAdvancePayloadControl.hs"
-                source = unlines
-                    [ "{-# LANGUAGE EmptyDataDecls #-}"
-                    , "module OperationAdvancePayloadControl where"
-                    , "import Data.Coerce (coerce)"
-                    , "import HostBootstrap.Lifecycle.Session (OperationAdvance)"
-                    , "data Scope"
-                    , "data Plan"
-                    , "newtype Payload = Payload Int"
-                    , "unwrap :: OperationAdvance Scope Plan Payload -> OperationAdvance Scope Plan Int"
-                    , "unwrap = coerce"
-                    ]
+                source =
+                    unlines
+                        [ "{-# LANGUAGE EmptyDataDecls #-}"
+                        , "module OperationAdvancePayloadControl where"
+                        , "import Data.Coerce (coerce)"
+                        , "import HostBootstrap.Lifecycle.Session (OperationAdvance)"
+                        , "data Scope"
+                        , "data Plan"
+                        , "newtype Payload = Payload Int"
+                        , "unwrap :: OperationAdvance Scope Plan Payload -> OperationAdvance Scope Plan Int"
+                        , "unwrap = coerce"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4081,28 +4522,29 @@ verifiedConfigHandoffPairControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-config-handoff-pair" $ \directory -> do
             let path = directory </> "CrossVerifiedConfigHandoffPair.hs"
-                source = unlines
-                    [ "{-# LANGUAGE RankNTypes #-}"
-                    , ""
-                    , "module CrossVerifiedConfigHandoffPair (retained) where"
-                    , ""
-                    , "import HostBootstrap.Authority (ProjectVerb)"
-                    , "import HostBootstrap.Config.Schema ("
-                    , "    ValidatedConfig,"
-                    , "    VerifiedConfigWire,"
-                    , "    withVerifiedConfigHandoff,"
-                    , " )"
-                    , "import HostBootstrap.Handoff (HandoffError, VerifiedHandoff)"
-                    , ""
-                    , "retained ::"
-                    , "    ProjectVerb verb ->"
-                    , "    VerifiedHandoff scope generation ->"
-                    , "    VerifiedConfigWire scope digest configIdA ->"
-                    , "    ValidatedConfig scope specDigest configIdA config ->"
-                    , "    Either HandoffError ()"
-                    , "retained verb handoff wire config ="
-                    , "    withVerifiedConfigHandoff verb handoff wire config (\\_ -> ())"
-                    ]
+                source =
+                    unlines
+                        [ "{-# LANGUAGE RankNTypes #-}"
+                        , ""
+                        , "module CrossVerifiedConfigHandoffPair (retained) where"
+                        , ""
+                        , "import HostBootstrap.Authority (ProjectVerb)"
+                        , "import HostBootstrap.Config.Schema ("
+                        , "    ValidatedConfig,"
+                        , "    VerifiedConfigWire,"
+                        , "    withVerifiedConfigHandoff,"
+                        , " )"
+                        , "import HostBootstrap.Handoff (HandoffError, VerifiedHandoff)"
+                        , ""
+                        , "retained ::"
+                        , "    ProjectVerb verb ->"
+                        , "    VerifiedHandoff scope generation ->"
+                        , "    VerifiedConfigWire scope digest configIdA ->"
+                        , "    ValidatedConfig scope specDigest configIdA config ->"
+                        , "    Either HandoffError ()"
+                        , "retained verb handoff wire config ="
+                        , "    withVerifiedConfigHandoff verb handoff wire config (\\_ -> ())"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4115,19 +4557,20 @@ sameBrokerGenerationGrantControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-same-generation-grant" $ \directory -> do
             let path = directory </> "CrossBrokerGenerationGrant.hs"
-                source = unlines
-                    [ "module CrossBrokerGenerationGrant (grantForeignGeneration) where"
-                    , ""
-                    , "import HostBootstrap.Handoff"
-                    , ""
-                    , "grantForeignGeneration ::"
-                    , "    RootBroker scope brokerGenerationA verb ->"
-                    , "    HandoffOffer scope brokerGenerationA ->"
-                    , "    HandoffChallenge ->"
-                    , "    IO (Either HandoffError (HandoffGrant scope brokerGenerationA))"
-                    , "grantForeignGeneration broker offer challenge ="
-                    , "    HostBootstrap.Handoff.grantHandoff broker offer challenge"
-                    ]
+                source =
+                    unlines
+                        [ "module CrossBrokerGenerationGrant (grantForeignGeneration) where"
+                        , ""
+                        , "import HostBootstrap.Handoff"
+                        , ""
+                        , "grantForeignGeneration ::"
+                        , "    RootBroker scope brokerGenerationA verb ->"
+                        , "    HandoffOffer scope brokerGenerationA ->"
+                        , "    HandoffChallenge ->"
+                        , "    IO (Either HandoffError (HandoffGrant scope brokerGenerationA))"
+                        , "grantForeignGeneration broker offer challenge ="
+                        , "    HostBootstrap.Handoff.grantHandoff broker offer challenge"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4140,14 +4583,15 @@ recoveryProjectionGetterControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-recovery-projection-getters" $ \directory -> do
             let path = directory </> "RecoveryProjectionGetterControl.hs"
-                source = unlines
-                    [ "module RecoveryProjectionGetterControl where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Handoff"
-                    , ""
-                    , "observe :: RecoveryProjectionBindingInput plan parent child -> (Text, Text, Text)"
-                    , "observe value = (requestedRecoveryPlanDigest value, requestedRecoveryParentFrame value, requestedRecoveryChildFrame value)"
-                    ]
+                source =
+                    unlines
+                        [ "module RecoveryProjectionGetterControl where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Handoff"
+                        , ""
+                        , "observe :: RecoveryProjectionBindingInput plan parent child -> (Text, Text, Text)"
+                        , "observe value = (requestedRecoveryPlanDigest value, requestedRecoveryParentFrame value, requestedRecoveryChildFrame value)"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4160,17 +4604,18 @@ directoryLeasePublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-directory-lease-public" $ \directory -> do
             let path = directory </> "DirectoryLeasePublicControl.hs"
-                source = unlines
-                    [ "{-# LANGUAGE RankNTypes #-}"
-                    , "module DirectoryLeasePublicControl (acquire, use) where"
-                    , "import HostBootstrap.Ownership.Object (OwnershipFault)"
-                    , "import HostBootstrap.Ownership.Primitive (OwnershipRow)"
-                    , "import HostBootstrap.Ownership.Shipped (ShippedDirectoryLease, ShippedOwnership, withShippedDirectoryLease, useShippedDirectoryLease)"
-                    , "acquire :: OwnershipRow -> ShippedOwnership -> IO (Either OwnershipFault (Either OwnershipFault ()))"
-                    , "acquire row transaction = withShippedDirectoryLease row transaction (\\lease -> useShippedDirectoryLease lease (pure ()))"
-                    , "use :: ShippedDirectoryLease lease -> IO value -> IO (Either OwnershipFault value)"
-                    , "use = useShippedDirectoryLease"
-                    ]
+                source =
+                    unlines
+                        [ "{-# LANGUAGE RankNTypes #-}"
+                        , "module DirectoryLeasePublicControl (acquire, use) where"
+                        , "import HostBootstrap.Ownership.Object (OwnershipFault)"
+                        , "import HostBootstrap.Ownership.Primitive (OwnershipRow)"
+                        , "import HostBootstrap.Ownership.Shipped (ShippedDirectoryLease, ShippedOwnership, withShippedDirectoryLease, useShippedDirectoryLease)"
+                        , "acquire :: OwnershipRow -> ShippedOwnership -> IO (Either OwnershipFault (Either OwnershipFault ()))"
+                        , "acquire row transaction = withShippedDirectoryLease row transaction (\\lease -> useShippedDirectoryLease lease (pure ()))"
+                        , "use :: ShippedDirectoryLease lease -> IO value -> IO (Either OwnershipFault value)"
+                        , "use = useShippedDirectoryLease"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4183,22 +4628,23 @@ storedOriginPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-stored-origin-public" $ \directory -> do
             let path = directory </> "StoredOriginPublicControl.hs"
-                source = unlines
-                    [ "{-# LANGUAGE RankNTypes #-}"
-                    , "module StoredOriginPublicControl (readBack, kernel, reported, describe) where"
-                    , "import HostBootstrap.Ownership.Object (OriginRecord, OwnershipFault)"
-                    , "import HostBootstrap.Ownership.Primitive (OwnershipRow, reenterStoredOwnedObject, reenterStoredReportedObject)"
-                    , "import HostBootstrap.Ownership.Tape (RecordSubject, StoredOriginRecord, recordTape, readStoredRecordUnder, storedOriginRecord, storedRecordVersion)"
-                    , "import HostBootstrap.Protected (ProtectedSession, RecordKey, RecordVersion)"
-                    , "readBack :: ProtectedSession session -> RecordSubject -> RecordKey -> IO (Either OwnershipFault (Maybe (StoredOriginRecord session)))"
-                    , "readBack session subject = readStoredRecordUnder (recordTape session subject)"
-                    , "kernel :: OwnershipRow -> ProtectedSession session -> StoredOriginRecord session -> IO (Either OwnershipFault ())"
-                    , "kernel row session stored = reenterStoredOwnedObject row session \"/kernel\" stored (\\_ -> pure (Right ()))"
-                    , "reported :: ProtectedSession session -> StoredOriginRecord session -> IO (Either OwnershipFault ())"
-                    , "reported session stored = reenterStoredReportedObject session \"/reported\" stored (\\_ -> pure (Right ()))"
-                    , "describe :: StoredOriginRecord session -> (OriginRecord, RecordVersion)"
-                    , "describe stored = (storedOriginRecord stored, storedRecordVersion stored)"
-                    ]
+                source =
+                    unlines
+                        [ "{-# LANGUAGE RankNTypes #-}"
+                        , "module StoredOriginPublicControl (readBack, kernel, reported, describe) where"
+                        , "import HostBootstrap.Ownership.Object (OriginRecord, OwnershipFault)"
+                        , "import HostBootstrap.Ownership.Primitive (OwnershipRow, reenterStoredOwnedObject, reenterStoredReportedObject)"
+                        , "import HostBootstrap.Ownership.Tape (RecordSubject, StoredOriginRecord, recordTape, readStoredRecordUnder, storedOriginRecord, storedRecordVersion)"
+                        , "import HostBootstrap.Protected (ProtectedSession, RecordKey, RecordVersion)"
+                        , "readBack :: ProtectedSession session -> RecordSubject -> RecordKey -> IO (Either OwnershipFault (Maybe (StoredOriginRecord session)))"
+                        , "readBack session subject = readStoredRecordUnder (recordTape session subject)"
+                        , "kernel :: OwnershipRow -> ProtectedSession session -> StoredOriginRecord session -> IO (Either OwnershipFault ())"
+                        , "kernel row session stored = reenterStoredOwnedObject row session \"/kernel\" stored (\\_ -> pure (Right ()))"
+                        , "reported :: ProtectedSession session -> StoredOriginRecord session -> IO (Either OwnershipFault ())"
+                        , "reported session stored = reenterStoredReportedObject session \"/reported\" stored (\\_ -> pure (Right ()))"
+                        , "describe :: StoredOriginRecord session -> (OriginRecord, RecordVersion)"
+                        , "describe stored = (storedOriginRecord stored, storedRecordVersion stored)"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4211,17 +4657,18 @@ wallReservationPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-wall-public-control" $ \directory -> do
             let path = directory </> "WallPublicControl.hs"
-                source = unlines
-                    [ "{-# LANGUAGE OverloadedStrings #-}"
-                    , "module WallPublicControl (admit, restore) where"
-                    , "import HostBootstrap.Wsl2.GlobalWall"
-                    , "admit :: WallOwner owner -> WallSpec spec -> WallFence fence -> Either WallModelError ()"
-                    , "admit owner spec fence = () <$ withWallReservation owner spec \"reservation\" \"receipt\" fence"
-                    , "    (\\reservation -> () <$ claimOrResumeWall reservation Nothing)"
-                    , "restore :: PersistedWallRecord -> WallAuthority owner spec reservation receipt fence ->"
-                    , "    WallReceipt owner spec reservation receipt fence -> RestoreObservation -> Either WallModelError ()"
-                    , "restore active authority receipt observation = () <$ beginWallRestore active authority receipt observation"
-                    ]
+                source =
+                    unlines
+                        [ "{-# LANGUAGE OverloadedStrings #-}"
+                        , "module WallPublicControl (admit, restore) where"
+                        , "import HostBootstrap.Wsl2.GlobalWall"
+                        , "admit :: WallOwner owner -> WallSpec spec -> WallFence fence -> Either WallModelError ()"
+                        , "admit owner spec fence = () <$ withWallReservation owner spec \"reservation\" \"receipt\" fence"
+                        , "    (\\reservation -> () <$ claimOrResumeWall reservation Nothing)"
+                        , "restore :: PersistedWallRecord -> WallAuthority owner spec reservation receipt fence ->"
+                        , "    WallReceipt owner spec reservation receipt fence -> RestoreObservation -> Either WallModelError ()"
+                        , "restore active authority receipt observation = () <$ beginWallRestore active authority receipt observation"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4234,28 +4681,29 @@ activationManifestPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-activation-manifest-public" $ \directory -> do
             let path = directory </> "ActivationManifestPublicControl.hs"
-                source = unlines
-                    [ "{-# LANGUAGE OverloadedStrings #-}"
-                    , "module ActivationManifestPublicControl (make, describe) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Activation"
-                    , "    ( ActivationError, ActivationManifest, ActivationManifestInput (..), ActivationSecretDigest"
-                    , "    , activationManifest, manifestScope, manifestPlanDigest, manifestSpecDigest"
-                    , "    , manifestBinaryDigest, manifestFrame, manifestRevision, manifestConfigDigest"
-                    , "    , manifestSecretDigest, manifestService, manifestRolePlanDigest"
-                    , "    , manifestPermittedEffects, manifestSecretChannel )"
-                    , "make :: ActivationSecretDigest -> Either ActivationError ActivationManifest"
-                    , "make secret = activationManifest"
-                    , "    (ActivationManifestInput \"Production\" \"plan\" \"spec\" \"binary\" \"frame\" \"revision\""
-                    , "        \"config\" secret \"service\" \"roles\" [\"network\"] \"/secret\")"
-                    , "describe :: ActivationManifest -> ([Text], ActivationSecretDigest, [Text])"
-                    , "describe value ="
-                    , "    ( [ manifestScope value, manifestPlanDigest value, manifestSpecDigest value"
-                    , "      , manifestBinaryDigest value, manifestFrame value, manifestRevision value"
-                    , "      , manifestConfigDigest value, manifestService value, manifestRolePlanDigest value"
-                    , "      , manifestSecretChannel value ]"
-                    , "    , manifestSecretDigest value, manifestPermittedEffects value )"
-                    ]
+                source =
+                    unlines
+                        [ "{-# LANGUAGE OverloadedStrings #-}"
+                        , "module ActivationManifestPublicControl (make, describe) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Activation"
+                        , "    ( ActivationError, ActivationManifest, ActivationManifestInput (..), ActivationSecretDigest"
+                        , "    , activationManifest, manifestScope, manifestPlanDigest, manifestSpecDigest"
+                        , "    , manifestBinaryDigest, manifestFrame, manifestRevision, manifestConfigDigest"
+                        , "    , manifestSecretDigest, manifestService, manifestRolePlanDigest"
+                        , "    , manifestPermittedEffects, manifestSecretChannel )"
+                        , "make :: ActivationSecretDigest -> Either ActivationError ActivationManifest"
+                        , "make secret = activationManifest"
+                        , "    (ActivationManifestInput \"Production\" \"plan\" \"spec\" \"binary\" \"frame\" \"revision\""
+                        , "        \"config\" secret \"service\" \"roles\" [\"network\"] \"/secret\")"
+                        , "describe :: ActivationManifest -> ([Text], ActivationSecretDigest, [Text])"
+                        , "describe value ="
+                        , "    ( [ manifestScope value, manifestPlanDigest value, manifestSpecDigest value"
+                        , "      , manifestBinaryDigest value, manifestFrame value, manifestRevision value"
+                        , "      , manifestConfigDigest value, manifestService value, manifestRolePlanDigest value"
+                        , "      , manifestSecretChannel value ]"
+                        , "    , manifestSecretDigest value, manifestPermittedEffects value )"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4268,21 +4716,22 @@ measuredInstancePublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-measured-instance-public" $ \directory -> do
             let path = directory </> "MeasuredInstancePublicControl.hs"
-                source = unlines
-                    [ "module MeasuredInstancePublicControl (pod, host, describe, observe) where"
-                    , "import Data.Text (Text)"
-                    , "import Data.Word (Word64)"
-                    , "import HostBootstrap.Activation"
-                    , "    ( ActivationError, MeasuredInstance, kubernetesInstance, hostServiceInstance, instanceIdentityText, foldMeasuredInstance )"
-                    , "pod :: Text -> Word64 -> Either ActivationError MeasuredInstance"
-                    , "pod = kubernetesInstance"
-                    , "host :: Text -> Either ActivationError MeasuredInstance"
-                    , "host = hostServiceInstance"
-                    , "describe :: MeasuredInstance -> Text"
-                    , "describe = instanceIdentityText"
-                    , "observe :: MeasuredInstance -> Either (Text, Word64) Text"
-                    , "observe value = foldMeasuredInstance (\\uid restarts -> Left (uid, restarts)) Right value"
-                    ]
+                source =
+                    unlines
+                        [ "module MeasuredInstancePublicControl (pod, host, describe, observe) where"
+                        , "import Data.Text (Text)"
+                        , "import Data.Word (Word64)"
+                        , "import HostBootstrap.Activation"
+                        , "    ( ActivationError, MeasuredInstance, kubernetesInstance, hostServiceInstance, instanceIdentityText, foldMeasuredInstance )"
+                        , "pod :: Text -> Word64 -> Either ActivationError MeasuredInstance"
+                        , "pod = kubernetesInstance"
+                        , "host :: Text -> Either ActivationError MeasuredInstance"
+                        , "host = hostServiceInstance"
+                        , "describe :: MeasuredInstance -> Text"
+                        , "describe = instanceIdentityText"
+                        , "observe :: MeasuredInstance -> Either (Text, Word64) Text"
+                        , "observe value = foldMeasuredInstance (\\uid restarts -> Left (uid, restarts)) Right value"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4295,23 +4744,24 @@ selectedActivationManifestPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-selected-activation-public" $ \directory -> do
             let path = directory </> "SelectedActivationManifestPublicControl.hs"
-                source = unlines
-                    [ "module SelectedActivationManifestPublicControl (assign, readBack, verifySelected) where"
-                    , "import HostBootstrap.Activation"
-                    , "    ( ActivationError, ActivationGrant, ActivationManifest, ActivationVerificationKey"
-                    , "    , RuntimeMeasurement, SelectedActivationManifest, selectedActivationManifest"
-                    , "    , selectedActivationManifestValue, receivedActivationManifest, verifyRuntimeRoleActivation )"
-                    , "import HostBootstrap.Protected (ProtectedStore)"
-                    , "assign :: ActivationManifest -> SelectedActivationManifest"
-                    , "assign = selectedActivationManifest"
-                    , "readBack :: SelectedActivationManifest -> ActivationManifest"
-                    , "readBack = selectedActivationManifestValue"
-                    , "verifySelected ::"
-                    , "    ActivationVerificationKey -> ProtectedStore -> ActivationManifest -> ActivationManifest ->"
-                    , "    ActivationGrant -> RuntimeMeasurement -> IO (Either ActivationError ())"
-                    , "verifySelected key store manifest received grant measurement ="
-                    , "    verifyRuntimeRoleActivation key store (selectedActivationManifest manifest) (receivedActivationManifest received) grant measurement (\\_ -> pure ())"
-                    ]
+                source =
+                    unlines
+                        [ "module SelectedActivationManifestPublicControl (assign, readBack, verifySelected) where"
+                        , "import HostBootstrap.Activation"
+                        , "    ( ActivationError, ActivationGrant, ActivationManifest, ActivationVerificationKey"
+                        , "    , RuntimeMeasurement, SelectedActivationManifest, selectedActivationManifest"
+                        , "    , selectedActivationManifestValue, receivedActivationManifest, verifyRuntimeRoleActivation )"
+                        , "import HostBootstrap.Protected (ProtectedStore)"
+                        , "assign :: ActivationManifest -> SelectedActivationManifest"
+                        , "assign = selectedActivationManifest"
+                        , "readBack :: SelectedActivationManifest -> ActivationManifest"
+                        , "readBack = selectedActivationManifestValue"
+                        , "verifySelected ::"
+                        , "    ActivationVerificationKey -> ProtectedStore -> ActivationManifest -> ActivationManifest ->"
+                        , "    ActivationGrant -> RuntimeMeasurement -> IO (Either ActivationError ())"
+                        , "verifySelected key store manifest received grant measurement ="
+                        , "    verifyRuntimeRoleActivation key store (selectedActivationManifest manifest) (receivedActivationManifest received) grant measurement (\\_ -> pure ())"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4324,28 +4774,29 @@ receivedActivationManifestPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-received-activation-public" $ \directory -> do
             let path = directory </> "ReceivedActivationManifestPublicControl.hs"
-                source = unlines
-                    [ "module ReceivedActivationManifestPublicControl (assign, readBack, ordered, fromRaw) where"
-                    , "import HostBootstrap.Activation"
-                    , "    ( ActivationError, ActivationGrant, ActivationManifest, ActivationVerificationKey, RuntimeMeasurement"
-                    , "    , SelectedActivationManifest, ReceivedActivationManifest, selectedActivationManifest"
-                    , "    , receivedActivationManifest, receivedActivationManifestValue, verifyRuntimeRoleActivation )"
-                    , "import HostBootstrap.Protected (ProtectedStore)"
-                    , "assign :: ActivationManifest -> ReceivedActivationManifest"
-                    , "assign = receivedActivationManifest"
-                    , "readBack :: ReceivedActivationManifest -> ActivationManifest"
-                    , "readBack = receivedActivationManifestValue"
-                    , "ordered ::"
-                    , "    ActivationVerificationKey -> ProtectedStore -> SelectedActivationManifest -> ReceivedActivationManifest ->"
-                    , "    ActivationGrant -> RuntimeMeasurement -> IO (Either ActivationError ())"
-                    , "ordered key store selected received grant measurement ="
-                    , "    verifyRuntimeRoleActivation key store selected received grant measurement (\\_ -> pure ())"
-                    , "fromRaw ::"
-                    , "    ActivationVerificationKey -> ProtectedStore -> ActivationManifest -> ActivationManifest ->"
-                    , "    ActivationGrant -> RuntimeMeasurement -> IO (Either ActivationError ())"
-                    , "fromRaw key store selected received grant measurement ="
-                    , "    ordered key store (selectedActivationManifest selected) (receivedActivationManifest received) grant measurement"
-                    ]
+                source =
+                    unlines
+                        [ "module ReceivedActivationManifestPublicControl (assign, readBack, ordered, fromRaw) where"
+                        , "import HostBootstrap.Activation"
+                        , "    ( ActivationError, ActivationGrant, ActivationManifest, ActivationVerificationKey, RuntimeMeasurement"
+                        , "    , SelectedActivationManifest, ReceivedActivationManifest, selectedActivationManifest"
+                        , "    , receivedActivationManifest, receivedActivationManifestValue, verifyRuntimeRoleActivation )"
+                        , "import HostBootstrap.Protected (ProtectedStore)"
+                        , "assign :: ActivationManifest -> ReceivedActivationManifest"
+                        , "assign = receivedActivationManifest"
+                        , "readBack :: ReceivedActivationManifest -> ActivationManifest"
+                        , "readBack = receivedActivationManifestValue"
+                        , "ordered ::"
+                        , "    ActivationVerificationKey -> ProtectedStore -> SelectedActivationManifest -> ReceivedActivationManifest ->"
+                        , "    ActivationGrant -> RuntimeMeasurement -> IO (Either ActivationError ())"
+                        , "ordered key store selected received grant measurement ="
+                        , "    verifyRuntimeRoleActivation key store selected received grant measurement (\\_ -> pure ())"
+                        , "fromRaw ::"
+                        , "    ActivationVerificationKey -> ProtectedStore -> ActivationManifest -> ActivationManifest ->"
+                        , "    ActivationGrant -> RuntimeMeasurement -> IO (Either ActivationError ())"
+                        , "fromRaw key store selected received grant measurement ="
+                        , "    ordered key store (selectedActivationManifest selected) (receivedActivationManifest received) grant measurement"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4358,26 +4809,27 @@ buildProjectNamePublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-build-project-public" $ \directory -> do
             let path = directory </> "BuildProjectNamePublicControl.hs"
-                source = unlines
-                    [ "module BuildProjectNamePublicControl (assign, readBack, field, update, verifyProject) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Build"
-                    , "    ( BuildBinding (..), BuildProjectName, BuildChannel, BuildError, BuildVerificationKey, CoordinatorDigest, BuildSourceRoot, BuilderPath"
-                    , "    , buildProjectNameFromText, buildProjectNameText, buildSpecDigestFromText, buildConfigDigestFromText, verifyBuildInvocation )"
-                    , "assign :: Text -> BuildProjectName"
-                    , "assign = buildProjectNameFromText"
-                    , "readBack :: BuildProjectName -> Text"
-                    , "readBack = buildProjectNameText"
-                    , "field :: BuildBinding -> BuildProjectName"
-                    , "field = buildProjectName"
-                    , "update :: BuildProjectName -> BuildBinding -> BuildBinding"
-                    , "update project binding = binding{buildProjectName = project}"
-                    , "verifyProject ::"
-                    , "    BuildVerificationKey -> Text -> Text -> Text -> CoordinatorDigest -> BuildSourceRoot -> BuilderPath ->"
-                    , "    BuildChannel -> IO (Either BuildError ())"
-                    , "verifyProject key project spec config coordinator sourceRoot builder channel ="
-                    , "    verifyBuildInvocation key (buildProjectNameFromText project) (buildSpecDigestFromText spec) (buildConfigDigestFromText config) coordinator sourceRoot builder channel (\\_ _ -> pure ())"
-                    ]
+                source =
+                    unlines
+                        [ "module BuildProjectNamePublicControl (assign, readBack, field, update, verifyProject) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Build"
+                        , "    ( BuildBinding (..), BuildProjectName, BuildChannel, BuildError, BuildVerificationKey, CoordinatorDigest, BuildSourceRoot, BuilderPath"
+                        , "    , buildProjectNameFromText, buildProjectNameText, buildSpecDigestFromText, buildConfigDigestFromText, verifyBuildInvocation )"
+                        , "assign :: Text -> BuildProjectName"
+                        , "assign = buildProjectNameFromText"
+                        , "readBack :: BuildProjectName -> Text"
+                        , "readBack = buildProjectNameText"
+                        , "field :: BuildBinding -> BuildProjectName"
+                        , "field = buildProjectName"
+                        , "update :: BuildProjectName -> BuildBinding -> BuildBinding"
+                        , "update project binding = binding{buildProjectName = project}"
+                        , "verifyProject ::"
+                        , "    BuildVerificationKey -> Text -> Text -> Text -> CoordinatorDigest -> BuildSourceRoot -> BuilderPath ->"
+                        , "    BuildChannel -> IO (Either BuildError ())"
+                        , "verifyProject key project spec config coordinator sourceRoot builder channel ="
+                        , "    verifyBuildInvocation key (buildProjectNameFromText project) (buildSpecDigestFromText spec) (buildConfigDigestFromText config) coordinator sourceRoot builder channel (\\_ _ -> pure ())"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4390,26 +4842,27 @@ buildSpecDigestPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-build-spec-public" $ \directory -> do
             let path = directory </> "BuildSpecDigestPublicControl.hs"
-                source = unlines
-                    [ "module BuildSpecDigestPublicControl (assign, readBack, field, update, verifySpec) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Build"
-                    , "    ( BuildBinding (..), BuildProjectName, BuildSpecDigest, BuildChannel, BuildError, BuildVerificationKey, CoordinatorDigest, BuildSourceRoot, BuilderPath"
-                    , "    , buildSpecDigestFromText, buildSpecDigestText, buildConfigDigestFromText, verifyBuildInvocation )"
-                    , "assign :: Text -> BuildSpecDigest"
-                    , "assign = buildSpecDigestFromText"
-                    , "readBack :: BuildSpecDigest -> Text"
-                    , "readBack = buildSpecDigestText"
-                    , "field :: BuildBinding -> BuildSpecDigest"
-                    , "field = buildSpecDigest"
-                    , "update :: BuildSpecDigest -> BuildBinding -> BuildBinding"
-                    , "update spec binding = binding{buildSpecDigest = spec}"
-                    , "verifySpec ::"
-                    , "    BuildVerificationKey -> BuildProjectName -> Text -> Text -> CoordinatorDigest -> BuildSourceRoot -> BuilderPath ->"
-                    , "    BuildChannel -> IO (Either BuildError ())"
-                    , "verifySpec key project spec config coordinator sourceRoot builder channel ="
-                    , "    verifyBuildInvocation key project (buildSpecDigestFromText spec) (buildConfigDigestFromText config) coordinator sourceRoot builder channel (\\_ _ -> pure ())"
-                    ]
+                source =
+                    unlines
+                        [ "module BuildSpecDigestPublicControl (assign, readBack, field, update, verifySpec) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Build"
+                        , "    ( BuildBinding (..), BuildProjectName, BuildSpecDigest, BuildChannel, BuildError, BuildVerificationKey, CoordinatorDigest, BuildSourceRoot, BuilderPath"
+                        , "    , buildSpecDigestFromText, buildSpecDigestText, buildConfigDigestFromText, verifyBuildInvocation )"
+                        , "assign :: Text -> BuildSpecDigest"
+                        , "assign = buildSpecDigestFromText"
+                        , "readBack :: BuildSpecDigest -> Text"
+                        , "readBack = buildSpecDigestText"
+                        , "field :: BuildBinding -> BuildSpecDigest"
+                        , "field = buildSpecDigest"
+                        , "update :: BuildSpecDigest -> BuildBinding -> BuildBinding"
+                        , "update spec binding = binding{buildSpecDigest = spec}"
+                        , "verifySpec ::"
+                        , "    BuildVerificationKey -> BuildProjectName -> Text -> Text -> CoordinatorDigest -> BuildSourceRoot -> BuilderPath ->"
+                        , "    BuildChannel -> IO (Either BuildError ())"
+                        , "verifySpec key project spec config coordinator sourceRoot builder channel ="
+                        , "    verifyBuildInvocation key project (buildSpecDigestFromText spec) (buildConfigDigestFromText config) coordinator sourceRoot builder channel (\\_ _ -> pure ())"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4422,31 +4875,32 @@ buildConfigDigestPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-build-config-public" $ \directory -> do
             let path = directory </> "BuildConfigDigestPublicControl.hs"
-                source = unlines
-                    [ "module BuildConfigDigestPublicControl (assign, readBack, field, update, ordered, fromRaw) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Build"
-                    , "    ( BuildBinding (..), BuildProjectName, BuildSpecDigest, BuildConfigDigest, BuildChannel, BuildError, BuildVerificationKey, CoordinatorDigest, BuildSourceRoot, BuilderPath"
-                    , "    , buildConfigDigestFromText, buildConfigDigestText, verifyBuildInvocation )"
-                    , "assign :: Text -> BuildConfigDigest"
-                    , "assign = buildConfigDigestFromText"
-                    , "readBack :: BuildConfigDigest -> Text"
-                    , "readBack = buildConfigDigestText"
-                    , "field :: BuildBinding -> BuildConfigDigest"
-                    , "field = buildConfigDigest"
-                    , "update :: BuildConfigDigest -> BuildBinding -> BuildBinding"
-                    , "update config binding = binding{buildConfigDigest = config}"
-                    , "ordered ::"
-                    , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest ->"
-                    , "    CoordinatorDigest -> BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
-                    , "ordered key project spec config coordinator sourceRoot builder channel ="
-                    , "    verifyBuildInvocation key project spec config coordinator sourceRoot builder channel (\\_ _ -> pure ())"
-                    , "fromRaw ::"
-                    , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> Text ->"
-                    , "    CoordinatorDigest -> BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
-                    , "fromRaw key project spec config coordinator sourceRoot builder channel ="
-                    , "    ordered key project spec (buildConfigDigestFromText config) coordinator sourceRoot builder channel"
-                    ]
+                source =
+                    unlines
+                        [ "module BuildConfigDigestPublicControl (assign, readBack, field, update, ordered, fromRaw) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Build"
+                        , "    ( BuildBinding (..), BuildProjectName, BuildSpecDigest, BuildConfigDigest, BuildChannel, BuildError, BuildVerificationKey, CoordinatorDigest, BuildSourceRoot, BuilderPath"
+                        , "    , buildConfigDigestFromText, buildConfigDigestText, verifyBuildInvocation )"
+                        , "assign :: Text -> BuildConfigDigest"
+                        , "assign = buildConfigDigestFromText"
+                        , "readBack :: BuildConfigDigest -> Text"
+                        , "readBack = buildConfigDigestText"
+                        , "field :: BuildBinding -> BuildConfigDigest"
+                        , "field = buildConfigDigest"
+                        , "update :: BuildConfigDigest -> BuildBinding -> BuildBinding"
+                        , "update config binding = binding{buildConfigDigest = config}"
+                        , "ordered ::"
+                        , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest ->"
+                        , "    CoordinatorDigest -> BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
+                        , "ordered key project spec config coordinator sourceRoot builder channel ="
+                        , "    verifyBuildInvocation key project spec config coordinator sourceRoot builder channel (\\_ _ -> pure ())"
+                        , "fromRaw ::"
+                        , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> Text ->"
+                        , "    CoordinatorDigest -> BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
+                        , "fromRaw key project spec config coordinator sourceRoot builder channel ="
+                        , "    ordered key project spec (buildConfigDigestFromText config) coordinator sourceRoot builder channel"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4459,23 +4913,24 @@ buildIdentifierPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-build-identifier-public" $ \directory -> do
             let path = directory </> "BuildIdentifierPublicControl.hs"
-                source = unlines
-                    [ "module BuildIdentifierPublicControl (assign, readBack, field, update, description) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Build"
-                    , "    ( BuildBinding (..), BuildIdentifier, BuildInvocationAuthority"
-                    , "    , buildIdentifierFromText, buildIdentifierText, buildAuthorityBuildId )"
-                    , "assign :: Text -> BuildIdentifier"
-                    , "assign = buildIdentifierFromText"
-                    , "readBack :: BuildIdentifier -> Text"
-                    , "readBack = buildIdentifierText"
-                    , "field :: BuildBinding -> BuildIdentifier"
-                    , "field = buildIdentifier"
-                    , "update :: BuildIdentifier -> BuildBinding -> BuildBinding"
-                    , "update identifier binding = binding{buildIdentifier = identifier}"
-                    , "description :: BuildInvocationAuthority project spec config build source builder -> Text"
-                    , "description = buildAuthorityBuildId"
-                    ]
+                source =
+                    unlines
+                        [ "module BuildIdentifierPublicControl (assign, readBack, field, update, description) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Build"
+                        , "    ( BuildBinding (..), BuildIdentifier, BuildInvocationAuthority"
+                        , "    , buildIdentifierFromText, buildIdentifierText, buildAuthorityBuildId )"
+                        , "assign :: Text -> BuildIdentifier"
+                        , "assign = buildIdentifierFromText"
+                        , "readBack :: BuildIdentifier -> Text"
+                        , "readBack = buildIdentifierText"
+                        , "field :: BuildBinding -> BuildIdentifier"
+                        , "field = buildIdentifier"
+                        , "update :: BuildIdentifier -> BuildBinding -> BuildBinding"
+                        , "update identifier binding = binding{buildIdentifier = identifier}"
+                        , "description :: BuildInvocationAuthority project spec config build source builder -> Text"
+                        , "description = buildAuthorityBuildId"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4488,23 +4943,24 @@ buildSourceDigestPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-build-source-digest-public" $ \directory -> do
             let path = directory </> "BuildSourceDigestPublicControl.hs"
-                source = unlines
-                    [ "module BuildSourceDigestPublicControl (assign, readBack, field, update, description) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Build"
-                    , "    ( BuildBinding (..), BuildSourceDigest, BuildInvocationAuthority"
-                    , "    , buildSourceDigestFromText, buildSourceDigestText, buildAuthoritySourceDigest )"
-                    , "assign :: Text -> BuildSourceDigest"
-                    , "assign = buildSourceDigestFromText"
-                    , "readBack :: BuildSourceDigest -> Text"
-                    , "readBack = buildSourceDigestText"
-                    , "field :: BuildBinding -> BuildSourceDigest"
-                    , "field = buildSourceDigest"
-                    , "update :: BuildSourceDigest -> BuildBinding -> BuildBinding"
-                    , "update identifier binding = binding{buildSourceDigest = identifier}"
-                    , "description :: BuildInvocationAuthority project spec config build source builder -> Text"
-                    , "description = buildAuthoritySourceDigest"
-                    ]
+                source =
+                    unlines
+                        [ "module BuildSourceDigestPublicControl (assign, readBack, field, update, description) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Build"
+                        , "    ( BuildBinding (..), BuildSourceDigest, BuildInvocationAuthority"
+                        , "    , buildSourceDigestFromText, buildSourceDigestText, buildAuthoritySourceDigest )"
+                        , "assign :: Text -> BuildSourceDigest"
+                        , "assign = buildSourceDigestFromText"
+                        , "readBack :: BuildSourceDigest -> Text"
+                        , "readBack = buildSourceDigestText"
+                        , "field :: BuildBinding -> BuildSourceDigest"
+                        , "field = buildSourceDigest"
+                        , "update :: BuildSourceDigest -> BuildBinding -> BuildBinding"
+                        , "update identifier binding = binding{buildSourceDigest = identifier}"
+                        , "description :: BuildInvocationAuthority project spec config build source builder -> Text"
+                        , "description = buildAuthoritySourceDigest"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4517,33 +4973,34 @@ coordinatorDigestPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-build-coordinator-public" $ \directory -> do
             let path = directory </> "CoordinatorDigestPublicControl.hs"
-                source = unlines
-                    [ "module CoordinatorDigestPublicControl (assign, readBack, field, update, ordered, fromRaw, signing) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Build"
-                    , "    ( BuildBinding (..), CoordinatorDigest, BuildSigningKey, BuildVerificationKey, BuildProjectName, BuildSpecDigest, BuildConfigDigest, BuildSourceRoot, BuilderPath, BuildChannel, BuildError"
-                    , "    , coordinatorDigestFromText, coordinatorDigestText, withBuildCoordinator, verifyBuildInvocation )"
-                    , "assign :: Text -> CoordinatorDigest"
-                    , "assign = coordinatorDigestFromText"
-                    , "readBack :: CoordinatorDigest -> Text"
-                    , "readBack = coordinatorDigestText"
-                    , "field :: BuildBinding -> CoordinatorDigest"
-                    , "field = buildCoordinatorDigest"
-                    , "update :: CoordinatorDigest -> BuildBinding -> BuildBinding"
-                    , "update digest binding = binding{buildCoordinatorDigest = digest}"
-                    , "ordered ::"
-                    , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> CoordinatorDigest ->"
-                    , "    BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
-                    , "ordered key project spec config coordinator sourceRoot builder channel ="
-                    , "    verifyBuildInvocation key project spec config coordinator sourceRoot builder channel (\\_ _ -> pure ())"
-                    , "fromRaw ::"
-                    , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> Text ->"
-                    , "    BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
-                    , "fromRaw key project spec config coordinator sourceRoot builder channel ="
-                    , "    ordered key project spec config (coordinatorDigestFromText coordinator) sourceRoot builder channel"
-                    , "signing :: BuildSigningKey -> CoordinatorDigest -> IO ()"
-                    , "signing key digest = withBuildCoordinator key digest (\\_ -> pure ())"
-                    ]
+                source =
+                    unlines
+                        [ "module CoordinatorDigestPublicControl (assign, readBack, field, update, ordered, fromRaw, signing) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Build"
+                        , "    ( BuildBinding (..), CoordinatorDigest, BuildSigningKey, BuildVerificationKey, BuildProjectName, BuildSpecDigest, BuildConfigDigest, BuildSourceRoot, BuilderPath, BuildChannel, BuildError"
+                        , "    , coordinatorDigestFromText, coordinatorDigestText, withBuildCoordinator, verifyBuildInvocation )"
+                        , "assign :: Text -> CoordinatorDigest"
+                        , "assign = coordinatorDigestFromText"
+                        , "readBack :: CoordinatorDigest -> Text"
+                        , "readBack = coordinatorDigestText"
+                        , "field :: BuildBinding -> CoordinatorDigest"
+                        , "field = buildCoordinatorDigest"
+                        , "update :: CoordinatorDigest -> BuildBinding -> BuildBinding"
+                        , "update digest binding = binding{buildCoordinatorDigest = digest}"
+                        , "ordered ::"
+                        , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> CoordinatorDigest ->"
+                        , "    BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
+                        , "ordered key project spec config coordinator sourceRoot builder channel ="
+                        , "    verifyBuildInvocation key project spec config coordinator sourceRoot builder channel (\\_ _ -> pure ())"
+                        , "fromRaw ::"
+                        , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> Text ->"
+                        , "    BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
+                        , "fromRaw key project spec config coordinator sourceRoot builder channel ="
+                        , "    ordered key project spec config (coordinatorDigestFromText coordinator) sourceRoot builder channel"
+                        , "signing :: BuildSigningKey -> CoordinatorDigest -> IO ()"
+                        , "signing key digest = withBuildCoordinator key digest (\\_ -> pure ())"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4556,20 +5013,21 @@ builderDigestPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-builder-digest-public" $ \directory -> do
             let path = directory </> "BuilderDigestPublicControl.hs"
-                source = unlines
-                    [ "module BuilderDigestPublicControl (assign, readBack, field, update) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Build"
-                    , "    ( BuildBinding (..), BuilderDigest, builderDigestFromText, builderDigestText )"
-                    , "assign :: Text -> BuilderDigest"
-                    , "assign = builderDigestFromText"
-                    , "readBack :: BuilderDigest -> Text"
-                    , "readBack = builderDigestText"
-                    , "field :: BuildBinding -> BuilderDigest"
-                    , "field = buildBuilderDigest"
-                    , "update :: BuilderDigest -> BuildBinding -> BuildBinding"
-                    , "update digest binding = binding{buildBuilderDigest = digest}"
-                    ]
+                source =
+                    unlines
+                        [ "module BuilderDigestPublicControl (assign, readBack, field, update) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Build"
+                        , "    ( BuildBinding (..), BuilderDigest, builderDigestFromText, builderDigestText )"
+                        , "assign :: Text -> BuilderDigest"
+                        , "assign = builderDigestFromText"
+                        , "readBack :: BuilderDigest -> Text"
+                        , "readBack = builderDigestText"
+                        , "field :: BuildBinding -> BuilderDigest"
+                        , "field = buildBuilderDigest"
+                        , "update :: BuilderDigest -> BuildBinding -> BuildBinding"
+                        , "update digest binding = binding{buildBuilderDigest = digest}"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4582,22 +5040,23 @@ buildFrameNamePublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-build-frame-public" $ \directory -> do
             let path = directory </> "BuildFrameNamePublicControl.hs"
-                source = unlines
-                    [ "module BuildFrameNamePublicControl (assign, readBack, field, update, description) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Build"
-                    , "    ( BuildBinding (..), BuildFrameName, ImageBuildFrame, buildFrameNameFromText, buildFrameNameText, imageBuildFrameName )"
-                    , "assign :: Text -> BuildFrameName"
-                    , "assign = buildFrameNameFromText"
-                    , "readBack :: BuildFrameName -> Text"
-                    , "readBack = buildFrameNameText"
-                    , "field :: BuildBinding -> BuildFrameName"
-                    , "field = buildFrameName"
-                    , "update :: BuildFrameName -> BuildBinding -> BuildBinding"
-                    , "update name binding = binding{buildFrameName = name}"
-                    , "description :: ImageBuildFrame project spec config frame -> Text"
-                    , "description = imageBuildFrameName"
-                    ]
+                source =
+                    unlines
+                        [ "module BuildFrameNamePublicControl (assign, readBack, field, update, description) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Build"
+                        , "    ( BuildBinding (..), BuildFrameName, ImageBuildFrame, buildFrameNameFromText, buildFrameNameText, imageBuildFrameName )"
+                        , "assign :: Text -> BuildFrameName"
+                        , "assign = buildFrameNameFromText"
+                        , "readBack :: BuildFrameName -> Text"
+                        , "readBack = buildFrameNameText"
+                        , "field :: BuildBinding -> BuildFrameName"
+                        , "field = buildFrameName"
+                        , "update :: BuildFrameName -> BuildBinding -> BuildBinding"
+                        , "update name binding = binding{buildFrameName = name}"
+                        , "description :: ImageBuildFrame project spec config frame -> Text"
+                        , "description = imageBuildFrameName"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4610,29 +5069,30 @@ buildSourceRootPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-build-source-root-public" $ \directory -> do
             let path = directory </> "BuildSourceRootPublicControl.hs"
-                source = unlines
-                    [ "module BuildSourceRootPublicControl (assign, readBack, ordered, fromRaw, measurement) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Build"
-                    , "    ( BuildSourceRoot, BuilderPath, BuildVerificationKey, BuildProjectName, BuildSpecDigest, BuildConfigDigest, CoordinatorDigest, BuildChannel, BuildError"
-                    , "    , buildSourceRootFromFilePath, buildSourceRootFilePath, verifyBuildInvocation, measureSourceDigest )"
-                    , "assign :: FilePath -> BuildSourceRoot"
-                    , "assign = buildSourceRootFromFilePath"
-                    , "readBack :: BuildSourceRoot -> FilePath"
-                    , "readBack = buildSourceRootFilePath"
-                    , "ordered ::"
-                    , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> CoordinatorDigest ->"
-                    , "    BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
-                    , "ordered key project spec config coordinator sourceRoot builder channel ="
-                    , "    verifyBuildInvocation key project spec config coordinator sourceRoot builder channel (\\_ _ -> pure ())"
-                    , "fromRaw ::"
-                    , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> CoordinatorDigest ->"
-                    , "    FilePath -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
-                    , "fromRaw key project spec config coordinator sourceRoot builder channel ="
-                    , "    ordered key project spec config coordinator (buildSourceRootFromFilePath sourceRoot) builder channel"
-                    , "measurement :: FilePath -> IO (Either BuildError Text)"
-                    , "measurement = measureSourceDigest"
-                    ]
+                source =
+                    unlines
+                        [ "module BuildSourceRootPublicControl (assign, readBack, ordered, fromRaw, measurement) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Build"
+                        , "    ( BuildSourceRoot, BuilderPath, BuildVerificationKey, BuildProjectName, BuildSpecDigest, BuildConfigDigest, CoordinatorDigest, BuildChannel, BuildError"
+                        , "    , buildSourceRootFromFilePath, buildSourceRootFilePath, verifyBuildInvocation, measureSourceDigest )"
+                        , "assign :: FilePath -> BuildSourceRoot"
+                        , "assign = buildSourceRootFromFilePath"
+                        , "readBack :: BuildSourceRoot -> FilePath"
+                        , "readBack = buildSourceRootFilePath"
+                        , "ordered ::"
+                        , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> CoordinatorDigest ->"
+                        , "    BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
+                        , "ordered key project spec config coordinator sourceRoot builder channel ="
+                        , "    verifyBuildInvocation key project spec config coordinator sourceRoot builder channel (\\_ _ -> pure ())"
+                        , "fromRaw ::"
+                        , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> CoordinatorDigest ->"
+                        , "    FilePath -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
+                        , "fromRaw key project spec config coordinator sourceRoot builder channel ="
+                        , "    ordered key project spec config coordinator (buildSourceRootFromFilePath sourceRoot) builder channel"
+                        , "measurement :: FilePath -> IO (Either BuildError Text)"
+                        , "measurement = measureSourceDigest"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4645,29 +5105,30 @@ builderPathPublicControl getCompiler =
         PublicCompiler compiler compilerArgs <- getCompiler
         withSystemTempDirectory "hostbootstrap-builder-path-public" $ \directory -> do
             let path = directory </> "BuilderPathPublicControl.hs"
-                source = unlines
-                    [ "module BuilderPathPublicControl (assign, readBack, ordered, fromRaw, measurement) where"
-                    , "import Data.Text (Text)"
-                    , "import HostBootstrap.Build"
-                    , "    ( BuilderPath, BuildSourceRoot, BuildVerificationKey, BuildProjectName, BuildSpecDigest, BuildConfigDigest, CoordinatorDigest, BuildChannel, BuildError"
-                    , "    , builderPathFromFilePath, builderPathFilePath, verifyBuildInvocation, measureBinaryDigest )"
-                    , "assign :: FilePath -> BuilderPath"
-                    , "assign = builderPathFromFilePath"
-                    , "readBack :: BuilderPath -> FilePath"
-                    , "readBack = builderPathFilePath"
-                    , "ordered ::"
-                    , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> CoordinatorDigest ->"
-                    , "    BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
-                    , "ordered key project spec config coordinator sourceRoot builder channel ="
-                    , "    verifyBuildInvocation key project spec config coordinator sourceRoot builder channel (\\_ _ -> pure ())"
-                    , "fromRaw ::"
-                    , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> CoordinatorDigest ->"
-                    , "    BuildSourceRoot -> FilePath -> BuildChannel -> IO (Either BuildError ())"
-                    , "fromRaw key project spec config coordinator sourceRoot builder channel ="
-                    , "    ordered key project spec config coordinator sourceRoot (builderPathFromFilePath builder) channel"
-                    , "measurement :: FilePath -> IO (Either BuildError Text)"
-                    , "measurement = measureBinaryDigest"
-                    ]
+                source =
+                    unlines
+                        [ "module BuilderPathPublicControl (assign, readBack, ordered, fromRaw, measurement) where"
+                        , "import Data.Text (Text)"
+                        , "import HostBootstrap.Build"
+                        , "    ( BuilderPath, BuildSourceRoot, BuildVerificationKey, BuildProjectName, BuildSpecDigest, BuildConfigDigest, CoordinatorDigest, BuildChannel, BuildError"
+                        , "    , builderPathFromFilePath, builderPathFilePath, verifyBuildInvocation, measureBinaryDigest )"
+                        , "assign :: FilePath -> BuilderPath"
+                        , "assign = builderPathFromFilePath"
+                        , "readBack :: BuilderPath -> FilePath"
+                        , "readBack = builderPathFilePath"
+                        , "ordered ::"
+                        , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> CoordinatorDigest ->"
+                        , "    BuildSourceRoot -> BuilderPath -> BuildChannel -> IO (Either BuildError ())"
+                        , "ordered key project spec config coordinator sourceRoot builder channel ="
+                        , "    verifyBuildInvocation key project spec config coordinator sourceRoot builder channel (\\_ _ -> pure ())"
+                        , "fromRaw ::"
+                        , "    BuildVerificationKey -> BuildProjectName -> BuildSpecDigest -> BuildConfigDigest -> CoordinatorDigest ->"
+                        , "    BuildSourceRoot -> FilePath -> BuildChannel -> IO (Either BuildError ())"
+                        , "fromRaw key project spec config coordinator sourceRoot builder channel ="
+                        , "    ordered key project spec config coordinator sourceRoot (builderPathFromFilePath builder) channel"
+                        , "measurement :: FilePath -> IO (Either BuildError Text)"
+                        , "measurement = measureBinaryDigest"
+                        ]
             writeFile path source
             (code, output, diagnostic) <- readProcessWithExitCode compiler (compilerArgs ++ [path]) ""
             case code of
@@ -4719,11 +5180,17 @@ rejectsWithUsing getCompiler fixture expectedDiagnostics =
                     (not (null err))
                 case matchDiagnosticPhrases expectedDiagnostics err of
                     Right () -> pure ()
-                    Left reason -> assertFailure
-                        ( "compile-fail fixture produced the wrong diagnostic: " ++ fixture
-                            ++ "; " ++ reason ++ "; expected " ++ show (NonEmpty.toList expectedDiagnostics)
-                            ++ " in:\n" ++ err
-                        )
+                    Left reason ->
+                        assertFailure
+                            ( "compile-fail fixture produced the wrong diagnostic: "
+                                ++ fixture
+                                ++ "; "
+                                ++ reason
+                                ++ "; expected "
+                                ++ show (NonEmpty.toList expectedDiagnostics)
+                                ++ " in:\n"
+                                ++ err
+                            )
             _ -> assertFailure ("compile-fail fixture unexpectedly compiled: " ++ fixture)
 
 {- | Resolve the pinned compiler and explicit package databases once. Each
@@ -4872,13 +5339,18 @@ uniqueRegistration localPackageDb label matches = do
         [name] -> pure name
         observed ->
             fail
-                ( "expected exactly one " ++ label ++ " package registration in "
-                    ++ localPackageDb ++ ", observed " ++ show observed
+                ( "expected exactly one "
+                    ++ label
+                    ++ " package registration in "
+                    ++ localPackageDb
+                    ++ ", observed "
+                    ++ show observed
                 )
 
 compilerForUnit :: CompilerPaths -> String -> PublicCompiler
 compilerForUnit (CompilerPaths compiler _ baseArguments) unitId =
-    PublicCompiler compiler
+    PublicCompiler
+        compiler
         (baseArguments ++ ["-package-id", unitId, "-fno-code", "-fno-diagnostics-show-caret"])
 
 requiredCabalPathField :: String -> String -> IO String

@@ -67,7 +67,9 @@ import HostBootstrap.Handoff (
     handoffPlanRevision,
     handoffScope,
     handoffStoreIdentity,
+    stableScopeFromHandoffScope,
  )
+import HostBootstrap.Lifecycle.FrameRole (ChildFrameId, ParentFrameId)
 import HostBootstrap.Lifecycle.Mode (
     LifecycleProfile,
     RecoveredProductionLifecycleProfile,
@@ -122,7 +124,6 @@ import HostBootstrap.ProjectPlan.Child.Internal (
     childPlanAuthorityBindingKernel,
     mintChildPlanAuthorityKernel,
  )
-import HostBootstrap.Lifecycle.FrameRole (ChildFrameId, ParentFrameId)
 import HostBootstrap.ProjectPlan.Construct.Internal (
     FinalizedProjectSpec,
     finalizedProjectCodecKernel,
@@ -370,16 +371,11 @@ withChildProjectPlan verb runningFrame handoff wire config drafts use = do
     binding = verifiedConfigHandoffBinding handoff
 
 childProfileName :: HandoffBinding scope brokerGeneration -> Either AuthorityError Text
-childProfileName binding
-    | handoffScope binding == "Production" = Right "production"
-    | Just runName <- Text.stripPrefix "Harness " (handoffScope binding)
-    , not (Text.null runName) =
-        Right ("harness:" <> runName)
-    | otherwise =
-        Left
-            ( AuthorityMalformedBinding
-                "the authenticated handoff carries an unknown lifecycle scope"
-            )
+childProfileName binding =
+    either
+        (const (Left (AuthorityMalformedBinding "the authenticated handoff carries an unknown lifecycle scope")))
+        Right
+        (stableScopeFromHandoffScope (handoffScope binding))
 
 {- | Safely align one independently re-decoded finalized Production
 specification and configuration with the specification identity retained by a

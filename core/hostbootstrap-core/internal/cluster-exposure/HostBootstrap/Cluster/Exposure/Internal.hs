@@ -145,8 +145,9 @@ runRelay targets = withSocketsDo $
         withWorkers $ \workers -> do
             failure <- newEmptyMVar
             mapM_
-                (\(target, listener) ->
-                    spawnWorker workers (close listener) (acceptForever target listener) (void . tryPutMVar failure))
+                ( \(target, listener) ->
+                    spawnWorker workers (close listener) (acceptForever target listener) (void . tryPutMVar failure)
+                )
                 (zip targets listeners)
             outcome <- takeMVar failure
             either throwIO (const (fail "exposure relay: a listener stopped unexpectedly")) outcome
@@ -169,14 +170,18 @@ acceptForever :: RelayTarget -> Socket -> IO ()
 acceptForever target listener = withWorkers $ \workers -> mask $ \restore -> forever $ do
     (client, _) <- restore acceptNext
     connection <- RelayConnection client <$> newMVar (False, Nothing)
-    spawnWorker workers (closeConnection connection)
-        (restore (relayConnection target connection) `finally` closeConnection connection) (const (pure ()))
+    spawnWorker
+        workers
+        (closeConnection connection)
+        (restore (relayConnection target connection) `finally` closeConnection connection)
+        (const (pure ()))
         `onException` closeConnection connection
   where
-    acceptNext = accept listener `catchIOException` \failure -> case classifyAcceptFailure failure of
-        RetryAccept -> acceptNext
-        RetryAcceptAfterBackoff -> threadDelay 100000 >> acceptNext
-        StopAccept -> throwIO failure
+    acceptNext =
+        accept listener `catchIOException` \failure -> case classifyAcceptFailure failure of
+            RetryAccept -> acceptNext
+            RetryAcceptAfterBackoff -> threadDelay 100000 >> acceptNext
+            StopAccept -> throwIO failure
 
 data RelayConnection = RelayConnection Socket (MVar (Bool, Maybe Socket))
 
@@ -216,13 +221,14 @@ connectTarget target (RelayConnection _ state) = do
             bracketOnError
                 (socket (addrFamily address) (addrSocketType address) (addrProtocol address))
                 close
-                (\connected -> do
+                ( \connected -> do
                     modifyMVar_ state $ \(closed, _) ->
                         if closed
                             then fail "exposure relay: connection is closing"
                             else pure (False, Just connected)
                     connect connected (addrAddress address)
-                    pure connected)
+                    pure connected
+                )
         )
             `catchIOException` const (connectFirst rest)
 

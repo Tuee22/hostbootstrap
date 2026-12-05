@@ -45,8 +45,8 @@ import HostBootstrap.Effect.Run (
     renderRunFailure,
     runBoundedGrouped,
     runBoundedGroupedWithInput,
-    workingDirectoryEntryArguments,
-    runWorkingDirectoryEntry,
     runCaptured,
+    runWorkingDirectoryEntry,
+    workingDirectoryEntryArguments,
  )
 import HostBootstrap.Effect.Vocabulary

@@ -88,10 +88,9 @@ One further gap sits between the contract below and the tree:
   second, where the contract takes the entry once per transaction. It belongs to the
   [cluster lifecycle phase](../../DEVELOPMENT_PLAN/phase-16-cluster-lifecycle-and-cordoning.md).
 
-The worked demo routes its VM durable share by provider. Incus and Lima run the exact prepared route
-(`runExactVmShare`). WSL2 runs the shipped symbolic-link alias transaction directly
-(`reconcileShippedDurableAlias`) and then the same exact route; both reach the alias through the shipped
-row described in the [matrix](#per-backend-clause-matrix).
+The worked demo uses the exact prepared route (`runExactVmShare`) for the VM durable share on Incus,
+Lima, and WSL2. Once the share settles, the route prepares the symbolic-link alias transaction against
+the shipped row described in the [matrix](#per-backend-clause-matrix).
 
 Plan-level identities — `ProjectPlan`, the `StepExecution` that `stepExecutionFor` produces, and Chain's
 exact `CommandAuthority` and `LifecycleCursor` — are typed in

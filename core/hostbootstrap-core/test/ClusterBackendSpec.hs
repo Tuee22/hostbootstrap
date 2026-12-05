@@ -31,9 +31,6 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified FakeCluster
-import qualified TestPreparedGate
-import qualified SourceGuard
-import SealedExportInventory (pinnedPrivateExportLists)
 import HostBootstrap.CLI.Bare.Runtime (runtimeExposureAssertionWith)
 import HostBootstrap.Cluster.Backend
 import HostBootstrap.Cluster.Lifecycle (
@@ -43,38 +40,40 @@ import HostBootstrap.Cluster.Lifecycle (
     mkTestCaseProfile,
     resolvePlan,
     resolvePlanWithDriver,
-    retainedClusterProjection,
+    retainedClusterKubeconfigPath,
     retainedClusterName,
     retainedClusterNodeNames,
+    retainedClusterProjection,
     retainedClusterStateDirectory,
-    retainedClusterKubeconfigPath,
  )
+import qualified HostBootstrap.Cluster.Ownership as Owned
 import HostBootstrap.Cluster.Reconcile
 import qualified HostBootstrap.Cluster.Resume as Resume
-import qualified HostBootstrap.Cluster.Ownership as Owned
-import qualified HostBootstrap.Ownership.Object as Object
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Effect.Run (CapturedRun (..), capturedTriple)
 import HostBootstrap.Effect.Vocabulary (hostCommand)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (AbsExe, HostTool (Docker, Helm, Kind, Kubectl, Nvkind), mkAbsExe)
 import HostBootstrap.Network.Port (portNumber)
+import qualified HostBootstrap.Ownership.Object as Object
+import qualified HostBootstrap.ProjectPlan as ProjectPlan
 import HostBootstrap.Protected (
     Expectation (ExpectVersion),
     ProtectedRecord (..),
     RecordKey,
     compareAndSwapProtectedRecord,
+    listProtectedRecords,
     mkRecordKey,
     mkRecordSegment,
+    openProtectedStore,
     readProtectedRecord,
     recordTupleSeparator,
-    listProtectedRecords,
-    openProtectedStore,
     withProtectedEntry,
  )
-import qualified HostBootstrap.ProjectPlan as ProjectPlan
 import HostBootstrap.Reconcile
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
+import SealedExportInventory (pinnedPrivateExportLists)
+import qualified SourceGuard
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, removeFile)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -84,6 +83,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import qualified TestPreparedGate
 
 fixtureHarnessProfile :: String -> ClusterProfile
 fixtureHarnessProfile = either (error . show) id . mkTestCaseProfile . Text.pack
@@ -100,9 +100,10 @@ tests =
                     awaitCreation = do
                         created <- doesFileExist (root </> "bare-relay-state-bare-live-exposure-a")
                         unless created (threadDelay 10000 >> awaitCreation)
-                worker <- forkFinally
-                    (runtimeExposureAssertionWith runDocker (ioError . userError) "bare-live")
-                    (putMVar result)
+                worker <-
+                    forkFinally
+                        (runtimeExposureAssertionWith runDocker (ioError . userError) "bare-live")
+                        (putMVar result)
                 ready <- timeout 30000000 awaitCreation
                 case ready of
                     Nothing -> assertFailure "fake Docker did not record relay creation"
@@ -399,23 +400,28 @@ joinCases =
                 declare root prepared
                 withAppliedFixtureCordon backend prepared $ \oldApplied -> do
                     first <- runClusterReadinessCall backend oldApplied
-                    clusterReadinessResultView first @?= ClusterReadinessResultReady 1
-                        (Text.pack (FakeCluster.fixtureNodeIdentity (preparedClusterName prepared <> "-control-plane")))
+                    clusterReadinessResultView first
+                        @?= ClusterReadinessResultReady
+                            1
+                            (Text.pack (FakeCluster.fixtureNodeIdentity (preparedClusterName prepared <> "-control-plane")))
                     let stateRoot = preparedClusterStateDirectory prepared
                         durableRoot = takeDirectory (takeDirectory (takeDirectory stateRoot))
                         plan = resolvePlan (preparedClusterName prepared) (takeDirectory durableRoot) Production
                     oldRecords <- recordSnapshotsUnder stateRoot
                     assertBool "the first generation has no records" (not (null oldRecords))
-                    releaseRetainedCluster cfg plan >>= (@?= Right ())
+                    releaseRetainedCluster cfg (retainedClusterProjection plan) >>= (@?= Right ())
                     recordSnapshotsUnder stateRoot >>= (@?= [])
                     FakeCluster.armReplacementAfter root "create"
                     withAppliedFixtureCordon backend prepared $ \newApplied -> do
                         stale <- runClusterReadinessCall backend oldApplied
-                        clusterReadinessResultView stale @?= ClusterReadinessResultNotReady
-                            (Text.pack FakeCluster.replacementIdentity)
+                        clusterReadinessResultView stale
+                            @?= ClusterReadinessResultNotReady
+                                (Text.pack FakeCluster.replacementIdentity)
                         fresh <- runClusterReadinessCall backend newApplied
-                        clusterReadinessResultView fresh @?= ClusterReadinessResultReady 2
-                            (Text.pack FakeCluster.replacementIdentity)
+                        clusterReadinessResultView fresh
+                            @?= ClusterReadinessResultReady
+                                2
+                                (Text.pack FakeCluster.replacementIdentity)
                         FakeCluster.recordedClusterMutations root >>= (@?= ["create", "update", "delete", "create", "update"])
                         pure (Right ())
         outcome @?= Right ()
@@ -449,7 +455,7 @@ joinCases =
                     durableRoot = takeDirectory (takeDirectory (takeDirectory stateRoot))
                     projectRoot = takeDirectory durableRoot
                     plan = resolvePlan (preparedClusterName prepared) projectRoot Production
-                released <- releaseRetainedCluster cfg plan
+                released <- releaseRetainedCluster cfg (retainedClusterProjection plan)
                 remaining <- FakeCluster.readClusters root
                 records <- recordsUnder stateRoot
                 mutations <- FakeCluster.recordedClusterMutations root
@@ -463,17 +469,27 @@ joinCases =
                 backend <- requireBackend cfg prepared
                 declare root prepared
                 _ <- runClusterReconcileCall backend prepared
-                let gate generation fence = TestPreparedGate.mintRoutedPreparedGate
-                        (TestPreparedGate.GatePlanDigest (ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan))) (TestPreparedGate.GateOperationKey "core:deploy-kind")
-                        (TestPreparedGate.GateSession "session") (TestPreparedGate.GateSupersessionGeneration generation)
-                        (TestPreparedGate.GateFence fence) (TestPreparedGate.GateAttempt 1) (TestPreparedGate.GateJournalVersion 1)
+                let gate generation fence =
+                        TestPreparedGate.mintRoutedPreparedGate
+                            (TestPreparedGate.GatePlanDigest (ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)))
+                            (TestPreparedGate.GateOperationKey "core:deploy-kind")
+                            (TestPreparedGate.GateSession "session")
+                            (TestPreparedGate.GateSupersessionGeneration generation)
+                            (TestPreparedGate.GateFence fence)
+                            (TestPreparedGate.GateAttempt 1)
+                            (TestPreparedGate.GateJournalVersion 1)
                     newer = gate 5 2
                     older = gate 5 1
                     oldGeneration = gate 4 99
-                    wrongPlan = TestPreparedGate.mintRoutedPreparedGate
-                        (TestPreparedGate.GatePlanDigest "another-plan") (TestPreparedGate.GateOperationKey "core:deploy-kind")
-                        (TestPreparedGate.GateSession "session") (TestPreparedGate.GateSupersessionGeneration 5)
-                        (TestPreparedGate.GateFence 2) (TestPreparedGate.GateAttempt 1) (TestPreparedGate.GateJournalVersion 1)
+                    wrongPlan =
+                        TestPreparedGate.mintRoutedPreparedGate
+                            (TestPreparedGate.GatePlanDigest "another-plan")
+                            (TestPreparedGate.GateOperationKey "core:deploy-kind")
+                            (TestPreparedGate.GateSession "session")
+                            (TestPreparedGate.GateSupersessionGeneration 5)
+                            (TestPreparedGate.GateFence 2)
+                            (TestPreparedGate.GateAttempt 1)
+                            (TestPreparedGate.GateJournalVersion 1)
                 beforeRecords <- recordsUnder (preparedClusterStateDirectory prepared)
                 beforeMutations <- FakeCluster.recordedClusterMutations root
                 rejectedExposure <- releaseRecordedClusterExposureFenced cfg plan wrongPlan
@@ -486,10 +502,14 @@ joinCases =
                     existed <- doesDirectoryExist (preparedClusterStateDirectory otherPrepared)
                     wrongExposure <- releaseRecordedClusterExposureFenced cfg other newer
                     wrongCluster <- releaseRetainedClusterFenced cfg other newer
-                    let unfenced = TestPreparedGate.mintPreparedGate
-                            (TestPreparedGate.GatePlanDigest (ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot other)))
-                            (TestPreparedGate.GateOperationKey "core:deploy-kind") (TestPreparedGate.GateSession "session")
-                            (TestPreparedGate.GateFence 2) (TestPreparedGate.GateAttempt 1) (TestPreparedGate.GateJournalVersion 1)
+                    let unfenced =
+                            TestPreparedGate.mintPreparedGate
+                                (TestPreparedGate.GatePlanDigest (ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot other)))
+                                (TestPreparedGate.GateOperationKey "core:deploy-kind")
+                                (TestPreparedGate.GateSession "session")
+                                (TestPreparedGate.GateFence 2)
+                                (TestPreparedGate.GateAttempt 1)
+                                (TestPreparedGate.GateJournalVersion 1)
                     incomplete <- releaseRetainedClusterFenced cfg other unfenced
                     assertBool "a valid gate cannot release another plan's exposure" (case wrongExposure of Left _ -> True; Right () -> False)
                     assertBool "a valid gate cannot release another plan's cluster" (case wrongCluster of Left _ -> True; Right () -> False)
@@ -517,10 +537,15 @@ joinCases =
                 declare root prepared
                 _ <- runClusterReconcileCall backend prepared
                 let stateRoot = preparedClusterStateDirectory prepared
-                    gate = TestPreparedGate.mintRoutedPreparedGate
-                        (TestPreparedGate.GatePlanDigest (ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan))) (TestPreparedGate.GateOperationKey "core:deploy-kind")
-                        (TestPreparedGate.GateSession "session") (TestPreparedGate.GateSupersessionGeneration 5)
-                        (TestPreparedGate.GateFence 2) (TestPreparedGate.GateAttempt 1) (TestPreparedGate.GateJournalVersion 1)
+                    gate =
+                        TestPreparedGate.mintRoutedPreparedGate
+                            (TestPreparedGate.GatePlanDigest (ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)))
+                            (TestPreparedGate.GateOperationKey "core:deploy-kind")
+                            (TestPreparedGate.GateSession "session")
+                            (TestPreparedGate.GateSupersessionGeneration 5)
+                            (TestPreparedGate.GateFence 2)
+                            (TestPreparedGate.GateAttempt 1)
+                            (TestPreparedGate.GateJournalVersion 1)
                 releaseRecordedClusterExposureFenced cfg plan gate >>= (@?= Right ())
                 store <- either (assertFailure . show) pure =<< openProtectedStore stateRoot
                 key <- either (assertFailure . show) pure (mkRecordKey "routed-cluster-cleanup-fence")
@@ -549,7 +574,7 @@ joinCases =
                 before <- recordSnapshotsUnder stateRoot
                 nodes <- FakeCluster.readNodes root
                 FakeCluster.armDeleteNoop root
-                released <- releaseRetainedCluster cfg plan
+                released <- releaseRetainedCluster cfg (retainedClusterProjection plan)
                 released @?= Left (Failure (FailureDetail "release retained cluster" "the runtime still reports an owned node" ReprobeBeforeRetry))
                 recordSnapshotsUnder stateRoot >>= (@?= before)
                 FakeCluster.readNodes root >>= (@?= nodes)
@@ -569,13 +594,23 @@ joinCases =
                     plan = resolvePlan (preparedClusterName prepared) (takeDirectory durableRoot) Production
                 before <- recordSnapshotsUnder stateRoot
                 nodes <- FakeCluster.readNodes root
-                FakeCluster.writeNodes root [(name,node{FakeCluster.nodeIdentity = FakeCluster.replacementIdentity}) | (name,node) <- nodes]
+                FakeCluster.writeNodes root [(name, node{FakeCluster.nodeIdentity = FakeCluster.replacementIdentity}) | (name, node) <- nodes]
                 replacements <- FakeCluster.readNodes root
-                originalIdentity <- either (assertFailure . show) pure (Object.mkObjectIdentity
-                    (TextEncoding.encodeUtf8 (Text.pack (FakeCluster.fixtureNodeIdentity (preparedClusterName prepared <> "-control-plane")))))
-                replacementIdentity <- either (assertFailure . show) pure (Object.mkObjectIdentity
-                    (TextEncoding.encodeUtf8 (Text.pack FakeCluster.replacementIdentity)))
-                released <- releaseRetainedCluster cfg plan
+                originalIdentity <-
+                    either
+                        (assertFailure . show)
+                        pure
+                        ( Object.mkObjectIdentity
+                            (TextEncoding.encodeUtf8 (Text.pack (FakeCluster.fixtureNodeIdentity (preparedClusterName prepared <> "-control-plane"))))
+                        )
+                replacementIdentity <-
+                    either
+                        (assertFailure . show)
+                        pure
+                        ( Object.mkObjectIdentity
+                            (TextEncoding.encodeUtf8 (Text.pack FakeCluster.replacementIdentity))
+                        )
+                released <- releaseRetainedCluster cfg (retainedClusterProjection plan)
                 case released of
                     Left (Failure detail) -> do
                         failedOperation detail @?= "release retained cluster"
@@ -601,7 +636,7 @@ joinCases =
                 assertBool "the owned fixture has no cluster record" (not (null recordsBefore))
                 nodesBefore <- FakeCluster.readNodes root
                 FakeCluster.armDeleteRefusal root
-                released <- releaseRetainedCluster cfg plan
+                released <- releaseRetainedCluster cfg (retainedClusterProjection plan)
                 case released of
                     Left (Failure detail) -> do
                         failedOperation detail @?= "release retained cluster"
@@ -640,7 +675,7 @@ joinCases =
                         (pure . Text.unpack)
                         (Text.stripSuffix suffix (Text.pack (preparedClusterName prepared)))
                 let plan = resolvePlan projectName projectRoot (fixtureHarnessProfile runName)
-                released <- releaseRetainedCluster cfg plan
+                released <- releaseRetainedCluster cfg (retainedClusterProjection plan)
                 remaining <- FakeCluster.readClusters root
                 records <- recordsUnder stateRoot
                 pure (Right (released, remaining, records))
@@ -783,57 +818,75 @@ sourceCases =
         source <- backendSource
         body <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "runClusterReconcileCall" source)
         SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens "withClusterTransaction") (unwords body) @?= 1
-        forM_ [ "Owned.reconcileOwnedCluster (strongClusterDriver backend) cfg session key owned"
-              , "Owned.ownedClusterRunning cfg session key owned"
-              , "Owned.observeOwnedNode cfg (Owned.ownedClusterControlPlane owned)"
-              ] $ \sequenceText ->
-            SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords body) @?= 1
+        forM_
+            [ "Owned.reconcileOwnedCluster (strongClusterDriver backend) cfg session key owned"
+            , "Owned.ownedClusterRunning cfg session key owned"
+            , "Owned.observeOwnedNode cfg (Owned.ownedClusterControlPlane owned)"
+            ]
+            $ \sequenceText ->
+                SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords body) @?= 1
     , testCase "readiness carries the post-probe control-plane identity into its version guard" $ do
         backend <- backendSource
         body <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "runClusterReadinessCall" backend)
-        forM_ [ "Right (observedIdentity, readyOutcome)"
-              , "actualIdentity = identityText observedIdentity"
-              , "if actualIdentity /= expectedIdentity then ClusterNotReady actualIdentity"
-              , "ClusterReady identity | identity == expectedIdentity"
-              , "advanced <- nextReadinessVersion readinessVersion"
-              ] $ \sequenceText ->
-            SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords body) @?= 1
+        forM_
+            [ "Right (observedIdentity, readyOutcome)"
+            , "actualIdentity = identityText observedIdentity"
+            , "if actualIdentity /= expectedIdentity then ClusterNotReady actualIdentity"
+            , "ClusterReady identity | identity == expectedIdentity"
+            , "advanced <- nextReadinessVersion readinessVersion"
+            ]
+            $ \sequenceText ->
+                SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords body) @?= 1
         root <- repositoryRoot
-        owned <- Text.unpack . TextEncoding.decodeUtf8 <$> ByteString.readFile
-            (root </> "core" </> "hostbootstrap-core" </> "internal" </> "cluster-ownership" </> "HostBootstrap" </> "Cluster" </> "Ownership.hs")
+        owned <-
+            Text.unpack . TextEncoding.decodeUtf8
+                <$> ByteString.readFile
+                    (root </> "core" </> "hostbootstrap-core" </> "internal" </> "cluster-ownership" </> "HostBootstrap" </> "Cluster" </> "Ownership.hs")
         observed <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "observeOwnedClusterReadiness" owned)
-        forM_ [ "after <- ownedClusterNodes cfg session key owned"
-              , "nodes <- after"
-              , "node == ownedClusterControlPlane owned"
-              , "[identity] -> Right (identity, outcome)"
-              , "_ -> Left (nodeNoLongerOwned (ownedClusterControlPlane owned))"
-              ] $ \sequenceText ->
-            SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords observed) @?= 1
+        forM_
+            [ "after <- ownedClusterNodes cfg session key owned"
+            , "nodes <- after"
+            , "node == ownedClusterControlPlane owned"
+            , "[identity] -> Right (identity, outcome)"
+            , "_ -> Left (nodeNoLongerOwned (ownedClusterControlPlane owned))"
+            ]
+            $ \sequenceText ->
+                SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords observed) @?= 1
     , testCase "forward and retained cluster targets validate canonical worker keys before storage" $ do
         source <- backendSource
         target <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "clusterCallTarget" source)
-        forM_ [ "Owned.ownedClusterRecordKey owned"
-              , "traverse (Owned.ownedNodeRecordKey owned) workers"
-              , "clusterExposureRecordKey name"
-              ] $ \sequenceText ->
-            SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords target) @?= 1
+        forM_
+            [ "Owned.ownedClusterRecordKey owned"
+            , "traverse (Owned.ownedNodeRecordKey owned) workers"
+            , "clusterExposureRecordKey name"
+            ]
+            $ \sequenceText ->
+                SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords target) @?= 1
         wrapper <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "releaseRetainedCluster" source)
         SourceGuard.countHaskellTokenSequence
-            (SourceGuard.haskellTokens "releaseRetainedClusterWithFence cfg plan Nothing") (unwords wrapper) @?= 1
+            (SourceGuard.haskellTokens "releaseRetainedClusterWithFence cfg retained Nothing")
+            (unwords wrapper)
+            @?= 1
         retained <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "releaseRetainedClusterWithFence" source)
         SourceGuard.countHaskellTokenSequence
             (SourceGuard.haskellTokens "clusterCallTarget (retainedClusterName retained) stateDirectory nodes Nothing Nothing")
-            (unwords retained) @?= 1
+            (unwords retained)
+            @?= 1
         SourceGuard.countHaskellTokenSequence
             (SourceGuard.haskellTokens "Right (ClusterCallTarget _ target) -> releaseTarget target")
-            (unwords retained) @?= 1
+            (unwords retained)
+            @?= 1
         SourceGuard.countHaskellTokenSequence
-            (SourceGuard.haskellTokens "openProtectedStore stateDirectory") (unwords retained) @?= 1
+            (SourceGuard.haskellTokens "openProtectedStore stateDirectory")
+            (unwords retained)
+            @?= 1
     , testCase "retained release checks actual record presence and shares node completion classification" $ do
         source <- backendSource
         preflight <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "releaseClusterAfterExposure" source)
         SourceGuard.countHaskellTokenSequence
-            (SourceGuard.haskellTokens "record <- readProtectedRecord session key") (unwords preflight) @?= 1
+            (SourceGuard.haskellTokens "record <- readProtectedRecord session key")
+            (unwords preflight)
+            @?= 1
         forM_ ["\"the cluster ownership record is absent\"", "Owned.releaseRetainedOwnedCluster cfg session key owned"] $ \sequenceText ->
             SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords preflight) @?= 1
         root <- repositoryRoot
@@ -841,7 +894,9 @@ sourceCases =
         owned <- either (assertFailure . show) (pure . Text.unpack) (TextEncoding.decodeUtf8' raw)
         completion <- concat <$> either assertFailure pure (SourceGuard.haskellDefinitionClauseTokens "everyNodeGone" owned)
         SourceGuard.countHaskellTokenSequence
-            (SourceGuard.haskellTokens "nodeRemovalComplete expected origin") (unwords completion) @?= 1
+            (SourceGuard.haskellTokens "nodeRemovalComplete expected origin")
+            (unwords completion)
+            @?= 1
     , testCase "release resumes only through actual node observations and the shared removal primitive" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             raw <- ByteString.readFile (packageRoot </> "internal" </> "cluster-ownership" </> "HostBootstrap" </> "Cluster" </> "Ownership.hs")
@@ -854,15 +909,21 @@ sourceCases =
                 assertBool ("release node entry lost " <> name) (name `elem` nodes)
             removal <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "removeOwnedCluster" source)
             SourceGuard.countHaskellTokenSequence
-                (SourceGuard.haskellTokens "reobserveReportedIdentity witness origin") (unwords removal) @?= 1
+                (SourceGuard.haskellTokens "reobserveReportedIdentity witness origin")
+                (unwords removal)
+                @?= 1
             forM_ ["observeOwnedNode", "withBoundNodeClaim", "everyNodeGone", "deleteClusterCommand"] $ \name ->
                 assertBool ("conditional deletion lost " <> name) (name `elem` removal)
             finish <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "finishOwnedRelease" source)
             SourceGuard.countHaskellTokenSequence
-                (SourceGuard.haskellTokens "resumeReportedRemoval bound OriginAbsent") (unwords finish) @?= 1
+                (SourceGuard.haskellTokens "resumeReportedRemoval bound OriginAbsent")
+                (unwords finish)
+                @?= 1
             origins <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "forgetEveryRecordForClaim" source)
             SourceGuard.countHaskellTokenSequence
-                (SourceGuard.haskellTokens "ownedClusterWorkers owned <> [ownedClusterControlPlane owned]") (unwords origins) @?= 1
+                (SourceGuard.haskellTokens "ownedClusterWorkers owned <> [ownedClusterControlPlane owned]")
+                (unwords origins)
+                @?= 1
     , testCase "refused creation observes actual absence before retiring the same entry's origins" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             raw <- ByteString.readFile (packageRoot </> "internal" </> "cluster-ownership" </> "HostBootstrap" </> "Cluster" </> "Ownership.hs")
@@ -874,38 +935,55 @@ sourceCases =
                 assertBool ("refused create retirement lost " <> name) (name `elem` refusal)
             SourceGuard.countHaskellTokenSequence
                 (SourceGuard.haskellTokens "forgetEveryRecordForClaim (ownedClusterClaim owned) session key owned")
-                (unwords refusal) @?= 1
+                (unwords refusal)
+                @?= 1
     , testCase "cluster credentials sync before binding through the canonical publication primitives" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             raw <- ByteString.readFile (packageRoot </> "internal" </> "cluster-ownership" </> "HostBootstrap" </> "Cluster" </> "Ownership.hs")
             source <- either (assertFailure . show) (pure . Text.unpack) (TextEncoding.decodeUtf8' raw)
-            assertBool "cluster publication must import the shared primitives"
+            assertBool
+                "cluster publication must import the shared primitives"
                 (SourceGuard.importsModule "HostBootstrap.Protected.Publication" source)
             publisher <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "atomicPublishKubeconfig" source)
             SourceGuard.countHaskellTokenSequence
                 (SourceGuard.haskellTokens "syncPublishedFile temporary renamePublishedFile temporary destination syncPublishedParent destination")
-                (unwords publisher) @?= 1
+                (unwords publisher)
+                @?= 1
             reconciliation <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "reconcileOwnedCluster" source)
             SourceGuard.countHaskellTokenSequence
                 (SourceGuard.haskellTokens "Right (ClusterOwned identity) -> do published <- publishOwnedClusterKubeconfig cfg owned")
-                (unwords reconciliation) @?= 1
+                (unwords reconciliation)
+                @?= 1
     , testCase "cluster ownership stays private and retains its exact reviewed exports" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             description <- SourceGuard.readPackageDescription
-            private <- maybe (assertFailure "the private cluster ownership unit is absent") pure
-                (SourceGuard.namedStanza "library cluster-ownership-internal" description)
+            private <-
+                maybe
+                    (assertFailure "the private cluster ownership unit is absent")
+                    pure
+                    (SourceGuard.namedStanza "library cluster-ownership-internal" description)
             SourceGuard.fieldValues "visibility" private @?= ["private"]
             SourceGuard.fieldValues "hs-source-dirs" private @?= ["internal/cluster-ownership"]
             public <- either assertFailure pure (SourceGuard.effectiveMainExposedModules description)
             let ownershipModule = "HostBootstrap.Cluster.Ownership"
             assertBool "downstream components can import the ownership transaction" (ownershipModule `notElem` public)
-            forM_ ["HostBootstrap.Cluster.Command", "HostBootstrap.Cluster.Report", "HostBootstrap.Cluster.Resume",
-                   "HostBootstrap.Cluster.Cordon", "HostBootstrap.Cluster.Cordon.Foundation", "HostBootstrap.Effect.Interpreter"] $ \name ->
-                assertBool ("the existing public dependency disappeared: " <> name) (name `elem` public)
+            forM_
+                [ "HostBootstrap.Cluster.Command"
+                , "HostBootstrap.Cluster.Report"
+                , "HostBootstrap.Cluster.Resume"
+                , "HostBootstrap.Cluster.Cordon"
+                , "HostBootstrap.Cluster.Cordon.Foundation"
+                , "HostBootstrap.Effect.Interpreter"
+                ]
+                $ \name ->
+                    assertBool ("the existing public dependency disappeared: " <> name) (name `elem` public)
             raw <- ByteString.readFile (packageRoot </> "internal" </> "cluster-ownership" </> "HostBootstrap" </> "Cluster" </> "Ownership.hs")
             source <- either (assertFailure . show) (pure . Text.unpack) (TextEncoding.decodeUtf8' raw)
-            expected <- maybe (assertFailure "the reviewed private ownership exports are absent") pure
-                (lookup ownershipModule pinnedPrivateExportLists)
+            expected <-
+                maybe
+                    (assertFailure "the reviewed private ownership exports are absent")
+                    pure
+                    (lookup ownershipModule pinnedPrivateExportLists)
             SourceGuard.moduleExportTokens ownershipModule source @?= Just (SourceGuard.haskellTokens expected)
     , testCase "workers bind before the root and every recovery retains the generation claim" $ do
         root <- repositoryRoot
@@ -947,13 +1025,16 @@ sourceCases =
         forM_ ["retainedClaim", "releaseClusterForClaim"] $ \name ->
             assertBool ("retained release lost its stored-claim path: " <> name) (name `elem` retained)
         shared <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "releaseClusterForClaim" owned)
-        forM_ [ "ownedClusterStandingUsing clusterReleaseStanding claim cfg session key owned"
-              , "releaseClusterNodes claim cfg session key owned"
-              , "releaseUnboundOrigins claim cfg session key owned"
-              , "withBoundNodeClaim session key (ownedClusterControlPlane owned) claim identity"
-              ] $ \sequenceText ->
-            assertBool ("shared release lost its exact claim: " <> sequenceText)
-                (SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords shared) > 0)
+        forM_
+            [ "ownedClusterStandingUsing clusterReleaseStanding claim cfg session key owned"
+            , "releaseClusterNodes claim cfg session key owned"
+            , "releaseUnboundOrigins claim cfg session key owned"
+            , "withBoundNodeClaim session key (ownedClusterControlPlane owned) claim identity"
+            ]
+            $ \sequenceText ->
+                assertBool
+                    ("shared release lost its exact claim: " <> sequenceText)
+                    (SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords shared) > 0)
         preflight <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "forgetEveryRecordForClaim" owned)
         forM_ ["checkClaims", "validateClusterOriginRecord", "forgetNodeRecords"] $ \name ->
             assertBool ("record retirement lost its all-record preflight: " <> name) (name `elem` preflight)
@@ -962,7 +1043,9 @@ sourceCases =
         root <- repositoryRoot
         reconcile <- Text.unpack . TextEncoding.decodeUtf8 <$> ByteString.readFile (root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap" </> "Cluster" </> "Reconcile.hs")
         SourceGuard.countHaskellTokenSequence
-            (SourceGuard.haskellTokens "Owned.ClusterApiUnready diagnostic -> ClusterApiNotReady actualIdentity diagnostic") backend @?= 1
+            (SourceGuard.haskellTokens "Owned.ClusterApiUnready diagnostic -> ClusterApiNotReady actualIdentity diagnostic")
+            backend
+            @?= 1
         view <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "clusterReadinessResultView" reconcile)
         forM_ ["ClusterApiNotReady", "apiNotReadyMessage", "diagnostic"] $ \name ->
             assertBool ("the readiness view lost " <> name) (name `elem` view)
@@ -970,7 +1053,9 @@ sourceCases =
         forM_ ["ClusterApiNotReady", "clusterApiNotReadyRefusal", "managedClusterKey", "managedClusterBackendIdentity", "diagnostic"] $ \name ->
             assertBool ("readiness settlement lost " <> name) (name `elem` settlement)
         SourceGuard.countHaskellTokenSequence
-            (SourceGuard.haskellTokens "ClusterReadinessResultNotReady reason -> Left reason") backend @?= 1
+            (SourceGuard.haskellTokens "ClusterReadinessResultNotReady reason -> Left reason")
+            backend
+            @?= 1
     , testCase "status uses one bounded observation without opening ownership" $ do
         source <- backendSource
         forM_ ["runClusterStatusCall", "runRetainedClusterStatusCall", "observeClusterStatus"] $ \name -> do
@@ -1010,11 +1095,14 @@ sourceCases =
     , testCase "retained release reads only one projection without a durable root" $ do
         source <- backendSource
         let body =
-                takeWhile (not . isPrefixOf "releaseClusterAfterExposure ::")
-                    (dropWhile (not . isPrefixOf "releaseRetainedCluster cfg plan =") (lines source))
+                takeWhile
+                    (not . isPrefixOf "releaseClusterAfterExposure ::")
+                    (dropWhile (not . isPrefixOf "releaseRetainedCluster cfg retained =") (lines source))
             release = unlines body
         assertBool "the production retained release body is absent" (not (null body))
-        length (filter (isInfixOf "retainedClusterProjection plan") body) @?= 1
+        length (filter (isInfixOf "retainedClusterProjection cluster") body) @?= 1
+        assertBool "the exported release signature names a ClusterPlan" (not ("releaseRetainedCluster :: HostConfig -> ClusterPlan" `isInfixOf` source))
+        assertBool "the exported release does not take the retained-cluster projection" ("releaseRetainedCluster :: HostConfig -> RetainedClusterProjection" `isInfixOf` source)
         forM_ ["retainedClusterName retained", "retainedClusterNodeNames retained", "retainedClusterStateDirectory retained", "retainedClusterKubeconfigPath retained"] $ \coordinate ->
             assertBool ("retained release does not use its coordinate: " <> coordinate) (coordinate `isInfixOf` release)
         forM_ ["dataPath", "planOwnedClusterDurableRoot", "clusterName plan", "clusterNodeNames plan", "clusterRuntimeStateDirectory", "clusterKubeconfigPath"] $ \accessor ->
@@ -1037,15 +1125,19 @@ sourceCases =
         present <- doesFileExist internalPath
         assertBool "the plan-owned hidden backend component is absent" present
         internalSource <- readFile' internalPath
-        let declaration = takeWhile (/= "mkStrongClusterBackend")
-                (dropWhile (/= "data") (SourceGuard.haskellTokens internalSource))
-        declaration @?= SourceGuard.haskellTokens
-            "data StrongClusterBackend = StrongClusterBackend HostConfig ClusterDriver ByteString Text Text FilePath (IORef Word64)"
+        let declaration =
+                takeWhile
+                    (/= "mkStrongClusterBackend")
+                    (dropWhile (/= "data") (SourceGuard.haskellTokens internalSource))
+        declaration
+            @?= SourceGuard.haskellTokens
+                "data StrongClusterBackend = StrongClusterBackend HostConfig ClusterDriver ByteString Text Text FilePath (IORef Word64)"
     , testCase "the backend still reaches the described commands and the clause-holding driver" $ do
         source <- backendSource
         forM_ ["HostBootstrap.Cluster.Command", "HostBootstrap.Cluster.Ownership"] $ \name ->
             assertBool (name <> " is not imported by the cluster backend") (SourceGuard.importsModule name source)
-        assertBool "the backend does not reach the cluster interpreter"
+        assertBool
+            "the backend does not reach the cluster interpreter"
             ("Owned.interpretClusterCommand" `isInfixOf` source)
     , testCase "runtime publication has no scan-then-bind or caller-port compatibility path" $ do
         source <- backendSource
@@ -1101,11 +1193,18 @@ exposureIntentBoundaryCases =
     , testCase "a NUL in the service is refused" $ refuses "we\0b" "demo-control-plane"
     , testCase "an empty target host is refused" $ refuses "web" ""
     , testCase "a space in the target host is refused" $ refuses "web" "demo control-plane"
-    ] <> [testCase ("a " <> label <> " in the service is refused") $
-            refuses ("we" <> Text.singleton separator <> "b") "demo-control-plane"
-         | (label, separator) <-
-            [("slash", '/'), ("backslash", toEnum 92), ("colon", ':'),
-             ("carriage return", '\r'), ("newline", '\n'), ("tab", '\t')]]
+    ]
+        <> [ testCase ("a " <> label <> " in the service is refused") $
+                refuses ("we" <> Text.singleton separator <> "b") "demo-control-plane"
+           | (label, separator) <-
+                [ ("slash", '/')
+                , ("backslash", toEnum 92)
+                , ("colon", ':')
+                , ("carriage return", '\r')
+                , ("newline", '\n')
+                , ("tab", '\t')
+                ]
+           ]
   where
     refuses service target = case mkExposureIntent service target 30080 of
         Left (Failure _) -> pure ()
@@ -1277,7 +1376,7 @@ exposureCases =
                                             plan = resolvePlan (preparedClusterName cluster) (takeDirectory durableRoot) Production
                                         before <- recordsUnder stateRoot
                                         length before @?= 2
-                                        result <- releaseRetainedCluster cfg plan
+                                        result <- releaseRetainedCluster cfg (retainedClusterProjection plan)
                                         case result of
                                             Left (Failure detail) ->
                                                 assertBool "the retained transaction must name the outstanding relay" ("the owned exposure relay must be released before the cluster" `Text.isInfixOf` failureCause detail)
@@ -1287,7 +1386,7 @@ exposureCases =
                                         FakeCluster.readRelays root >>= (\relays -> length relays @?= 1)
                                         FakeCluster.recordedClusterMutations root >>= (@?= ["create", "update", "relay-create"])
                                         releaseRecordedClusterExposure cfg plan >>= (@?= Right ())
-                                        releaseRetainedCluster cfg plan >>= (@?= Right ())
+                                        releaseRetainedCluster cfg (retainedClusterProjection plan) >>= (@?= Right ())
                                         FakeCluster.readClusters root >>= (@?= [])
                                         recordsUnder stateRoot >>= (@?= [])
                                         pure (Right ())
@@ -1425,9 +1524,10 @@ stoppedRelayRelease recorded = do
         case observed of
             Left (Failure detail) -> recoveryDisposition detail @?= ReprobeBeforeRetry
             _ -> assertFailure "a stopped relay minted a local endpoint"
-        released <- if recorded
-            then releaseRecordedClusterExposure (clusterHostConfig self) plan
-            else releaseClusterExposureCall backend prepared
+        released <-
+            if recorded
+                then releaseRecordedClusterExposure (clusterHostConfig self) plan
+                else releaseClusterExposureCall backend prepared
         released @?= Right ()
         FakeCluster.readRelays root >>= (@?= [])
         recordsUnder stateRoot >>= (\records -> length records @?= 1)
@@ -1442,9 +1542,10 @@ refusedRelayRemoval recorded = do
         FakeCluster.armRelayRemovalRefusal root
         self <- FakeCluster.prepareFixtureExecutables root
         plan <- recordedPlan stateRoot exact
-        released <- if recorded
-            then releaseRecordedClusterExposure (clusterHostConfig self) plan
-            else releaseClusterExposureCall backend prepared
+        released <-
+            if recorded
+                then releaseRecordedClusterExposure (clusterHostConfig self) plan
+                else releaseClusterExposureCall backend prepared
         case released of
             Left _ -> pure ()
             Right () -> assertFailure "the runtime's refused removal was reported as released"
@@ -1480,44 +1581,74 @@ exposurePreparationCases =
     , testCase "duplicate services are refused" $
         refuses immutableTestImage ["web", "web"] "service identities must be distinct"
     , testCase "129 distinct services are refused" $
-        refuses immutableTestImage ["service-" <> Text.pack (show i) | i <- [0 .. 128 :: Int]]
+        refuses
+            immutableTestImage
+            ["service-" <> Text.pack (show i) | i <- [0 .. 128 :: Int]]
             "too many service exposures"
     , testCase "an empty repository is refused before an exposure record" $
         refuses ("@sha256:" <> digest) ["web"] imageRefusal
     , testCase "a CLI-option image is refused before an exposure record" $
         refuses ("--label=x@sha256:" <> digest) ["web"] imageRefusal
-    , testCase "canonical immutable image forms retain admission" $
-        forM_
-            ["alpine", "library/alpine", "registry.example:5000/team/relay",
-             "REGISTRY.EXAMPLE/team/relay", "localhost:5000/relay",
-             "[2001:db8::1]:5000/team/relay", "team/a.b_c__d---e",
-             "team/relay:Release_1.2-3", Text.replicate 255 "a",
-             "team/relay:" <> Text.replicate 128 "t"] $ \name ->
-                checkExposurePreparation (name <> "@sha256:" <> digest) ["web"] (Right ())
-    , testCase "malformed repository and tag grammar is refused" $
-        forM_
-            ["registry.example/UPPER", ".repo", "repo.", "repo..name", "repo___name",
-             "repo/-name", "repo//name", "repo/name/", "/repo",
-             "registry.example:/team/relay", "registry.example:abc/team/relay",
-             "repo:-tag", "repo:", "repo:tag space", "repo\0name",
-             "bad..registry:5000/team/relay", "[2001:db8::1/team/relay",
-             "[]:5000/team/relay", "[GG::1]/team/relay",
-             Text.replicate 256 "a", "team/relay:" <> Text.replicate 129 "t"] $ \name ->
-                refuses (name <> "@sha256:" <> digest) ["web"] imageRefusal
+    , testCase "canonical immutable image forms retain admission"
+        $ forM_
+            [ "alpine"
+            , "library/alpine"
+            , "registry.example:5000/team/relay"
+            , "REGISTRY.EXAMPLE/team/relay"
+            , "localhost:5000/relay"
+            , "[2001:db8::1]:5000/team/relay"
+            , "team/a.b_c__d---e"
+            , "team/relay:Release_1.2-3"
+            , Text.replicate 255 "a"
+            , "team/relay:" <> Text.replicate 128 "t"
+            ]
+        $ \name ->
+            checkExposurePreparation (name <> "@sha256:" <> digest) ["web"] (Right ())
+    , testCase "malformed repository and tag grammar is refused"
+        $ forM_
+            [ "registry.example/UPPER"
+            , ".repo"
+            , "repo."
+            , "repo..name"
+            , "repo___name"
+            , "repo/-name"
+            , "repo//name"
+            , "repo/name/"
+            , "/repo"
+            , "registry.example:/team/relay"
+            , "registry.example:abc/team/relay"
+            , "repo:-tag"
+            , "repo:"
+            , "repo:tag space"
+            , "repo\0name"
+            , "bad..registry:5000/team/relay"
+            , "[2001:db8::1/team/relay"
+            , "[]:5000/team/relay"
+            , "[GG::1]/team/relay"
+            , Text.replicate 256 "a"
+            , "team/relay:" <> Text.replicate 129 "t"
+            ]
+        $ \name ->
+            refuses (name <> "@sha256:" <> digest) ["web"] imageRefusal
     , testCase "image IDs stay immutable and malformed digests refuse" $ do
         checkExposurePreparation ("sha256:" <> digest) ["web"] (Right ())
         forM_
-            ["example/relay@sha256:" <> Text.replicate 63 "a",
-             "example/relay@sha256:" <> Text.replicate 64 "A",
-             "example/relay@sha256:" <> Text.replicate 64 "g",
-             "example/relay@sha256:" <> digest <> "@sha256:" <> digest] $ \image ->
+            [ "example/relay@sha256:" <> Text.replicate 63 "a"
+            , "example/relay@sha256:" <> Text.replicate 64 "A"
+            , "example/relay@sha256:" <> Text.replicate 64 "g"
+            , "example/relay@sha256:" <> digest <> "@sha256:" <> digest
+            ]
+            $ \image ->
                 refuses image ["web"] imageRefusal
     ]
   where
     digest = Text.replicate 64 "a"
     imageRefusal = "relay image must be an immutable repository@sha256 or sha256 image identity"
-    refuses image services reason = checkExposurePreparation image services
-        (Left (Failure (FailureDetail "prepare cluster exposure" reason DoNotRetry)))
+    refuses image services reason =
+        checkExposurePreparation
+            image
+            services
+            (Left (Failure (FailureDetail "prepare cluster exposure" reason DoNotRetry)))
 
 checkExposurePreparation :: Text.Text -> [Text.Text] -> Either ReconcileError () -> IO ()
 checkExposurePreparation image services expected = do
@@ -1527,8 +1658,11 @@ checkExposurePreparation image services expected = do
             declare root cluster
             withAppliedFixtureCordon backend cluster $ \applied -> do
                 let target = Text.pack (preparedClusterName cluster <> "-control-plane")
-                intents <- either (assertFailure . show) pure
-                    (traverse (\service -> mkExposureIntent service target 30080) services)
+                intents <-
+                    either
+                        (assertFailure . show)
+                        pure
+                        (traverse (\service -> mkExposureIntent service target 30080) services)
                 records <- recordsUnder (preparedClusterStateDirectory cluster)
                 mutations <- FakeCluster.recordedClusterMutations root
                 withPreparedClusterExposure applied image intents (const ()) @?= expected
@@ -1557,8 +1691,11 @@ withRuntimeExposure consume =
 
 withPreparedExposureFixture ::
     ( forall scope planId clusterId clusterFrame.
-      StrongClusterBackend -> FilePath -> FilePath ->
-      PreparedClusterExposure scope planId clusterId clusterFrame -> IO (Either ReconcileError result)
+      StrongClusterBackend ->
+      FilePath ->
+      FilePath ->
+      PreparedClusterExposure scope planId clusterId clusterFrame ->
+      IO (Either ReconcileError result)
     ) ->
     IO (Either ReconcileError result)
 withPreparedExposureFixture consume =
@@ -1612,8 +1749,13 @@ retainedReleasePreflightCases =
             let cfg = HostConfig (Substrate LinuxCpu Amd64) Map.empty
                 plan = (resolvePlan "empty" root Production){clusterNodeSuffixes = []}
                 stateRoot = retainedClusterStateDirectory (retainedClusterProjection plan)
-            releaseRetainedCluster cfg plan >>= (@?= Left (Failure
-                (FailureDetail "release retained cluster" "the retained cluster plan declares no nodes" DoNotRetry)))
+            releaseRetainedCluster cfg (retainedClusterProjection plan)
+                >>= ( @?=
+                        Left
+                            ( Failure
+                                (FailureDetail "release retained cluster" "the retained cluster plan declares no nodes" DoNotRetry)
+                            )
+                    )
             doesDirectoryExist stateRoot >>= (@?= False)
     , testCase "an absent actual ownership record refuses before resolving any provider tool" $
         withSystemTempDirectory "hostbootstrap-retained-absent-record" $ \temporary -> do
@@ -1621,8 +1763,13 @@ retainedReleasePreflightCases =
             let cfg = HostConfig (Substrate LinuxCpu Amd64) Map.empty
                 plan = resolvePlan "absent" root Production
                 stateRoot = retainedClusterStateDirectory (retainedClusterProjection plan)
-            releaseRetainedCluster cfg plan >>= (@?= Left (Failure
-                (FailureDetail "release retained cluster" "the cluster ownership record is absent" DoNotRetry)))
+            releaseRetainedCluster cfg (retainedClusterProjection plan)
+                >>= ( @?=
+                        Left
+                            ( Failure
+                                (FailureDetail "release retained cluster" "the cluster ownership record is absent" DoNotRetry)
+                            )
+                    )
             doesDirectoryExist stateRoot >>= (@?= True)
             recordsUnder stateRoot >>= (@?= [])
     , testCase "an oversized nvkind worker address refuses before state storage opens" $
@@ -1633,10 +1780,18 @@ retainedReleasePreflightCases =
                 plan = resolvePlanWithDriver name root Production NvkindDriver
                 retained = retainedClusterProjection plan
                 stateRoot = retainedClusterStateDirectory retained
-            retainedClusterNodeNames retained @?= [name <> "-control-plane",name <> "-worker"]
-            releaseRetainedCluster cfg plan >>= (@?= Left (Failure
-                (FailureDetail "validate cluster spec"
-                    "a record key must be at most 200 ASCII bytes (observed 221, namespace cluster)" DoNotRetry)))
+            retainedClusterNodeNames retained @?= [name <> "-control-plane", name <> "-worker"]
+            releaseRetainedCluster cfg (retainedClusterProjection plan)
+                >>= ( @?=
+                        Left
+                            ( Failure
+                                ( FailureDetail
+                                    "validate cluster spec"
+                                    "a record key must be at most 200 ASCII bytes (observed 221, namespace cluster)"
+                                    DoNotRetry
+                                )
+                            )
+                    )
             doesDirectoryExist stateRoot >>= (@?= False)
     ]
 
@@ -1645,8 +1800,12 @@ recordSnapshotsUnder stateDirectory = do
     store <- openProtectedStore stateDirectory >>= either (assertFailure . show) pure
     outcome <- withProtectedEntry store $ \session -> do
         keys <- listProtectedRecords session >>= either (assertFailure . show) pure
-        values <- traverse (\key -> do
-            value <- readProtectedRecord session key >>= either (assertFailure . show) pure
-            pure (key,value)) keys
+        values <-
+            traverse
+                ( \key -> do
+                    value <- readProtectedRecord session key >>= either (assertFailure . show) pure
+                    pure (key, value)
+                )
+                keys
         pure (Right values)
     either (assertFailure . show) pure outcome

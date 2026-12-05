@@ -35,72 +35,76 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 
 tests :: TestTree
-tests = testGroup "ExposureRelaySpec" $
-    [ testCase "half-close retains the complete upstream response" $ networkCase $
-        withListener $ \upstream upstreamPort -> do
-            relayPort <- freshPort
-            let request = ByteString.replicate 1024 113
-                response = ByteString.replicate 98304 114
-                server = bracket (fst <$> accept upstream) close $ \connected -> do
-                    receiveAll connected >>= (@?= request)
-                    SocketByteString.sendAll connected response
-            withWorker server $ \serverWorker ->
-                withWorker (runExposureRelay (target "web" relayPort upstreamPort)) $ \_ ->
-                    bracket (connectEventually relayPort) close $ \client -> do
-                        SocketByteString.sendAll client request
-                        shutdown client ShutdownSend
-                        bounded "half-close response" (receiveAll client) >>= (@?= response)
-                        awaitWorker serverWorker
-    , testCase "a later bind failure releases every earlier listener" $ networkCase $
-        withListenerAt (\port -> SockAddrInet (fromIntegral port) (tupleToHostAddress (0, 0, 0, 0))) $ \_ occupiedPort -> do
-            relayPort <- freshPort
-            let arguments = target "first" relayPort occupiedPort <> target "second" occupiedPort occupiedPort
-            outcome <- try (runExposureRelay arguments) :: IO (Either IOException ())
-            case outcome of
-                Left _ -> pure ()
-                Right () -> assertFailure "the occupied second listener was admitted"
-            assertNotListening relayPort
-            assertBindable relayPort
-    , testCase "cancellation joins connections and releases all listeners" $ networkCase $
-        withListener $ \upstream upstreamPort -> do
-            (firstPort, secondPort) <- freshPortPair
-            connected <- newEmptyMVar
-            let server =
-                    bracket (fst <$> accept upstream) close $ \first ->
-                        bracket (fst <$> accept upstream) close $ \second -> do
-                            putMVar connected ()
-                            bounded "upstream first EOF" (receiveAll first) >>= (@?= ByteString.empty)
-                            bounded "upstream second EOF" (receiveAll second) >>= (@?= ByteString.empty)
-                arguments = target "first" firstPort upstreamPort <> target "second" secondPort upstreamPort
-            withWorker server $ \serverWorker ->
-                withWorker (runExposureRelay arguments) $ \relayWorker ->
-                    bracket (connectEventually firstPort) close $ \first ->
-                        bracket (connectEventually secondPort) close $ \second -> do
-                            bounded "both upstream connections" (takeMVar connected)
-                            stopWorker relayWorker
-                            forM_ [first, second] $ \client ->
-                                bounded "client EOF after cancellation" (SocketByteString.recv client 1)
-                                    >>= (@?= ByteString.empty)
-                            awaitWorker serverWorker
-                            forM_ [firstPort, secondPort] $ \port -> do
-                                assertNotListening port
-                                assertBindable port
-    , testCase "an error without errno backs off" $
-        classifyAcceptFailure (userError "unspecified socket error") @?= RetryAcceptAfterBackoff
-    ]
-        <> [ testCase label $
-                classifyAcceptFailure (errnoToIOError "accept" code Nothing Nothing) @?= expected
-           | (label, code, expected) <-
-                [ ("ECONNABORTED retries", eCONNABORTED, RetryAccept)
-                , ("EINTR retries", eINTR, RetryAccept)
-                , ("EMFILE backs off", eMFILE, RetryAcceptAfterBackoff)
-                , ("ENFILE backs off", eNFILE, RetryAcceptAfterBackoff)
-                , ("EBADF stops", eBADF, StopAccept)
-                , ("EINVAL stops", eINVAL, StopAccept)
-                , ("ENOTSOCK stops", eNOTSOCK, StopAccept)
-                , ("other errors back off", eACCES, RetryAcceptAfterBackoff)
-                ]
-           ]
+tests =
+    testGroup "ExposureRelaySpec" $
+        [ testCase "half-close retains the complete upstream response" $
+            networkCase $
+                withListener $ \upstream upstreamPort -> do
+                    relayPort <- freshPort
+                    let request = ByteString.replicate 1024 113
+                        response = ByteString.replicate 98304 114
+                        server = bracket (fst <$> accept upstream) close $ \connected -> do
+                            receiveAll connected >>= (@?= request)
+                            SocketByteString.sendAll connected response
+                    withWorker server $ \serverWorker ->
+                        withWorker (runExposureRelay (target "web" relayPort upstreamPort)) $ \_ ->
+                            bracket (connectEventually relayPort) close $ \client -> do
+                                SocketByteString.sendAll client request
+                                shutdown client ShutdownSend
+                                bounded "half-close response" (receiveAll client) >>= (@?= response)
+                                awaitWorker serverWorker
+        , testCase "a later bind failure releases every earlier listener" $
+            networkCase $
+                withListenerAt (\port -> SockAddrInet (fromIntegral port) (tupleToHostAddress (0, 0, 0, 0))) $ \_ occupiedPort -> do
+                    relayPort <- freshPort
+                    let arguments = target "first" relayPort occupiedPort <> target "second" occupiedPort occupiedPort
+                    outcome <- try (runExposureRelay arguments) :: IO (Either IOException ())
+                    case outcome of
+                        Left _ -> pure ()
+                        Right () -> assertFailure "the occupied second listener was admitted"
+                    assertNotListening relayPort
+                    assertBindable relayPort
+        , testCase "cancellation joins connections and releases all listeners" $
+            networkCase $
+                withListener $ \upstream upstreamPort -> do
+                    (firstPort, secondPort) <- freshPortPair
+                    connected <- newEmptyMVar
+                    let server =
+                            bracket (fst <$> accept upstream) close $ \first ->
+                                bracket (fst <$> accept upstream) close $ \second -> do
+                                    putMVar connected ()
+                                    bounded "upstream first EOF" (receiveAll first) >>= (@?= ByteString.empty)
+                                    bounded "upstream second EOF" (receiveAll second) >>= (@?= ByteString.empty)
+                        arguments = target "first" firstPort upstreamPort <> target "second" secondPort upstreamPort
+                    withWorker server $ \serverWorker ->
+                        withWorker (runExposureRelay arguments) $ \relayWorker ->
+                            bracket (connectEventually firstPort) close $ \first ->
+                                bracket (connectEventually secondPort) close $ \second -> do
+                                    bounded "both upstream connections" (takeMVar connected)
+                                    stopWorker relayWorker
+                                    forM_ [first, second] $ \client ->
+                                        bounded "client EOF after cancellation" (SocketByteString.recv client 1)
+                                            >>= (@?= ByteString.empty)
+                                    awaitWorker serverWorker
+                                    forM_ [firstPort, secondPort] $ \port -> do
+                                        assertNotListening port
+                                        assertBindable port
+        , testCase "an error without errno backs off" $
+            classifyAcceptFailure (userError "unspecified socket error") @?= RetryAcceptAfterBackoff
+        ]
+            <> [ testCase label $
+                    classifyAcceptFailure (errnoToIOError "accept" code Nothing Nothing) @?= expected
+               | (label, code, expected) <-
+                    [ ("ECONNABORTED retries", eCONNABORTED, RetryAccept)
+                    , ("EINTR retries", eINTR, RetryAccept)
+                    , ("EMFILE backs off", eMFILE, RetryAcceptAfterBackoff)
+                    , ("ENFILE backs off", eNFILE, RetryAcceptAfterBackoff)
+                    , ("EBADF stops", eBADF, StopAccept)
+                    , ("EINVAL stops", eINVAL, StopAccept)
+                    , ("ENOTSOCK stops", eNOTSOCK, StopAccept)
+                    , ("other errors back off", eACCES, RetryAcceptAfterBackoff)
+                    ]
+               ]
 
 networkCase :: IO () -> IO ()
 networkCase action = withSocketsDo (bounded "relay case" action)

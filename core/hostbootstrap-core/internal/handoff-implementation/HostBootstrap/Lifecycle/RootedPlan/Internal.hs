@@ -77,4 +77,3 @@ data RootedPlanCatalog scope rootPlanId brokerGeneration catalogId where
         RootedPlanCatalog scope rootPlanId brokerGeneration catalogId
 
 type role RootedPlanCatalog nominal nominal nominal nominal
-

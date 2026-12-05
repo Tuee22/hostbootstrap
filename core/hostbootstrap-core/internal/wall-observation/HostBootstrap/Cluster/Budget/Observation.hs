@@ -18,4 +18,3 @@ data WallAcquireObservation
     | WallAcquireFailed FailureDetail
     | WallAcquireUncertain String
     deriving (Eq, Show)
-

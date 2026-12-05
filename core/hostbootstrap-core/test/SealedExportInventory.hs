@@ -8,8 +8,9 @@ module SealedExportInventory (pinnedExportLists, pinnedPrivateExportLists) where
 
 pinnedExportLists :: [(String, String)]
 pinnedExportLists =
-    [ ( "HostBootstrap.Protected"
-      , "ProtectedStore, openProtectedStore, openExistingProtectedStore, protectedStoreRoot, ProtectedStoreIdentity, "
+    [
+        ( "HostBootstrap.Protected"
+        , "ProtectedStore, openProtectedStore, openExistingProtectedStore, protectedStoreRoot, ProtectedStoreIdentity, "
             <> "protectedStoreIdentity, protectedStoreIdentityText, ProtectedSession, withProtectedEntry, "
             <> "tryProtectedEntry, verifyProtectedSession, withRunLiveness, sessionStoreIdentity, sessionStoreRoot, "
             <> "verifyProtectedStoreWritable, RecordKey, mkRecordKey, recordKeyText, mkRecordName, "
@@ -17,26 +18,28 @@ pinnedExportLists =
             <> "ProtectedRecord (..), Expectation (..), readProtectedRecord, listProtectedRecords, "
             <> "compareAndSwapProtectedRecord, compareAndDeleteProtectedRecord, ProtectedError (..), "
             <> "protectedErrorMessage, classifyProtectedException,"
-      )
-    , ( "HostBootstrap.Activation"
-      , "ActivationSecretDigest, activationSecretDigestFromBytes, activationSecretDigestText, "
-            <> "ActivationManifestInput (..), activationManifest, "
+        )
+    ,
+        ( "HostBootstrap.Activation"
+        , "ActivationSecretDigest, activationSecretDigestFromBytes, activationSecretDigestText, "
+            <> "ActivationManifestInput (..), activationManifest, selectActivationPlacementKernel, "
             <> "ActivationManifest, manifestScope, manifestPlanDigest, manifestSpecDigest, manifestBinaryDigest, "
             <> "manifestFrame, manifestRevision, manifestConfigDigest, manifestSecretDigest, manifestService, "
             <> "manifestRolePlanDigest, manifestPermittedEffects, manifestSecretChannel, renderActivationManifest, activationManifestFromWire, SelectedActivationManifest, selectedActivationManifest, selectedActivationManifestValue, ReceivedActivationManifest, receivedActivationManifest, receivedActivationManifestValue, ActivationSigningKey, "
             <> "activationSigningKeyFromBytes, ActivationVerificationKey, activationVerificationKeyFromBytes, "
             <> "activationSigningVerificationKey, activationVerificationKeyBytes, ActivationSigningPolicy, "
             <> "activationSigningPolicy, ActivationBroker, withActivationBroker, ActivationGrant, "
-            <> "activationGrantSignature, signActivationManifest, adoptRelayedActivationGrant, MeasuredInstance, "
+            <> "activationGrantSignature, signActivationManifest, adoptRelayedActivationGrant, verifyActivationGrant, MeasuredInstance, "
             <> "kubernetesInstance, hostServiceInstance, foldMeasuredInstance, instanceIdentityText, RuntimeMeasurement (..), VerifiedRuntimeRoleActivation, "
             <> "activationRevision, activationInstance, activationService, activationPermittedEffects, "
             <> "activationSecretChannel, activationPlanDigest, activationSpecDigest, activationFrame, "
             <> "activationConfigDigest, activationSecretDigest, activationRolePlanDigest, "
             <> "validateActivationStoreOrigin, verifyRuntimeRoleActivation, ActivationError (..), "
             <> "activationErrorMessage,"
-      )
-    , ( "HostBootstrap.Authority"
-      , "VerbUp, VerbDown, VerbDestroy, ProjectVerb (..), projectVerbName, SomeProjectVerb (..), "
+        )
+    ,
+        ( "HostBootstrap.Authority"
+        , "VerbUp, VerbDown, VerbDestroy, ProjectVerb (..), projectVerbName, SomeProjectVerb (..), "
             <> "parseProjectVerb, PreparePhase, ExecutePhase, TeardownPhase, LifecyclePhase (..), "
             <> "lifecyclePhaseName, InstalledProjectIdentity, withInstalledProjectIdentity, "
             <> "normalizeExecutableIdentity, installedProjectName, VerifiedOsPrincipal, verifyOsPrincipal, "
@@ -45,36 +48,42 @@ pinnedExportLists =
             <> "commandAuthorityVerb, commandAuthorityPhase, commandAuthorityFrame, commandAuthorityEpoch, "
             <> "commandAuthorityInvocation, commandAuthorityMatchesStore, InvocationId, invocationIdText, "
             <> "AuthorityError (..), authorityErrorMessage,"
-      )
-    , ( "HostBootstrap.Authority.ProjectPlan"
-      , "authorizeRootProject,"
-      )
-    , ( "HostBootstrap.CLI"
-      , "ProjectSpec, ProjectSpecBuilder, ProjectSpecError (..), projectSpec, addArtifacts, "
+        )
+    ,
+        ( "HostBootstrap.Authority.ProjectPlan"
+        , "authorizeRootProject,"
+        )
+    ,
+        ( "HostBootstrap.CLI"
+        , "ProjectSpec, ProjectSpecBuilder, ProjectSpecError (..), projectSpec, addArtifacts, "
             <> "addAssemblyInputs, addSteps, addServices, addForwardChildPlan, ParentFrameId (..), ChildFrameId (..), finalizeProjectSpec, "
             <> "projectServiceVariantNames, projectArtifactNames, projectStepPlan, runHostBootstrapCLI, "
             <> "runBareHostBootstrapCLI, interpretFrameTransaction, interpretProjectFrameTransaction,"
-      )
-    , ( "HostBootstrap.Chain"
-      , "renderChain, renderChainPreview, nextFrameAfter, runChainFromFrameWithDescentFailure,"
-      )
-    , ( "HostBootstrap.Cluster.Backend"
-      , "StrongClusterBackend, discoverStrongClusterBackend, runClusterReconcileCall, "
+        )
+    ,
+        ( "HostBootstrap.Chain"
+        , "renderChain, renderChainPreview, nextFrameAfter, runChainFromFrameWithDescentFailure,"
+        )
+    ,
+        ( "HostBootstrap.Cluster.Backend"
+        , "StrongClusterBackend, discoverStrongClusterBackend, runClusterReconcileCall, "
             <> "releaseRetainedCluster, releaseRetainedClusterFenced, runClusterCordonCall, ClusterStatusObservation (..), runClusterStatusCall, runRetainedClusterStatusCall, "
             <> "classifyClusterStatus, runClusterReadinessCall, registerClusterRuntimeDependencyPackage, "
-            <> "withFreshClusterRuntimeDependency, PreparedChartWorkload, withPreparedActivatedChartWorkload, "
+            <> "withFreshClusterRuntimeDependency, PreparedChartWorkload, describeChartWorkloadEffect, withPreparedActivatedChartWorkload, "
             <> "withPreparedChartWorkload, runChartWorkloadCall, runChartWorkloadCleanupCall, "
             <> "runVerifiedChartWorkloadCleanupCall, ExposureIntent, mkExposureIntent, exposureIntentService, "
             <> "exposureIntentTargetHost, exposureIntentTargetPort, PreparedClusterExposure, "
             <> "withPreparedClusterExposure, ResolvedExposure, withResolvedExposure, resolvedExposureService, "
             <> "resolvedExposureListenAddress, resolvedExposureHostPort, resolvedExposureTargetHost, "
             <> "resolvedExposureTargetPort, resolvedExposureRelayIdentity, resolvedExposureClusterGeneration, "
-            <> "resolvedExposureOwnershipOperation, runClusterExposureCall, releaseClusterExposureCall, "
+            <> "resolvedExposureOwnershipOperation, RelayIdentity (..), ClusterGeneration (..), OwnershipOperation (..), "
+            <> "RuntimeIdentity (..), resolvedExposureRuntimeIdentity, runClusterExposureCall, releaseClusterExposureCall, "
             <> "RecordedClusterExposure, recordedClusterExposureHostPort, observeRecordedClusterExposure, "
             <> "releaseRecordedClusterExposure, releaseRecordedClusterExposureFenced,"
-      )
-    , ( "HostBootstrap.Cluster.Budget"
-      , "ProviderBackend (..), ColimaProvider, LimaProvider, IncusProvider, Wsl2Provider, DockerNodeProvider, "
+        )
+    ,
+        ( "HostBootstrap.Cluster.Budget"
+        , "ProviderBackend (..), ColimaProvider, LimaProvider, IncusProvider, Wsl2Provider, DockerNodeProvider, "
             <> "BareLinuxProvider, ProviderKey (..), providerBackend, withProviderKeyForBackend, BudgetError (..), BudgetCfg (..), "
             <> "ValidatedBudget, withValidatedBudget, validatedBudgetValue, ProviderBudgetCapability, "
             <> "withProviderBudgetCapability, ProviderWallSpec, EffectiveBudget, admitProviderBudget, "
@@ -92,9 +101,10 @@ pinnedExportLists =
             <> "PreparedStorageWallCall, prepareStorageWallCall, storageWallCallArgs, storageWallCallMechanism, "
             <> "storageWallCeilingBytes, StorageWallSettlementPermit, AppliedStorageWall, appliedStorageWallChange, "
             <> "settleStorageWallCall,"
-      )
-    , ( "HostBootstrap.Cluster.Cordon.Foundation"
-      , "BudgetDimension (..), QuantityError (..), renderQuantityError, ResourceBudget, mkResourceBudget, "
+        )
+    ,
+        ( "HostBootstrap.Cluster.Cordon.Foundation"
+        , "BudgetDimension (..), QuantityError (..), renderQuantityError, ResourceBudget, mkResourceBudget, "
             <> "budgetCpu, budgetMemoryBytes, budgetStorageBytes, HostCapacity (..), CpuSource (..), "
             <> "MemorySource (..), StorageSource (..), "
             <> "CapacityReadPlan (..), StorageCordonTarget (..), StorageCordonMechanism (..), "
@@ -104,9 +114,10 @@ pinnedExportLists =
             <> "managedWslIdleTimeoutHours, managedWslIdleTimeoutMillis, kindNodeCordonArgsForBudget, "
             <> "kindNodeCordonLimitsForBudget, incusSizingArgsForBudget, resolveHostCapacity, "
             <> "parseCpuinfoProcessors, parseMemAvailableBytes, parsePositiveInteger, parseDfAvailableKBytes, gibibytes,"
-      )
-    , ( "HostBootstrap.Cluster.Lifecycle"
-      , "ClusterProfile (Production), mkTestCaseProfile, clusterProfileRunKey, ClusterDriver (..), ClusterPlan (..), RetainedClusterProjection, "
+        )
+    ,
+        ( "HostBootstrap.Cluster.Lifecycle"
+        , "ClusterProfile (Production), mkTestCaseProfile, clusterProfileRunKey, ClusterDriver (..), ClusterPlan (..), RetainedClusterProjection, "
             <> "retainedClusterProjection, retainedClusterName, retainedClusterNodeNames, "
             <> "retainedClusterStateDirectory, retainedClusterKubeconfigPath, ClusterPackageError (..), "
             <> "PlanOwnedCluster, withPlanOwnedCluster, withExecutionOwnedCluster, PlanOwnedClusterConfig, "
@@ -129,10 +140,11 @@ pinnedExportLists =
             <> "nvidiaDevicePluginReadyArgs, nvidiaAllocatableProbeArgs, nvidiaAllocatableReady, "
             <> "NvidiaDevicePluginOps (..), ensureNvidiaDevicePluginWith, clusterNodeNames, "
             <> "clusterNodeCordonArgs, teardown,"
-      )
-    , ( "HostBootstrap.Cluster.Reconcile"
-      , "ClusterReconcileCallResult, ClusterReconcileResultView (..), clusterReconcileResultView, "
-            <> "PreparedClusterReconcile, withPreparedClusterReconcile, preparedClusterReconcileHandle, "
+        )
+    ,
+        ( "HostBootstrap.Cluster.Reconcile"
+        , "ClusterReconcileCallResult, ClusterReconcileResultView (..), clusterReconcileResultView, "
+            <> "PreparedClusterReconcile, configuredClusterCallDigest, withPreparedClusterReconcile, preparedClusterReconcileHandle, "
             <> "preparedClusterName, preparedClusterStateDirectory, preparedClusterDurableRoot, "
             <> "preparedClusterConfigPath, preparedClusterConfigDigest, preparedClusterDriver, "
             <> "preparedClusterConfigBytes, preparedClusterExposureIntents, preparedClusterNodeMappings, "
@@ -150,42 +162,49 @@ pinnedExportLists =
             <> "ClusterReadinessResultView (..), clusterReadinessResultView, clusterApiNotReadyRefusal, ClusterReadiness, "
             <> "settleClusterReadiness, withFreshClusterReadiness, reprobeClusterReadiness, clusterReadinessProbe, "
             <> "withClusterReadinessResourceHandle,"
-      )
-    , ( "HostBootstrap.Cluster.Report"
-      , "ClusterPresence (..), ContainerRunState (..), ApiReadiness (..), NodeReadiness (..), "
+        )
+    ,
+        ( "HostBootstrap.Cluster.Report"
+        , "ClusterPresence (..), ContainerRunState (..), ApiReadiness (..), NodeReadiness (..), "
             <> "ClusterReportFault (..), clusterReportFaultMessage, classifyClusterListing, classifyClusterCommandRun, classifyNodeContainer, "
             <> "classifyNodeContainerIdentity, classifyContainerRunState, classifyKubeconfig, classifyApiReadiness, "
             <> "classifyApiNodes, containerReference, classifyClusterReport, classifyNvkindCreateReport, classifyClusterMutationReport, "
             <> "clusterReportLineBound, kubeconfigByteBound, safeClusterName,"
-      )
-    , ( "HostBootstrap.Cluster.Resume"
-      , "ClusterStanding (..), standingIdentity, ClusterStandingConflict (..), "
+        )
+    ,
+        ( "HostBootstrap.Cluster.Resume"
+        , "ClusterStanding (..), standingIdentity, ClusterStandingConflict (..), "
             <> "clusterStandingConflictMessage, clusterStanding, nodeStanding, validateClusterOriginRecord, refusedCreateOriginsMayRetire, clusterReleaseStanding, nodeReleaseStanding, nodeRemovalComplete,"
-      )
-    , ( "HostBootstrap.Cluster.Shipped"
-      , "encodeShippedClusterExposureRequest, decodeShippedClusterExposureRequest, "
+        )
+    ,
+        ( "HostBootstrap.Cluster.Shipped"
+        , "encodeShippedClusterExposureRequest, decodeShippedClusterExposureRequest, "
             <> "decodeShippedClusterExposureResponse, observeShippedClusterExposureAt, "
             <> "observeShippedClusterExposure, interpretShippedClusterExposure, "
             <> "ClusterObjectKind (..), ClusterObjectIdentity (..), encodeShippedClusterObjectRequest, "
             <> "decodeShippedClusterObjectRequest, decodeShippedClusterObjectResponse, observeClusterObject, "
             <> "observeShippedClusterObjectAt, interpretShippedClusterObject,"
-      )
-    , ( "HostBootstrap.Cluster.Workload.Binding"
-      , "withMatchingChartWorkloadDeclaration,"
-      )
-    , ( "HostBootstrap.Command"
-      , "coreCommands, coreCommandNames, allReconcilers, LifecycleEntry, lifecycleEntryFrameName,"
-      )
-    , ( "HostBootstrap.Config.Class"
-      , "ProjectCfg (..), TestCfg (..), ExistingOutputPolicy (..), InitArgs (..), AssemblyRequest (..), "
+        )
+    ,
+        ( "HostBootstrap.Cluster.Workload.Binding"
+        , "withMatchingChartWorkloadDeclaration,"
+        )
+    ,
+        ( "HostBootstrap.Command"
+        , "coreCommands, coreCommandNames, allReconcilers, LifecycleEntry, lifecycleEntryFrameName,"
+        )
+    ,
+        ( "HostBootstrap.Config.Class"
+        , "ProjectCfg (..), TestCfg (..), ExistingOutputPolicy (..), InitArgs (..), AssemblyRequest (..), "
             <> "ConfigAssembly, ConfigInput, configInput, configInputPath, pureConfigAssembly, failConfigAssembly, "
             <> "readConfigInput, runConfigAssembly, ProjectCodec, withProjectCodec, withMappedProjectCodec, "
             <> "withFinalizedProjectCodec, projectCodecLabel, projectCodecSchemaText, projectCodecSpecDigest, "
             <> "decodeProjectCodecFile, decodeProjectCodecWithSettings, renderProjectCodecValue, "
             <> "renderProjectCodecHoisted,"
-      )
-    , ( "HostBootstrap.Config.Fields"
-      , "WireKind (..), ScopeKind (..), KnownScopeKind (..), FrameworkValidation, frameworkWireKind, frameworkScopeKind, "
+        )
+    ,
+        ( "HostBootstrap.Config.Fields"
+        , "WireKind (..), ScopeKind (..), KnownScopeKind (..), FrameworkValidation, frameworkWireKind, frameworkScopeKind, "
             <> "frameworkSpecDigest, frameworkLocalContext, LocalContextView, localProject, localBinary, "
             <> "localSourceRoot, localContextKind, localRoleName, localCurrentFrame, inspectLocalContext, "
             <> "RuntimeRoleWire, roleFrameworkValidation, roleServiceFields, RoleCodec, roleCodecName, "
@@ -193,9 +212,10 @@ pinnedExportLists =
             <> "FrameworkEnvelopeCodec, frameworkEnvelopeCodec, decodeFrameworkEnvelopeWithSettings, inspectFullConfig, RoleParams, roleParamsValue, "
             <> "ValidatedServiceRequest, requestFrameworkValidation, requestVerifiedDigest, requestRoleParams, "
             <> "renderValidatedServiceRequest,"
-      )
-    , ( "HostBootstrap.Config.Schema"
-      , "projectConfigFileName, projectConfigPathForExecutable, siblingProjectConfigPath, "
+        )
+    ,
+        ( "HostBootstrap.Config.Schema"
+        , "projectConfigFileName, projectConfigPathForExecutable, siblingProjectConfigPath, "
             <> "siblingTestConfigPath, TestConfigWrite, testConfigWriteFor, testConfigWritePath, "
             <> "TestConfigReplacement (..), TestConfigWriteOutcome (..), installTestConfig, configRoleNames, "
             <> "parseConfigRole, renderConfigRole, writeProjectConfigFile, ConfigPublishOutcome (..), publishScopedProjectConfigFile, "
@@ -209,58 +229,66 @@ pinnedExportLists =
             <> "siblingConfigInstallErrorMessage, installAuthenticatedProductionSiblingConfig, "
             <> "installAuthenticatedHarnessSiblingConfig, validateProjectConfigForProject, "
             <> "projectConfigSnapshotHash, projectConfigSnapshotHashBytes, renderProjectConfigSnapshotLog,"
-      )
-    , ( "HostBootstrap.Config.Vocab"
-      , "Resources (..), Budget (..), PodResources (..), KindNode (..), Mount (..), Weight (..), Production, "
+        )
+    ,
+        ( "HostBootstrap.Config.Vocab"
+        , "Resources (..), Budget (..), PodResources (..), KindNode (..), Mount (..), Weight (..), Production, "
             <> "Harness, HarnessAuthority, HarnessConfigAuthority, harnessConfigAuthority, harnessRunName, "
             <> "TestSecret (..), SecretRef, vaultSecret, transitKeySecret, promptSecret, testPlaintextSecret, "
             <> "SecretRefView (..), secretRefView, ProductionSecretRefWire (..), HarnessSecretRefWire (..), "
             <> "productionSecretRef, harnessSecretRef, productionSecretRefWire, harnessSecretRefWire, VaultRef (..),"
-      )
-    , ( "HostBootstrap.DocValidator"
-      , "Violation (..), validateRepo, renderViolation, findRepoRoot, allowedTaxonomy, checkGovernedMeta, "
+        )
+    ,
+        ( "HostBootstrap.DocValidator"
+        , "Violation (..), validateRepo, renderViolation, findRepoRoot, allowedTaxonomy, checkGovernedMeta, "
             <> "checkRootDoc, checkBroadDoctrine, checkDocRequirements, checkLinks, checkReadmeRefs, checkNaming, "
             <> "checkTaxonomy, checkPhaseNumbering, checkPhaseHeader, checkPhaseStatusHarmony, checkPhaseOrdering, "
             <> "checkRemainingWorkOrdering, checkNoReversal, checkSprintStructure, checkActivePhaseRemainingWork, "
             <> "checkActivePhaseOwnsRemainingWork, checkDoneSprintRemainingWork, checkDonePhaseRemainingWork, "
             <> "checkSubstrateBudget, checkLegacyLedger, checkContractOwnership, checkArchitectureDrift, "
-            <> "checkAcceptanceTerminal, checkImplementationPaths, checkGateEvidence, checkIdentifierResolution, "
+            <> "checkAcceptanceTerminal, checkImplementationPaths, checkFencedHaskell, checkGateEvidence, checkValidationCitations, checkUtf8Encoding, phaseHeaderBlock, phaseHeaderFieldValue, checkIdentifierResolution, checkIdentifierAllowlistLive, "
             <> "identifierAllowlist, checkRootDocStatus, checkEntryDocAgreement, audienceMapping, checkLinkAnchors, "
             <> "checkPhaseHeaderFields, checkGateEvidenceLegs,"
-      )
-    , ( "HostBootstrap.Effect"
-      , "module HostBootstrap.Effect.Vocabulary, module HostBootstrap.Effect.Interpreter, shellQuoteArg, "
+        )
+    ,
+        ( "HostBootstrap.Effect"
+        , "module HostBootstrap.Effect.Vocabulary, module HostBootstrap.Effect.Interpreter, shellQuoteArg, "
             <> "shellQuoteArgs, powerShellQuoteArg, CapturedRun (..), capturedTriple, RunFailure (..), "
             <> "renderRunFailure, runCaptured, RunNamespace (..), RunBounds (..), BoundedRun (..), "
             <> "runBoundedGrouped, runBoundedGroupedWithInput, workingDirectoryEntryArguments, "
             <> "runWorkingDirectoryEntry,"
-      )
-    , ( "HostBootstrap.Effect.Interpreter"
-      , "resolveLaunch, interpretHostCommand, EffectEnvironment (..), EffectFailurePolicy (..), EffectFailure "
+        )
+    ,
+        ( "HostBootstrap.Effect.Interpreter"
+        , "resolveLaunch, interpretHostCommand, EffectEnvironment (..), EffectFailurePolicy (..), EffectFailure "
             <> "(..), renderEffectFailure, interpretHostEffects,"
-      )
-    , ( "HostBootstrap.Ensure"
-      , "Reconciler (..), appliesTo, requirement, decide, diagnostic, runReconciler, runEnsure, "
+        )
+    ,
+        ( "HostBootstrap.Ensure"
+        , "Reconciler (..), appliesTo, requirement, decide, diagnostic, runReconciler, runEnsure, "
             <> "environmentNonRootUser, invokingNonRootUser, withProbeDir, FrameTable, FrameRow, FramePlan (..), "
             <> "frameTable, linuxRow, linuxGpuRow, appleRow, windowsRow, windowsGpuRow, tableRows, tableApplies, "
             <> "tableRequirement, reconcilerInstallSteps, toolPresent, runTool, runToolWithStdin, requireSudoStep, "
             <> "reportedGpu, withInvokingGroupMember, withInvokingGroupMemberWith, grantSocketAccess, InstallStep (..), StepOutcome (..), "
             <> "classifyStepOutcome, normalizeWslText, installAndVerify, installAndVerifyWith,"
-      )
-    , ( "HostBootstrap.Ensure.AppleMetal"
-      , "reconciler, installSteps, macosSdkArgs, systemProfilerMetalArgs, swiftMetalCompileArgs, "
+        )
+    ,
+        ( "HostBootstrap.Ensure.AppleMetal"
+        , "reconciler, installSteps, macosSdkArgs, systemProfilerMetalArgs, swiftMetalCompileArgs, "
             <> "swiftMetalProbeSource,"
-      )
-    , ( "HostBootstrap.Ensure.Colima"
-      , "ColimaInstance (..), ColimaWallObservation, "
-            <> "PreparedColimaWallCall, prepareColimaWallCall, preparedColimaProfileName, "
+        )
+    ,
+        ( "HostBootstrap.Ensure.Colima"
+        , "ColimaInstance (..), ColimaWallObservation, "
+            <> "PreparedColimaWallCall, prepareColimaWallCall, prepareColimaWallCallWithGate, preparedColimaProfileName, "
             <> "runPreparedColimaWallCall, LiveColimaWall, settleColimaWallCall, liveColimaWallEpoch, "
             <> "liveColimaWallChange, liveColimaProviderChange, liveColimaDockerContext, liveColimaDockerArgs, "
             <> "runLiveColimaDocker, ColimaDockerRun (..), ColimaCleanupAuthority, withColimaCleanupAuthority, PreparedColimaCleanupCall, "
-            <> "prepareColimaCleanupCall, runColimaCleanup, validColimaProjectProfileName, colimaSocketNamespaceFits,"
-      )
-    , ( "HostBootstrap.Ensure.GuestBootstrap"
-      , "GuestPackage (..), allGuestPackages, guestPackageName, PinnedToolchain (..), "
+            <> "prepareColimaCleanupCall, prepareColimaCleanupCallWithGate, runColimaCleanup, validColimaProjectProfileName, colimaSocketNamespaceFits,"
+        )
+    ,
+        ( "HostBootstrap.Ensure.GuestBootstrap"
+        , "GuestPackage (..), allGuestPackages, guestPackageName, PinnedToolchain (..), "
             <> "GuestPath, mkGuestPath, guestPathValue, GuestSourceRoot, mkGuestSourceRoot, guestSourceRootPath, "
             <> "GuestProjectDir, mkGuestProjectDir, guestProjectDirPath, "
             <> "GuestToolchainHome, mkGuestToolchainHome, guestToolchainHomePath, "
@@ -272,22 +300,25 @@ pinnedExportLists =
             <> "guestInstalledBinary, guestToolchain, GuestBootstrapStep, GuestStepKind (..), guestBootstrapPlan, "
             <> "stepKind, stepLabel, stepProbe, floorPackagesSatisfied, stepActions, GuestStepOutcome (..), "
             <> "runGuestBootstrap, runGuestBootstrapWith,"
-      )
-    , ( "HostBootstrap.Ensure.Colima.Command"
-      , "ColimaProfile, mkColimaProfile, DockerContextName, dockerContextForProfile, dockerContextNameText, ColimaStartArguments, mkColimaStartArguments, colimaStartProfile, listColimaProfilesCommand, startColimaProfileCommand, "
+        )
+    ,
+        ( "HostBootstrap.Ensure.Colima.Command"
+        , "ColimaProfile, mkColimaProfile, DockerContextName, dockerContextForProfile, dockerContextNameText, ColimaStartArguments, mkColimaStartArguments, colimaStartProfile, listColimaProfilesCommand, startColimaProfileCommand, "
             <> "deleteColimaProfileCommand, readColimaMachineIdCommand, listLimaDisksCommand, "
             <> "inspectDockerContextCommand, listDockerContextsCommand, removeDockerContextCommand, "
             <> "routedDockerCommand,"
-      )
-    , ( "HostBootstrap.Ensure.Colima.Report"
-      , "ColimaInstance (..), ColimaReportFault (..), ColimaDockerRun (..), colimaDockerRunResult, ColimaInstallPolicy (..), ColimaResolutionChoice (..), colimaResolutionChoice, colimaCleanupCompletion, LimaDisk (..), "
+        )
+    ,
+        ( "HostBootstrap.Ensure.Colima.Report"
+        , "ColimaInstance (..), ColimaReportFault (..), ColimaDockerRun (..), colimaDockerRunResult, ColimaInstallPolicy (..), ColimaResolutionChoice (..), colimaResolutionChoice, colimaCleanupCompletion, LimaDisk (..), "
             <> "classifyColimaListing, classifyLimaDiskListing, classifyDockerContextListing, "
             <> "classifyDockerContextInspect, dockerContextFingerprint, classifyMachineIdentity,"
-      )
-    , ( "HostBootstrap.Handoff"
-      , "frameWire, unframeWire, takeHandoffFrame, maxWireBytes, handoffProtocolVersion, HandoffScope, "
+        )
+    ,
+        ( "HostBootstrap.Handoff"
+        , "frameWire, unframeWire, takeHandoffFrame, maxWireBytes, handoffProtocolVersion, HandoffScope, "
             <> "productionHandoffScope, harnessHandoffScope, handoffScopeProject, handoffScopeTag, "
-            <> "productionScopeTag, harnessScopeTagFor, AuthenticatedRootScope, renderAuthenticatedRootScope, "
+            <> "productionScopeTag, harnessScopeTagFor, stableScopeFromHandoffScope, handoffScopeFromStableScope, AuthenticatedRootScope, renderAuthenticatedRootScope, harnessScopeCapsuleRun, "
             <> "signAuthenticatedRootScopeKernel, withAuthenticatedRootScopeFromWire, HandoffPayloadKind (..), "
             <> "HandoffBindingInput (..), renderHandoffBindingInput, handoffBindingInputFromWire, HandoffBinding, "
             <> "mkHandoffBinding, handoffInstalledProject, handoffSpecDigest, handoffPayloadKind, handoffScope, "
@@ -332,63 +363,74 @@ pinnedExportLists =
             <> "prepareLifecycleAcknowledgementKernel, adoptLifecycleAcknowledgementKernel, "
             <> "rehydrateAdoptedLifecycleReportKernel, HandoffError "
             <> "(..), handoffErrorMessage,"
-      )
-    , ( "HostBootstrap.Handoff.Transaction"
-      , "FrameChildEntry, classifyFrameChild, frameChildArguments, FrameInterpreter, frameInterpreter, "
+        )
+    ,
+        ( "HostBootstrap.Handoff.Transaction"
+        , "FrameChildEntry, classifyFrameChild, frameChildArguments, FrameInterpreter, frameInterpreter, "
             <> "runFrameChildEntry, withFrameChildTransaction, FrameAnswer (..), readFrameAnswer,"
-      )
-    , ( "HostBootstrap.Harness"
-      , "CaseId, caseIdText, mkCaseId, VariantId, variantIdText, mkVariantId, IdentifierError (..), "
+        )
+    ,
+        ( "HostBootstrap.Harness"
+        , "CaseId, caseIdText, mkCaseId, VariantId, variantIdText, mkVariantId, IdentifierError (..), "
             <> "CaseSelector, parseCaseSelector, VariantDraft, variantDraft, variantDraftId, variantDraftValue, "
             <> "TestMatrix, TestMatrixError (..), mkTestMatrix, emptyTestMatrix, testMatrixCaseIds, "
             <> "testMatrixVariantIds, SelectedVariant, selectedVariantDraft, selectedVariantCaseIds, "
-            <> "selectTestMatrix, Case (..), CaseLifecycle (..), AssertionPhase (..), CaseResult (..), "
+            <> "selectTestMatrix, Case (..), CaseLifecycle (..), AssertionPhase (..), AssertionVerdict (..), CaseResult (..), "
             <> "caseResultPassed, caseResultLabel, caseResultReason, Report (..), Seams (..), TestSuite (..), "
             <> "emptySuite, testSuiteCaseIds, testSuiteCaseCount, allCasesSelector, HarnessLifecycle, "
             <> "runHarnessForward, runHarnessRestart, runHarnessReverse, ConfigVariant (..), variantId, variantCaseIds, variantWithLifecycle, SafetyRefusal (..), "
             <> "safetyRefusalMarker, LifecycleFailure (..), lifecycleFailureMarker, conflictObservationMarker, "
             <> "unsupportedObservationMarker, refusedObservationMarker, classifyLifecycleReason, runSuiteSelection, "
-            <> "testSafetyPreconditions, testDataRoot, testDataGeneration, selfCreatedTestDataRemoval, "
-            <> "HarnessRunCleanupFailure (..), HarnessRunOwnership (..), runWithOwnedRun, runMatrix, reportCard, "
+            <> "ProductionStateObservation, observeProductionState, productionStateChange, "
+            <> "testSafetyPreconditions, testDataRoot, selfCreatedTestDataRemoval, "
+            <> "HarnessRunCleanupFailure (..), HarnessRunAborted (..), HarnessRunOwnership (..), runWithOwnedRun, runMatrix, reportCard, "
             <> "allPassed,"
-      )
-    , ( "HostBootstrap.Harness.DataRoot"
-      , "Origin (..), DataRootOwnership, dataRootOwnershipOrigin, dataRootOwnershipManaged, "
+        )
+    ,
+        ( "HostBootstrap.Harness.DataRoot"
+        , "Origin (..), DataRootOwnership, dataRootOwnershipOrigin, dataRootOwnershipManaged, "
             <> "dataRootOwnershipPath, DataRootError (..), dataRootErrorMessage, acquireDataRoot, DataRootRelease "
             <> "(..), releaseDataRoot, RecoveredDataRoot (..), recoverDataRoot,"
-      )
-    , ( "HostBootstrap.Harness.GeneratedConfig"
-      , "GeneratedConfigOwnership, generatedConfigOwnershipPath, generatedConfigOwnershipDigest, "
+        )
+    ,
+        ( "HostBootstrap.Harness.GeneratedConfig"
+        , "GeneratedConfigOwnership, generatedConfigOwnershipPath, generatedConfigOwnershipDigest, "
             <> "generatedConfigOwnershipManaged, GeneratedConfigError (..), generatedConfigErrorMessage, "
             <> "acquireGeneratedConfig, GeneratedConfigRelease (..), releaseGeneratedConfig, "
             <> "RecoveredGeneratedConfig (..), recoverGeneratedConfig,"
-      )
-    , ( "HostBootstrap.Harness.Ownership"
-      , "OwnedHarnessRoot, OwnedHarnessCloseControl, withOwnedHarnessRoot, ownedHarnessConfigPath, "
-            <> "acquireOwnedRunConfig, releaseOwnedRunConfig, protectedProjectRunOwnership, "
-            <> "protectedProjectRunOwnershipWithRecovery, RecoveredResourceExecutor (..), protectedRunOwnership, "
+        )
+    ,
+        ( "HostBootstrap.Harness.Ownership"
+        , "OwnedHarnessRoot, OwnedHarnessCloseControl, withOwnedHarnessRoot, ownedHarnessConfigPath, "
+            <> "acquireOwnedRunConfig, releaseOwnedRunConfig, SiblingDirectory (..), DataParent (..), testDataGeneration, protectedProjectRunOwnership, "
+            <> "protectedProjectRunOwnershipWithRecovery, RecoveredResourceExecutor, protectedRunOwnership, "
             <> "harnessAuthorityStoreDirectory,"
-      )
-    , ( "HostBootstrap.HostTool"
-      , "HostTool (..), allHostTools, toolCommandName, AbsExe, absExePath, mkAbsExe, "
+        )
+    ,
+        ( "HostBootstrap.HostTool"
+        , "HostTool (..), allHostTools, toolCommandName, AbsExe, absExePath, mkAbsExe, "
             <> "hostToolProcessArguments, discover, ghcupBinCandidates, cudaCandidatePaths, newestToolkitVersions,"
-      )
-    , ( "HostBootstrap.Identity.Install"
-      , "provisionInstalledIdentity, validateInstalledIdentity,"
-      )
-    , ( "HostBootstrap.Lifecycle.Context"
-      , "ValidatedLifecycleContext, LifecycleContextError (..), withValidatedLifecycleContext, "
+        )
+    ,
+        ( "HostBootstrap.Identity.Install"
+        , "provisionInstalledIdentity, validateInstalledIdentity,"
+        )
+    ,
+        ( "HostBootstrap.Lifecycle.Context"
+        , "ValidatedLifecycleContext, LifecycleContextError (..), withValidatedLifecycleContext, "
             <> "lifecycleContextErrorMessage,"
-      )
-    , ( "HostBootstrap.Lifecycle.Execution"
-      , "StepExecution, stepExecutionHostConfig, stepExecutionPlanDigest, stepExecutionSpecDigest, "
+        )
+    ,
+        ( "HostBootstrap.Lifecycle.Execution"
+        , "StepExecution, stepExecutionHostConfig, stepExecutionPlanDigest, stepExecutionSpecDigest, "
             <> "stepExecutionConfigDigest, stepExecutionNodeIdentity, stepExecutionOperationKey, stepExecutionFrame, "
-            <> "stepExecutionDependencyKeys, stepExecutionSignActivationManifest, stepExecutionPreparedGate, "
+            <> "stepExecutionDependencyKeys, stepExecutionSignActivationManifest, stepExecutionPreparedGate, withStepExecutionEffectSuccessor, "
             <> "stepExecutionProjectedOperations, stepExecutionTakeProjectedGate, StepRuntime, "
             <> "ResourceCarrier, carriedResourceKeys,"
-      )
-    , ( "HostBootstrap.Lifecycle.Mode"
-      , "RunId, runIdText, ProductionMode, HarnessMode, ProjectModeLease, projectModeLeaseName, "
+        )
+    ,
+        ( "HostBootstrap.Lifecycle.Mode"
+        , "RunId, runIdText, ProductionMode, HarnessMode, ProjectModeLease, projectModeLeaseName, "
             <> "projectModeLeaseEpoch, ActiveProjectMode, activeProjectModeEpoch, productionActiveMode, "
             <> "harnessActiveMode, VerifiedPlanSnapshot, planSnapshotRunText, planSnapshotProjectName, "
             <> "planSnapshotStoreIdentity, planSnapshotRevision, planSnapshotSpecDigest, planSnapshotPlanDigest, "
@@ -398,7 +440,7 @@ pinnedExportLists =
             <> "planSnapshotViewCanonicalBytes, inspectPlanSnapshot, "
             <> "persistCanonicalPlanSnapshot, verifyPlanSnapshot, verifyIndexedPlanSnapshot, "
             <> "validateFreshPlanSnapshotEvidence, validateRestartedPlanSnapshotEvidence, persistAndVerifyIndexedPlanSnapshotKernel, UnboundRunLease, "
-            <> "unboundRunLeaseRunText, BoundRunLease, boundRunLeaseRunText, boundRunLeaseSpecDigest, "
+            <> "unboundRunLeaseRunText, BoundRunLease, boundRunLeaseRunText, RunIdentity, boundRunLeaseIdentity, boundRunLeaseSpecDigest, "
             <> "boundRunLeasePlanDigest, AcquisitionJournal, acquisitionJournalStableScope, "
             <> "acquisitionJournalSnapshotDigest, acquisitionJournalRunLease, acquisitionJournalBrokerGeneration, "
             <> "acquisitionJournalRecordVersion, acquisitionJournalRootVerb, withAcquisitionJournalPhase, "
@@ -411,9 +453,9 @@ pinnedExportLists =
             <> "boundInvocationRecoveryRevisionKind, withBoundPlanSnapshotKernel, "
             <> "withFreshExistingBoundReverseRootKernel, withResumedExistingBoundReverseRootKernel, "
             <> "terminalizeExistingBoundReverseRootKernel, recordRootReverseSessionKernel, readRootReverseOutcomeKernel, OpenRevisionRecovery, openRevisionRecoveryRunText, "
-            <> "OpenRevisionKind (..), openRevisionKind, HarnessBoundRecovery (..), classifyAbandonedBoundRun, "
+            <> "OpenRevisionKind (..), openRevisionKind, HarnessBoundRecovery (..), "
             <> "InvocationCloseKey, mkInvocationCloseKey, invocationCloseKeyText, "
-            <> "recordProductionInvocationAcknowledgment, recordHarnessClosingEpoch, recordOpenRevisionMigration, "
+            <> "recordProductionInvocationAcknowledgment, recordHarnessClosingEpoch, "
             <> "readRecordedOpenRevisionKind, LifecycleProfile, lifecycleProfileName, lifecycleProfileEpoch, "
             <> "lifecycleProfileProjectName, lifecycleProfileStoreIdentity, withProductionLifecycleProfile, "
             <> "withHarnessLifecycleProfile, RecoveredProductionLifecycleProfile, recoveredProductionProfileRunText, "
@@ -428,10 +470,10 @@ pinnedExportLists =
             <> "migrationProfileOldSpecDigest, migrationProfileOldPlanDigest, migrationProfileEpoch, "
             <> "withProjectUpMigrationProfile, withProspectiveMigrationPlan, withCompletedMigrationPlan, "
             <> "CompletedMigrationRecoveryProfile, FrozenMigrationRunLease, frozenMigrationKey, "
-            <> "frozenMigrationRecordSetDigest, frozenMigrationRun, withPlanMigration, "
+            <> "frozenMigrationRecordSetDigest, frozenMigrationRun, withPlanMigration, withDurableFrozenMigration, "
             <> "withRecoveredMigrationPlanSnapshot, withFrozenMigrationResourceSet, RecoveredProjectFrame, "
             <> "recoveredFrameName, recoveredFrameParent, recoveredFrameAdapter, withRecoveredProjectFrames, "
-            <> "withMigratedRecoveredProjectFrames, withRecoveredChildProjectionBinding, RecoveredForestSettled, "
+            <> "withMigratedRecoveredProjectFrames, withRecoveredChildProjectionBinding, decodeRecoveryAdapterWire, isRecoveryAdapterWire, RecoveredResourceExecutor (..), RecoveredForestSettled, "
             <> "recoveredForestFrameOrder, recoveredForestOwnedCount, recoveredForestReleasedCount, "
             <> "recoveredForestPlanDigest, driveRecoveredForest, recordRecoveredResourceReleased, "
             <> "withRehydratedSnapshotResourceSet, recoveredDestroySettledClosure, foldRecoveredFrameResources, "
@@ -461,14 +503,16 @@ pinnedExportLists =
             <> "abandonedHarnessCloseRoot, abandonedHarnessBroker, abandonedHarnessFencedPermits, "
             <> "abandonedHarnessManifest, abandonedHarnessInterpretation, abandonedHarnessAdmission, "
             <> "withAbandonedHarnessRun, ModeError (..), modeErrorMessage, LifecycleError, lifecycleErrorMessage,"
-      )
-    , ( "HostBootstrap.Lifecycle.Prepared"
-      , "PreparedGate, preparedGatePlan, preparedGateOperation, preparedGateSession, preparedGateFence, "
+        )
+    ,
+        ( "HostBootstrap.Lifecycle.Prepared"
+        , "PreparedGate, preparedGatePlan, preparedGateOperation, preparedGateSession, preparedGateFence, "
             <> "preparedGateAttempt, preparedGateJournalVersion, preparedGateFields, preparedGateCommitment, "
-            <> "recordDurableUnknown, encodeFields, decodeFields,"
-      )
-    , ( "HostBootstrap.Lifecycle.Session"
-      , "AcquisitionBindingCoordinates (..), AcquisitionJournal, acquisitionJournalStableScope, acquisitionJournalSnapshotDigest, "
+            <> "encodeFields, decodeFields,"
+        )
+    ,
+        ( "HostBootstrap.Lifecycle.Session"
+        , "AcquisitionBindingCoordinates (..), AcquisitionJournal, acquisitionJournalStableScope, acquisitionJournalSnapshotDigest, "
             <> "acquisitionJournalRunLease, acquisitionJournalBrokerGeneration, acquisitionJournalRecordVersion, "
             <> "acquisitionJournalRootVerb, validateAcquisitionJournalBindingKernel, withAcquisitionJournalPhase, "
             <> "openAcquisitionJournalKernel, LifecycleCursor, lifecycleCursorFrame, "
@@ -488,22 +532,23 @@ pinnedExportLists =
             <> "publishRootedSettlementRowKernel, FencePhase (..), FenceEpoch, fenceEpochWord, establishInitialFence, "
             <> "rotateFence, currentFence, IntentOrigin (NoHistory), readReleasedIntentOrigin, registerOperationIntent, PreparedGate, "
             <> "preparedGatePlan, preparedGateOperation, preparedGateFence, preparedGateAttempt, "
-            <> "preparedGateJournalVersion, withPreparedGate, withPreparedGateForEffect, withStepPreparedGate, OperationAdvance, "
-            <> "acknowledgeOutcome, recordRootOperationOutcome, readRootOperationOutcome, validatePreparedGateForSettlementKernel, withOperationAdvance, OperationDisposition (..), classifyRecordedPhase, "
+            <> "preparedGateJournalVersion, withPreparedGate, withPreparedGateForEffect, withPreparedGateSuccessorForEffect, withStepPreparedGate, OperationAdvance, "
+            <> "acknowledgeOutcome, recordRootOperationOutcome, readRootOperationOutcome, validatePreparedGateForSettlementKernel, withOperationAdvance, OperationDisposition (..), classifyRecordedPhase, isOutcomeUnknownPhase, "
             <> "RecoveredSessions, recoveredSessionCount, recoveredContinuableCount, recoverAbandonedSessions, "
             <> "OldPermitsFenced, oldPermitsFencedPlanDigest, oldPermitsFencedFrom, oldPermitsFencedTo, "
-            <> "oldPermitsFencedOperations, fenceOldPermits, ManifestSession, manifestSessionId, "
+            <> "oldPermitsFencedOperations, oldPermitsFencedMembers, fenceOldPermits, ManifestSession, manifestSessionId, "
             <> "manifestSessionIsOpen, manifestSessionGeneration, manifestSessionOperations, VerifiedSessionManifest, manifestPlanDigest, "
-            <> "manifestSessions, manifestOperationCount, verifySessionManifest, verifyNoUnknownSessionOperations, UnresolvedOperation, unresolvedOperationFields, unresolvedOperationAttempt, findUnresolvedSessionOperations, describeUnresolvedRefusal, RecoveryVerdict (..), recordRecoveryObservation, readManifestOperationPhase, sourceSessionCommitment, RecoveredOperation (..), "
+            <> "manifestSessions, manifestOperationCount, verifySessionManifest, verifyNoUnknownSessionOperations, UnresolvedOperation, unresolvedOperationFields, unresolvedOperationAttempt, findUnresolvedSessionOperations, describeUnresolvedRefusal, RecoveryVerdict (..), recordRecoveryObservation, readManifestOperationPhase, readCommittedResourceDispositions, sourceSessionCommitment, RecoveredOperation (..), "
             <> "InterpretedRecovery, interpretedRecoveryPlanDigest, interpretedRecoverySessions, "
             <> "interpretedRecoveryOperations, interpretRecordedSessions, RehydratedResourceSet, "
             <> "RehydratedResourceHandle, RehydratedOwnershipReceipt, RehydratedReleasedTombstone, "
             <> "withRehydratedResourceSet, foldRehydratedResourceSet, CurrentBrokerSessionAdmission, "
             <> "admissionPlanDigest, admissionBrokerGeneration, admissionSessionCount, admissionOperationCount, "
             <> "admitCurrentBroker, LifecycleError, lifecycleErrorMessage, SessionError (..), sessionErrorMessage,"
-      )
-    , ( "HostBootstrap.Lift"
-      , "IncusVM (..), LimaVM (..), Wsl2VM (..), LiftLayer (..), ContainerPlacement (..), ContainerLift (..), "
+        )
+    ,
+        ( "HostBootstrap.Lift"
+        , "IncusVM (..), LimaVM (..), Wsl2VM (..), LiftLayer (..), ContainerPlacement (..), ContainerLift (..), "
             <> "ConfigDelivery (..), LiftContext, liftLayers, liftVMStack, VMStack, emptyVMStack, vmContext, liftContextFromLayers, terminalContainer, mapTerminalContainer, localContext, inVM, inLimaVM, inWsl2VM, inContainer, "
             <> "canonicalHostMount, VMPlacement (..), foldPlacement, lifecyclePlacement, execVMArgsAt, shellVMArgsAt, wslExecArgsAt, execVMArgs, shellVMArgs, wslExecArgs, SelfRef, LocalSelfPath (..), InVMSelfPath "
             <> "(..), mkSelfRef, currentSelfRef, selfRefInVMPath, LiftDispatch (..), LiftLeaf (..), foldLeaf, "
@@ -511,64 +556,76 @@ pinnedExportLists =
             <> "liftStdin, liftLeaf, liftLeafWithStdin, liftLeafWithStdinWith, liftSubcommand, liftSubcommandWithStdin, runSelf, "
             <> "runSelfWithStdin, shellQuoteArgs, reachLeaf, blobUploadSessionLeaf, blobUploadPatchLeaf, "
             <> "blobUploadFinishLeaf, blobHeadLeaf, lifecycleProcessLeaf,"
-      )
-    , ( "HostBootstrap.Lift.Context"
-      , "IncusVM (..), LimaVM (..), Wsl2VM (..), LiftLayer (..), ContainerPlacement (..), ContainerLift (..), "
+        )
+    ,
+        ( "HostBootstrap.Lift.Context"
+        , "IncusVM (..), LimaVM (..), Wsl2VM (..), LiftLayer (..), ContainerPlacement (..), ContainerLift (..), "
             <> "ConfigDelivery (..), LiftContext, liftLayers, liftVMStack, VMStack, emptyVMStack, vmContext, liftContextFromLayers, "
             <> "terminalContainer, mapTerminalContainer, localContext, inVM, inLimaVM, inWsl2VM, inContainer, "
             <> "canonicalHostMount, VMPlacement (..), foldPlacement, lifecyclePlacement, execVMArgsAt, shellVMArgsAt, wslExecArgsAt, execVMArgs, shellVMArgs, wslExecArgs,"
-      )
-    , ( "HostBootstrap.Network"
-      , "NetworkScope (..), ScopeName (..), scopeNameOf, Endpoint, endpointAuthority, endpointScope, "
+        )
+    ,
+        ( "HostBootstrap.Network"
+        , "NetworkScope (..), ScopeName (..), scopeNameOf, Endpoint, endpointAuthority, endpointScope, "
             <> "clusterOnlyEndpoint, NetworkClient, clientScope, hostLocalClient, vmLocalClient, clusterOnlyClient, "
-            <> "Reachability (..), reachabilityClientScope, reachabilityEndpointScope, reachableFrom, Port, mkPort, "
+            <> "Reachability (..), reachabilityClientScope, reachabilityEndpointScope, reachableFrom, decideReachability, Port, mkPort, "
             <> "portNumber, Exposure, exposureEndpoint, exposurePort, exposureService, exposureRuntimeIdentity, "
+            <> "RelayIdentity (..), ClusterGeneration (..), OwnershipOperation (..), RuntimeIdentity (..), "
             <> "resolvedHostExposure, resolvedVmExposure, clusterServiceExposure, NetworkError (..),"
-      )
-    , ( "HostBootstrap.Ownership.Clause"
-      , "OwnedTargetPath, Entered, Recorded, Bound, Releasable, enteredEvidence, recordedEvidence, "
+        )
+    ,
+        ( "HostBootstrap.Ownership.Clause"
+        , "OwnedTargetPath, Entered, Recorded, Bound, Releasable, enteredEvidence, recordedEvidence, "
             <> "boundEvidence, releasableEvidence,"
-      )
-    , ( "HostBootstrap.Ownership.Object"
-      , "storeFault, ObjectIdentity, mkObjectIdentity, mkKernelObjectIdentity, objectIdentityBytes, "
+        )
+    ,
+        ( "HostBootstrap.Ownership.Object"
+        , "storeFault, ObjectIdentity, mkObjectIdentity, mkKernelObjectIdentity, objectIdentityBytes, "
             <> "objectIdentityText, parseObjectIdentityHex, Payload, mkPayload, payloadBytes, PayloadDigest, "
             <> "payloadDigest, payloadDigestText, parsePayloadDigestHex, OwnerClaim, mkOwnerClaim, "
             <> "ownerClaimText, parseOwnerClaimHex, ObjectKind (..), objectKindIsDirectory, Origin (..), "
             <> "originIdentity, OriginRecord, originRecord, originRecordKind, originRecordOrigin, "
             <> "originRecordBinding, bindOriginRecord, renderOriginRecord, parseOriginRecord, "
             <> "ownershipRecordVersion, OwnershipFault (..), ConflictReport (..), ownershipFault, ownershipFaultMessage,"
-      )
-    , ( "HostBootstrap.Ownership.Posix"
-      , "posixOwnershipRow, posixOwnershipCapabilities, posixOwnershipSupported, posixObserveOwnershipManifest, posixObserveOwnershipManifestAt, posixReleaseManifestEntry,"
-      )
-    , ( "HostBootstrap.Ownership.Primitive"
-      , "OwnershipPrimitive (..), OwnershipRow, ownershipRow, withOwnershipRow, readWholeObject, OwnershipCapabilities (..), "
+        )
+    ,
+        ( "HostBootstrap.Ownership.Posix"
+        , "posixOwnershipRow, posixOwnershipCapabilities, posixOwnershipSupported, posixObserveOwnershipManifest, posixObserveOwnershipManifestAt, posixReleaseManifestEntry,"
+        )
+    ,
+        ( "HostBootstrap.Ownership.Primitive"
+        , "OwnershipPrimitive (..), OwnershipRow, ownershipRow, withOwnershipRow, readWholeObject, OwnershipCapabilities (..), "
             <> "OwnershipClause (..), clauseRefusal, enterOwnedObject, StoredOriginRecord, reenterStoredOwnedObject, recordOwnedOrigin, "
             <> "createOwnedDirectory, publishOwnedFile, bindOwnedIdentity, reobserveOwnedIdentity, withReobservedIdentity, "
             <> "releaseOwnedObject, resumeOwnedRemoval, enterReportedObject, reenterStoredReportedObject, recordReportedOrigin, bindReportedIdentity, "
             <> "reobserveReportedIdentity, releaseReportedObject, resumeReportedRemoval,"
-      )
-    , ( "HostBootstrap.Ownership.Row"
-      , "ownershipRowForHost, hostOwnershipSupported, observeOwnershipManifestForHost,"
-      )
-    , ( "HostBootstrap.Ownership.Shipped"
-      , "ShippedAuthorityPath, mkShippedAuthorityPath, shippedAuthorityPath, "
+        )
+    ,
+        ( "HostBootstrap.Ownership.Row"
+        , "ownershipRowForHost, hostOwnershipSupported, observeOwnershipManifestForHost,"
+        )
+    ,
+        ( "HostBootstrap.Ownership.Shipped"
+        , "ShippedAuthorityPath, mkShippedAuthorityPath, shippedAuthorityPath, "
             <> "ShippedTargetPath, mkShippedTargetPath, shippedTargetPath, "
             <> "ShippedLinkTargetPath, mkShippedLinkTargetPath, shippedLinkTargetPath, ShippedOwnership, mkShippedOwnership, "
             <> "shippedAuthority, shippedRecord, shippedTarget, shippedAct, ShippedAct (..), encodeShippedOwnership, decodeShippedOwnership, "
             <> "ShippedOutcome (..), encodeShippedOutcome, decodeShippedOutcome, ShippedFailure (..), classifyShippedOutcome, shipOwnedTransaction, "
             <> "interpretShippedOwnership, runShippedOwnership, ShippedDirectoryLease, withShippedDirectoryLease, withExistingShippedDirectoryLease, useShippedDirectoryLease,"
-      )
-    , ( "HostBootstrap.Ownership.Tape"
-      , "RecordSubject (..), RecordTape, recordTape, StoredOriginRecord, storedOriginRecord, storedRecordVersion, "
+        )
+    ,
+        ( "HostBootstrap.Ownership.Tape"
+        , "RecordSubject (..), RecordTape, recordTape, StoredOriginRecord, storedOriginRecord, storedRecordVersion, "
             <> "readStoredRecordUnder, publishFreshRecord, publishBoundRecord, forgetRecord, forgetRecordAtVersion, "
             <> "readRecordUnder, readVersionedRecordUnder, readRawRecordUnder, publishAbsentRawRecord, OwnershipCarrier (..), carryClause, carryClauseFault,"
-      )
-    , ( "HostBootstrap.Ownership.Windows"
-      , "windowsOwnershipRow, windowsOwnershipCapabilities, windowsOwnershipSupported, windowsIdentityFilesystem,"
-      )
-    , ( "HostBootstrap.ProjectPlan"
-      , "PlanDraft, ProjectPlan, PlannedStep, OperationKey, operationKeyText, PlannedResource, "
+        )
+    ,
+        ( "HostBootstrap.Ownership.Windows"
+        , "windowsOwnershipRow, windowsOwnershipCapabilities, windowsOwnershipSupported, windowsIdentityFilesystem,"
+        )
+    ,
+        ( "HostBootstrap.ProjectPlan"
+        , "PlanDraft, ProjectPlan, PlannedStep, OperationKey, operationKeyText, PlannedResource, "
             <> "ProviderResource, DurableShareResource, DurableAliasResource, DockerResource, ObjectStoreResource, "
             <> "RegistryResource, ClusterResource, ChartWorkloadResource, PlannedResourceKind (..), PlannedEdge, "
             <> "DerivedTopology, StablePlanSnapshot, PlanError (..), planDraftsFromValidatedBuilder, forward, withProjectPlanPreview, "
@@ -586,35 +643,40 @@ pinnedExportLists =
             <> "topologyDescentFrom, projectPlanProfileName, projectPlanProjectName, renderSnapshot, "
             <> "stablePlanSnapshotFormatVersion, stablePlanSnapshotRoot, stablePlanSnapshotSpecDigest, "
             <> "stablePlanSnapshotConfigDigest, stablePlanSnapshotBytes, stablePlanSnapshotDigest,"
-      )
-    , ( "HostBootstrap.ProjectPlan.Construct"
-      , "FinalizedProjectSpec, withFinalizedProjectSpec, withHarnessFinalizedProjectSpec, "
+        )
+    ,
+        ( "HostBootstrap.ProjectPlan.Construct"
+        , "FinalizedProjectSpec, withFinalizedProjectSpec, withHarnessFinalizedProjectSpec, "
             <> "withFinalizedProjectSpecParts, finalizedProjectCodec, finalizedProjectServices, projectPlanStepPlan, "
             <> "projectPlanDrafts, withProjectPlan, ChildPlanAuthority, childPlanAuthorityBinding, "
             <> "withChildProjectPlan, withRecoveredProductionProjectPlanInputs, withRecoveredProductionProjectPlan,"
-      )
-    , ( "HostBootstrap.ProjectPlan.Frame"
-      , "CurrentFrame, ProjectFrame, ValidatedContext, FrameError (..), withCurrentFrame, currentFrameId, "
+        )
+    ,
+        ( "HostBootstrap.ProjectPlan.Frame"
+        , "CurrentFrame, ProjectFrame, ValidatedContext, FrameError (..), withCurrentFrame, currentFrameId, "
             <> "projectFrameId, validatedContextValue,"
-      )
-    , ( "HostBootstrap.ProjectPlan.Snapshot"
-      , "PlanDigestBinding, BoundPlanSnapshot, boundPlanSnapshotBytes, SnapshotError (..), "
+        )
+    ,
+        ( "HostBootstrap.ProjectPlan.Snapshot"
+        , "PlanDigestBinding, BoundPlanSnapshot, boundPlanSnapshotBytes, SnapshotError (..), "
             <> "withPlanDigestBinding, withFreshBoundPlanSnapshot, withPersistedPlanSnapshot, "
             <> "withRestartedBoundPlanSnapshot, withBoundPlanSnapshot, withReauthorizedBoundPlanSnapshotKernel,"
-      )
-    , ( "HostBootstrap.Readiness"
-      , "Micros, microsValue, seconds, PollPolicy, PollPolicyError (..), mkPollPolicy, withAttempts, "
+        )
+    ,
+        ( "HostBootstrap.Readiness"
+        , "Micros, microsValue, seconds, PollPolicy, PollPolicyError (..), mkPollPolicy, withAttempts, "
             <> "pollAttempts, pollDelay, pollSchedule, rolloutPoll, pushPoll, reachPoll, vmBootPoll, networkPoll, "
             <> "dockerPoll, nodePoll, ProbeResult (..), ProbeConflict (..), ProbeFailure (..), PollError (..), "
             <> "renderPollError, Decision (..), pollStep, pollUntilReady, pollUntilReadyWith, ObservedReady, "
             <> "awaitObservedReady, awaitObservedReadyWith, BackendProbeKey (..), ProviderResponding, ProviderNetworkReady, DurableShareReady, DockerDaemonReady, ObjectStoreRolloutReady, RegistryReady, ClusterApiReady, GpuPluginReady, "
             <> "BackendReady (..), ProbeVersionError (..), Probe, Ready, readyGeneration, readyPhaseVersion, "
             <> "readyObservationVersion, planDependencyProbe, awaitPlanReady, awaitPlanReadyWith,"
-      )
-    , ( "HostBootstrap.Reconcile"
-      , "CanonicalPlanSnapshot, canonicalPlanSnapshotFormatVersion, canonicalPlanSnapshotRoot, "
+        )
+    ,
+        ( "HostBootstrap.Reconcile"
+        , "CanonicalPlanSnapshot, canonicalPlanSnapshotFormatVersion, canonicalPlanSnapshotRoot, "
             <> "canonicalPlanSnapshotSpecDigest, canonicalPlanSnapshotConfigDigest, canonicalPlanSnapshotBytes, "
-            <> "canonicalPlanSnapshotDigest, stepExecutionFor, carryManagedResourceSettlement, "
+            <> "canonicalPlanSnapshotDigest, stepExecutionFor, ResourcePhaseName, carryManagedResourceSettlement, "
             <> "carryManagedResourcePhaseSettlement, carryReleasedResourceSettlement, withCarriedManagedResource, "
             <> "withCarriedManagedResourceOfKind, withCarriedManagedResourceReceipt, Unclassified, Managed, "
             <> "Unmanaged, Observed, Provisioned, ReadyPhase, Staged, Built, Running, Stopped, Destroyed, "
@@ -624,7 +686,7 @@ pinnedExportLists =
             <> "plannedResourceFrame, plannedResourcePlanDigest, PlannedEdge, withNodeResourceOfKind, "
             <> "withNodeGuestAliasProjection, withNodeObservedResource, withNodeChartWorkloadResource, "
             <> "plannedNodeOperation, plannedNodePhaseOperation, withObservedPlannedResource, "
-            <> "withObservedProjectResource, withPreparedChartWorkloadOperation, OwnershipReceipt, "
+            <> "withObservedProjectResource, withPreparedChartWorkloadOperation, withPreparedStepChartWorkloadOperation, OwnershipReceipt, "
             <> "ownershipReceiptOperationKey, validateOwnershipReceipt, rebindOwnershipReceipt, "
             <> "withPlannedReboundManagedResourceEvidence, freshManagedResourcePhase, "
             <> "VerifiedResourceRecordBundle, resourceRecordKey, renderResourceRecordBundle, "
@@ -633,8 +695,8 @@ pinnedExportLists =
             <> "UnsupportedDetail (..), FailureDetail (..), RecoveryDisposition (..), ChangedKind (..), ChangeView "
             <> "(..), ForeignObservation (..), VerifiedForeignOrigin, withVerifiedForeignOrigin, AdoptionAuthority, "
             <> "withAdoptionAuthority, completeAdoption, BackendReconcileObservation (..), OperationDescriptor, "
-            <> "plannedOperation, plannedProjectOperation, plannedProjectPhaseOperation, plannedGuestAliasOperation, "
-            <> "operationDescriptorDependencies, DependencyProbe, DependencySnapshot, "
+            <> "plannedOperation, plannedAdoptionOperation, plannedProjectOperation, plannedProjectPhaseOperation, plannedGuestAliasOperation, "
+            <> "operationDescriptorDependencies, operationEffectCoordinates, pendingReconcileEffects, withStepExecutionOperationEffect, DependencyProbe, DependencySnapshot, "
             <> "emptyDependencySnapshot, withDependencySnapshotEntry, "
             <> "PreparedOperation, PreparedPreconditions, withPreparedOperation, withPreparedZeroDependencyOperation, PreparedProviderStart, "
             <> "withPreparedProviderStart, withPreparedProviderStartParts, completePreparedProviderStart, "
@@ -642,26 +704,30 @@ pinnedExportLists =
             <> "PersistedJournalRecord (..), legalJournalTransition, advancePersistedJournalRecord, "
             <> "VerifiedJournalRecord, verifyPersistedJournalRecord, PriorCommitProof, withPriorCommitProof, "
             <> "completePreparedUnchanged, PhaseTransition, planMarkReady, planStage, planBuild, planProviderBoot, "
-            <> "planRun, planStop, planRestart, planDestroy, planProviderForceDestroy, PreparedPhaseTransition, "
+            <> "planRun, planStop, planRestart, planDestroy, planProviderForceDestroy, withStepExecutionPhaseSuccessor, PreparedPhaseTransition, "
             <> "withPreparedPhaseTransition, withPreparedZeroDependencyPhaseTransition, preparedPhaseTransitionHandle, completePreparedPhaseTransition, "
             <> "VerifiedAtPhase, PhaseAdvance, withPhaseAdvance,"
-      )
-    , ( "HostBootstrap.RegistryPlan"
-      , "RegistryPlan, registryPlanClient, registryPlanExposure, registryPlanEndpoint, registryPlanStore, "
+        )
+    ,
+        ( "HostBootstrap.RegistryPlan"
+        , "RegistryPlan, registryPlanClient, registryPlanExposure, registryPlanEndpoint, registryPlanStore, "
             <> "registryPlanDelivery, registryPlanRevision, hostServedRegistryPlan, inClusterRegistryPlan, "
             <> "BlobDelivery, blobDeliveryStrategy, DeliveryStrategy (..), proxyThroughRegistry, redirectToStore, "
-            <> "renderStorageRedirect, BlobRouteObservation (..), BlobProbe (..), ReadyBlobRoute, "
-            <> "readyBlobRouteRevision, settleBlobRoute, RegistryPlanError (..),"
-      )
-    , ( "HostBootstrap.RoleLifecycle"
-      , "RolePhase (..), rolePhases, PrereqPhase, AcquirePhase, ReadyPhase, ServePhase, DrainPhase, "
-            <> "ExitPhase, RoleCursor, RoleResourceRequest, mkRoleResourceRequest, roleResourceName, "
+            <> "renderStorageRedirect, renderStorageStoreEndpoint, BlobRouteObservation, observedProbe, observedService, observedPort, observedRuntimeIdentity, "
+            <> "observedStatus, observedRedirect, observedRevision, blobRouteObservation, clusterBlobRouteObservation, "
+            <> "BlobProbe (..), ReadyBlobRoute, "
+            <> "readyBlobRouteRevision, readyBlobRouteFor, settleBlobRoute, RegistryPlanError (..),"
+        )
+    ,
+        ( "HostBootstrap.RoleLifecycle"
+        , "RolePhase (..), rolePhases, PrereqPhase, "
+            <> "RoleCursor, RoleResourceRequest, mkRoleResourceRequest, roleResourceName, "
             <> "roleResourceExclusive, RolePlanDraft, rolePlanDraft, rolePlanDraftDigest, VerifiedRolePlanDraft, "
-            <> "verifyRolePlanDraft, RoleEffect (..), roleEffectName, parseRoleEffect, roleEffectExclusive, "
+            <> "verifyRolePlanDraft, RoleEffect (..), roleEffectName, parseRoleEffect, roleEffectExclusive, roleLivenessName, "
             <> "LeaseRequirement (..), EffectName (..), effectNameOf, DeclaredEffects (..), declaredEffectList, "
-            <> "HasEffect, EffectAuthorization, authorizedEffects, authorizedLeaseRequirement, "
-            <> "authorizeServiceEffects, ReservedRoleAdmission, reservedRoleAdmissionKey, RoleAdmissionOutcome (..), "
-            <> "withRoleLifecycleAdmission, RolePlan, rolePlanFrame, rolePlanRevision, rolePlanInstance, "
+            <> "HasEffect, EffectAuthorization, authorizedEffects, "
+            <> "authorizeServiceEffects, authorizationLeaseRequirement, ReservedRoleAdmission, reservedRoleAdmissionKey, RoleAdmissionOutcome (..), "
+            <> "withRoleLifecycleAdmission, RolePlan, rolePlanFrame, rolePlanRevision, rolePlanInstance, RoleReceiptRecord (..), roleReceiptSet, roleFenceGeneration, settleRoleReceipts, "
             <> "rolePlanResourceNames, RolePlanDigestBinding, rolePlanDigestBindingPlanDigest, "
             <> "rolePlanDigestBindingRolePlanDigest, VerifiedServicePlacement, placementService, "
             <> "placementPermittedEffects, placementLeaseRequirement, withRuntimeRolePlan, "
@@ -670,9 +736,10 @@ pinnedExportLists =
             <> "RoleServeOutcome (..), RoleReleaseOutcome (..), ReadyRoleHandles, readyRoleHandleNames, "
             <> "VerifiedNoRoleResources, RoleExitReport (..), roleExitReportOk, renderRoleExitReport, "
             <> "runRoleLifecycle, RoleLifecycleError (..), roleLifecycleErrorMessage,"
-      )
-    , ( "HostBootstrap.Service"
-      , "ServiceId, serviceId, serviceIdText, ServiceDefinition, ProgramServiceHandler, "
+        )
+    ,
+        ( "HostBootstrap.Service"
+        , "ServiceId, serviceId, serviceIdText, ServiceDefinition, ProgramServiceHandler, "
             <> "ServiceResourceBackend (..), serviceProgramDefinition, serviceDeclaredEffects, ServiceRegistry, "
             <> "ServiceRegistryError (..), emptyServiceRegistry, singletonServiceRegistry, serviceRegistry, "
             <> "mergeServiceRegistries, serviceVariantNames, FinalizedServiceRegistry, withFinalizedServiceRegistry, "
@@ -682,16 +749,18 @@ pinnedExportLists =
             <> "installServiceActivationRevision, installRelayedServiceActivationRevision, "
             <> "withInstalledServiceActivation, ServiceRuntimeError (..), serviceRuntimeErrorMessage, "
             <> "runInstalledServiceProgram,"
-      )
-    , ( "HostBootstrap.Substrate"
-      , "SubstrateName (..), Arch (..), Substrate (..), renderSubstrateName, renderArch, HostFrame (..), "
+        )
+    ,
+        ( "HostBootstrap.Substrate"
+        , "SubstrateName (..), Arch (..), Substrate (..), renderSubstrateName, renderArch, HostFrame (..), "
             <> "allHostFrames, substrateFrame, renderHostFrame, isAppleSilicon, isLinux, isWindows, hasGpu, "
             <> "parseDockerArch, parseSubstrateName, classify, detect, detectHere, substrateEnvVar, archEnvVar, "
             <> "parseStatedHost, nvidiaMarkerPaths, nvidiaDeviceMarker, hasNvidiaGpu, NvidiaProbePlan (..), "
             <> "nvidiaProbePlan, nvidiaProbeAnswer, nvidiaMarkerPathsFor,"
-      )
-    , ( "HostBootstrap.Substrate.Provider"
-      , "ProviderKind (..), providerKindForSubstrate, providerTopologyKind, module "
+        )
+    ,
+        ( "HostBootstrap.Substrate.Provider"
+        , "ProviderKind (..), providerKindForSubstrate, providerTopologyKind, module "
             <> "HostBootstrap.Effect.Vocabulary, Membership (..), ExistsProbe (..), WaitProbe (..), FileTransfer "
             <> "(..), StagedFile (..), ShareReconcile (..), HostPathShare (..), VMHandles (..), SubstrateProvider, "
             <> "providerVmId, providerKind, providerLiftContext, providerExistsProbe, providerWaitProbe, "
@@ -704,19 +773,21 @@ pinnedExportLists =
             <> "ProviderWallDecision (..), ProviderProvisionPlan (..), planProviderProvision, planProviderRebootReady, planProviderStop, planProviderDelete, "
             <> "planProviderShare, foldExistsProbe, foldWaitProbe, membersOf, "
             <> "shareReconcileEffects, stageFileEffects, vmShellArgs, windowsPathToWslMount,"
-      )
-    , ( "HostBootstrap.Substrate.Provider.Alias"
-      , "GuestAliasSpec, mkGuestAliasSpec, guestAliasPath, guestAliasTarget, guestAliasLinkTarget, guestAliasOwnershipTransaction, shippedAliasFailureRecovery, "
-            <> "PreparedGuestAliasCall, withPreparedGuestAliasCall, AliasCallObservation, AliasCallResult, "
+        )
+    ,
+        ( "HostBootstrap.Substrate.Provider.Alias"
+        , "GuestAliasSpec, mkGuestAliasSpec, guestAliasPath, guestAliasTarget, guestAliasLinkTarget, guestAliasOwnershipTransaction, shippedAliasFailureRecovery, "
+            <> "PreparedGuestAliasCall, guestAliasCallDigest, withPreparedGuestAliasCall, AliasCallObservation, AliasCallResult, "
             <> "AliasCallResultView (..), aliasCallResultView, ManagedGuestAliasHandle, managedGuestAliasKey, "
             <> "managedGuestAliasGeneration, managedGuestAliasObservationVersion, managedGuestAliasOperationKey, GuestAliasCallSettlement, "
             <> "withGuestAliasCallSettlement, settlePreparedGuestAliasCall, StrongAliasBackend, "
             <> "discoverStrongAliasBackend, runPreparedGuestAliasCall, PreparedGuestAliasRelease, "
             <> "withPreparedGuestAliasRelease, runPreparedGuestAliasRelease, RootedAliasObservation, observeRootedAlias, recheckRootedAlias, GuestAliasSettlement (..), "
             <> "reconcileNodeGuestAlias,"
-      )
-    , ( "HostBootstrap.Substrate.Provider.Backend"
-      , "ProviderBackendSpec, mkIncusBackendSpec, mkLimaBackendSpec, mkWsl2BackendSpec, "
+        )
+    ,
+        ( "HostBootstrap.Substrate.Provider.Backend"
+        , "ProviderBackendSpec, mkIncusBackendSpec, mkLimaBackendSpec, mkWsl2BackendSpec, "
             <> "mkDirectHostBackendSpec, DirectRootObservation (..), observeDirectRoot, directRootCanonicalFact, admitDirectRoot, "
             <> "directEgressCommand, RawProviderOutcome (..), classifyProviderProvisionCall, "
             <> "classifyProviderReadyCall, classifyProviderStopCall, classifyProviderShareCall, "
@@ -728,26 +799,29 @@ pinnedExportLists =
             <> "registerProviderShareDependencyPackage, withProviderShareDependency, providerShareDependencyProbe, runProviderStopCall, runProviderShareCall, "
             <> "runProviderDeleteCall, runRetainedProviderStop, runRetainedProviderReady, runRetainedProviderDelete, "
             <> "withProviderBoundExec,"
-      )
-    , ( "HostBootstrap.Substrate.Provider.GuestVm"
-      , "OwnedGuestVm (..), ownedGuestVmClaim, ownedGuestVmNamespace, ownedGuestVmRecordDirectory, "
+        )
+    ,
+        ( "HostBootstrap.Substrate.Provider.GuestVm"
+        , "OwnedGuestVm (..), ownedGuestVmClaim, ownedGuestVmNamespace, ownedGuestVmRecordDirectory, "
             <> "ownedGuestVmInstallLocation, provisionOwnedGuestVm, observeOwnedGuestVm, readyOwnedGuestVm, probeRunningOwnedGuestVm, execInOwnedGuestVm, probeExistingRunningOwnedGuestVm, execInExistingOwnedGuestVm, observeExistingOwnedGuestShare, observeGuestShareFact, classifyDrvFsCorrespondence,"
-      )
-    , ( "HostBootstrap.Substrate.Provider.Ownership"
-      , "OwnedProviderInstance (..), ownedInstanceClaim, ownedInstanceRecordKey, OwnedProviderShare (..), "
+        )
+    ,
+        ( "HostBootstrap.Substrate.Provider.Ownership"
+        , "OwnedProviderInstance (..), ownedInstanceClaim, ownedInstanceRecordKey, OwnedProviderShare (..), "
             <> "ownedShareRecordKey, ProviderProvisionOutcome (..), ProviderReadyOutcome (..), ProviderStopOutcome "
             <> "(..), ProviderDeleteOutcome (..), ProviderShareOutcome (..), ProviderOwnershipFault (..), "
             <> "providerOwnershipFaultMessage, provisionOwnedInstance, readyOwnedInstance, probeRunningOwnedInstance, stopOwnedInstance, "
             <> "deleteOwnedInstance, deleteRetainedOwnedInstance, attachOwnedShare, execInOwnedInstance, "
             <> "observeOwnedInstanceOrigin, observeOwnedShare,"
-      )
-    , ( "HostBootstrap.Substrate.Provider.Reconcile"
-      , "ProviderBackendBinding, ManagedProviderHandle, managedProviderKey, managedProviderGeneration, "
+        )
+    ,
+        ( "HostBootstrap.Substrate.Provider.Reconcile"
+        , "ProviderBackendBinding, ManagedProviderHandle, managedProviderKey, managedProviderGeneration, "
             <> "managedProviderObservationVersion, PreparedProviderBinding, preparedProviderBindingOwner, "
             <> "preparedProviderBindingPlanDigest, preparedProviderBindingResourceKey, "
             <> "preparedProviderBindingGeneration, preparedProviderBindingOperationKey, "
             <> "preparedProviderBindingCallDigest, ProviderProvisionCallResult, PreparedProviderProvision, "
-            <> "withPreparedProviderProvision, preparedProviderProvisionBinding, preparedProviderProvisionHandle, "
+            <> "providerProvisionCallDigest, withPreparedProviderProvision, preparedProviderProvisionBinding, preparedProviderProvisionHandle, "
             <> "ProviderProvisionSettlement, withProviderProvisionSettlement, settleProviderProvision, "
             <> "ProviderShareSpec, mkProviderShareSpec, providerShareHostPath, providerShareGuestPath, providerShareCallDigest, "
             <> "ManagedProviderShareHandle, managedProviderShareKey, managedProviderShareGeneration, "
@@ -756,38 +830,43 @@ pinnedExportLists =
             <> "preparedProviderShareHandle, ProviderShareSettlement, withProviderShareSettlement, "
             <> "settleProviderShare, carryProviderShareSettlement, ProviderStartable, "
             <> "providerStartableAfterProvision, providerStartableAfterStop, ProviderReadyCallResult, "
-            <> "PreparedProviderReady, withPreparedProviderReady, preparedProviderReadyBinding, "
+            <> "PreparedProviderReady, providerBootCallDigest, describeProviderReadyEffect, withPreparedProviderReady, withPreparedProviderReadinessSuccessor, preparedProviderReadyBinding, "
             <> "preparedProviderReadyHandle, ProviderPhaseAdvance, withProviderPhaseAdvance, settleProviderReady, "
             <> "carryRunningProviderSettlement, carryCreatedRunningProviderSettlement, "
             <> "withFreshRunningProviderDependency, withFreshCarriedRunningProviderDependency, "
             <> "ProviderShareDependency, withFreshCarriedProviderShareDependency, withFreshRunningProviderHandle, "
-            <> "ProviderStopCallResult, PreparedProviderStop, withPreparedProviderStop, preparedProviderStopBinding, "
+            <> "ProviderStopCallResult, PreparedProviderStop, describeProviderStopEffect, withPreparedProviderStop, preparedProviderStopBinding, "
             <> "preparedProviderStopHandle, settleProviderStop, ProviderDeleteCallResult, PreparedProviderDelete, "
-            <> "withPreparedProviderDelete, preparedProviderDeleteBinding, preparedProviderDeleteHandle, "
+            <> "describeProviderDeleteEffect, withPreparedProviderDelete, preparedProviderDeleteBinding, preparedProviderDeleteHandle, "
             <> "settleProviderDelete,"
-      )
-    , ( "HostBootstrap.Substrate.Provider.Report"
-      , "ProviderRunState (..), allProviderRunStates, ProviderListing (..), ProviderConfigValue (ProviderConfigUnset), providerConfigValueText, "
+        )
+    ,
+        ( "HostBootstrap.Substrate.Provider.Report"
+        , "ProviderRunState (..), allProviderRunStates, ProviderListing (..), ProviderConfigValue (ProviderConfigUnset), providerConfigValueText, "
             <> "ProviderReportFault (..), providerReportFaultMessage, classifyProviderReport, "
             <> "classifyProviderListing, classifyProviderConfigValue, classifyProviderIdentity, "
             <> "providerObservedOrigin, encodeProviderNativeObservation, classifyProviderNativeObservation, encodeProviderNativeRefusal, classifyProviderNativeRefusal, identityObservationVersion, ProviderSizingObservation (..), providerSizingBudget, incusQuantityBytes, incusSizingBudget, classifyIncusSizing, "
             <> "providerSizingMatches, declaredSizingText, observedSizingText, sizingConflictRemedy, "
             <> "LimaInstanceReport, limaInstanceListing, limaInstanceDirectory, limaInstanceClaim, limaInstanceSizing, limaInstanceMounts, LimaMount (..), "
             <> "classifyLimaInstanceReport, wslLocationClaim, classifyWslRunningReport, providerReportLineBound, providerConfigValueBound,"
-      )
-    , ( "HostBootstrap.Substrate.Provider.Resume"
-      , "ProviderStanding (..), standingClaim, standingIdentity, ProviderStandingConflict (..), "
+        )
+    ,
+        ( "HostBootstrap.Substrate.Provider.Resume"
+        , "ProviderStanding (..), standingClaim, standingIdentity, ProviderStandingConflict (..), "
             <> "providerStandingConflictMessage, providerStanding,"
-      )
-    , ( "HostBootstrap.Substrate.Provider.WslDisk"
-      , "WslDiskAdmission (..), encodeWslDiskCap, classifyWslDiskCap, reconcileWslDiskCap,"
-      )
-    , ( "HostBootstrap.Wsl2.Registration"
-      , "RawWslRegistration (..), WslRegistration, wslRegistrationIdentity, wslRegistrationInstallPath, "
+        )
+    ,
+        ( "HostBootstrap.Substrate.Provider.WslDisk"
+        , "WslDiskAdmission (..), encodeWslDiskCap, classifyWslDiskCap, reconcileWslDiskCap,"
+        )
+    ,
+        ( "HostBootstrap.Wsl2.Registration"
+        , "RawWslRegistration (..), WslRegistration, wslRegistrationIdentity, wslRegistrationInstallPath, "
             <> "classifyWslRegistration, observeWslRegistration, readWslRegistrationKey,"
-      )
-    , ( "HostBootstrap.Wsl2.GlobalWall"
-      , "WallOwner, withWallOwner, WallSpec, withWallSpec, WallFence, withWallFence, wallFenceValue, "
+        )
+    ,
+        ( "HostBootstrap.Wsl2.GlobalWall"
+        , "WallOwner, withWallOwner, WallSpec, withWallSpec, WallFence, withWallFence, wallFenceValue, "
             <> "WallReservation, withWallReservation, WslConfigOrigin (..), WallObservation (..), ApplyObservation "
             <> "(..), RestoreObservation (..), WallJournalPhase (..), PersistedWallRecord (..), WallConflict (..), "
             <> "WallModelError (..), StageCreateClassification (..), ApplyClassification (..), RestoreClassification "
@@ -795,17 +874,20 @@ pinnedExportLists =
             <> "wallAuthorityFence, recordWallOrigin, beginWallStageCreation, classifyWallStageCreation, "
             <> "bindWallStage, beginWallApply, classifyWallApply, settleWallApply, withWallAuthority, "
             <> "beginWallRestore, classifyWallRestore, settleWallRestore, releaseWall, verifyWallReleased,"
-      )
-    , ( "HostBootstrap.Wsl2.GlobalWall.Host"
-      , "HostWallLocation, hostWallTargetPath, hostWallOwnershipPresent, CurrentUserWallRequest, mkCurrentUserWallRequest, "
+        )
+    ,
+        ( "HostBootstrap.Wsl2.GlobalWall.Host"
+        , "HostWallLocation, hostWallTargetPath, hostWallOwnershipPresent, CurrentUserWallRequest, mkCurrentUserWallRequest, "
             <> "requestManagedSpecIdentity, AppliedWslConfigFile, appliedWslConfigRecord, HostWallError (..), "
             <> "maximumWallBytes, applyGlobalWall, restoreGlobalWall, encodeWallRecord, decodeWallRecord,"
-      )
-    , ( "HostBootstrap.Wsl2.GlobalWall.Windows"
-      , "windowsGlobalWallSupported, applyCurrentUserGlobalWall, restoreCurrentUserGlobalWall,"
-      )
-    , ( "HostBootstrap.Build"
-      , "BuildProjectName, buildProjectNameFromText, buildProjectNameText, BuildSpecDigest, buildSpecDigestFromText, buildSpecDigestText, BuildConfigDigest, buildConfigDigestFromText, buildConfigDigestText, BuildIdentifier, buildIdentifierFromText, buildIdentifierText, BuildSourceDigest, buildSourceDigestFromText, buildSourceDigestText, CoordinatorDigest, coordinatorDigestFromText, coordinatorDigestText, BuilderDigest, builderDigestFromText, builderDigestText, BuildFrameName, buildFrameNameFromText, buildFrameNameText, BuildSourceRoot, buildSourceRootFromFilePath, buildSourceRootFilePath, BuilderPath, builderPathFromFilePath, builderPathFilePath, BuildBinding (..), renderBuildBinding, BuildSigningKey, buildSigningKeyFromBytes, "
+        )
+    ,
+        ( "HostBootstrap.Wsl2.GlobalWall.Windows"
+        , "windowsGlobalWallSupported, applyCurrentUserGlobalWall, restoreCurrentUserGlobalWall,"
+        )
+    ,
+        ( "HostBootstrap.Build"
+        , "BuildProjectName, buildProjectNameFromText, buildProjectNameText, BuildSpecDigest, buildSpecDigestFromText, buildSpecDigestText, BuildConfigDigest, buildConfigDigestFromText, buildConfigDigestText, BuildIdentifier, buildIdentifierFromText, buildIdentifierText, BuildSourceDigest, buildSourceDigestFromText, buildSourceDigestText, CoordinatorDigest, coordinatorDigestFromText, coordinatorDigestText, BuilderDigest, builderDigestFromText, builderDigestText, BuildFrameName, buildFrameNameFromText, buildFrameNameText, BuildSourceRoot, buildSourceRootFromFilePath, buildSourceRootFilePath, BuilderPath, builderPathFromFilePath, builderPathFilePath, BuildBinding (..), renderBuildBinding, BuildSigningKey, buildSigningKeyFromBytes, "
             <> "installedBuildSigningKey, BuildVerificationKey, buildSigningVerificationKey, "
             <> "buildVerificationKeyBytes, installedBuildVerificationKey, BuildCoordinator, withBuildCoordinator, "
             <> "BuildGrant, buildGrantSignature, signBuildGrant, measureSourceDigest, measureBinaryDigest, "
@@ -813,15 +895,17 @@ pinnedExportLists =
             <> "BuildInvocationAuthority, buildAuthorityBuildId, buildAuthoritySourceDigest, verifyBuildInvocation, "
             <> "BuildPhaseKind (..), BuildCommandAuthority, buildCommandAuthorityPhase, authorizeCheckCode, "
             <> "authorizeBuildPhase, BuildError (..), buildErrorMessage,"
-      )
-    , ( "HostBootstrap.Cluster.Command"
-      , "ClusterDriver (..), listClustersCommand, readKubeconfigCommand, createClusterCommand, "
+        )
+    ,
+        ( "HostBootstrap.Cluster.Command"
+        , "ClusterDriver (..), listClustersCommand, readKubeconfigCommand, createClusterCommand, "
             <> "deleteClusterCommand, listNodeContainerCommand, readNodeContainerIdCommand, "
             <> "readNodeContainerRunningCommand, updateNodeContainerCommand, readApiReadyzCommand, "
             <> "listApiNodesCommand, clusterCommandTools, clusterDriverTools, clusterDriverCommands,"
-      )
-    , ( "HostBootstrap.Cluster.Cordon"
-      , "ResourceBudget, BudgetDimension (..), QuantityError (..), renderQuantityError, mkResourceBudget, "
+        )
+    ,
+        ( "HostBootstrap.Cluster.Cordon"
+        , "ResourceBudget, BudgetDimension (..), QuantityError (..), renderQuantityError, mkResourceBudget, "
             <> "budgetCpu, budgetMemoryBytes, budgetStorageBytes, HostCapacity (..), CpuSource (..), MemorySource "
             <> "(..), StorageSource (..), CapacityReadPlan (..), StorageCordonTarget (..), StorageCordonMechanism "
             <> "(..), StorageCordonUnsupportedReason (..), StorageCordonResult (..), capacityReadPlan, "
@@ -831,9 +915,10 @@ pinnedExportLists =
             <> "managedWslIdleTimeoutMillis, clusterNodeBudgetShare, kindNodeCordonArgsFor, kindNodeCordonLimits, "
             <> "incusSizingArgs, resolveHostCapacity, parseCpuinfoProcessors, parseMemAvailableBytes, "
             <> "parsePositiveInteger, parseDfAvailableKBytes, gibibytes,"
-      )
-    , ( "HostBootstrap.Context"
-      , "BinaryContext (..), Capability (..), CommandClass (..), ContextFrame (..), ContextKind (..), "
+        )
+    ,
+        ( "HostBootstrap.Context"
+        , "BinaryContext (..), Capability (..), CommandClass (..), ContextFrame (..), ContextKind (..), "
             <> "ContextPlacement (..), ContextRequirement (..), ProviderKind (..), ResourceEnvelope (..), "
             <> "RuntimeWitness (..), TopologyFrame (..), WitnessKind (..), BinaryContextError (..), defaultRoleName, "
             <> "allContextKinds, contextForKind, addRole, roleAdditionAllowed, validateTopology, placementFor, "
@@ -844,84 +929,101 @@ pinnedExportLists =
             <> "deriveOneShotContext, deriveTestHarnessContext, imageBuildContainerContext, "
             <> "standaloneContainerContext, contextRequirement, renderComposition, validateContext, "
             <> "validateRuntimeContext, validateLifecycleContext, commandAllowed, contextErrorMessage, vocabUnions,"
-      )
-    , ( "HostBootstrap.Detached"
-      , "DetachedLaunch, detachedLaunch, detachedLaunchExecutable, detachedLaunchArguments, "
+        )
+    ,
+        ( "HostBootstrap.Detached"
+        , "DetachedLaunch, detachedLaunch, detachedLaunchExecutable, detachedLaunchArguments, "
             <> "detachedLaunchCommandLine, DetachedWorkingDirectory, mkDetachedWorkingDirectory, "
             <> "detachedWorkingDirectoryPath, DetachedOutputSink, mkDetachedOutputSink, detachedOutputSinkPath, "
             <> "DetachedChild, DetachedIO, liftDetachedIO, tryDetachedIO, onDetachedException, withDetachedChild, "
             <> "detachedChildPid, detachedChildOutput, terminateDetachedChild, awaitDetachedChild, "
             <> "DetachedLaunchError (..), renderDetachedLaunchError,"
-      )
-    , ( "HostBootstrap.Dhall.Gen"
-      , "CodecWitness, CodecWitnessError (..), mkCodecWitness, autoCodecWitness, requireCodecWitness, "
+        )
+    ,
+        ( "HostBootstrap.Dhall.Gen"
+        , "CodecWitness, CodecWitnessError (..), mkCodecWitness, autoCodecWitness, requireCodecWitness, "
             <> "codecSchemaText, decodeText, decodeFile, decodeWithSettings, renderValue, renderHoistedValue, "
             <> "ConfigArtifact, artifactName, schemaText, renderText, artifactOf, coreArtifacts, schemaUnion, "
             <> "deployConfigText,"
-      )
-    , ( "HostBootstrap.Effect.Vocabulary"
-      , "HostCommand (..), hostCommand, withCommandStdin, inFrame, EffectTarget (..), EffectStdio (..), "
+        )
+    ,
+        ( "HostBootstrap.Effect.Vocabulary"
+        , "HostCommand (..), hostCommand, withCommandStdin, inFrame, EffectTarget (..), EffectStdio (..), "
             <> "EffectFrame (..), FrameCrossing (..), PathGrammar (..), framePathGrammar, frameCrossings, HostEffect "
             <> "(..), DirectHostAction (..), hostToolEffect,"
-      )
-    , ( "HostBootstrap.Ensure.Cuda"
-      , "reconciler, installSteps, repositoryToolSteps, repositoryFetchSteps, repositoryPublishSteps, "
+        )
+    ,
+        ( "HostBootstrap.Ensure.Cuda"
+        , "reconciler, installSteps, repositoryToolSteps, repositoryFetchSteps, repositoryPublishSteps, "
             <> "signedByListText, setupRepositoryWith, nvkindRuntimeProbeArgs,"
-      )
-    , ( "HostBootstrap.Ensure.CudaWin"
-      , "reconciler, installSteps, clangVersionArgs, vswhereVCToolsArgs, cudaSmokeCompileArgs, "
+        )
+    ,
+        ( "HostBootstrap.Ensure.CudaWin"
+        , "reconciler, installSteps, clangVersionArgs, vswhereVCToolsArgs, cudaSmokeCompileArgs, "
             <> "cudaSmokeSource,"
-      )
-    , ( "HostBootstrap.Ensure.Docker"
-      , "reconciler, installSteps, verifyDockerGroupWith"
-      )
-    , ( "HostBootstrap.Ensure.Ghc"
-      , "reconciler, installSteps"
-      )
-    , ( "HostBootstrap.Ensure.Homebrew"
-      , "reconciler, installSteps"
-      )
-    , ( "HostBootstrap.Ensure.Incus"
-      , "reconciler, installSteps, appleIncusProfile, IncusProviderStatus ( IncusClientMissing, "
+        )
+    ,
+        ( "HostBootstrap.Ensure.Docker"
+        , "reconciler, installSteps, verifyDockerGroupWith"
+        )
+    ,
+        ( "HostBootstrap.Ensure.Ghc"
+        , "reconciler, installSteps"
+        )
+    ,
+        ( "HostBootstrap.Ensure.Homebrew"
+        , "reconciler, installSteps"
+        )
+    ,
+        ( "HostBootstrap.Ensure.Incus"
+        , "reconciler, installSteps, appleIncusProfile, IncusProviderStatus ( IncusClientMissing, "
             <> "IncusDaemonAbsent, IncusPermissionDenied, IncusDaemonUnreachable, IncusVMIncapable, IncusNoEgress ), "
             <> "IncusProviderCapability, classifyIncusProviderStatus, incusProviderStatusResult, "
             <> "virtiofsdCandidatePaths, LinuxIncusObservation (..), linuxVmPackages, linuxVmCapabilityProbes, "
             <> "linuxVmCapabilitySatisfied, linuxIncusDaemonProbeArgs, linuxIncusConvergence, "
             <> "incusBridgeForwardingArgs, kvmModuleLoadArgs, withIncusProviderCapability, probeIncusProviderStatus, "
             <> "ensureKvmAccess,"
-      )
-    , ( "HostBootstrap.Ensure.Lima"
-      , "reconciler, installSteps"
-      )
-    , ( "HostBootstrap.Ensure.Wsl2"
-      , "reconciler, installSteps, WslPlatformStatus (..), classifyWslStatus, WslAction (..), wslNextAction, "
+        )
+    ,
+        ( "HostBootstrap.Ensure.Lima"
+        , "reconciler, installSteps"
+        )
+    ,
+        ( "HostBootstrap.Ensure.Wsl2"
+        , "reconciler, installSteps, WslPlatformStatus (..), classifyWslStatus, WslAction (..), wslNextAction, "
             <> "wsl2Ready, bcdeditHypervisorLaunchArgs, normalizeWslText, wslReportsNoInstalledDistributions, "
             <> "wslReportsVirtualizationDisabled,"
-      )
-    , ( "HostBootstrap.HostConfig"
-      , "HostConfig (..), HostToolError (..), buildHostConfig, resolve, resolveMaybe, resolveInstalled,"
-      )
-    , ( "HostBootstrap.Incus"
-      , "IncusVM (..), execVMArgs, pushFileArgs,"
-      )
-    , ( "HostBootstrap.Lima"
-      , "LimaVM (..), startVMArgs, writableMountArgs, stopVMArgs, shellVMArgs, copyToVMArgs, statusVMArgs, "
+        )
+    ,
+        ( "HostBootstrap.HostConfig"
+        , "HostConfig (..), HostToolError (..), buildHostConfig, resolve, resolveMaybe, resolveInstalled,"
+        )
+    ,
+        ( "HostBootstrap.Incus"
+        , "IncusVM (..), execVMArgs, pushFileArgs,"
+        )
+    ,
+        ( "HostBootstrap.Lima"
+        , "LimaVM (..), startVMArgs, writableMountArgs, stopVMArgs, shellVMArgs, copyToVMArgs, statusVMArgs, "
             <> "deleteVMArgs,"
-      )
-    , ( "HostBootstrap.Registry"
-      , "RegistryAuth, registryConfigPayload, discoverHostRegistryAuth, dockerHubAuthFromConfig, "
+        )
+    ,
+        ( "HostBootstrap.Registry"
+        , "RegistryAuth, registryConfigPayload, discoverHostRegistryAuth, dockerHubAuthFromConfig, "
             <> "registryAuthEnvVar, dockerAuthStdinWrapper, withForwardedRegistryAuth, registryAuthLiftPlan, "
             <> "liftSubcommandWithAuth,"
-      )
-    , ( "HostBootstrap.Service.Program"
-      , "ServicePayloads (..), AcquiredResource, acquiredResourceName, ReadyServiceHandles, "
-            <> "readyServiceHandles, readyServiceHandleNames, lookupAcquiredResource, DurablePath, durablePathValue, "
+        )
+    ,
+        ( "HostBootstrap.Service.Program"
+        , "ServicePayloads (..), AcquiredResource, acquiredResourceName, ReadyServiceHandles, "
+            <> "readyServiceHandleNames, lookupAcquiredResource, ServiceDurableRoot, withServiceDurableRoot, DurablePath, durablePathValue, "
             <> "durablePathSegments, serviceDurablePath, ServiceProgram, withReadyServiceHandles, serve, call, "
             <> "readDurable, writeDurable, work, ServiceBackend (..), ServiceProgramError (..), EffectFailure (..), "
-            <> "serviceProgramErrorMessage, interpretServiceProgram, interpretServiceProgramWithReady,"
-      )
-    , ( "HostBootstrap.Step"
-      , "StepFrame (..), CoreStepId (..), ProjectStepId, projectStepId, StepIdentity (..), ReversePolicy "
+            <> "serviceProgramErrorMessage, ServiceCallJournal, serviceCallJournal, serviceCallJournalFenced, settleServiceCallJournal, interpretServiceProgramWithReady,"
+        )
+    ,
+        ( "HostBootstrap.Step"
+        , "StepFrame (..), CoreStepId (..), ProjectStepId, projectStepId, StepIdentity (..), ReversePolicy "
             <> "(..), StepImplementationRevision, mkStepImplementationRevision, stepImplementationRevisionNumber, "
             <> "initialStepImplementationRevision, implementedAt, stepImplementationRevision, "
             <> "StepReverseAdapterRevision, mkStepReverseAdapterRevision, stepReverseAdapterRevisionNumber, "
@@ -941,19 +1043,22 @@ pinnedExportLists =
             <> "chainFrames, stepDependencies, deployVMStep, ensureStep, copySourceStep, buildPbStep, "
             <> "buildImageStep, contextInitStep, deployKindStep, deployChartStep, exposePortStep, postHandoffStep, "
             <> "projectStep,"
-      )
-    , ( "HostBootstrap.Substrate.Frame"
-      , "FrameNoun (..), allFrameNouns, renderFrameNoun, guardedDeleteArgs, FrameOwnershipRow (..), frameOwnershipRow,"
-      )
-    , ( "HostBootstrap.Substrate.Provider.Command"
-      , "ProviderSizing (..), providerOwnerConfigKey, providerIdentityConfigKey, listInstanceCommand, "
+        )
+    ,
+        ( "HostBootstrap.Substrate.Frame"
+        , "FrameNoun (..), allFrameNouns, renderFrameNoun, guardedDeleteArgs, FrameOwnershipRow (..), frameOwnershipRow,"
+        )
+    ,
+        ( "HostBootstrap.Substrate.Provider.Command"
+        , "ProviderSizing (..), providerOwnerConfigKey, providerIdentityConfigKey, listInstanceCommand, "
             <> "readInstanceConfigCommand, listShareDevicesCommand, readShareDeviceCommand, launchInstanceCommand, "
             <> "startInstanceCommand, stopInstanceCommand, restartInstanceCommand, deleteInstanceCommand, "
             <> "attachShareDeviceCommand, limaOwnerEnvironmentKey, listLimaInstanceCommand, "
             <> "createLimaInstanceCommand, startLimaInstanceCommand, installWslInstanceCommand, listRunningWslCommand,"
-      )
-    , ( "HostBootstrap.Teardown"
-      , "TeardownAction (..), TeardownPlan, teardownPlan, failedUpTeardownPlanKernel, teardownPlanVerbName, "
+        )
+    ,
+        ( "HostBootstrap.Teardown"
+        , "TeardownAction (..), TeardownPlan, teardownPlan, failedUpTeardownPlanKernel, teardownPlanVerbName, "
             <> "teardownPlanFrameId, TeardownForest, openTeardownForest, teardownForestOutstanding, "
             <> "teardownForestFailures, teardownForestForeign, TeardownProgress, nextTeardownWork, "
             <> "eliminateTeardownProgress, CompletedTeardownForest, completedForestTerminalObservations, "
@@ -969,41 +1074,45 @@ pinnedExportLists =
             <> "DestroySettled, destroySettledPlanDigest, destroySettledTerminalObservations, "
             <> "destroySettledReleasedOperationKeys, verifyDestroySettled, settledDestroyEvidence, TeardownError "
             <> "(..), teardownErrorMessage,"
-      )
-    , ( "HostBootstrap.Wsl2"
-      , "Wsl2VM (..), bcdeditHypervisorLaunchArgs, normalizeWslText, wslListDistros, "
+        )
+    ,
+        ( "HostBootstrap.Wsl2"
+        , "Wsl2VM (..), bcdeditHypervisorLaunchArgs, normalizeWslText, wslListDistros, "
             <> "wslReportsNoInstalledDistributions, wslReportsVirtualizationDisabled, "
             <> "wslInstallArgs, wslExecArgs, wslUnregisterArgs, wslShutdownArgs,"
-      )
+        )
     ]
 
 -- Reviewed private compositions are not main-library reexports.
 pinnedPrivateExportLists :: [(String, String)]
 pinnedPrivateExportLists =
     [ ("HostBootstrap.Ownership.Remainder", "releaseManifestRemainder")
-    , ( "HostBootstrap.Cluster.Ownership"
-      , "OwnedCluster (..), ownedClusterClaim, ownedClusterRecordKey, ownedNodeRecordKey, "
+    ,
+        ( "HostBootstrap.Cluster.Ownership"
+        , "OwnedCluster (..), ownedClusterClaim, ownedClusterRecordKey, ownedNodeRecordKey, "
             <> "ownedClusterNodeNames, ClusterReconcileOutcome (..), ClusterReadinessOutcome (..), "
             <> "ClusterReleaseOutcome (..), ClusterOwnershipFault (..), clusterOwnershipFaultMessage, "
             <> "observeOwnedNode, observeOwnedClusterPresence, ownedClusterStanding, ownedClusterNodes, "
             <> "ownedClusterRunning, reconcileOwnedCluster, observeOwnedClusterReadiness, cordonOwnedCluster, "
             <> "releaseOwnedCluster, releaseRetainedOwnedCluster, clusterCommandBounds, interpretClusterCommand,"
-      )
-    , ( "HostBootstrap.Ensure.Colima.Backend.Resolver.Testing"
-      , "ResolverToolView (..), ResolverProtocolView (..), ResolverExecutionFixture (..), "
+        )
+    ,
+        ( "HostBootstrap.Ensure.Colima.Backend.Resolver.Testing"
+        , "ResolverToolView (..), ResolverProtocolView (..), ResolverExecutionFixture (..), "
             <> "ResolverSettlementView (..), ResolverInstallOutcomeView (..), ResolverInstallScenarioView (..), "
             <> "ResolverFixtureLayout (..), resolverFixtureLayout, resolverOwnerModePolicyView, "
             <> "executeNativeResolverFixture, executeNativeResolverFixtureWithSettlement, "
             <> "parseResolverProtocolView, parseResolverFixtureProtocolView, settleResolverExecutionView, "
             <> "settleResolverFixtureExecutionView, runResolverInstallScenario, revalidateResolverFixtureView, settlementView,"
-      )
+        )
     , ("HostBootstrap.Ensure.Colima.Backend.Identity", "colimaOwnerToken, originRecordName, colimaAcquireCallDigest, colimaInvocationDigest, bindColimaOwner, colimaCleanupInvocationDigest,")
     , ("HostBootstrap.Ensure.Colima.Settlement.Internal", "ColimaWallSettlementObservation (..), withColimaWallSettlement,")
     , ("HostBootstrap.Ensure.Colima.Observation", "ColimaWallObservation (..), ColimaOwnedObservation (..), ExpectedColimaWall (..), ColimaWallSettlementObservation (..),")
     , ("HostBootstrap.Reconcile.ProviderStart.Internal", "ProviderStartBackendResult (..), ProviderStartProjectionAuthority (..), FreshManagedPhaseAuthority (..),")
     , ("HostBootstrap.Cluster.Budget.Observation", "WallAcquireObservation (..),")
-    , ( "HostBootstrap.Ensure.Colima.Ownership"
-      , "ColimaOwnershipKeys, colimaStageKey, colimaHomeKey, colimaContextKey, colimaDiskKey, "
+    ,
+        ( "HostBootstrap.Ensure.Colima.Ownership"
+        , "ColimaOwnershipKeys, colimaStageKey, colimaHomeKey, colimaContextKey, colimaDiskKey, "
             <> "colimaProfileKey, colimaManifestKey, withColimaOwnershipEntry, "
             <> "ColimaNativeOwnershipFault (..), prepareColimaNamespaces, "
             <> "ColimaStartedObservation (..), ColimaArtifactObservation (..), ColimaManagedObservation (..), "
@@ -1016,7 +1125,7 @@ pinnedPrivateExportLists =
             <> "cleanupManagedColimaProfileWith, admitColimaCleanupLineage, ColimaCleanupResume (..), admitColimaCleanupResume, ColimaCleanupProfileObservation (..), classifyColimaCleanupProfile, admitColimaCleanupMachine, colimaCleanupDeleteResult, admitColimaCleanupProfileAbsence, admitColimaReleaseManifest, runManagedColimaDockerWith, admitColimaManagedDockerRoute, colimaDockerCommandResult, "
             <> "readColimaStage, writeColimaStage, acquireColimaDirectory, ensureColimaDirectory, "
             <> "releaseColimaDirectory, colimaDirectoryBinding, admitStoredColimaDockerRoute, releaseColimaContextNamespace, releaseColimaReleasedNamespaces, colimaCacheKey, colimaTemporaryKey,"
-      )
+        )
     , ("HostBootstrap.Ensure.Colima.Backend.Names", "deriveColimaNames, validColimaProjectProfileName, colimaHomePath,")
     , ("HostBootstrap.Reconcile.Error", "ReconcileError (..), ConflictDetail (..), SafetyDetail (..), UnsupportedDetail (..), FailureDetail (..), RecoveryDisposition (..),")
     ]

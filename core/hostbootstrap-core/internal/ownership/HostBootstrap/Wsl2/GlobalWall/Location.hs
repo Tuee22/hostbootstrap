@@ -49,10 +49,11 @@ hostWallProtectedStore = hostWallStore
 hostWallActiveRecordKey :: HostWallLocation -> RecordKey
 hostWallActiveRecordKey = hostWallActiveKey
 
--- | Observe the canonical active record inside the caller's live entry.
---
--- This projection returns presence only: no record key, store or mutation
--- authority leaves it. Malformed retained bytes still mean ownership remains.
+{- | Observe the canonical active record inside the caller's live entry.
+
+This projection returns presence only: no record key, store or mutation
+authority leaves it. Malformed retained bytes still mean ownership remains.
+-}
 hostWallOwnershipPresent :: ProtectedSession session -> IO (Either ProtectedError Bool)
 hostWallOwnershipPresent session = case mkRecordKey wallActiveRecordKey of
     Left failure -> pure (Left failure)

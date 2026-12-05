@@ -70,8 +70,8 @@
   an engine-owned settled reverse, protected invocation rotation, exact snapshot rebind, and second forward;
   the assertion surface receives no lifecycle authority.
 - `SecretRef scope` carries references rather than raw secret `Text`, and core never resolves secrets.
-  `TestPlaintext` requires exact `HarnessConfigAuthority projectId runId`; the Production schema has no
-  plaintext constructor. Root assembly is scope-safe now, and authenticated config refinement can produce
+  `testPlaintextSecret` requires exact `HarnessConfigAuthority projectId runId` and builds the hidden
+  `ScopedTestPlaintext` constructor; the Production schema has no plaintext constructor. Root assembly is scope-safe now, and authenticated config refinement can produce
   exact `ChildPlanAuthority`. The standalone `AuthenticatedRootScope` signer/verifier is implemented in the
   Handoff facade and adopted by the unchanged four-field Offer plus private Relay/Receiver. The recursive
   catalog, rooted recovery carrier, and storeless child execution are owned by the lifecycle phases.
@@ -204,42 +204,19 @@ project-specific field, and in particular **no generic
 `message : Text` on the demo's own `cfg` stays mandatory and strict-decoded, while its closed consumer
 set makes it available to the service-projection plan and Web handler without exposing unrelated fields.
 
-> **WRONG** — a generic core escape hatch the project writes through:
->
-> ```haskell
-> -- core
-> data ProjectConfig = ProjectConfig { …, extra :: Map Text Text }  -- demo stuffs "message" here
-> -- web handler
-> message = fromMaybe "" (Map.lookup "message" (extra cfg))  -- runtime Maybe; "" when absent
-> ```
+> **WRONG** — a generic core escape hatch the project writes through: core's project configuration carries a
+> free-form `extra` map of text to text, the demo stuffs `message` into it, and the web handler reads it back with a map
+> lookup that defaults to the empty string when the key is absent.
 >
 > This re-couples core to a demo concern, makes the message optional at decode time, and is deleted by the
 > very phase that moves `cfg` out of core.
 >
 > **RIGHT (implemented)** — `message` is a typed mandatory field of the demo's own `ProjectConfig`, and
-> the Web role's own record carries it to the handler. Abridged from
-> [the demo's service registry](../../demo/src/HostBootstrapDemo/Commands.hs):
->
-> ```haskell
-> -- the Web role's own fields (the demo's role record)
-> data WebRoleFields = WebRoleFields
->     { servedMessage :: T.Text
->     , webParameters :: WebServiceConfig
->     }
->
-> -- projection, registered through serviceProgramDefinition
-> selectWeb cfg =
->     case Context.contextKind (context cfg) of
->         Context.ClusterService ->
->             Right (Just WebRoleFields{servedMessage = message cfg, webParameters = webServiceConfig cfg})
->         _ -> Right Nothing
->
-> -- handler: sees only the role record inside RoleParams
-> runWeb params =
->     let fields = roleParamsValue params
->      in withReadyServiceHandles $ \ready ->
->             serve [(requiredListener ready, serveWebWithConfig (servedMessage fields) (webParameters fields))]
-> ```
+> the Web role's own record carries it to the handler. In
+> [the demo's service registry](../../demo/src/HostBootstrapDemo/Commands.hs) the role record `WebRoleFields` holds
+> `servedMessage` and `webParameters`; the projection `selectWeb`, registered through `serviceProgramDefinition`, returns
+> that record only in the cluster-service context and nothing in any other context; and the handler `runWeb` sees only the
+> role record inside `RoleParams`, reading it with `roleParamsValue` and serving `servedMessage` with `webParameters`.
 >
 > `serviceProgramDefinition` takes the projection as `forall scope. cfg scope -> Either String (Maybe
 > fields)`, so one definition serves Production and every Harness scope. Child-local codec validation
@@ -451,10 +428,11 @@ projection, reflected role-field codec, and handler. The service request chain h
 4. The selected closed `ServiceProgram` runs under a
    `VerifiedServicePlacement scope specDigest planId frame revision instanceId service permittedEffects`,
    whose `authorizeServiceEffects` producer proves the handler's exact effect row is authorized.
-5. Before Acquire, the signed placement's `permittedEffects` ceiling conservatively derives the
-   acquisition plan's lease requirement; callers cannot choose a no-lease branch, and Serve can select
-   only a row proved within that same ceiling.
-6. The core-owned engine `runRoleLifecycle` consumes the `RolePlan`, that placement, the one-use
+5. Before Prereq, `authorizeServiceEffects` admits the declared row against the signed placement's
+   `permittedEffects` ceiling and derives the lease requirement from that declared row; callers cannot choose
+   a no-lease branch for a row that names an exclusive effect, and Serve can select only a row proved within
+   the ceiling.
+6. The core-owned engine `runRoleLifecycle` consumes the `RolePlan`, that placement, the authorization's lease requirement, the one-use
    `RoleCursor scope planId frame instanceId PrereqPhase`, and the project's `RoleEngine`, and returns only
    a `RoleExitReport`; every `RoleServeOutcome` advances into Drain.
 7. Each mutating effect seals its exact target and arguments under a call digest and threads every
@@ -518,7 +496,7 @@ configured stable IDs (currently `hello-world` and `hello-universe`) into the ty
 The expected served message is read from the generated config after bring-up, rather than conflating an
 assertion value with the stable variant identity. A
 secrets-strict consumer reads `test-secrets.dhall` through the declared-input capability and can
-construct `TestPlaintext` only with the matching Harness config authority. See
+build a plaintext reference with `testPlaintextSecret` only with the matching Harness config authority. See
 [harness_workflow.md](harness_workflow.md) for the full flow and [secrets.md](../engineering/secrets.md)
 for the secrets seam.
 

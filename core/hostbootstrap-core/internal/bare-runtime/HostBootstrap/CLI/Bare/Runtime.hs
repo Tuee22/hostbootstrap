@@ -42,14 +42,23 @@ runtimeExposureAssertionWith runCommand refuse cluster = do
       where
         startWorkers = forM names $ \name -> do
             answer <- newEmptyMVar
-            thread <- forkFinally
-                ( runCommand
-                    [ "container", "run", "--detach", "--name", name
-                    , "--publish", "127.0.0.1::20000/tcp", "--entrypoint", "/bin/sleep"
-                    , image, "infinity"
-                    ]
-                )
-                (putMVar answer)
+            thread <-
+                forkFinally
+                    ( runCommand
+                        [ "container"
+                        , "run"
+                        , "--detach"
+                        , "--name"
+                        , name
+                        , "--publish"
+                        , "127.0.0.1::20000/tcp"
+                        , "--entrypoint"
+                        , "/bin/sleep"
+                        , image
+                        , "infinity"
+                        ]
+                    )
+                    (putMVar answer)
             pure (thread, answer)
         stopWorkers workers = do
             mapM_ (killThread . fst) workers
@@ -92,4 +101,3 @@ successfulLine operation outcome = case outcome of
         [line] | stdoutText == line <> "\n" -> Right line
         _ -> Left ("cluster-live: " <> operation <> " returned malformed output")
     Right (ExitSuccess, _, err) -> Left ("cluster-live: " <> operation <> " wrote stderr on success: " <> err)
-

@@ -28,6 +28,7 @@ import Data.Text (Text)
 import HostBootstrap.Config.Fields.Internal (
     RoleCodec (..),
     RoleParams,
+    ScopeKind,
  )
 import HostBootstrap.Config.Schema.Internal (
     RecoverySpecReindex,
@@ -98,7 +99,7 @@ The retained digest is what makes a relabelling checkable even for a project
 that registers no service at all.
 -}
 data FinalizedServiceRegistry scope specDigest cfg
-    = FinalizedServiceRegistry Text [FinalizedServiceDefinition scope specDigest cfg]
+    = FinalizedServiceRegistry Text ScopeKind [FinalizedServiceDefinition scope specDigest cfg]
 
 type role FinalizedServiceRegistry nominal nominal nominal
 
@@ -115,9 +116,9 @@ reindexFinalizedServiceRegistryKernel ::
     RecoverySpecReindex targetSpecDigest ->
     FinalizedServiceRegistry scope sourceSpecDigest cfg ->
     Either (Text, Text) (FinalizedServiceRegistry scope targetSpecDigest cfg)
-reindexFinalizedServiceRegistryKernel token (FinalizedServiceRegistry retained definitions)
+reindexFinalizedServiceRegistryKernel token (FinalizedServiceRegistry retained kind definitions)
     | expected /= retained = Left (expected, retained)
-    | otherwise = FinalizedServiceRegistry retained <$> traverse relabel definitions
+    | otherwise = FinalizedServiceRegistry retained kind <$> traverse relabel definitions
   where
     expected = recoverySpecReindexDigestKernel token
     relabel (FinalizedServiceDefinition identity select effects run codec)

@@ -150,7 +150,8 @@ validateTrustedProtocol layout protocol = case protocol of
         require (validFormulaPath layout "lima" "limactl" limaPath) "resolver-lima-path"
         validateHelpers
             (nub (map takeDirectory [colimaPath, limaPath, dockerPath] ++ [protocolHomebrewRoot layout </> "bin"] ++ protocolSystemHelpers layout))
-            helperPath bindings
+            helperPath
+            bindings
   where
     validateTool (ResolvedTool path (TrustedToolIdentity device inode)) = do
         require (validCanonicalPath path) "resolver-tool-path"
@@ -197,7 +198,6 @@ parseHelperBindings encoded = traverse parseBinding (splitOn ';' encoded)
                 ResolvedTool resolvedPath identity <- parseTool path device inode
                 Right (TrustedDirectoryBinding resolvedPath identity)
             _ -> Left "resolver-helper-binding-shape"
-
 
 validCanonicalPath :: FilePath -> Bool
 validCanonicalPath path =

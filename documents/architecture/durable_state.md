@@ -329,11 +329,9 @@ remaining validation and managed reverse integration are tracked in
   `withProviderShareSettlement`, derives a fresh provider capability, and narrows it through
   `discoverStrongAliasBackend` for `reconcileNodeGuestAlias` before registering the share's runtime
   dependency.
-- The demo's `copy-source` action chooses its alias route by provider. Incus and Lima run only the managed
-  route (`runExactVmShare`). WSL2 first runs the compatibility route (`reconcileShippedDurableAlias`, which
-  waits for the share, probes it mounted and writable, and runs the shipped alias ownership transaction
-  directly) and then the managed route. Both routes reach the alias through the same shipped ownership row
-  and the same authority record; the per-backend view is canonical in
+- The demo's `copy-source` action uses the managed route (`runExactVmShare`) for Incus, Lima, and WSL2.
+  It binds the share effect before mounting and the alias effect once the share settles. The alias reaches
+  the shipped ownership row and authority record through that prepared gate. The per-backend view is in
   [ownership invariant](ownership_invariant.md#per-backend-clause-matrix).
 - Provider and direct-host paths create the host durable root. Provider guests establish
   `/var/tmp/hostbootstrap-demo-data`; the direct-host Docker handoff consumes the typed canonical path.

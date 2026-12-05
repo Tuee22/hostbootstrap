@@ -11,5 +11,8 @@ bad ::
     OwnershipReceipt scope planId oldId oldResource ->
     Either ReconcileError ()
 bad planned handle receipt =
-    withPlannedReboundManagedResourceEvidence planned handle receipt
+    withPlannedReboundManagedResourceEvidence
+        planned
+        handle
+        receipt
         (\rebound _ -> requiresRunning rebound)

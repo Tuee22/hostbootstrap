@@ -152,8 +152,9 @@ managedClusterReceipt ::
     OwnershipReceipt scope planId clusterId ClusterResource
 managedClusterReceipt (ManagedClusterHandle _ receipt _) = receipt
 
--- | The retained runtime identity, independently of the journal generation.
--- This ordinary text projection grants no ownership or mutation authority.
+{- | The retained runtime identity, independently of the journal generation.
+This ordinary text projection grants no ownership or mutation authority.
+-}
 managedClusterBackendIdentity ::
     ManagedClusterHandle scope planId clusterId phase ->
     Text

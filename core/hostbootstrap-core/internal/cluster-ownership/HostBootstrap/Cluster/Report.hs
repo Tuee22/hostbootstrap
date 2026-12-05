@@ -65,7 +65,7 @@ import Data.List (nub, sort)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
-import HostBootstrap.Effect.Run (CapturedRun (capturedExit, capturedStderr, capturedStdout), BoundedRun (..))
+import HostBootstrap.Effect.Run (BoundedRun (..), CapturedRun (capturedExit, capturedStderr, capturedStdout))
 import HostBootstrap.Ownership.Object (
     ObjectIdentity,
     mkObjectIdentity,

@@ -13,12 +13,11 @@ guard rather than restating what the guard decides.
 -}
 module ProviderCommandSpec (tests) where
 
-import qualified Data.Aeson as Aeson
 import Data.Aeson ((.=))
+import qualified Data.Aeson as Aeson
+import Data.List (isInfixOf)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
-import HostBootstrap.Ownership.Object (mkOwnerClaim, ownerClaimText)
-import Data.List (isInfixOf)
 import HostBootstrap.Effect.Vocabulary (
     EffectFrame (OuterHost),
     EffectStdio (CaptureStreams),
@@ -26,6 +25,7 @@ import HostBootstrap.Effect.Vocabulary (
     HostCommand (commandArguments, commandFrame, commandStdio, commandTarget),
  )
 import HostBootstrap.HostTool (HostTool (Incus, Lima, Wsl))
+import HostBootstrap.Ownership.Object (mkOwnerClaim, ownerClaimText)
 import HostBootstrap.Substrate.Provider.Command
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -57,8 +57,8 @@ guestVmCommandTests =
     , testCase "WSL install names exactly the owned location and disk budget" $ do
         let command = installWslInstanceCommand "demo" "C:\\owned path\\demo" "40GB"
         commandTarget command @?= ToolTarget Wsl
-        commandArguments command @?=
-            ["--install", "-d", "Ubuntu-24.04", "--name", "demo", "--location", "C:\\owned path\\demo", "--no-launch", "--vhd-size", "40GB"]
+        commandArguments command
+            @?= ["--install", "-d", "Ubuntu-24.04", "--name", "demo", "--location", "C:\\owned path\\demo", "--no-launch", "--vhd-size", "40GB"]
         commandStdio command @?= CaptureStreams ""
         commandFrame command @?= OuterHost
     ]
@@ -70,16 +70,20 @@ guestVmCommandTests =
                 commandFrame command @?= OuterHost
                 let CaptureStreams stdin = commandStdio command
                     decoded = Aeson.eitherDecodeStrict' (TextEncoding.encodeUtf8 (Text.pack stdin)) :: Either String Aeson.Value
-                    expected = Aeson.object
-                        [ "base" .= (["template:_images/ubuntu-24.04"] :: [String])
-                        , "vmType" .= ("vz" :: String), "cpus" .= (2 :: Int)
-                        , "memory" .= ("4GiB" :: String), "disk" .= ("40GiB" :: String)
-                        , "containerd" .= Aeson.object ["system" .= False, "user" .= False]
-                        , "mounts" .= [Aeson.object ["location" .= source, "mountPoint" .= ("/srv/guest data" :: String), "writable" .= True]]
-                        , "env" .= Aeson.object ["HOSTBOOTSTRAP_OWNER" .= ownerClaimText claim]
-                        ]
+                    expected =
+                        Aeson.object
+                            [ "base" .= (["template:_images/ubuntu-24.04"] :: [String])
+                            , "vmType" .= ("vz" :: String)
+                            , "cpus" .= (2 :: Int)
+                            , "memory" .= ("4GiB" :: String)
+                            , "disk" .= ("40GiB" :: String)
+                            , "containerd" .= Aeson.object ["system" .= False, "user" .= False]
+                            , "mounts" .= [Aeson.object ["location" .= source, "mountPoint" .= ("/srv/guest data" :: String), "writable" .= True]]
+                            , "env" .= Aeson.object ["HOSTBOOTSTRAP_OWNER" .= ownerClaimText claim]
+                            ]
                 decoded @?= Right expected
-                assertBool "the create-only command must not start or edit an existing instance"
+                assertBool
+                    "the create-only command must not start or edit an existing instance"
                     (not (any (\argument -> elem argument ["start", "--set", "--param"]) (commandArguments command)))
            | (label, source) <-
                 [ ("a simple host path", "/host/data")

@@ -92,7 +92,6 @@ module HostBootstrap.Substrate.Provider (
     stageFileEffects,
     vmShellArgs,
     windowsPathToWslMount,
-
 )
 where
 
@@ -673,8 +672,9 @@ data RebootReadyPlan = RebootReadyPlan
 data ProviderWallDimension = ProviderCpuWall | ProviderMemoryWall | ProviderStorageWall
     deriving (Eq, Show)
 
--- | A direct host reports its unsupported walls for the requested envelope;
--- other providers delegate wall application to their described effects.
+{- | A direct host reports its unsupported walls for the requested envelope;
+other providers delegate wall application to their described effects.
+-}
 data ProviderWallDecision
     = ProviderWallsDelegated
     | DirectHostWallsUnsupported ResourceEnvelope [ProviderWallDimension]
@@ -717,7 +717,6 @@ planProviderDelete provider resources =
 -- | Project a durable host path through the selected provider boundary.
 planProviderShare :: SubstrateProvider -> FilePath -> Either ProviderError HostPathShare
 planProviderShare provider source = Right (spShare provider source)
-
 
 unsupportedProvider :: ProviderOperation -> SubstrateProvider -> String -> Either ProviderError a
 unsupportedProvider operation provider cause =

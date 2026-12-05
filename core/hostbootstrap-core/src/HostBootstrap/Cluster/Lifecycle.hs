@@ -797,7 +797,9 @@ teardown Delete plan
 -- Refuse ambiguous lexical paths rather than guessing how their parents resolve.
 unsafeRemoval :: FilePath -> FilePath -> Bool
 unsafeRemoval removal durable =
-    null removal || null durable || isAbsolute removal /= isAbsolute durable
+    null removal
+        || null durable
+        || isAbsolute removal /= isAbsolute durable
         || any (== "..") (components removal <> components durable)
         || isAncestor (components removal) (components durable)
   where
@@ -927,4 +929,3 @@ clusterNodeCordonArgs plan resources = do
     let names = clusterNodeNames plan
     perNode <- clusterNodeBudgetShare (length names) budget
     traverse (`kindNodeCordonArgsForBudget` perNode) names
-

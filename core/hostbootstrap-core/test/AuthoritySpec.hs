@@ -23,7 +23,7 @@ import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Char8 as ByteStringChar8
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.Char (toLower)
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, nub, sort)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NonEmpty
@@ -54,29 +54,44 @@ import qualified HostBootstrap.Authority.Testing as AuthorityFixture
 import HostBootstrap.Config.Class (ProjectCfg (withProductionProjectCodec, withHarnessProjectCodec), ProjectCodec)
 import HostBootstrap.Config.Schema (ValidatedConfig, VerifiedConfigWire, validatedConfigDigest, validatedConfigValue, withValidatedConfig)
 import HostBootstrap.Config.Vocab (Production, harnessConfigAuthority)
+import qualified HostBootstrap.Config.Vocab as V
 import qualified HostBootstrap.Context as Context
 import qualified HostBootstrap.Handoff as Handoff
 import qualified HostBootstrap.Harness.Ownership.Internal as Close
 import HostBootstrap.DocValidator (findRepoRoot)
+import HostBootstrap.Digest (frameWire, sha256Hex)
 import qualified HostBootstrap.Lifecycle.Context as LifecycleContext
 import HostBootstrap.Lifecycle.Mode
 import HostBootstrap.Lifecycle.Session (
+    IntentOrigin (NoHistory),
     ProjectJournalState (ClosedProject, ClosingProject),
-    SessionError (SessionAcquisitionBindingMismatch, SessionProjectClosing, SessionStaleCursorVersion, SessionStillOpen),
+    SessionError (SessionAcquisitionBindingMismatch, SessionFenceSuperseded, SessionProjectClosing, SessionStaleCursorVersion, SessionStillOpen),
     VerifiedAllSessionsClosed,
     admissionPlanDigest,
     beginClosingProject,
+    establishInitialFence,
+    fenceEpochWord,
+    foldRehydratedResourceSet,
+    manifestSessionId,
+    manifestSessionIsOpen,
+    manifestSessions,
     openOperationSession,
     openProjectJournal,
+    operationSessionId,
     readProjectJournalState,
     recordClosedProject,
+    registerOperationIntent,
     sessionErrorMessage,
     verifyAllSessionsClosed,
+    verifySessionManifest,
+    withPreparedGate,
     withRehydratedResourceSet,
  )
+import qualified HostBootstrap.Lifecycle.Session.Testing as TransactionFixture
 import HostBootstrap.Lift (localContext)
 import HostBootstrap.ProjectPlan (
     PlanDraft,
+    PlanError (PlanDraftConfigurationMismatch),
     PlannedResourceKind (ClusterResourceKind),
     ProjectPlan,
     forward,
@@ -91,7 +106,7 @@ import HostBootstrap.ProjectPlan (
  )
 import HostBootstrap.ProjectPlan.Construct (withProjectPlan)
 import HostBootstrap.ProjectPlan.Frame (projectFrameId, withCurrentFrame)
-import HostBootstrap.ProjectPlan.Snapshot (SnapshotError (SnapshotVerificationError), withPersistedPlanSnapshot, withRestartedBoundPlanSnapshot)
+import HostBootstrap.ProjectPlan.Snapshot (BoundPlanSnapshot, SnapshotError (SnapshotVerificationError), withPersistedPlanSnapshot, withRestartedBoundPlanSnapshot)
 import HostBootstrap.ProjectRoot (canonicalProjectRootPath, withCanonicalProjectRoot)
 import HostBootstrap.Protected
 import HostBootstrap.Reconcile (
@@ -121,6 +136,8 @@ import HostBootstrap.Step (
     operationKeyText,
  )
 import qualified TestLifecyclePlan
+import ResourceRecordSpec (writeRawOpenRevision)
+import qualified HostBootstrap.Lifecycle.Session as SessionKernel
 import qualified SessionSpec as TransactionFixture
 import qualified TeardownSpec as TeardownFixture
 import SealedExportInventory (pinnedExportLists)
@@ -145,7 +162,7 @@ import System.IO (hFlush, hGetLine, hPutStrLn, stderr, stdout)
 import System.Process (CreateProcess (std_err, std_out), StdStream (CreatePipe), cleanupProcess, createProcess, getProcessExitCode, proc, readProcessWithExitCode, spawnProcess, terminateProcess, waitForProcess)
 import GHC.IO.Exception (IOErrorType (UnsupportedOperation))
 import GHC.IO.Handle.Lock (FileLockingNotSupported (FileLockingNotSupported))
-import System.IO.Error (doesNotExistErrorType, mkIOError, permissionErrorType)
+import System.IO.Error (doesNotExistErrorType, ioeGetErrorString, mkIOError, permissionErrorType)
 #ifndef mingw32_HOST_OS
 import System.Posix.Files (setFileMode)
 import System.Posix.User (getEffectiveUserID)
@@ -284,6 +301,9 @@ runModeProfileProbe storeRoot profile reasonPath = do
     report (Left failure) = do
         writeFile reasonPath (Text.unpack (modeErrorMessage failure))
         exitWith (ExitFailure 4)
+
+-- | The runtime shape of a settled forest, so a test can present one with no frames.
+data EmptyForestFixture = EmptyForestFixture Text.Text [Text.Text] Int Int
 
 tests :: TestTree
 tests =
@@ -2205,9 +2225,9 @@ authorityFixtureTokens =
     , "invocationKey", ","
     , "reservationIdentity", ","
     , "reserveCommandInvocationKernel", ","
+    , "rootScopeEpochWord", ","
     , "rootScopeProjectName", ","
     , "rootScopeStoreIdentity", ","
-    , "rootScopeEpochWord", ","
     , "withExistingVerifiedRootInvocationKernel", ","
     , "withFreshBrokerEpochKernel", ","
     , "withInstalledProjectKernel", ","
@@ -3522,10 +3542,16 @@ modeCases =
     , testGroup "lifecycle profiles require their exact live unbound lease" profileLeaseRefusalCases
     , pendingDestroyProfileCase
     , noncanonicalRunRecoveryCase
-    , productionCloseRecoveryCase 0
-    , productionCloseRecoveryCase 1
-    , productionCloseRecoveryCase 2
-    , productionCloseRecoveryCase 3
+    , productionCloseRecoveryCase 0 True
+    , productionCloseRecoveryCase 0 False
+    , productionCloseRecoveryCase 1 True
+    , productionCloseRecoveryCase 1 False
+    , productionCloseRecoveryCase 2 True
+    , productionCloseRecoveryCase 2 False
+    , productionCloseRecoveryCase 3 True
+    , productionCloseRecoveryCase 3 False
+    , productionReopenRecoveryCase 0
+    , productionReopenRecoveryCase 1
     , testCase "pre-effect Production closure refuses another protected store" $
         withStore $ \firstStore -> withStore $ \secondStore ->
             Fixture.withFixtureInstalledProject $ \project -> do
@@ -3545,13 +3571,29 @@ modeCases =
         withStore $ \store -> Fixture.withFixtureInstalledProject $ \project -> do
             outcome <- try (withProductionRoot store project ProjectUp (\_ -> throwIO (userError "pre-effect fixture"))) :: IO (Either IOException (Either ModeError ()))
             case outcome of
-                Left _ -> pure ()
+                Left failure -> ioeGetErrorString failure @?= "pre-effect fixture"
                 Right other -> assertFailure ("expected the original exception, got " <> show other)
             checked <- withProtectedEntry' store $ \session -> do
                 key <- either (assertFailure . show) pure (mkRecordKey ("mode." <> installedProjectName project))
                 readProtectedRecord session key >>= (@?= Right Nothing)
                 pure (Right ())
             checked @?= Right ()
+    , testCase "a failed pre-effect release reaches the caller beside the failure that caused it" $
+        withStore $ \store -> Fixture.withFixtureInstalledProject $ \project -> do
+            outcome <- withProductionRoot store project ProjectUp $ \_ -> do
+                -- Losing the mode record makes the bracket's own pre-effect release refuse.
+                modeKey <- either (assertFailure . show) pure (mkRecordKey ("mode." <> installedProjectName project))
+                _ <- withProtectedEntry' store $ \session -> do
+                    held <- expectRight =<< readProtectedRecord session modeKey
+                    record <- maybe (assertFailure "the mode record was not held") pure held
+                    _ <- expectRight =<< compareAndDeleteProtectedRecord session modeKey (ExpectVersion (protectedRecordVersion record))
+                    pure (Right ())
+                pure (Left (ModeMalformedRecord "callback failure") :: Either ModeError ())
+            case outcome of
+                Left (ModeEvidenceMismatch subject expected _) -> do
+                    subject @?= "Production pre-effect release after a failed invocation"
+                    expected @?= Text.pack (show (ModeMalformedRecord "callback failure"))
+                other -> assertFailure ("expected the release failure beside the original, got " <> show other)
     , testCase "production takes the mode and retains it across a second entry" $
         withStore $ \store ->
             Fixture.withFixtureInstalledProject $ \project -> do
@@ -4219,10 +4261,64 @@ modeCases =
                                 other -> assertFailure ("expected stale epoch refusal, got " <> show other)
                             releaseProductionMode session project fresh
                 outcome @?= Right ()
+    , testCase "a settled Production destroy refuses a foreign plan's proof and a malformed reverse-root intent" $
+        withSystemTempDirectory "hostbootstrap-production-destroy-closure" $ \directory ->
+            withStore $ \store -> Fixture.withFixtureInstalledProject $ \project -> do
+                outcome <- withProductionRoot store project ProjectUp $ \production -> do
+                    rooted <- withCanonicalProjectRoot (directory </> "fixture.dhall") directory $ \canonicalRoot -> do
+                        let rootAuthority = productionRootAuthority production
+                            unbound = productionRootUnboundLease production
+                            -- The snapshot is persisted under the Up root; only the verb phantom differs for the destroy proof.
+                            destroyAuthority = unsafeCoerce rootAuthority
+                            value = Fixture.defaultProjectConfig (installedProjectName project)
+                                (Text.pack (canonicalProjectRootPath canonicalRoot)) Context.HostOrchestrator
+                            exactContext = Fixture.context value
+                            stepPlan = either (error . show) id $ mkStepPlan
+                                [contextInitStep "destroy" (StepFrame (Text.unpack (Context.currentFrame exactContext)) "Host orchestrator") (const (pure StepChanged))]
+                        opened <- withProductionLifecycleProfile
+                            (rootScopeAuthority rootAuthority) (productionActiveMode (productionRootModeLease production)) unbound $ \profile ->
+                                withProductionProjectCodec @Fixture.ProjectConfig $ \codec -> do
+                                    validated <- withValidatedConfig codec value $ \_ config -> do
+                                        drafts <- expectRight (planDraftsFromValidatedBuilder canonicalRoot config (\_ _ -> Right stepPlan))
+                                        action <- expectRight $ withProjectPlan profile canonicalRoot config drafts $ \plan -> do
+                                            let digest = stablePlanSnapshotDigest (renderSnapshot plan)
+                                            admitted <- withPersistedPlanSnapshot rootAuthority unbound plan $ \_ _ _ bound _ -> do
+                                                currentAction <- expectRight $ withCurrentFrame plan exactContext $ \current _ _ -> do
+                                                    let projection = Teardown.teardownPlan plan current ProjectDestroy
+                                                    forest <- either (assertFailure . Teardown.teardownErrorMessage) pure (Teardown.openTeardownForest projection)
+                                                    completed <- Teardown.driveTeardownForest forest
+                                                        (\_ -> pure Teardown.TeardownReleased)
+                                                        (\_ _ -> pure Teardown.TeardownReleased)
+                                                        (\_ _ -> pure (Left "unexpected child descent"))
+                                                        (\_ _ -> pure ()) >>= either (assertFailure . show) pure
+                                                    subtree <- either (assertFailure . Teardown.teardownErrorMessage) pure (Teardown.verifySubtreeSettled projection completed)
+                                                    settled <- either (assertFailure . Teardown.teardownErrorMessage) pure (Teardown.verifyDestroySettled plan current subtree)
+                                                    sessions <- expectRight =<< (expectRight =<< withProtectedEntry' store (\session -> Right <$> verifyAllSessionsClosedHere digest session))
+                                                    otherSessions <- expectRight =<< (expectRight =<< withProtectedEntry' store (\session -> Right <$> verifyAllSessionsClosedHere "other-plan" session))
+                                                    -- A closed-session proof taken for another plan cannot authorize this closure.
+                                                    case authorizeProductionDestroy destroyAuthority bound otherSessions settled of
+                                                        Left refusal -> refusal @?= ModeSnapshotMismatch digest "other-plan"
+                                                        Right _ -> assertFailure "a proof for another plan authorized the Production destroy closure"
+                                                    authorization <- expectRight (authorizeProductionDestroy destroyAuthority bound sessions settled)
+                                                    -- The retained intent is undecodable, so the release names its key rather than reporting progress.
+                                                    encodedProject <- expectRight (mkRecordName (installedProjectName project))
+                                                    intentKey <- expectKey ("reverse-root." <> encodedProject <> ".production")
+                                                    released <- expectRight =<< withProtectedEntry' store (\session -> do
+                                                        _ <- expectRight =<< compareAndSwapProtectedRecord session intentKey ExpectAbsent (ByteString.pack [0xff])
+                                                        Right <$> releaseProductionMode session project authorization)
+                                                    released @?= Left (ModeMalformedRecord (recordKeyText intentKey))
+                                                currentAction
+                                            expectRight admitted
+                                        action
+                                    either (assertFailure . show) pure validated
+                        expectRight opened >>= id
+                    either (assertFailure . show) pure rooted
+                    pure (Right ())
+                outcome @?= Right ()
     , testCase "production mode is released, so a harness run may then start" $
         withStore $ \store ->
             Fixture.withFixtureInstalledProject $ \project -> do
-                _ <-
+                destroyed <-
                     withProductionRoot store project ProjectDestroy $ \root -> do
                         evidence <- authorizeProductionPreEffect root
                         preEffect <- either (assertFailure . show) pure evidence
@@ -4230,6 +4326,12 @@ modeCases =
                             released <- releaseProductionMode session project preEffect
                             released @?= Right ()
                             pure (Right ())
+                destroyed @?= Right ()
+                -- The mode record is gone before the harness sweep runs, so the exclusion is released.
+                encodedProject <- expectRight (mkRecordName (installedProjectName project))
+                modeKey <- expectKey ("mode." <> encodedProject)
+                remaining <- expectRight =<< withProtectedEntry' store (\session -> Right <$> readProtectedRecord session modeKey)
+                fmap protectedRecordBytes (either (const Nothing) id remaining) @?= Nothing
                 swept <- recoverAbandonedHarnessRuns store project neverResolves neverResolves
                 proof <- either (assertFailure . show) pure swept
                 outcome <-
@@ -4245,12 +4347,42 @@ modeCases =
                     other -> assertFailure ("expected harness mode, got " <> show other)
     ]
 
+-- A fresh Production Up reopens a closed journal through one coordinator transaction. Recovery
+-- converges the interrupted reopen to the uninterrupted bytes and leaves the coordinator idle.
+productionReopenRecoveryCase :: Int -> TestTree
+productionReopenRecoveryCase prefix =
+    testCase ("Production journal reopen recovers after " <> show prefix <> " materialized targets") $
+        withStore $ \store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                outcome <- withProductionRoot store project ProjectUp $ \root -> do
+                    authorization <- authorizeProductionPreEffect root >>= either (assertFailure . show) pure
+                    closed <- withProtectedEntry' store $ \session -> releaseProductionMode session project authorization
+                    closed @?= Right ()
+                    let preEffectPlan =
+                            "production-pre-effect/" <> installedProjectName project <> "/"
+                                <> Text.pack (show (brokerEpochWord (rootAuthorityEpoch (productionRootAuthority root))))
+                    (restored, planDigest, verify) <- TransactionFixture.withInterruptedProductionTransaction prefix store $ do
+                        reopened <- withProtectedEntry store $ \session ->
+                            Right <$> SessionKernel.reopenClosedProductionJournalKernel TestLifecyclePlan.acquisitionJournalAdmissionKernel session preEffectPlan
+                        reopened @?= Right (Right ())
+                    planDigest @?= preEffectPlan
+                    -- Any ordinary admission recovers the interrupted reopen before exposing authority.
+                    recovered <- withProtectedEntry restored $ \session -> Right <$> SessionKernel.readProjectJournalState session planDigest
+                    recovered @?= Right (Right SessionKernel.OpenProject)
+                    verify
+                    retried <- withProtectedEntry restored $ \session ->
+                        Right <$> SessionKernel.reopenClosedProductionJournalKernel TestLifecyclePlan.acquisitionJournalAdmissionKernel session planDigest
+                    retried @?= Right (Right ())
+                    verify
+                    pure (Right ())
+                outcome @?= Right ()
+
 -- Every prefix includes the point after mode deletion but before coordinator
 -- commit. Recovery through both Session and ordinary Mode admission converges
 -- on the same versions, and a second read performs no additional close.
-productionCloseRecoveryCase :: Int -> TestTree
-productionCloseRecoveryCase prefix =
-    testCase ("Production closure recovers after " <> show prefix <> " materialized targets") $
+productionCloseRecoveryCase :: Int -> Bool -> TestTree
+productionCloseRecoveryCase prefix throughMode =
+    testCase ("Production closure recovers after " <> show prefix <> " materialized targets through " <> (if throughMode then "Mode admission" else "Session entry")) $
         withStore $ \store ->
             Fixture.withFixtureInstalledProject $ \project -> do
                 outcome <- withProductionRoot store project ProjectUp $ \root -> do
@@ -4258,7 +4390,7 @@ productionCloseRecoveryCase prefix =
                     (restored, planDigest, verify) <- TransactionFixture.withInterruptedProductionTransaction prefix store $ do
                         result <- withProtectedEntry' store $ \session -> releaseProductionMode session project authorization
                         result @?= Right ()
-                    if even prefix
+                    if throughMode
                         then do
                             swept <- recoverAbandonedHarnessRuns restored project neverResolves neverResolves
                             _ <- either (assertFailure . show) pure swept
@@ -4285,12 +4417,19 @@ recoveryCases =
             Fixture.withFixtureInstalledProject $ \project -> do
                 -- Simulate a killed harness run: the bracket recorded its mode
                 -- and unbound lease and then died without closing either.
-                _ <- abandonHarnessRun store project
+                abandoned <- abandonHarnessRun store project
+                (_, heldMode) <- projectRunRecordKeys project abandoned
                 swept <- recoverAbandonedHarnessRuns store project neverResolves neverResolves
                 case swept of
                     Left failure -> assertFailure (show failure)
-                    Right proof -> closedAbandonedHarnessRunsCount proof @?= 1
-    , testCase "a new harness run is refused while an abandoned lease is unresolved" $
+                    Right proof -> do
+                        closedAbandonedHarnessRunsCount proof @?= 1
+                        readModeRecord store heldMode >>= (@?= Right Nothing)
+                        admitted <- withHarnessRoot store project ProjectUp (satisfiedPreconditions project) proof
+                            (\root -> pure (Right (runIdText (harnessRootRunId root))))
+                        successor <- expectRight admitted
+                        assertBool "the admitted root must be a distinct run" (successor /= abandoned)
+    , testCase "a vacant callback cannot sweep an unresolved bound harness lease" $
         withCanonicalSnapshotStore $ \canonical _planDigest store ->
             Fixture.withFixtureInstalledProject $ \project -> do
                 _ <- abandonBoundHarnessRun canonical store project
@@ -4298,6 +4437,83 @@ recoveryCases =
                 case swept of
                     Left (ModeRecoveryRequired _) -> pure ()
                     other -> assertFailure ("expected required recovery, got " <> show other)
+    , testCase "a Harness mode stranded behind a closed lease is released by the next sweep" $
+        abandonedModeRepair True
+    , testCase "a Harness mode stranded before its lease is recorded is released by the next sweep" $
+        abandonedModeRepair False
+    , testCase "malformed harness leases refuse both the sweep and the root without mutation" $
+        forM_ [("bad-lease", "not-a-lease"), (Text.replicate 49 "a", "unbound\t1")] $ \(run, payload) ->
+            withStore $ \store ->
+                Fixture.withFixtureInstalledProject $ \project -> do
+                    stale <- sweep store project
+                    _ <- abandonHarnessRun store project
+                    (key, _) <- projectRunRecordKeys project run
+                    _ <- expectRight =<< withProtectedEntry store
+                        (\session -> compareAndSwapProtectedRecord session key ExpectAbsent payload)
+                    before <- protectedStoreImage store
+                    recovered <- recoverAbandonedHarnessRuns store project neverResolves neverResolves
+                    (() <$ recovered) @?= Left (ModeMalformedRecord (recordKeyText key))
+                    entered <- newIORef False
+                    admitted <- withHarnessRoot store project ProjectUp (satisfiedPreconditions project) stale $ \_ ->
+                        writeIORef entered True >> pure (Right ())
+                    admitted @?= Left (ModeMalformedRecord (recordKeyText key))
+                    readIORef entered >>= (@?= False)
+                    protectedStoreImage store >>= (@?= before)
+    , testCase "a stale sweep proof cannot admit a root after a bound lease is abandoned" $
+        withCanonicalSnapshotStore $ \canonical _planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                stale <- sweep store project
+                (run, _) <- abandonBoundHarnessRun canonical store project
+                (_, heldMode) <- projectRunRecordKeys project run
+                modeRecord <- profileFixtureRecord store heldMode
+                _ <- expectRight =<< withProtectedEntry store
+                    (\session -> compareAndDeleteProtectedRecord session heldMode (ExpectVersion (protectedRecordVersion modeRecord)))
+                before <- protectedStoreImage store
+                entered <- newIORef False
+                admitted <- withHarnessRoot store project ProjectUp (satisfiedPreconditions project) stale $ \_ ->
+                    writeIORef entered True >> pure (Right ())
+                admitted @?= Left (ModeRecoveryRequired run)
+                readIORef entered >>= (@?= False)
+                protectedStoreImage store >>= (@?= before)
+    , testCase "a Production acknowledgment cannot reopen or resume a Harness close" $
+        withCanonicalSnapshotStore $ \canonical planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                (run, _) <- abandonBoundHarnessRun canonical store project
+                encodedProject <- expectRight (mkRecordName (installedProjectName project))
+                encodedRun <- expectRight (mkRecordName run)
+                key <- expectKey ("invocation." <> encodedProject <> recordTupleSeparator <> encodedRun)
+                let scopeRefusal = ModeWrongRecoveryScope "harness" "production terminal acknowledgment wrong-scope"
+                swept <- recoverAbandonedHarnessRuns store project neverResolves $ \lease -> do
+                    incompleteRunLeaseRunText lease @?= run
+                    incompleteRunLeaseKind lease @?= IncompleteBound (canonicalPlanSnapshotSpecDigest canonical) planDigest
+                    withAbandonedHarnessRun store project lease $ \reopened -> do
+                        _ <- expectRight =<< withProtectedEntry store
+                            (\session -> compareAndSwapProtectedRecord session key ExpectAbsent "ack\twrong-scope")
+                        before <- protectedStoreImage store
+                        resumed <- withProtectedEntry' store $ \session ->
+                            resumeHarnessClose session project (abandonedHarnessCloseRoot reopened)
+                                (abandonedHarnessModeLease reopened) (abandonedHarnessBoundLease reopened) 9
+                        (() <$ resumed) @?= Left (ModeClosureMismatch "harness closing epoch 9" "production acknowledgment wrong-scope")
+                        refused <- withAbandonedHarnessRun store project lease $ \_ ->
+                            assertFailure "cross-scope recovery entered its callback"
+                        refused @?= Left scopeRefusal
+                        protectedStoreImage store >>= (@?= before)
+                        pure refused
+                (() <$ swept) @?= Left scopeRefusal
+    , testCase "a bound run without its mode refuses before allocating a new broker" $
+        withCanonicalSnapshotStore $ \canonical _planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                (run, _) <- abandonBoundHarnessRun canonical store project
+                (_, heldMode) <- projectRunRecordKeys project run
+                modeRecord <- profileFixtureRecord store heldMode
+                _ <- expectRight =<< withProtectedEntry store
+                    (\session -> compareAndDeleteProtectedRecord session heldMode (ExpectVersion (protectedRecordVersion modeRecord)))
+                before <- protectedStoreImage store
+                swept <- recoverAbandonedHarnessRuns store project neverResolves $ \lease ->
+                    withAbandonedHarnessRun store project lease $ \_ ->
+                        assertFailure "a torn mode/lease pair reached the recovery callback"
+                (() <$ swept) @?= Left (ModeHeldByAnother "none" ("harness:" <> run))
+                protectedStoreImage store >>= (@?= before)
     , testCase "a bound abandoned lease is resolved through the caller's fold" $
         withCanonicalSnapshotStore $ \canonical _planDigest store ->
             Fixture.withFixtureInstalledProject $ \project -> do
@@ -4316,9 +4532,13 @@ recoveryCases =
         withCanonicalSnapshotStore $ \canonical planDigest store ->
             Fixture.withFixtureInstalledProject $ \project -> do
                 (run, abandonedEpoch) <- abandonBoundHarnessRun canonical store project
+                calls <- newIORef (0 :: Int)
                 swept <-
-                    recoverAbandonedHarnessRuns store project neverResolves $ \lease ->
+                    recoverAbandonedHarnessRuns store project neverResolves $ \lease -> do
+                        incompleteRunLeaseRunText lease @?= run
+                        incompleteRunLeaseKind lease @?= IncompleteBound (canonicalPlanSnapshotSpecDigest canonical) planDigest
                         withAbandonedHarnessRun store project lease $ \reopened -> do
+                            modifyIORef' calls (+ 1)
                             runIdText (abandonedHarnessRunId reopened) @?= run
                             -- The exact old snapshot, read back durably rather
                             -- than reconstructed from the current config.
@@ -4358,6 +4578,7 @@ recoveryCases =
                             pure (Right ())
                 -- Reopening resolves nothing on its own, so the sweep still
                 -- refuses: the recheck is what makes a no-op callback fail.
+                readIORef calls >>= (@?= 1)
                 case swept of
                     Left (ModeRecoveryRequired named) ->
                         assertBool
@@ -4367,14 +4588,18 @@ recoveryCases =
     , testCase "an unbound lease cannot be reopened; only the sweep may close it" $
         withStore $ \store ->
             Fixture.withFixtureInstalledProject $ \project -> do
-                _ <- abandonHarnessRun store project
+                run <- abandonHarnessRun store project
+                calls <- newIORef (0 :: Int)
                 swept <-
                     recoverAbandonedHarnessRuns
                         store
                         project
                         ( \lease -> do
+                            modifyIORef' calls (+ 1)
+                            incompleteRunLeaseRunText lease @?= run
+                            incompleteRunLeaseKind lease @?= IncompleteUnbound
                             refused <-
-                                withAbandonedHarnessRun store project lease (\_ -> pure (Right ()))
+                                withAbandonedHarnessRun store project lease (\_ -> assertFailure "unbound run reopened" :: IO (Either ModeError ()))
                             case refused of
                                 -- No snapshot exists, so there is nothing to
                                 -- reopen: 'verifyUnboundLeaseHasNoEffects' is the
@@ -4387,8 +4612,106 @@ recoveryCases =
                                         ("expected an unbound refusal, got " <> show other)
                         )
                         neverResolves
+                readIORef calls >>= (@?= 1)
                 proof <- either (assertFailure . show) pure swept
                 closedAbandonedHarnessRunsCount proof @?= 1
+    , testCase "a harness lease holding frozen bytes refuses the sweep naming its key and changes nothing" $
+        withCanonicalSnapshotStore $ \canonical _planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                _ <- abandonBoundHarnessRun canonical store project
+                leaseKey <- withProtectedEntry' store $ \session -> do
+                    keys <- expectRight =<< listProtectedRecords session
+                    case filter (Text.isPrefixOf "lease." . recordKeyText) keys of
+                        [only] -> do
+                            record <- maybe (assertFailure "the lease record disappeared") pure =<< expectRight =<< readProtectedRecord session only
+                            _ <-
+                                expectRight
+                                    =<< compareAndSwapProtectedRecord
+                                        session
+                                        only
+                                        (ExpectVersion (protectedRecordVersion record))
+                                        "frozen\t1\tkey\tset\told-spec\told-plan\tnew-spec\tnew-plan"
+                            pure (Right only)
+                        other -> assertFailure ("expected exactly one harness lease, found " <> show (map recordKeyText other))
+                key <- expectRight leaseKey
+                before <- protectedStoreImage store
+                swept <- recoverAbandonedHarnessRuns store project neverResolves neverResolves
+                (() <$ swept) @?= Left (ModeMalformedRecord (recordKeyText key))
+                after <- protectedStoreImage store
+                after @?= before
+    , testCase "a frozen Production lease beside an empty harness key space sweeps to zero" $
+        withStore $ \store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                outcome <-
+                    withProductionRoot store project ProjectUp $ \_root ->
+                        withProtectedEntry' store $ \session -> do
+                            keys <- expectRight =<< listProtectedRecords session
+                            case filter (Text.isPrefixOf "lease." . recordKeyText) keys of
+                                [only] -> do
+                                    record <- maybe (assertFailure "the lease record disappeared") pure =<< expectRight =<< readProtectedRecord session only
+                                    _ <-
+                                        expectRight
+                                            =<< compareAndSwapProtectedRecord
+                                                session
+                                                only
+                                                (ExpectVersion (protectedRecordVersion record))
+                                                "frozen\t1\tkey\tset\told-spec\told-plan\tnew-spec\tnew-plan"
+                                    pure (Right ())
+                                other -> assertFailure ("expected exactly one Production lease, found " <> show (map recordKeyText other))
+                expectRight outcome
+                swept <- recoverAbandonedHarnessRuns store project neverResolves neverResolves
+                proof <- either (assertFailure . show) pure swept
+                closedAbandonedHarnessRunsCount proof @?= 0
+    , testCase "a bound harness run whose lease digests differ from its snapshot refuses even when a completed migration is recorded" $
+        withCanonicalSnapshotStore $ \canonical _planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                _ <-
+                    abandonBoundHarnessRunWith canonical store project $ \run ->
+                        withProtectedEntry' store $ \session -> do
+                            marked <- writeRawOpenRevision session project (runIdText run) (CompletedMigration "production.plan-0.plan-1")
+                            _ <- expectRight marked
+                            keys <- expectRight =<< listProtectedRecords session
+                            case filter (Text.isPrefixOf "lease." . recordKeyText) keys of
+                                [only] -> do
+                                    record <- maybe (assertFailure "the lease record disappeared") pure =<< expectRight =<< readProtectedRecord session only
+                                    let fields = ByteStringChar8.split '\t' (protectedRecordBytes record)
+                                        differing = ByteStringChar8.intercalate "\t" (init fields <> ["different-plan-digest"])
+                                    _ <-
+                                        expectRight
+                                            =<< compareAndSwapProtectedRecord
+                                                session
+                                                only
+                                                (ExpectVersion (protectedRecordVersion record))
+                                                differing
+                                    pure (Right ())
+                                other -> assertFailure ("expected exactly one harness lease, found " <> show (map recordKeyText other))
+                observed <- newIORef Nothing
+                _ <-
+                    recoverAbandonedHarnessRuns store project neverResolves $ \lease -> do
+                        reopened <- withAbandonedHarnessRun store project lease (\_ -> pure (Right ()))
+                        writeIORef observed (Just reopened)
+                        pure (Right ())
+                readIORef observed >>= \result -> case result of
+                    Just (Left (ModeSnapshotMismatch _ _)) -> pure ()
+                    other -> assertFailure ("expected a snapshot mismatch refusal, got " <> show other)
+    , testCase "a persisted Closing epoch is write-once and an identical rewrite is idempotent" $
+        withCanonicalSnapshotStore $ \canonical _planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                _ <-
+                    abandonBoundHarnessRunWith canonical store project $ \run ->
+                        withProtectedEntry' store $ \session -> do
+                            expectRight =<< recordHarnessClosingEpoch session project run 5
+                            after <- protectedStoreImageIn session
+                            different <- recordHarnessClosingEpoch session project run 7
+                            case different of
+                                Left (ModeEvidenceMismatch _ _ _) -> pure ()
+                                other -> assertFailure ("a different Closing epoch must refuse, got " <> show other)
+                            protectedStoreImageIn session >>= (@?= after)
+                            again <- recordHarnessClosingEpoch session project run 5
+                            again @?= Right ()
+                            protectedStoreImageIn session >>= (@?= after)
+                            pure (Right ())
+                pure ()
     , -- The exhaustive first branch: a run that persisted its Closing epoch is a
       -- close to resume, never normal revision recovery, and reopening must say
       -- so with the exact epoch rather than leave the caller to guess.
@@ -4399,9 +4722,12 @@ recoveryCases =
                     abandonBoundHarnessRunWith canonical store project $ \run ->
                         withProtectedEntry' store $ \session ->
                             recordHarnessClosingEpoch session project run 9
+                calls <- newIORef (0 :: Int)
                 swept <-
                     recoverAbandonedHarnessRuns store project neverResolves $ \lease ->
-                        withAbandonedHarnessRun store project lease $ \reopened ->
+                        withAbandonedHarnessRun store project lease $ \reopened -> do
+                            modifyIORef' calls (+ 1)
+                            incompleteRunLeaseRunText lease @?= run
                             case abandonedHarnessRecovery reopened of
                                 HarnessPersistedClosing epoch -> do
                                     epoch @?= 9
@@ -4411,6 +4737,7 @@ recoveryCases =
                                         ("expected the closing branch, got " <> show other)
                 -- The callback resolved nothing, so the sweep's recheck still
                 -- refuses and names the run.
+                readIORef calls >>= (@?= 1)
                 case swept of
                     Left (ModeRecoveryRequired named) ->
                         assertBool
@@ -4445,15 +4772,13 @@ recoveryCases =
                                                     (abandonedHarnessBoundLease reopened)
                                                     presented
                                     -- an epoch this run never persisted resumes nothing
-                                    wrong <- resume (epoch + 1)
-                                    case wrong of
-                                        Left (ModeEpochMismatch persisted presented) -> do
-                                            persisted @?= 9
-                                            presented @?= 10
-                                        other ->
-                                            assertFailure
-                                                ("expected an epoch mismatch, got " <> show (() <$ other))
+                                    forM_ [epoch - 1, epoch + 1] $ \presented -> do
+                                        wrong <- resume presented
+                                        (() <$ wrong) @?= Left (ModeEpochMismatch 9 presented)
                                     authorization <- expectRight =<< resume epoch
+                                    runIdText (harnessCloseRun authorization) @?= run
+                                    harnessCloseEpoch authorization @?= epoch
+                                    harnessCloseOrigin authorization @?= RecoveredHarnessClose
                                     finalized <-
                                         withProtectedEntry' store $ \session ->
                                             finalizeHarnessClose session project authorization
@@ -4470,10 +4795,13 @@ recoveryCases =
     , testCase "a run with no persisted close has nothing to resume" $
         withCanonicalSnapshotStore $ \canonical _planDigest store ->
             Fixture.withFixtureInstalledProject $ \project -> do
-                _ <- abandonBoundHarnessRun canonical store project
+                (run, _) <- abandonBoundHarnessRun canonical store project
+                calls <- newIORef (0 :: Int)
                 swept <-
                     recoverAbandonedHarnessRuns store project neverResolves $ \lease ->
                         withAbandonedHarnessRun store project lease $ \reopened -> do
+                            modifyIORef' calls (+ 1)
+                            incompleteRunLeaseRunText lease @?= run
                             refused <-
                                 withProtectedEntry' store $ \session ->
                                     resumeHarnessClose
@@ -4488,6 +4816,7 @@ recoveryCases =
                                 other ->
                                     assertFailure
                                         ("expected no close to resume, got " <> show (() <$ other))
+                readIORef calls >>= (@?= 1)
                 case swept of
                     Left (ModeRecoveryRequired _) -> pure ()
                     other -> assertFailure ("expected required recovery, got " <> show other)
@@ -4743,8 +5072,17 @@ closeCases =
                                                         withRehydratedResourceSet session (projectModeLeaseEpoch (harnessRootModeLease root)) records (\resources -> do
                                                             recovered <- expectRight =<< driveRecoveredForest snapshot resources
                                                                 (\_ _ _ _ _ -> pure (Right ()))
+                                                            otherSessions <- expectRight =<< verifyAllSessionsClosedHere "other-plan" session
+                                                            case recoveredDestroySettledClosure bound otherSessions recovered of
+                                                                Left refusal -> refusal @?= ModeSnapshotMismatch digest "other-plan"
+                                                                Right _ -> assertFailure "a proof for another plan produced recovered settled-destroy closure"
+                                                            -- A forest that settled no frame proves nothing: the closure refuses it.
+                                                            let emptyForest = unsafeCoerce (EmptyForestFixture digest [] 0 0) `asTypeOf` recovered
+                                                            case recoveredDestroySettledClosure bound sessions emptyForest of
+                                                                Left refusal -> refusal @?= ModeClosureMismatch "non-empty recovered destroy forest" "empty forest"
+                                                                Right _ -> assertFailure "an empty recovered forest produced settled-destroy closure"
                                                             expectRight (recoveredDestroySettledClosure bound sessions recovered)))
-                                                    recoveredAction <- expectRight prepared
+                                                    recoveredAction <- expectRight =<< prepared
                                                     Right <$> recoveredAction)
                                                 before <- protectedStoreImage store
                                                 refused <- expectRight =<< withProtectedEntry' store (\session ->
@@ -4862,6 +5200,11 @@ closeCases =
                                                     settled <- either (assertFailure . Teardown.teardownErrorMessage) pure (Teardown.verifyDestroySettled plan current subtree)
                                                     sessions <- expectRight =<< (expectRight =<< withProtectedEntry' store (\session -> Right <$> verifyAllSessionsClosedHere digest session))
                                                     closure <- expectRight (destroySettledClosure bound sessions settled)
+                                                    -- A closed-session proof taken for another plan cannot close this one.
+                                                    otherSessions <- expectRight =<< (expectRight =<< withProtectedEntry' store (\session -> Right <$> verifyAllSessionsClosedHere "other-plan" session))
+                                                    case destroySettledClosure bound otherSessions settled of
+                                                        Left refusal -> refusal @?= ModeSnapshotMismatch digest "other-plan"
+                                                        Right _ -> assertFailure "a proof for another plan produced settled-destroy closure"
                                                     encodedProject <- expectRight (mkRecordName (installedProjectName project))
                                                     modeKey <- expectKey ("mode." <> encodedProject)
                                                     (originalMode, changedVersion) <- expectRight =<< withProtectedEntry' store (\session -> do
@@ -5215,13 +5558,16 @@ closeCases =
                 -- Retaining the pre-close Open permit is harmless: it can only
                 -- resume the exact persisted closing epoch and the result is a
                 -- type-distinct Closing permit.
+                before <- expectRight =<< protectedStoreImageIn session
                 resumed <- beginClosingProject session planDigest 7 permit
                 assertBool "the same closing epoch resumes idempotently" (not (isLeft resumed))
-                second <- beginClosingProject session planDigest 9 permit
-                case second of
-                    Left (SessionProjectClosing _) -> pure ()
-                    other ->
-                        assertFailure ("a second closing epoch must refuse, got " <> show other)
+                protectedStoreImageIn session >>= (@?= Right before)
+                forM_ [5, 9] $ \epoch -> do
+                    refused <- beginClosingProject session planDigest epoch permit
+                    case refused of
+                        Left (SessionProjectClosing _) -> pure ()
+                        other -> assertFailure ("a different closing epoch must refuse, got " <> show other)
+                protectedStoreImageIn session >>= (@?= Right before)
                 reopened <- openProjectJournal session planDigest
                 case reopened of
                     Left (SessionProjectClosing _) -> pure (Right ())
@@ -5234,16 +5580,64 @@ closeCases =
             outcome <- withProtectedEntry store $ \session -> do
                 permit <- expectRight =<< openProjectJournal session planDigest
                 closing <- expectRight =<< beginClosingProject session planDigest 7 permit
-                wrong <- recordClosedProject session planDigest 8 closing
-                case wrong of
-                    Left (SessionProjectClosing _) -> pure ()
-                    other ->
-                        assertFailure ("a foreign closing epoch must refuse, got " <> show other)
+                forM_ [5, 8] $ \epoch -> do
+                    wrong <- recordClosedProject session planDigest epoch closing
+                    case wrong of
+                        Left (SessionProjectClosing _) -> pure ()
+                        other -> assertFailure ("a different closing epoch must refuse, got " <> show other)
                 closed <- expectRight =<< recordClosedProject session planDigest 7 closing
                 state <- expectRight =<< readProjectJournalState session planDigest
                 state @?= ClosedProject
                 closed `seq` pure (Right ())
             outcome @?= Right ()
+    , testCase "an uncertain lease-close write reports the exact close key and a retry converges" $
+#ifdef mingw32_HOST_OS
+        putStrLn "SKIP POSIX store-write denial fixture: Windows uses ACLs"
+#else
+        do
+            uid <- getEffectiveUserID
+            if uid == 0
+                then putStrLn "SKIP POSIX store-write denial fixture: root bypasses mode checks"
+                else withCanonicalSnapshotStore $ \canonical planDigest store ->
+                    Fixture.withFixtureInstalledProject $ \project -> do
+                        outcome <-
+                            withProductionRoot store project ProjectUp $ \root ->
+                                withBoundSnapshot canonical root $ \snapshot -> do
+                                    bound <-
+                                        expectRight
+                                            =<< bindRunLease
+                                                (productionRootUnboundLease root)
+                                                snapshot
+                                                pure
+                                    withProtectedEntry' store $ \session -> do
+                                        sessions <-
+                                            expectRight =<< verifyAllSessionsClosedHere planDigest session
+                                        key <- expectCloseKey "close-up-unknown"
+                                        completed <-
+                                            expectRight
+                                                (completeProductionInvocation bound sessions)
+                                        -- The acknowledgment is durable before the closing write.
+                                        expectRight =<< recordProductionInvocationAcknowledgment session project bound key
+                                        let records = protectedStoreRoot store </> "records"
+                                            close =
+                                                closeCompletedProductionInvocation
+                                                    session
+                                                    project
+                                                    (productionRootModeLease root)
+                                                    completed
+                                                    key
+                                        uncertain <- bracket_ (setFileMode records 0o500) (setFileMode records 0o700) close
+                                        case uncertain of
+                                            Right (ProductionInvocationCloseUnknown unknownKey) -> show unknownKey @?= show key
+                                            other -> assertFailure ("expected an uncertain close, got " <> show other)
+                                        retried <- close
+                                        case retried of
+                                            Right (ProductionInvocationCloseCommitted done) ->
+                                                productionInvocationClosedRun done @?= boundRunLeaseRunText bound
+                                            other -> assertFailure ("expected the retry to converge, got " <> show other)
+                                        pure (Right ())
+                        outcome @?= Right ()
+#endif
     , testCase "closing a production invocation retains production mode" $
         withCanonicalSnapshotStore $ \canonical planDigest store ->
             Fixture.withFixtureInstalledProject $ \project -> do
@@ -5297,7 +5691,241 @@ closeCases =
                     other ->
                         assertFailure
                             ("a harness run must still be refused, got " <> show other)
-    , testCase "a pre-effect proof cannot authorize settled close, and its short close releases mode last" $
+    , testCase "a terminal invocation disposition is write-once and an identical rewrite is idempotent" $
+        withCanonicalSnapshotStore $ \canonical planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                outcome <-
+                    withProductionRoot store project ProjectUp $ \root ->
+                        withBoundSnapshot canonical root $ \snapshot -> do
+                            bound <-
+                                expectRight
+                                    =<< bindRunLease
+                                        (productionRootUnboundLease root)
+                                        snapshot
+                                        pure
+                            withProtectedEntry' store $ \session -> do
+                                sessions <-
+                                    expectRight =<< verifyAllSessionsClosedHere planDigest session
+                                completed <-
+                                    expectRight
+                                        (completeProductionInvocation bound sessions)
+                                productionInvocationCompletedRun completed @?= boundRunLeaseRunText bound
+                                firstKey <- expectCloseKey "close-up-first"
+                                otherKey <- expectCloseKey "close-up-other"
+                                let close = closeCompletedProductionInvocation session project (productionRootModeLease root) completed
+                                first <- close firstKey
+                                case first of
+                                    Right (ProductionInvocationCloseCommitted _) -> pure ()
+                                    other -> assertFailure ("expected a committed close, got " <> show other)
+                                before <- expectRight =<< protectedStoreImageIn session
+                                different <- close otherKey
+                                case different of
+                                    Left (ModeEvidenceMismatch _ _ _) -> pure ()
+                                    other -> assertFailure ("a different terminal acknowledgment must refuse, got " <> show other)
+                                protectedStoreImageIn session >>= (@?= Right before)
+                                again <- close firstKey
+                                case again of
+                                    Right (ProductionInvocationCloseCommitted _) -> pure (Right ())
+                                    other -> assertFailure ("an identical rewrite must be idempotent, got " <> show other)
+                outcome @?= Right ()
+    , testCase "a Production mode released before the completed-invocation close refuses and leaves the lease untouched" $
+        withCanonicalSnapshotStore $ \canonical planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                outcome <-
+                    withProductionRoot store project ProjectUp $ \root ->
+                        withBoundSnapshot canonical root $ \snapshot -> do
+                            bound <-
+                                expectRight
+                                    =<< bindRunLease
+                                        (productionRootUnboundLease root)
+                                        snapshot
+                                        pure
+                            withProtectedEntry' store $ \session -> do
+                                sessions <-
+                                    expectRight =<< verifyAllSessionsClosedHere planDigest session
+                                key <- expectCloseKey "close-up-mode"
+                                completed <-
+                                    expectRight
+                                        (completeProductionInvocation bound sessions)
+                                keys <- expectRight =<< listProtectedRecords session
+                                modeKey <- case filter (Text.isPrefixOf "mode." . recordKeyText) keys of
+                                    [only] -> pure only
+                                    other -> assertFailure ("expected exactly one mode record, found " <> show (map recordKeyText other))
+                                record <-
+                                    maybe (assertFailure "the mode record disappeared") pure
+                                        =<< expectRight =<< readProtectedRecord session modeKey
+                                _ <- expectRight =<< compareAndDeleteProtectedRecord session modeKey (ExpectVersion (protectedRecordVersion record))
+                                leaseBefore <- filter (Text.isPrefixOf "lease." . recordKeyText) <$> (expectRight =<< listProtectedRecords session)
+                                leaseImage <- mapM (\k -> expectRight =<< readProtectedRecord session k) leaseBefore
+                                closed <-
+                                    closeCompletedProductionInvocation
+                                        session
+                                        project
+                                        (productionRootModeLease root)
+                                        completed
+                                        key
+                                case closed of
+                                    Left (ModeHeldByAnother held requested) -> (held, requested) @?= ("none", "production")
+                                    other -> assertFailure ("expected a held-by-another refusal, got " <> show other)
+                                leaseAfter <- mapM (\k -> expectRight =<< readProtectedRecord session k) leaseBefore
+                                map (fmap protectedRecordBytes) leaseAfter @?= map (fmap protectedRecordBytes) leaseImage
+                                pure (Right ())
+                outcome @?= Right ()
+    , testCase "a Production mode re-epoched by a later invocation refuses an earlier completion proof" $
+        withCanonicalSnapshotStore $ \canonical planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                outcome <-
+                    withProductionRoot store project ProjectUp $ \root ->
+                        withBoundSnapshot canonical root $ \snapshot -> do
+                            bound <-
+                                expectRight
+                                    =<< bindRunLease
+                                        (productionRootUnboundLease root)
+                                        snapshot
+                                        pure
+                            withProtectedEntry' store $ \session -> do
+                                sessions <-
+                                    expectRight =<< verifyAllSessionsClosedHere planDigest session
+                                key <- expectCloseKey "close-up-mode"
+                                completed <-
+                                    expectRight
+                                        (completeProductionInvocation bound sessions)
+                                keys <- expectRight =<< listProtectedRecords session
+                                modeKey <- case filter (Text.isPrefixOf "mode." . recordKeyText) keys of
+                                    [only] -> pure only
+                                    other -> assertFailure ("expected exactly one mode record, found " <> show (map recordKeyText other))
+                                record <-
+                                    maybe (assertFailure "the mode record disappeared") pure
+                                        =<< expectRight =<< readProtectedRecord session modeKey
+                                _ <-
+                                    expectRight
+                                        =<< compareAndSwapProtectedRecord
+                                            session
+                                            modeKey
+                                            (ExpectVersion (protectedRecordVersion record))
+                                            "production\t9999"
+                                leaseBefore <- filter (Text.isPrefixOf "lease." . recordKeyText) <$> (expectRight =<< listProtectedRecords session)
+                                leaseImage <- mapM (\k -> expectRight =<< readProtectedRecord session k) leaseBefore
+                                closed <-
+                                    closeCompletedProductionInvocation
+                                        session
+                                        project
+                                        (productionRootModeLease root)
+                                        completed
+                                        key
+                                case closed of
+                                    Left (ModeEpochMismatch _ stored) -> stored @?= 9999
+                                    other -> assertFailure ("expected an epoch mismatch, got " <> show other)
+                                leaseAfter <- mapM (\k -> expectRight =<< readProtectedRecord session k) leaseBefore
+                                map (fmap protectedRecordBytes) leaseAfter @?= map (fmap protectedRecordBytes) leaseImage
+                                pure (Right ())
+                outcome @?= Right ()
+    , testCase "a completion proof taken for another plan refuses without a store mutation" $
+        withCanonicalSnapshotStore $ \canonical planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                outcome <-
+                    withProductionRoot store project ProjectUp $ \root ->
+                        withBoundSnapshot canonical root $ \snapshot -> do
+                            bound <-
+                                expectRight
+                                    =<< bindRunLease
+                                        (productionRootUnboundLease root)
+                                        snapshot
+                                        pure
+                            withProtectedEntry' store $ \session -> do
+                                otherPlan <- expectRight =<< verifyAllSessionsClosedHere "other-plan" session
+                                before <- protectedStoreImageIn session
+                                case completeProductionInvocation bound otherPlan of
+                                    Left refusal -> refusal @?= ModeSnapshotMismatch planDigest "other-plan"
+                                    Right _ -> assertFailure "a proof for another plan completed the invocation"
+                                protectedStoreImageIn session >>= (@?= before)
+                                pure (Right ())
+                outcome @?= Right ()
+    , testCase "a completed invocation whose lease record was rewritten refuses definitively" $
+        withCanonicalSnapshotStore $ \canonical planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                outcome <-
+                    withProductionRoot store project ProjectUp $ \root ->
+                        withBoundSnapshot canonical root $ \snapshot -> do
+                            bound <-
+                                expectRight
+                                    =<< bindRunLease
+                                        (productionRootUnboundLease root)
+                                        snapshot
+                                        pure
+                            withProtectedEntry' store $ \session -> do
+                                sessions <-
+                                    expectRight =<< verifyAllSessionsClosedHere planDigest session
+                                key <- expectCloseKey "close-up-rewritten"
+                                completed <-
+                                    expectRight
+                                        (completeProductionInvocation bound sessions)
+                                keys <- expectRight =<< listProtectedRecords session
+                                leaseKey <- case filter (Text.isPrefixOf "lease." . recordKeyText) keys of
+                                    [only] -> pure only
+                                    other -> assertFailure ("expected exactly one lease record, found " <> show (map recordKeyText other))
+                                record <-
+                                    maybe (assertFailure "the lease record disappeared") pure
+                                        =<< expectRight =<< readProtectedRecord session leaseKey
+                                _ <-
+                                    expectRight
+                                        =<< compareAndSwapProtectedRecord
+                                            session
+                                            leaseKey
+                                            (ExpectVersion (protectedRecordVersion record))
+                                            "rewritten"
+                                closed <-
+                                    closeCompletedProductionInvocation
+                                        session
+                                        project
+                                        (productionRootModeLease root)
+                                        completed
+                                        key
+                                case closed of
+                                    Left (ModeEvidenceMismatch _ _ _) -> pure (Right ())
+                                    other ->
+                                        assertFailure
+                                            ("expected a definite refusal, got " <> show other)
+                outcome @?= Right ()
+    , testCase "a harness close authorization presented a proof for another plan refuses without a store mutation" $
+        withCanonicalSnapshotStore $ \canonical planDigest store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                proof <- sweep store project
+                outcome <-
+                    withHarnessRoot store project ProjectUp (satisfiedPreconditions project) proof $
+                        \root -> do
+                            let unbound = harnessRootUnboundLease root
+                            _ <- expectRight =<< persistCanonicalPlanSnapshot unbound 1 canonical
+                            verifyPlanSnapshot unbound $ \snapshot -> do
+                                bound <- expectRight =<< bindRunLease unbound snapshot pure
+                                preEffect <- expectRight =<< verifyBoundRunHasNoProjectResourcesAcquired bound
+                                withProtectedEntry' store $ \session -> do
+                                    otherPlan <- expectRight =<< verifyAllSessionsClosedHere "other-plan" session
+                                    before <- protectedStoreImageIn session
+                                    refused <-
+                                        authorizeHarnessClose
+                                            session
+                                            project
+                                            (currentHarnessCloseRoot root)
+                                            (harnessRootModeLease root)
+                                            bound
+                                            otherPlan
+                                            preEffect
+                                            11
+                                    case refused of
+                                        Left refusal -> refusal @?= ModeSnapshotMismatch planDigest "other-plan"
+                                        Right _ -> assertFailure "a proof for another plan authorized the close"
+                                    protectedStoreImageIn session >>= (@?= before)
+                                    expectRight
+                                        =<< closeHarnessRun
+                                            session
+                                            project
+                                            (currentHarnessCloseRoot root)
+                                            (harnessRootModeLease root)
+                                            preEffect
+                                    pure (Right ())
+                outcome @?= Right ()
+    , testCase "a pre-effect proof cannot authorize settled close, and its short close frees the project for the next run" $
         withCanonicalSnapshotStore $ \canonical planDigest store ->
             Fixture.withFixtureInstalledProject $ \project -> do
                 proof <- sweep store project
@@ -5317,6 +5945,7 @@ closeCases =
                                 withProtectedEntry' store $ \session -> do
                                     sessions <-
                                         expectRight =<< verifyAllSessionsClosedHere planDigest session
+                                    imageBefore <- expectRight =<< protectedStoreImageIn session
                                     refused <-
                                         authorizeHarnessClose
                                             session
@@ -5327,6 +5956,8 @@ closeCases =
                                             sessions
                                             preEffect
                                             11
+                                    imageAfter <- expectRight =<< protectedStoreImageIn session
+                                    imageAfter @?= imageBefore
                                     case refused of
                                         Left (ModeClosureMismatch expected observed) -> do
                                             expected @?= "settled destroy"
@@ -5504,6 +6135,46 @@ abandonHarnessRun store project = do
             (\root -> pure (Right (runIdText (harnessRootRunId root))))
     either (assertFailure . show) pure outcome
 
+abandonedModeRepair :: Bool -> IO ()
+abandonedModeRepair retainClosedLease =
+    withStore $ \store ->
+        Fixture.withFixtureInstalledProject $ \project -> do
+            run <- abandonHarnessRun store project
+            (leaseKey, heldMode) <- projectRunRecordKeys project run
+            lease <- profileFixtureRecord store leaseKey
+            let expectation = ExpectVersion (protectedRecordVersion lease)
+            if retainClosedLease
+                then do
+                    epoch <- maybe (assertFailure "expected the real unbound lease") pure
+                        (ByteString.stripPrefix "unbound\t" (protectedRecordBytes lease))
+                    _ <- expectRight =<< withProtectedEntry store
+                        (\session -> compareAndSwapProtectedRecord session leaseKey expectation ("closed\t" <> epoch))
+                    pure ()
+                else expectRight =<< withProtectedEntry store
+                    (\session -> compareAndDeleteProtectedRecord session leaseKey expectation)
+            _ <- profileFixtureRecord store heldMode
+            retained <- readModeRecord store leaseKey
+            let unexpected _ = assertFailure "a split close invoked an abandoned-resource callback"
+            lockName <- expectRight (mkRecordName (installedProjectName project))
+            acquired <- withRunLiveness store lockName $ do
+                proof <- expectRight =<< recoverAbandonedHarnessRuns store project unexpected unexpected
+                closedAbandonedHarnessRunsCount proof @?= 0
+                readModeRecord store heldMode >>= (@?= Right Nothing)
+                readModeRecord store leaseKey >>= (@?= retained)
+                admitted <- withHarnessRoot store project ProjectUp (satisfiedPreconditions project) proof
+                    (\root -> pure (Right (runIdText (harnessRootRunId root))))
+                successor <- expectRight admitted
+                assertBool "the admitted root must be a distinct run" (successor /= run)
+            acquired @?= Right (Just ())
+
+projectRunRecordKeys :: InstalledProjectIdentity projectId -> Text -> IO (RecordKey, RecordKey)
+projectRunRecordKeys project run = do
+    encodedProject <- expectRight (mkRecordName (installedProjectName project))
+    encodedRun <- expectRight (mkRecordName run)
+    lease <- expectKey ("lease." <> encodedProject <> recordTupleSeparator <> encodedRun)
+    mode <- expectKey ("mode." <> encodedProject)
+    pure (lease, mode)
+
 -- | Seed one acquisition-shaped row without relying on its payload codec.
 writeAcquisitionShapedRecord ::
     ProtectedStore ->
@@ -5532,24 +6203,25 @@ writeAcquisitionShapedRecord store project run suffix payload = do
 neither the offending row nor its mode and lease ownership records.
 -}
 protectedStoreImage :: ProtectedStore -> IO [(Text, Word64, ByteString.ByteString)]
-protectedStoreImage store = do
-    observed <-
-        withProtectedEntry store $ \session -> do
-            listed <- listProtectedRecords session
-            case listed of
-                Left failure -> pure (Left failure)
-                Right keys -> do
-                    records <- traverse (readProtectedRecord session) keys
-                    pure $ do
-                        present <- sequence records
-                        Right
-                            [ ( recordKeyText key
-                              , recordVersionWord (protectedRecordVersion record)
-                              , protectedRecordBytes record
-                              )
-                            | (key, Just record) <- zip keys present
-                            ]
-    either (assertFailure . show) pure observed
+protectedStoreImage store =
+    expectRight =<< withProtectedEntry store protectedStoreImageIn
+
+protectedStoreImageIn :: ProtectedSession session -> IO (Either ProtectedError [(Text, Word64, ByteString.ByteString)])
+protectedStoreImageIn session = do
+    listed <- listProtectedRecords session
+    case listed of
+        Left failure -> pure (Left failure)
+        Right keys -> do
+            records <- traverse (readProtectedRecord session) keys
+            pure $ do
+                present <- sequence records
+                Right
+                    [ ( recordKeyText key
+                      , recordVersionWord (protectedRecordVersion record)
+                      , protectedRecordBytes record
+                      )
+                    | (key, Just record) <- zip keys present
+                    ]
 
 -- | The empty-sweep proof a fresh store always yields.
 sweep ::
@@ -5630,24 +6302,53 @@ many durable steps is that every gap between two of them has to be recoverable.
 -}
 migrationCases :: [TestTree]
 migrationCases =
-    [ testCase "the migration profile refuses a recovery-owed binding" $
-        withCanonicalSnapshotStore $ \canonical _planDigest store ->
-            Fixture.withFixtureInstalledProject $ \project -> do
-                outcome <-
-                    withProductionRoot store project ProjectUp $ \root ->
-                        withBoundSnapshot canonical root $ \snapshot -> do
-                            let unbound = productionRootUnboundLease root
-                            -- Bind once so the second binding is the
-                            -- abandoned-invocation case.
-                            _ <- expectRight =<< bindRunLease unbound snapshot (\_ -> pure ())
-                            second <- bindRunLease unbound snapshot (\_ -> pure ())
-                            case second of
-                                -- An already-bound lease yields no
-                                -- NormalActiveRecovery at all, so a migration
-                                -- cannot even be proposed from it.
-                                Left _ -> pure (Right ())
-                                Right () ->
-                                    assertFailure "the second binding must not be fresh"
+    [ testCase "the migration profile refuses a mismatched broker epoch" $
+        withFreshMigrationSource $ \project root snapshot bound ->
+            withStore $ \otherStore -> do
+                _ <- expectRight =<< withProductionRoot otherStore project ProjectUp (\_ -> pure (Right ()))
+                outcome <- withProductionRoot otherStore project ProjectUp $ \otherRoot -> do
+                    let otherMode = productionRootModeLease otherRoot
+                        expected = brokerEpochWord (projectModeLeaseEpoch otherMode)
+                        observed = brokerEpochWord (rootAuthorityEpoch (productionRootAuthority root))
+                    assertBool "fixture must use distinct broker epochs" (expected /= observed)
+                    (() <$ withProjectUpMigrationProfile (productionRootAuthority root) (unsafeCoerce otherMode) bound snapshot)
+                        @?= Left (ModeEpochMismatch expected observed)
+                    pure (Right ())
+                outcome @?= Right ()
+    , testCase "the migration profile refuses a snapshot for a different run" $
+        withFreshMigrationSource $ \project root _snapshot bound ->
+            withCanonicalSnapshotStore $ \canonical _ _ ->
+                withStore $ \otherStore -> do
+                    outcome <- withFreshHarnessRoot otherStore project $ \harness -> do
+                        let unbound = harnessRootUnboundLease harness
+                        _ <- expectRight =<< persistCanonicalPlanSnapshot unbound 1 canonical
+                        verifyPlanSnapshot unbound $ \other -> do
+                            let run = runIdText (harnessRootRunId harness)
+                            planSnapshotRunText other @?= run
+                            (() <$ withProjectUpMigrationProfile (productionRootAuthority root) (productionRootModeLease root) bound (unsafeCoerce other))
+                                @?= Left (ModeSnapshotMismatch "production" run)
+                            pure (Right ())
+                    outcome @?= Right ()
+    , testCase "the migration profile refuses a snapshot with another specification digest" $
+        withFreshMigrationSource $ \project root snapshot bound ->
+            withAlternateMigrationSpecSnapshot project $ \other -> do
+                let expected = planSnapshotSpecDigest snapshot
+                    observed = planSnapshotSpecDigest other
+                planSnapshotRunText other @?= "production"
+                assertBool "fixture must use a distinct specification" (expected /= observed)
+                (() <$ withProjectUpMigrationProfile (productionRootAuthority root) (productionRootModeLease root) bound (unsafeCoerce other))
+                    @?= Left (ModeSnapshotMismatch expected observed)
+    , testCase "the migration profile refuses a snapshot with another plan digest" $
+        withFreshMigrationSource $ \_ root snapshot bound ->
+            Fixture.withFixtureProjectPlanRoot migrationCandidateStepPlan $ \_store _project otherRoot plan -> do
+                outcome <- withBoundSnapshot (Fixture.canonicalSnapshotFromProjectPlan plan) otherRoot $ \other -> do
+                    let expected = planSnapshotPlanDigest snapshot
+                        observed = planSnapshotPlanDigest other
+                    planSnapshotSpecDigest other @?= planSnapshotSpecDigest snapshot
+                    assertBool "fixture must use a distinct plan" (expected /= observed)
+                    (() <$ withProjectUpMigrationProfile (productionRootAuthority root) (productionRootModeLease root) bound (unsafeCoerce other))
+                        @?= Left (ModeSnapshotMismatch expected observed)
+                    pure (Right ())
                 outcome @?= Right ()
     , testCase "a migration onto the exact same canonical plan is refused before freeze" $
         Fixture.withFixtureProjectPlanRoot alternateTestStepPlan $ \store project root oldPlan -> do
@@ -5674,26 +6375,57 @@ migrationCases =
                                                         planDraftsFromValidatedBuilder candidateRoot config (\_ _ -> Right alternateTestStepPlan)
                                                 result <- withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \_plan _digest _candidate -> pure (Right ())
                                                 result @?= Left (ModeSnapshotMismatch oldDigest oldDigest)
+                                                prospectiveMigrationKeys session >>= (@?= [])
                                                 pure (Right ())
                                             either (fail . show) pure validated
                                     either (fail . show) pure rooted
                     )
-            opened @?= Right (Right ())
+            either (assertFailure . show) (either (assertFailure . show) pure) opened
     , testCase "the candidate digest is derived from exact plan bytes" $
         withMigrationProfile $ \project _ bound profile session codec wire config drafts ->
             withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \plan _binding candidate -> do
                 prospectiveSnapshotPlanDigest candidate @?= stablePlanSnapshotDigest (renderSnapshot plan)
+                prospectiveSnapshotConfigDigest candidate @?= validatedConfigDigest config
                 assertBool "candidate bytes were not retained" (not (ByteString.null (prospectiveSnapshotCanonicalBytes candidate)))
                 pure (Right ())
     , testCase "a candidate is persisted, read back, and authorizes nothing" $
-        withMigrationProfile $ \project _ bound profile session codec wire config drafts ->
-            withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \_plan _binding candidate -> do
+        withMigrationProfile $ \project _ bound profile session codec wire config drafts -> do
+            projectName <- expectRight (mkRecordName (installedProjectName project))
+            leaseKey <- expectKey ("lease." <> projectName <> recordTupleSeparator <> "production")
+            leaseBefore <- expectRight =<< readProtectedRecord session leaseKey
+            prospectiveMigrationKeys session >>= (@?= [])
+            expectedBytes <- expectRight =<< withProspectiveMigrationPlan session project profile bound codec wire config drafts (\_plan _binding candidate -> do
                 assertBool "candidate spec digest is empty" (not (Text.null (prospectiveSnapshotSpecDigest candidate)))
                 -- The stable key names the run and both revisions, so a retry
                 -- converges on it rather than proposing a second migration.
                 stableMigrationKeyText (prospectiveSnapshotKey candidate)
                     @?= "production." <> migrationProfileOldPlanDigest profile <> "." <> prospectiveSnapshotPlanDigest candidate
-                pure (Right ())
+                let field bytes = Builder.word64BE (fromIntegral (ByteString.length bytes)) <> Builder.byteString bytes
+                    textField = field . TextEncoding.encodeUtf8
+                pure $ Right $ LazyByteString.toStrict $ Builder.toLazyByteString $
+                    Builder.byteString "hostbootstrap/prospective-plan\NUL"
+                        <> Builder.word64BE 1
+                        <> textField (prospectiveSnapshotSpecDigest candidate)
+                        <> textField (prospectiveSnapshotPlanDigest candidate)
+                        <> textField (prospectiveSnapshotConfigDigest candidate)
+                        <> field (prospectiveSnapshotCanonicalBytes candidate))
+            leaseAfter <- expectRight =<< readProtectedRecord session leaseKey
+            leaseAfter @?= leaseBefore
+            let oldLease = TextEncoding.encodeUtf8 $ Text.intercalate "\t"
+                    [ "bound"
+                    , Text.pack (show (migrationProfileEpoch profile))
+                    , migrationProfileOldSpecDigest profile
+                    , migrationProfileOldPlanDigest profile
+                    ]
+            fmap protectedRecordBytes leaseAfter @?= Just oldLease
+            readRecordedRevisionKind session project bound >>= (@?= NormalRevision)
+            keys <- prospectiveMigrationKeys session
+            case keys of
+                [storedKey] -> do
+                    stored <- expectRight =<< readProtectedRecord session storedKey
+                    fmap protectedRecordBytes stored @?= Just expectedBytes
+                _ -> assertFailure "expected exactly one persisted prospective snapshot"
+            pure (Right ())
     , testCase "a conflicting candidate read-back refuses before freeze" $
         withMigrationProfile $ \project _ bound profile session codec wire config drafts -> do
             first <- withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \_plan _binding _candidate -> pure (Right ())
@@ -5714,116 +6446,415 @@ migrationCases =
     , testCase "a config and draft digest mismatch refuses before persistence" $
         withMigrationProfile $ \project _ bound profile session codec _wire config drafts -> do
             let changed = (validatedConfigValue config){Fixture.dockerfile = "changed.Dockerfile"}
-            attempted <- withValidatedConfig codec changed $ \changedWire changedConfig ->
-                withProspectiveMigrationPlan session project profile bound codec changedWire changedConfig drafts $ \_plan _binding _candidate -> pure (Right ())
-            outcome <- either (fail . show) pure attempted
-            case outcome of
-                Left (ModeInvalidIdentity _) -> pure ()
-                other -> assertFailure ("expected config/draft refusal, got " <> show other)
+            attempted <- withValidatedConfig codec changed $ \changedWire changedConfig -> do
+                let expected = PlanDraftConfigurationMismatch (validatedConfigDigest changedConfig) (validatedConfigDigest config)
+                outcome <- withProspectiveMigrationPlan session project profile bound codec changedWire changedConfig drafts $ \_plan _binding _candidate -> pure (Right ())
+                outcome @?= Left (ModeInvalidIdentity (Text.pack (show expected)))
+            either (assertFailure . show) pure attempted
+            prospectiveMigrationKeys session >>= (@?= [])
             readRecordedRevisionKind session project bound >>= (@?= NormalRevision)
             pure (Right ())
-    , testCase "freezing stops the old revision from being bindable" $
-        withMigrationProfile $ \project _ bound profile session codec wire config drafts ->
-            withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \_plan _binding candidate -> do
-                frozen <- expectRight =<< withPlanMigration session project profile candidate
-                retried <- expectRight =<< withPlanMigration session project profile candidate
-                let stableKey = "production." <> migrationProfileOldPlanDigest profile <> "." <> prospectiveSnapshotPlanDigest candidate
-                stableMigrationKeyText (frozenMigrationKey frozen) @?= stableKey
-                assertBool "the frozen exact-set digest is not SHA-256" (Text.length (frozenMigrationRecordSetDigest frozen) == 64)
-                frozenMigrationRecordSetDigest retried @?= frozenMigrationRecordSetDigest frozen
-                rebuilt <- withRecoveredMigrationPlanSnapshot session project frozen codec wire config drafts $ \plan _binding -> do
-                    stablePlanSnapshotDigest (renderSnapshot plan) @?= prospectiveSnapshotPlanDigest candidate
+    , testCase "a frozen migration is reopened from durable state alone" $
+        withMigrationProfileStoreResources
+            ( \store _ project (_, _, _) bound profile session codec wire config drafts ->
+                withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \_plan _binding candidate -> do
+                    original <- expectRight =<< withPlanMigration session project profile candidate
+                    before <- expectRight =<< protectedStoreImageIn session
+                    reopened <-
+                        withDurableFrozenMigration store session project (boundRunLeaseIdentity bound) $ \frozen reopenedEpoch ->
+                            pure
+                                ( Right
+                                    ( brokerEpochWord reopenedEpoch
+                                    , stableMigrationKeyText (frozenMigrationKey frozen)
+                                    , frozenMigrationRecordSetDigest frozen
+                                    , frozenMigrationRun frozen
+                                    )
+                                )
+                    reopenedValues <- expectRight reopened
+                    reopenedValues
+                        @?= ( migrationProfileEpoch profile
+                            , stableMigrationKeyText (frozenMigrationKey original)
+                            , frozenMigrationRecordSetDigest original
+                            , frozenMigrationRun original
+                            )
+                    (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
                     pure (Right ())
-                _ <- expectRight rebuilt
-                -- The recorded kind says the barrier was not crossed.
-                kind <- readRecordedRevisionKind session project bound
-                kind @?= IncompleteMigration stableKey
+            )
+            pure
+    , testCase "a durably reopened frozen migration cancels on down and restores the old-bound lease" $
+        withMigrationProfileStoreResources
+            ( \store _ project (_, _, _) bound profile session codec wire config drafts ->
+                withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \_plan _binding candidate -> do
+                    _discarded <- expectRight =<< withPlanMigration session project profile candidate
+                    withDurableFrozenMigration store session project (boundRunLeaseIdentity bound) $ \frozen reopenedEpoch -> do
+                        restored <- expectRight =<< cancelIncompletePlanMigrationForTeardown ProjectDown reopenedEpoch session project frozen
+                        boundRunLeasePlanDigest restored @?= migrationProfileOldPlanDigest profile
+                        readRecordedRevisionKind session project restored >>= (@?= NormalRevision)
+                        pure (Right ())
+            )
+            pure
+    , testCase "a frozen lease whose revision kind is normal refuses with the incomplete-migration scope" $
+        withMigrationProfileStoreResources
+            ( \store _ project (_, _, _) bound profile session codec wire config drafts ->
+                withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \_plan _binding candidate -> do
+                    _discarded <- expectRight =<< withPlanMigration session project profile candidate
+                    keys <- expectRight =<< listProtectedRecords session
+                    revisionKey <- case filter (Text.isPrefixOf "migration." . recordKeyText) keys of
+                        [only] -> pure only
+                        other -> assertFailure ("expected one revision record, found " <> show (map recordKeyText other))
+                    record <- maybe (assertFailure "the revision record disappeared") pure =<< expectRight =<< readProtectedRecord session revisionKey
+                    _ <- expectRight =<< compareAndDeleteProtectedRecord session revisionKey (ExpectVersion (protectedRecordVersion record))
+                    before <- expectRight =<< protectedStoreImageIn session
+                    refused <-
+                        withDurableFrozenMigration store session project (boundRunLeaseIdentity bound) $ \_ _ ->
+                            pure (Right ())
+                    refused @?= Left (ModeWrongRecoveryScope "incomplete-migration" "normal revision")
+                    (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
+                    pure (Right ())
+            )
+            pure
+    , testCase "a bound lease is not a durable frozen migration" $
+        withMigrationProfileStoreResources
+            ( \store _ project (_, _, _) bound _profile session _codec _wire _config _drafts -> do
+                before <- expectRight =<< protectedStoreImageIn session
+                refused <-
+                    withDurableFrozenMigration store session project (boundRunLeaseIdentity bound) $ \_ _ ->
+                        pure (Right ())
+                refused @?= Left (ModeLeaseNotBindable "production" "bound")
+                (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
+                pure (Right ())
+            )
+            pure
+    , testCase "freezing stops the old revision from being bindable" $
+        withMigrationProfileThen
+            (\project (root, snapshot, _) bound profile session codec wire config drafts ->
+                withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \_plan _binding candidate -> do
+                    frozen <- expectRight =<< withPlanMigration session project profile candidate
+                    let stableKey = "production." <> migrationProfileOldPlanDigest profile <> "." <> prospectiveSnapshotPlanDigest candidate
+                    stableMigrationKeyText (frozenMigrationKey frozen) @?= stableKey
+                    frozenMigrationRun frozen @?= migrationProfileRun profile
+                    assertBool "the frozen exact-set digest is not SHA-256" (Text.length (frozenMigrationRecordSetDigest frozen) == 64)
+                    (lease, _) <- completedMigrationRecords session project
+                    protectedRecordBytes lease @?= (TextEncoding.encodeUtf8 $ Text.intercalate "\t"
+                        [ "frozen", Text.pack (show (migrationProfileEpoch profile)), stableKey, frozenMigrationRecordSetDigest frozen
+                        , migrationProfileOldSpecDigest profile, migrationProfileOldPlanDigest profile
+                        , prospectiveSnapshotSpecDigest candidate, prospectiveSnapshotPlanDigest candidate
+                        ])
+                    beforeRetry <- expectRight =<< protectedStoreImageIn session
+                    retried <- expectRight =<< withPlanMigration session project profile candidate
+                    frozenMigrationRecordSetDigest retried @?= frozenMigrationRecordSetDigest frozen
+                    (expectRight =<< protectedStoreImageIn session) >>= (@?= beforeRetry)
+                    rebuilt <- withRecoveredMigrationPlanSnapshot session project frozen codec wire config drafts $ \plan _binding -> do
+                        stablePlanSnapshotDigest (renderSnapshot plan) @?= prospectiveSnapshotPlanDigest candidate
+                        pure (Right ())
+                    _ <- expectRight rebuilt
+                    readRecordedRevisionKind session project bound >>= (@?= IncompleteMigration stableKey)
+                    pure $ Right $ do
+                        refused <- bindRunLease (productionRootUnboundLease root) snapshot $ \_ ->
+                            assertFailure "the frozen lease was bound as an ordinary revision"
+                        case refused of
+                            Left conflict -> leaseConflictMessage conflict @?= modeErrorMessage (ModeLeaseNotBindable "production" "frozen")
+                            Right () -> assertFailure "a frozen lease admitted binding")
+            id
+    , testCase "a second candidate cannot change the frozen key or settle an old-lease session" $
+        withMigrationProfile $ \project (root, _, _) bound profile session codec wire config drafts ->
+            withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \firstPlan _ first -> do
+                let directory = stablePlanSnapshotRoot (renderSnapshot firstPlan)
+                rooted <- withCanonicalProjectRoot (directory </> "candidate.dhall") directory $ \candidateRoot -> do
+                    secondDrafts <- expectRight $
+                        planDraftsFromValidatedBuilder candidateRoot config (\_ _ -> Right (migrationClusterPlanAt 3))
+                    withProspectiveMigrationPlan session project profile bound codec wire config secondDrafts $ \_ _ second -> do
+                        frozen <- expectRight =<< withPlanMigration session project profile first
+                        let firstKey = stableMigrationKeyText (frozenMigrationKey frozen)
+                            secondKey = stableMigrationKeyText (prospectiveSnapshotKey second)
+                            oldPlan = migrationProfileOldPlanDigest profile
+                        assertBool "the candidate keys must differ" (firstKey /= secondKey)
+                        -- Seed a late session below lease admission to prove the refusal
+                        -- occurs before the old revision is settled.
+                        permit <- expectRight =<< openProjectJournal session oldPlan
+                        (lateSession, _) <- expectRight =<< openOperationSession session (rootAuthorityEpoch (productionRootAuthority root))
+                            oldPlan "late-freeze-fixture" permit
+                        before <- expectRight =<< protectedStoreImageIn session
+                        refused <- withPlanMigration session project profile second
+                        (() <$ refused) @?= Left (ModeSnapshotMismatch secondKey firstKey)
+                        readRecordedRevisionKind session project bound >>= (@?= IncompleteMigration firstKey)
+                        (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
+                        retried <- withPlanMigration session project profile first
+                        (() <$ retried) @?= Left (ModeSessionFailure (SessionStillOpen (operationSessionId lateSession)))
+                        (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
+                        pure (Right ())
+                either (assertFailure . show) pure rooted
+    , testCase "a candidate from another Production profile refuses before writing" $
+        withMigrationProfile $ \project _ _ profile session _ _ _ _ -> do
+            withMigrationProfile $ \otherProject _ otherBound otherProfile otherSession otherCodec otherWire otherConfig otherDrafts ->
+                withProspectiveMigrationPlan otherSession otherProject otherProfile otherBound otherCodec otherWire otherConfig otherDrafts $
+                    \_ _ candidate -> do
+                        installedProjectName otherProject @?= installedProjectName project
+                        let supplied = stableMigrationKeyText (prospectiveSnapshotKey candidate)
+                            expected = "production." <> migrationProfileOldPlanDigest profile <> "." <> prospectiveSnapshotPlanDigest candidate
+                        assertBool "the fixture must have distinct source snapshots" (supplied /= expected)
+                        before <- expectRight =<< protectedStoreImageIn session
+                        refused <- withPlanMigration session project profile (unsafeCoerce candidate)
+                        (() <$ refused) @?= Left (ModeSnapshotMismatch expected supplied)
+                        (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
+                        pure (Right ())
+            pure (Right ())
+    , testCase "a changed epoch refuses before settling a bound or previously frozen lease" $
+        withMigrationProfile $ \project _ bound profile session codec wire config drafts ->
+            withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \_ _ candidate -> do
+                (leaseKey, _) <- projectRunRecordKeys project "production"
+                let epoch = migrationProfileEpoch profile
+                    otherEpoch = epoch + 1
+                    readLease = do
+                        stored <- expectRight =<< readProtectedRecord session leaseKey
+                        maybe (assertFailure "expected the migration lease") pure stored
+                    overwriteLease bytes = do
+                        current <- readLease
+                        _ <- expectRight =<< compareAndSwapProtectedRecord session leaseKey (ExpectVersion (protectedRecordVersion current)) bytes
+                        pure ()
+                    assertWrongEpoch = do
+                        current <- readLease
+                        case ByteStringChar8.split '\t' (protectedRecordBytes current) of
+                            state : _ : fields ->
+                                overwriteLease (ByteStringChar8.intercalate "\t" (state : ByteStringChar8.pack (show otherEpoch) : fields))
+                            _ -> assertFailure "expected a versioned migration lease"
+                        before <- expectRight =<< protectedStoreImageIn session
+                        refused <- withPlanMigration session project profile candidate
+                        (() <$ refused) @?= Left (ModeEpochMismatch epoch otherEpoch)
+                        (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
+                        overwriteLease (protectedRecordBytes current)
+                assertWrongEpoch
+                readRecordedRevisionKind session project bound >>= (@?= NormalRevision)
+                frozen <- expectRight =<< withPlanMigration session project profile candidate
+                assertWrongEpoch
+                readRecordedRevisionKind session project bound
+                    >>= (@?= IncompleteMigration (stableMigrationKeyText (frozenMigrationKey frozen)))
                 pure (Right ())
     , testCase "the activation compare-and-swap switches the lineage and records it" $
-        withMigrationProfile $ \project epoch oldBound profile session codec wire config drafts ->
+        withMigrationProfile $ \project (root, _snapshot, _) oldBound profile session codec wire config drafts -> do
+            let epoch = rootAuthorityEpoch (productionRootAuthority root)
             withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \_plan _binding candidate -> do
                 frozen <- expectRight =<< withPlanMigration session project profile candidate
                 (bound, barrier) <-
                     expectRight =<< commitMigrationActivation session project frozen epoch
                 boundRunLeasePlanDigest bound @?= prospectiveSnapshotPlanDigest candidate
                 migrationBarrierOldPlanDigest barrier @?= migrationProfileOldPlanDigest profile
+                migrationBarrierKey barrier @?= prospectiveSnapshotKey candidate
                 migrationBarrierNewPlanDigest barrier @?= prospectiveSnapshotPlanDigest candidate
                 migrationBarrierRecordSetDigest barrier @?= frozenMigrationRecordSetDigest frozen
                 kind <- readRecordedRevisionKind session project bound
                 kind @?= CompletedMigration ("production." <> migrationProfileOldPlanDigest profile <> "." <> prospectiveSnapshotPlanDigest candidate)
                 pure (Right ())
     , testCase "down cancellation restores only the old-bound lineage and converges" $
-        withMigrationProfile $ \project epoch oldBound profile session codec wire config drafts ->
+        withMigrationProfile $ \project (root, sourceSnapshot, _) oldBound profile session codec wire config drafts -> do
+            let epoch = rootAuthorityEpoch (productionRootAuthority root)
             withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \_plan _binding candidate -> do
                 frozen <- expectRight =<< withPlanMigration session project profile candidate
                 restored <- expectRight =<< cancelIncompletePlanMigrationForTeardown ProjectDown epoch session project frozen
                 boundRunLeasePlanDigest restored @?= migrationProfileOldPlanDigest profile
+                (() <$ withProjectUpMigrationProfile (productionRootAuthority root) (productionRootModeLease root) restored sourceSnapshot)
+                    @?= Left (ModeSnapshotMismatch "fresh lease binding" "recovered or migrated lease binding")
+                beforeRetry <- expectRight =<< protectedStoreImageIn session
                 retried <- expectRight =<< cancelIncompletePlanMigrationForTeardown ProjectDestroy epoch session project frozen
                 boundRunLeasePlanDigest retried @?= migrationProfileOldPlanDigest profile
                 readRecordedRevisionKind session project restored >>= (@?= NormalRevision)
+                (expectRight =<< protectedStoreImageIn session) >>= (@?= beforeRetry)
                 pure (Right ())
-    , testCase "commit refuses a candidate changed after freeze and retains the old lineage" $
-        withMigrationProfile $ \project epoch oldBound profile session codec wire config drafts ->
-            withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \_plan _binding candidate -> do
+    , testCase "frozen reconstruction and commit refuse changed candidate bytes and resource membership" $
+        withMigrationProfileResources
+            (\changedResource project (root, _, _) bound profile session codec wire config drafts ->
+                withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \candidatePlan _ candidate -> do
+                    originalKeys <- prospectiveMigrationKeys session
+                    candidateKey <- case originalKeys of
+                        [single] -> pure single
+                        _ -> assertFailure "expected the first prospective record"
+                    let directory = stablePlanSnapshotRoot (renderSnapshot candidatePlan)
+                        changed = (validatedConfigValue config){Fixture.dockerfile = "different-frozen-candidate.Dockerfile"}
+                    rooted <- withCanonicalProjectRoot (directory </> "candidate.dhall") directory $ \candidateRoot -> do
+                        validated <- withValidatedConfig codec changed $ \otherWire otherConfig -> do
+                            otherDrafts <- expectRight $
+                                planDraftsFromValidatedBuilder candidateRoot otherConfig (\_ _ -> Right migrationCandidateStepPlan)
+                            (alternateDigest, alternate) <- expectRight =<< withProspectiveMigrationPlan session project profile bound codec otherWire otherConfig otherDrafts
+                                (\_ _ alternative -> do
+                                    assertBool "the second config must produce a different prospective plan"
+                                        (prospectiveSnapshotPlanDigest alternative /= prospectiveSnapshotPlanDigest candidate)
+                                    keys <- prospectiveMigrationKeys session
+                                    alternateKey <- case filter (/= candidateKey) keys of
+                                        [single] -> pure single
+                                        _ -> assertFailure "expected a separately persisted prospective record"
+                                    stored <- readMigrationFixtureRecord session alternateKey
+                                    pure (Right
+                                        ( prospectiveSnapshotSpecDigest alternative <> "/" <> prospectiveSnapshotPlanDigest alternative
+                                        , protectedRecordBytes stored
+                                        )))
+                            frozen <- expectRight =<< withPlanMigration session project profile candidate
+                            let resume = withRecoveredMigrationPlanSnapshot session project frozen codec wire config drafts $
+                                    \_ _ -> assertFailure "changed state reached frozen reconstruction"
+                                originalConfig = prospectiveSnapshotConfigDigest candidate
+                                commit = commitMigrationActivation session project frozen (rootAuthorityEpoch (productionRootAuthority root))
+                            assertMigrationRefusal session (ModeSnapshotMismatch originalConfig (validatedConfigDigest otherConfig)) $
+                                withRecoveredMigrationPlanSnapshot session project frozen codec otherWire otherConfig otherDrafts $
+                                    \_ _ -> assertFailure "changed config reached frozen reconstruction"
+                            withMigrationFixtureRecord session candidateKey "invalid prospective bytes" $
+                                assertMigrationRefusal session (ModeMalformedRecord (recordKeyText candidateKey)) resume
+                            withMigrationFixtureRecord session candidateKey alternate $ do
+                                assertMigrationRefusal session
+                                    (ModeSnapshotMismatch "recovered migration candidate" "changed prospective snapshot") resume
+                                assertMigrationRefusal session
+                                    (ModeSnapshotMismatch
+                                        (prospectiveSnapshotSpecDigest candidate <> "/" <> prospectiveSnapshotPlanDigest candidate)
+                                        alternateDigest) commit
+                            (resourceKey, resourceBytes) <- changedResource
+                            let originalSet = frozenMigrationRecordSetDigest frozen
+                                changedSet = sha256Hex $ ByteString.concat
+                                    [ frameWire "hostbootstrap/resource-record-set"
+                                    , frameWire (TextEncoding.encodeUtf8 (migrationProfileOldPlanDigest profile))
+                                    , frameWire resourceBytes
+                                    ]
+                            assertBool "changing the resource generation must change the set digest" (changedSet /= originalSet)
+                            withMigrationFixtureRecord session resourceKey resourceBytes $ do
+                                assertMigrationRefusal session (ModeSnapshotMismatch originalSet changedSet) resume
+                                assertMigrationRefusal session (ModeSnapshotMismatch originalSet changedSet) commit
+                            pure (Right ())
+                        either (assertFailure . show) pure validated
+                    either (assertFailure . show) pure rooted)
+            pure
+    , testCase "frozen resume and cancellation enforce the same revision kind and exact lease" $
+        withMigrationProfile $ \project (root, _, _) bound profile session codec wire config drafts ->
+            withProspectiveMigrationPlan session project profile bound codec wire config drafts $ \_ _ candidate -> do
                 frozen <- expectRight =<< withPlanMigration session project profile candidate
-                keys <- expectRight =<< listProtectedRecords session
-                candidateKey <- case filter (Text.isPrefixOf "prospective." . recordKeyText) keys of
-                    [found] -> pure found
-                    _ -> assertFailure "the frozen prospective candidate was not unique"
-                record <-
-                    maybe (assertFailure "the frozen candidate disappeared") pure
-                        =<< (expectRight =<< readProtectedRecord session candidateKey)
-                _ <-
-                    expectRight
-                        =<< compareAndSwapProtectedRecord
-                            session
-                            candidateKey
-                            (ExpectVersion (protectedRecordVersion record))
-                            "changed-after-freeze"
-                committed <- commitMigrationActivation session project frozen epoch
-                case committed of
-                    Left (ModeMalformedRecord _) -> pure ()
-                    other -> assertFailure ("changed frozen candidate committed: " <> show other)
-                readRecordedRevisionKind session project oldBound
-                    >>= (@?= IncompleteMigration (stableMigrationKeyText (frozenMigrationKey frozen)))
+                let epoch = rootAuthorityEpoch (productionRootAuthority root)
+                    key = stableMigrationKeyText (frozenMigrationKey frozen)
+                    otherKey = key <> ".different"
+                    resume = withRecoveredMigrationPlanSnapshot session project frozen codec wire config drafts $
+                        \_ _ -> assertFailure "invalid frozen revision entered reconstruction"
+                    cancel = cancelIncompletePlanMigrationForTeardown ProjectDown epoch session project frozen
+                    refuseBoth expected = do
+                        assertMigrationRefusal session expected resume
+                        assertMigrationRefusal session expected cancel
+                    encoded = TextEncoding.encodeUtf8 . Text.intercalate "\t"
+                (leaseKey, revisionKey) <- migrationFixtureKeys project
+                withMigrationFixtureRecord session revisionKey "normal" $
+                    refuseBoth (ModeWrongRecoveryScope "incomplete-migration" "normal revision")
+                withMigrationFixtureRecord session revisionKey (encoded ["completed", key]) $
+                    refuseBoth (ModeWrongRecoveryScope "incomplete-migration" ("completed migration " <> key))
+                withMigrationFixtureRecord session revisionKey (encoded ["incomplete", otherKey]) $
+                    refuseBoth (ModeSnapshotMismatch key otherKey)
+                let wrongLease = encoded
+                        [ "bound", Text.pack (show (brokerEpochWord epoch))
+                        , migrationProfileOldSpecDigest profile, prospectiveSnapshotPlanDigest candidate
+                        ]
+                withMigrationFixtureRecord session leaseKey wrongLease $
+                    refuseBoth (ModeSnapshotMismatch "frozen migration lease" "different durable lease")
+                assertMigrationRefusal session (ModeWrongRecoveryScope "down-or-destroy" "up") $
+                    cancelIncompletePlanMigrationForTeardown ProjectUp epoch session project frozen
+                withStore $ \otherStore -> do
+                    before <- expectRight =<< protectedStoreImageIn session
+                    _ <- expectRight =<< withProtectedEntry otherStore (\otherSession -> do
+                        assertMigrationRefusal otherSession (ModeSnapshotMismatch "frozen migration store" "different protected store") $
+                            cancelIncompletePlanMigrationForTeardown ProjectDestroy epoch otherSession project frozen
+                        pure (Right ()))
+                    (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
                 pure (Right ())
-    , testCase "commit refuses a resource set changed after freeze" $
-        withMigrationProfile $ \project epoch oldBound profile session codec wire config drafts ->
-            withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \_plan _binding candidate -> do
+    , testCase "production admission redoes a migration interrupted after the lease target" $
+        withMigrationProfile $ \project (root, _, _) oldBound profile session codec wire config drafts ->
+            withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \_ _ candidate -> do
                 frozen <- expectRight =<< withPlanMigration session project profile candidate
-                keys <- expectRight =<< listProtectedRecords session
-                resourceKey <- case filter (Text.isPrefixOf "resource." . recordKeyText) keys of
-                    [found] -> pure found
-                    _ -> assertFailure "the frozen resource set was not a singleton"
-                record <-
-                    maybe (assertFailure "the frozen resource disappeared") pure
-                        =<< (expectRight =<< readProtectedRecord session resourceKey)
-                _ <-
-                    expectRight
-                        =<< compareAndSwapProtectedRecord
-                            session
-                            resourceKey
-                            (ExpectVersion (protectedRecordVersion record))
-                            "changed-after-freeze"
-                committed <- commitMigrationActivation session project frozen epoch
-                case committed of
-                    Left (ModeMalformedRecord _) -> pure ()
-                    other -> assertFailure ("changed frozen set committed: " <> show other)
+                let epoch = rootAuthorityEpoch (productionRootAuthority root)
+                    key = stableMigrationKeyText (frozenMigrationKey frozen)
+                    oldPlan = migrationProfileOldPlanDigest profile
+                    completed = TextEncoding.encodeUtf8 ("completed\t" <> key)
+                (leaseKey, revisionKey) <- migrationFixtureKeys project
+                lease <- readMigrationFixtureRecord session leaseKey
+                revision <- readMigrationFixtureRecord session revisionKey
+                migratedLease <- case ByteString.stripPrefix "frozen\t" (protectedRecordBytes lease) of
+                    Just fields -> pure ("migrated\t" <> fields)
+                    Nothing -> assertFailure "expected the frozen side before the interrupted transaction"
+                coordinatorKey <- expectRight (TransactionFixture.coordinatorKey oldPlan)
+                coordinator <- readMigrationFixtureRecord session coordinatorKey
+                sequenceNumber <- case TransactionFixture.decodeCoordinator (protectedRecordBytes coordinator) of
+                    Right (TransactionFixture.CoordinatorIdle previous) -> pure (previous + 1)
+                    other -> assertFailure ("expected an idle migration coordinator, got " <> show other)
+                let descriptor = TransactionFixture.TransactionDescriptor sequenceNumber oldPlan
+                        TransactionFixture.TxnCommitProductionMigration
+                        [ TransactionFixture.productionLeaseTransactionTarget leaseKey lease migratedLease
+                        , TransactionFixture.productionMigrationRevisionTransactionTarget revisionKey revision completed
+                        ]
+                _ <- expectRight =<< compareAndSwapProtectedRecord session coordinatorKey
+                    (ExpectVersion (protectedRecordVersion coordinator))
+                    (TransactionFixture.encodeCoordinator (TransactionFixture.CoordinatorApplying descriptor))
+                migratedVersion <- expectRight =<< compareAndSwapProtectedRecord session leaseKey
+                    (ExpectVersion (protectedRecordVersion lease)) migratedLease
+                protectedRecordBytes <$> readMigrationFixtureRecord session revisionKey
+                    >>= (@?= protectedRecordBytes revision)
+                resumed <- withRecoveredMigrationPlanSnapshot session project frozen codec wire config drafts $ \_ _ ->
+                    assertFailure "the incomplete reader observed an intermediate migration"
+                (() <$ resumed) @?= Left (ModeWrongRecoveryScope "incomplete-migration" ("completed migration " <> key))
+                protectedRecordBytes <$> readMigrationFixtureRecord session revisionKey >>= (@?= completed)
+                migrated <- readMigrationFixtureRecord session leaseKey
+                protectedRecordVersion migrated @?= migratedVersion
+                protectedRecordBytes migrated @?= migratedLease
+                idle <- readMigrationFixtureRecord session coordinatorKey
+                TransactionFixture.decodeCoordinator (protectedRecordBytes idle)
+                    @?= Right (TransactionFixture.CoordinatorIdle sequenceNumber)
+                assertMigrationRefusal session (ModeWrongRecoveryScope "incomplete-migration" ("completed migration " <> key)) $
+                    cancelIncompletePlanMigrationForTeardown ProjectDown epoch session project frozen
+                (newBound, barrier) <- expectRight =<< commitMigrationActivation session project frozen epoch
+                withCompletedMigrationRecovery session project newBound $ \_ recovered _ _ _ -> do
+                    migrationBarrierKey recovered @?= migrationBarrierKey barrier
+                    migrationBarrierRecordSetDigest recovered @?= migrationBarrierRecordSetDigest barrier
+                    migrationBarrierNewPlanDigest recovered @?= migrationBarrierNewPlanDigest barrier
+                    pure (Right ())
+    , testCase "activation retry repairs the incomplete revision left by a legacy lease-only commit" $
+        withMigrationProfile $ \project (root, _, _) oldBound profile session codec wire config drafts ->
+            withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \_ _ candidate -> do
+                let epoch = rootAuthorityEpoch (productionRootAuthority root)
+                frozen <- expectRight =<< withPlanMigration session project profile candidate
+                (leaseKey, revisionKey) <- migrationFixtureKeys project
+                incomplete <- readMigrationFixtureRecord session revisionKey
+                (_, first) <- expectRight =<< commitMigrationActivation session project frozen epoch
+                migrated <- readMigrationFixtureRecord session leaseKey
+                completed <- readMigrationFixtureRecord session revisionKey
+                _ <- expectRight =<< compareAndSwapProtectedRecord session revisionKey
+                    (ExpectVersion (protectedRecordVersion completed)) (protectedRecordBytes incomplete)
+                (newBound, second) <- expectRight =<< commitMigrationActivation session project frozen epoch
+                migrationBarrierKey first @?= migrationBarrierKey second
+                migrationBarrierRecordSetDigest first @?= migrationBarrierRecordSetDigest second
+                readMigrationFixtureRecord session leaseKey >>= (@?= migrated)
+                readRecordedRevisionKind session project newBound
+                    >>= (@?= CompletedMigration (stableMigrationKeyText (migrationBarrierKey second)))
+                before <- expectRight =<< protectedStoreImageIn session
+                _ <- expectRight =<< commitMigrationActivation session project frozen epoch
+                (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
                 pure (Right ())
-    , testCase "activation is idempotent, so a crash after the swap converges" $
-        withMigrationProfile $ \project epoch oldBound profile session codec wire config drafts ->
-            withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \_plan _binding candidate -> do
+    , testCase "completed recovery rejects the old-bound lease and a different durable epoch" $
+        withMigrationProfile $ \project (root, _, _) oldBound profile session codec wire config drafts ->
+            withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \_ _ candidate -> do
+                let epoch = rootAuthorityEpoch (productionRootAuthority root)
+                    word = brokerEpochWord epoch
+                    tuple spec plan = spec <> "/" <> plan
                 frozen <- expectRight =<< withPlanMigration session project profile candidate
-                (_, first) <-
-                    expectRight =<< commitMigrationActivation session project frozen epoch
-                -- Re-running against the same frozen capability observes the
-                -- already-bound candidate and completes rather than refusing.
-                (_, second) <-
-                    expectRight =<< commitMigrationActivation session project frozen epoch
-                migrationBarrierNewPlanDigest first @?= migrationBarrierNewPlanDigest second
+                (newBound, _) <- expectRight =<< commitMigrationActivation session project frozen epoch
+                assertMigrationRefusal session
+                    (ModeSnapshotMismatch
+                        (tuple (prospectiveSnapshotSpecDigest candidate) (prospectiveSnapshotPlanDigest candidate))
+                        (tuple (boundRunLeaseSpecDigest oldBound) (boundRunLeasePlanDigest oldBound))) $
+                    withCompletedMigrationRecovery session project oldBound $ \_ _ _ _ _ ->
+                        assertFailure "the completed reader admitted the old-bound lease"
+                (leaseKey, _) <- migrationFixtureKeys project
+                migrated <- readMigrationFixtureRecord session leaseKey
+                changed <- case ByteStringChar8.split '\t' (protectedRecordBytes migrated) of
+                    state : _ : fields ->
+                        pure (ByteStringChar8.intercalate "\t" (state : ByteStringChar8.pack (show (word + 1)) : fields))
+                    _ -> assertFailure "expected a migrated lease with an epoch"
+                withMigrationFixtureRecord session leaseKey changed $
+                    assertMigrationRefusal session (ModeSnapshotMismatch (Text.pack (show (word + 1))) (Text.pack (show word))) $
+                        withCompletedMigrationRecovery session project newBound $ \_ _ _ _ _ ->
+                            assertFailure "the completed reader admitted a different epoch"
                 pure (Right ())
     , testCase "activating the plan admits the new revision's broker" $
-        withMigrationProfile $ \project epoch oldBound profile session codec wire config drafts ->
+        withMigrationProfile $ \project (root, _snapshot, _) oldBound profile session codec wire config drafts -> do
+            let epoch = rootAuthorityEpoch (productionRootAuthority root)
             withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \candidatePlan candidateBinding candidate -> do
                 frozen <- expectRight =<< withPlanMigration session project profile candidate
                 (bound, barrier) <-
@@ -5831,8 +6862,66 @@ migrationCases =
                 admission <- expectRight =<< withFrozenMigrationResourceSet session frozen epoch (activateMigratedPlan session barrier bound epoch candidatePlan candidateBinding)
                 admissionPlanDigest admission @?= prospectiveSnapshotPlanDigest candidate
                 pure (Right ())
+    , testCase "both activation routes refuse the wrong set before settling an old session" $
+        withMigrationProfileResources
+            (\changedResource project (root, oldSnapshot, oldBoundPlan) oldBound profile session codec wire config drafts ->
+                withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $
+                    \candidatePlan candidateBinding candidate -> do
+                        let epoch = rootAuthorityEpoch (productionRootAuthority root)
+                            oldPlan = migrationProfileOldPlanDigest profile
+                        frozen <- expectRight =<< withPlanMigration session project profile candidate
+                        (bound, barrier) <- expectRight =<< commitMigrationActivation session project frozen epoch
+                        permit <- expectRight =<< openProjectJournal session oldPlan
+                        _ <- expectRight =<< openOperationSession session epoch oldPlan "late-activation-fixture" permit
+                        (resourceKey, changedBytes) <- changedResource
+                        withMigrationFixtureRecord session resourceKey changedBytes $ do
+                            deferred <- expectRight =<< withVerifiedResourceRecordSet session oldSnapshot oldBoundPlan (\verified ->
+                                withRehydratedResourceSet session epoch verified $ \resources -> do
+                                    let (changedDigest, ()) =
+                                            foldRehydratedResourceSet resources () (\() _ _ -> ()) (\() _ -> ())
+                                        barrierDigest = migrationBarrierRecordSetDigest barrier
+                                        expected = ModeSnapshotMismatch barrierDigest changedDigest
+                                    assertBool "the replacement must produce a different exact set" (changedDigest /= barrierDigest)
+                                    assertMigrationRefusal session expected $
+                                        activateMigratedPlanConfigless session barrier bound epoch resources
+                                    assertMigrationRefusal session expected $
+                                        activateMigratedPlan session barrier bound epoch candidatePlan candidateBinding resources)
+                            checked <- expectRight =<< deferred
+                            checked
+                        pure (Right ()))
+            pure
+    , testCase "migration activation closes old sessions and supersedes their prepared permits" $
+        withMigrationProfile $ \project (root, _, _) oldBound profile session codec wire config drafts ->
+            withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $
+                \candidatePlan candidateBinding candidate -> do
+                    let epoch = rootAuthorityEpoch (productionRootAuthority root)
+                        oldPlan = migrationProfileOldPlanDigest profile
+                        operation = "old-activation-fixture"
+                    permit <- expectRight =<< openProjectJournal session oldPlan
+                    (oldSession, opened) <- expectRight =<< openOperationSession session epoch oldPlan "old-activation-session" permit
+                    fence <- expectRight =<< establishInitialFence session opened 1
+                    retained <- expectRight =<< registerOperationIntent session oldSession operation NoHistory opened
+                    frozen <- expectRight =<< withPlanMigration session project profile candidate
+                    (bound, barrier) <- expectRight =<< commitMigrationActivation session project frozen epoch
+                    admission <- expectRight =<< withFrozenMigrationResourceSet session frozen epoch
+                        (activateMigratedPlan session barrier bound epoch candidatePlan candidateBinding)
+                    admissionPlanDigest admission @?= prospectiveSnapshotPlanDigest candidate
+                    manifest <- expectRight =<< verifySessionManifest session oldPlan
+                    [manifestSessionIsOpen entry | entry <- manifestSessions manifest, manifestSessionId entry == operationSessionId oldSession]
+                        @?= [False]
+                    before <- expectRight =<< protectedStoreImageIn session
+                    refused <- withPreparedGate session oldSession epoch fence operation "EffectOutcomeUnknown" retained $
+                        \_ _ -> assertFailure "an old-revision permit reached preparation"
+                    case refused of
+                        Left (SessionFenceSuperseded expected live) -> do
+                            expected @?= fenceEpochWord fence
+                            assertBool "activation must supersede the retained fence" (live > expected)
+                        other -> assertFailure ("expected superseded-fence refusal, got " <> show (fmap (const ()) other))
+                    (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
+                    pure (Right ())
     , testCase "completed-migration recovery loads the candidate from the durable key" $
-        withMigrationProfile $ \project epoch oldBound profile session codec wire config drafts ->
+        withMigrationProfile $ \project (root, _snapshot, _) oldBound profile session codec wire config drafts -> do
+            let epoch = rootAuthorityEpoch (productionRootAuthority root)
             withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \_plan _binding candidate -> do
                 frozen <- expectRight =<< withPlanMigration session project profile candidate
                 (bound, _) <-
@@ -5844,6 +6933,8 @@ migrationCases =
                         migrationBarrierOldPlanDigest barrier @?= migrationProfileOldPlanDigest profile
                         migrationBarrierNewPlanDigest barrier @?= prospectiveSnapshotPlanDigest candidate
                         planSnapshotPlanDigest recoveredSnapshot @?= prospectiveSnapshotPlanDigest candidate
+                        (() <$ withProjectUpMigrationProfile (productionRootAuthority root) (productionRootModeLease root) bound recoveredSnapshot)
+                            @?= Left (ModeSnapshotMismatch "fresh lease binding" "recovered or migrated lease binding")
                         case withMigratedRecoveredProjectFrames recoveredSnapshot oldSnapshot recoveredSet (\_ count -> count + (1 :: Int)) 0 of
                             Left failure -> assertFailure (show failure)
                             Right count -> count @?= 1
@@ -5855,47 +6946,88 @@ migrationCases =
                 recovered @?= Right ()
                 pure (Right ())
     , testCase "completed-plan reconstruction refuses changed inputs and missing candidate state" $
-        withMigrationProfile $ \project epoch oldBound profile session codec wire config drafts ->
+        withMigrationProfile $ \project (root, _snapshot, _) oldBound profile session codec wire config drafts -> do
+            let epoch = rootAuthorityEpoch (productionRootAuthority root)
             withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \candidatePlan _binding candidate -> do
                 frozen <- expectRight =<< withPlanMigration session project profile candidate
                 (bound, _) <- expectRight =<< commitMigrationActivation session project frozen epoch
                 withCompletedMigrationRecovery session project bound $ \recoveryProfile _barrier _recoveredSnapshot _oldSnapshot _recoveredSet -> do
-                    let changed = (validatedConfigValue config){Fixture.dockerfile = "changed-after-commit.Dockerfile"}
-                    changedAttempt <- withValidatedConfig codec changed $ \changedWire changedConfig ->
-                        withCompletedMigrationPlan session project recoveryProfile bound codec changedWire changedConfig drafts $ \_ _ _ -> pure (Right ())
-                    changedResult <- either (fail . show) pure changedAttempt
-                    case changedResult of
-                        Left _ -> pure ()
-                        other -> assertFailure ("changed config reconstructed the completed plan: " <> show other)
-                    withSystemTempDirectory "hostbootstrap-changed-migration-draft" $ \directory -> do
-                        rooted <- withCanonicalProjectRoot (directory </> "candidate.dhall") (stablePlanSnapshotRoot (renderSnapshot candidatePlan)) $ \candidateRoot -> do
-                            changedDrafts <-
-                                either (fail . show) pure $
-                                    planDraftsFromValidatedBuilder candidateRoot config (\_ _ -> Right testStepPlan)
-                            changedDraftResult <- withCompletedMigrationPlan session project recoveryProfile bound codec wire config changedDrafts $ \_ _ _ -> pure (Right ())
-                            case changedDraftResult of
-                                Left (ModeInvalidIdentity _) -> pure (Right ())
-                                other -> pure (Left (ModeInvalidIdentity (Text.pack ("changed draft reconstructed completed plan: " <> show other))))
-                        either (fail . show) pure rooted >>= expectRight
-                    keys <- expectRight =<< listProtectedRecords session
-                    candidateKey <- case filter (Text.isPrefixOf "prospective." . recordKeyText) keys of
+                    retained <- completedMigrationRecords session project
+                    let checkRetained = completedMigrationRecords session project >>= (@?= retained)
+                        candidateDirectory = stablePlanSnapshotRoot (renderSnapshot candidatePlan)
+                        changed = (validatedConfigValue config){Fixture.dockerfile = "changed-after-commit.Dockerfile"}
+                    rooted <- withCanonicalProjectRoot (candidateDirectory </> "candidate.dhall") candidateDirectory $ \candidateRoot -> do
+                        changedAttempt <- withValidatedConfig codec changed $ \changedWire changedConfig -> do
+                            changedDrafts <- expectRight $
+                                planDraftsFromValidatedBuilder candidateRoot changedConfig (\_ _ -> Right migrationCandidateStepPlan)
+                            outcome <- withCompletedMigrationPlan session project recoveryProfile bound codec changedWire changedConfig changedDrafts $
+                                \_ _ _ -> pure (Right ())
+                            outcome @?= Left (ModeSnapshotMismatch (prospectiveSnapshotConfigDigest candidate) (validatedConfigDigest changedConfig))
+                            checkRetained
+                        either (assertFailure . show) pure changedAttempt
+                        let verifyDraftRefusal stepPlan = do
+                                changedDrafts <- expectRight $
+                                    planDraftsFromValidatedBuilder candidateRoot config (\_ _ -> Right stepPlan)
+                                outcome <- withCompletedMigrationPlan session project recoveryProfile bound codec wire config changedDrafts $
+                                    \_ _ _ -> pure (Right ())
+                                case outcome of
+                                    Left (ModeInvalidIdentity reason) ->
+                                        assertBool (Text.unpack reason)
+                                            ("PlanHandoffEvidenceMismatch \"plan digest\"" `Text.isPrefixOf` reason)
+                                    other -> assertFailure ("changed draft reconstructed completed plan: " <> show other)
+                                checkRetained
+                        verifyDraftRefusal testStepPlan
+                        verifyDraftRefusal (migrationClusterPlanAt 3)
+                    either (assertFailure . show) pure rooted
+                    keys <- prospectiveMigrationKeys session
+                    candidateKey <- case keys of
                         [found] -> pure found
                         _ -> assertFailure "the completed candidate key was not unique"
-                    observed <- expectRight =<< readProtectedRecord session candidateKey
-                    record <- maybe (assertFailure "the completed candidate disappeared") pure observed
-                    _ <- expectRight =<< compareAndSwapProtectedRecord session candidateKey (ExpectVersion (protectedRecordVersion record)) "unknown-candidate-version"
-                    malformed <- withCompletedMigrationPlan session project recoveryProfile bound codec wire config drafts $ \_ _ _ -> pure (Right ())
-                    case malformed of
-                        Left (ModeMalformedRecord _) -> pure ()
-                        other -> assertFailure ("malformed candidate was accepted: " <> show other)
-                    malformedRecord <- maybe (assertFailure "the malformed candidate disappeared") pure =<< (expectRight =<< readProtectedRecord session candidateKey)
+                    let readCandidate = do
+                            observed <- expectRight =<< readProtectedRecord session candidateKey
+                            maybe (assertFailure "the completed candidate disappeared") pure observed
+                        overwriteCandidate bytes = do
+                            prior <- readCandidate
+                            _ <- expectRight =<< compareAndSwapProtectedRecord session candidateKey (ExpectVersion (protectedRecordVersion prior)) bytes
+                            pure ()
+                        assertMalformedCandidate = do
+                            outcome <- withCompletedMigrationPlan session project recoveryProfile bound codec wire config drafts $
+                                \_ _ _ -> pure (Right ())
+                            outcome @?= Left (ModeMalformedRecord (recordKeyText candidateKey))
+                            checkRetained
+                    candidateRecord <- readCandidate
+                    let (magic, versionAndFields) = ByteString.splitAt (ByteString.length "hostbootstrap/prospective-plan\NUL") (protectedRecordBytes candidateRecord)
+                        unknownVersion = LazyByteString.toStrict (Builder.toLazyByteString (Builder.word64BE 2))
+                    overwriteCandidate (magic <> unknownVersion <> ByteString.drop 8 versionAndFields)
+                    assertMalformedCandidate
+                    overwriteCandidate "malformed candidate bytes"
+                    assertMalformedCandidate
+                    malformedRecord <- readCandidate
                     _ <- expectRight =<< compareAndDeleteProtectedRecord session candidateKey (ExpectVersion (protectedRecordVersion malformedRecord))
                     missing <- withCompletedMigrationPlan session project recoveryProfile bound codec wire config drafts $ \_ _ _ -> pure (Right ())
-                    case missing of
-                        Left (ModeSnapshotMissing _) -> pure ()
-                        other -> assertFailure ("missing candidate was accepted: " <> show other)
-                    boundRunLeasePlanDigest bound @?= prospectiveSnapshotPlanDigest candidate
+                    missing @?= Left (ModeSnapshotMissing (stableMigrationKeyText (prospectiveSnapshotKey candidate)))
+                    checkRetained
                     pure (Right ())
+    , testCase "completed-plan reconstruction refuses a profile for a different stable migration key" $
+        withMigrationProfile $ \project (root, _, _) oldBound profile session codec wire config drafts ->
+            withProspectiveMigrationPlan session project profile oldBound codec wire config drafts $ \_ _ candidate -> do
+                frozen <- expectRight =<< withPlanMigration session project profile candidate
+                (bound, _) <- expectRight =<< commitMigrationActivation session project frozen (rootAuthorityEpoch (productionRootAuthority root))
+                retained <- completedMigrationRecords session project
+                withMigrationProfile $ \otherProject (otherRoot, _, _) otherOld otherProfile otherSession otherCodec otherWire otherConfig otherDrafts ->
+                    withProspectiveMigrationPlan otherSession otherProject otherProfile otherOld otherCodec otherWire otherConfig otherDrafts $ \_ _ otherCandidate -> do
+                        otherFrozen <- expectRight =<< withPlanMigration otherSession otherProject otherProfile otherCandidate
+                        (otherBound, _) <- expectRight =<< commitMigrationActivation otherSession otherProject otherFrozen (rootAuthorityEpoch (productionRootAuthority otherRoot))
+                        withCompletedMigrationRecovery otherSession otherProject otherBound $ \otherRecovery otherBarrier _ _ _ -> do
+                            let suppliedKey = stableMigrationKeyText (migrationBarrierKey otherBarrier)
+                                committedKey = stableMigrationKeyText (prospectiveSnapshotKey candidate)
+                            assertBool "fixture must publish distinct completed migration keys" (suppliedKey /= committedKey)
+                            outcome <- withCompletedMigrationPlan session project (unsafeCoerce otherRecovery) bound codec wire config drafts $
+                                \_ _ _ -> pure (Right ())
+                            outcome @?= Left (ModeSnapshotMismatch suppliedKey committedKey)
+                            completedMigrationRecords session project >>= (@?= retained)
+                            pure (Right ())
+                pure (Right ())
     , testCase "a run with no completed migration has nothing to recover" $
         withMigrationProfile $ \project _ bound _profile session _codec _wire _config _drafts -> do
             outcome <-
@@ -5912,10 +7044,61 @@ migrationCases =
                 other -> assertFailure ("expected a wrong-scope refusal, got " <> show other)
     ]
 
-withMigrationProfile ::
-    ( forall projectId brokerGeneration oldSpecDigest oldPlanDigest session newSpecDigest configDigest configId.
+withFreshMigrationSource ::
+    ( forall projectId brokerGeneration specDigest planDigest.
       InstalledProjectIdentity projectId ->
-      BrokerEpoch brokerGeneration ->
+      ProductionRoot projectId brokerGeneration VerbUp ->
+      VerifiedPlanSnapshot (Production projectId) specDigest planDigest ->
+      BoundRunLease (Production projectId) specDigest planDigest brokerGeneration ->
+      IO ()
+    ) ->
+    IO ()
+withFreshMigrationSource use =
+    withCanonicalSnapshotStore $ \canonical _ store ->
+        Fixture.withFixtureInstalledProject $ \project -> do
+            outcome <- withProductionRoot store project ProjectUp $ \root ->
+                withBoundSnapshot canonical root $ \snapshot -> do
+                    bound <- expectRight =<< bindRunLease (productionRootUnboundLease root) snapshot pure
+                    use project root snapshot bound
+                    pure (Right ())
+            outcome @?= Right ()
+
+withAlternateMigrationSpecSnapshot ::
+    InstalledProjectIdentity projectId ->
+    (forall specDigest planDigest. VerifiedPlanSnapshot (Production projectId) specDigest planDigest -> IO ()) ->
+    IO ()
+withAlternateMigrationSpecSnapshot project consume =
+    withStore $ \store -> do
+        outcome <- withProductionRoot store project ProjectUp $ \root -> do
+            let authority = productionRootAuthority root
+                unbound = productionRootUnboundLease root
+                directory = protectedStoreRoot store
+            rooted <- withCanonicalProjectRoot (directory </> "alternate.dhall") directory $ \canonicalRoot -> do
+                opened <- withProductionLifecycleProfile (rootScopeAuthority authority)
+                    (productionActiveMode (productionRootModeLease root)) unbound $ \profile ->
+                        withProductionProjectCodec @Fixture.SecretProjectConfig $ \codec -> do
+                            let base = Fixture.defaultProjectConfig (installedProjectName project)
+                                    (Text.pack (canonicalProjectRootPath canonicalRoot)) Context.HostOrchestrator
+                                value = Fixture.SecretProjectConfig (Fixture.context base)
+                                    (V.productionSecretRef (V.ProductionPrompt "migration test"))
+                            validated <- withValidatedConfig codec value $ \_ config -> do
+                                drafts <- expectRight (planDraftsFromValidatedBuilder canonicalRoot config (\_ _ -> Right migrationOldStepPlan))
+                                action <- expectRight $ withProjectPlan profile canonicalRoot config drafts $ \plan ->
+                                    withPersistedPlanSnapshot authority unbound plan (\snapshot _ _ _ _ -> consume snapshot) >>= expectRight
+                                action
+                            expectRight validated
+                expectRight opened >>= id
+            expectRight rooted
+            pure (Right ())
+        outcome @?= Right ()
+
+type MigrationProfileFixture result =
+    forall projectId brokerGeneration oldSpecDigest oldPlanDigest oldPlanId session newSpecDigest configDigest configId.
+      InstalledProjectIdentity projectId ->
+      ( ProductionRoot projectId brokerGeneration VerbUp
+      , VerifiedPlanSnapshot (Production projectId) oldSpecDigest oldPlanDigest
+      , BoundPlanSnapshot (Production projectId) oldSpecDigest oldPlanDigest oldPlanId
+      ) ->
       BoundRunLease
         (Production projectId)
         oldSpecDigest
@@ -5931,23 +7114,41 @@ withMigrationProfile ::
       VerifiedConfigWire (Production projectId) configDigest configId ->
       ValidatedConfig (Production projectId) newSpecDigest configId (Fixture.ProjectConfig (Production projectId)) ->
       NonEmpty (PlanDraft (Production projectId) newSpecDigest (Fixture.ProjectConfig (Production projectId))) ->
-      IO (Either ModeError ())
-    ) ->
-    IO ()
-withMigrationProfile use =
+      IO (Either ModeError result)
+
+withMigrationProfile :: MigrationProfileFixture () -> IO ()
+withMigrationProfile use = withMigrationProfileThen use pure
+
+withMigrationProfileThen :: MigrationProfileFixture intermediate -> (intermediate -> IO result) -> IO result
+withMigrationProfileThen use = withMigrationProfileResources (\_ -> use)
+
+withMigrationProfileResources ::
+    (IO (RecordKey, ByteString.ByteString) -> MigrationProfileFixture intermediate) ->
+    (intermediate -> IO result) ->
+    IO result
+withMigrationProfileResources use = withMigrationProfileStoreResources (const use)
+
+withMigrationProfileStoreResources ::
+    (ProtectedStore -> IO (RecordKey, ByteString.ByteString) -> MigrationProfileFixture intermediate) ->
+    (intermediate -> IO result) ->
+    IO result
+withMigrationProfileStoreResources use finish =
     Fixture.withFixtureProjectPlanRoot migrationOldStepPlan $ \store project root oldPlan -> do
         outcome <-
             withPersistedPlanSnapshot
                 (productionRootAuthority root)
                 (productionRootUnboundLease root)
                 oldPlan
-                ( \snapshot _boundPlan _binding bound _recovery -> do
+                ( \snapshot oldBoundPlan _binding bound _recovery -> do
                     writeMigrationResourceRecords store oldPlan
                     case withProjectUpMigrationProfile (productionRootAuthority root) (productionRootModeLease root) bound snapshot of
                         Left failure -> pure (Left failure)
                         Right profile ->
                             withProtectedEntry' store $ \session ->
                                 withSystemTempDirectory "hostbootstrap-migration-candidate" $ \directory -> do
+                                    migrationProfileRun profile @?= "production"
+                                    migrationProfileOldSpecDigest profile @?= planSnapshotSpecDigest snapshot
+                                    migrationProfileEpoch profile @?= brokerEpochWord (rootAuthorityEpoch (productionRootAuthority root))
                                     rooted <- withCanonicalProjectRoot (directory </> "candidate.dhall") "." $ \candidateRoot ->
                                         withProductionProjectCodec @Fixture.ProjectConfig $ \codec -> do
                                             let value = Fixture.defaultProjectConfig (installedProjectName project) (Text.pack (canonicalProjectRootPath candidateRoot)) Context.HostOrchestrator
@@ -5955,11 +7156,13 @@ withMigrationProfile use =
                                                 drafts <-
                                                     either (fail . show) pure $
                                                         planDraftsFromValidatedBuilder candidateRoot config (\_ _ -> Right migrationCandidateStepPlan)
-                                                use project (rootAuthorityEpoch (productionRootAuthority root)) bound profile session codec wire config drafts
+                                                use store (migrationResourceRecord oldPlan 2)
+                                                    project (root, snapshot, oldBoundPlan) bound profile session codec wire config drafts
                                             either fail pure validated
                                     either (fail . show) pure rooted
                 )
-        either (assertFailure . show) (either (assertFailure . show) pure) outcome
+        intermediate <- either (assertFailure . show) (either (assertFailure . show) pure) outcome
+        finish intermediate
 
 migrationOldStepPlan :: StepPlan
 migrationOldStepPlan =
@@ -5967,11 +7170,14 @@ migrationOldStepPlan =
         mkStepPlan [deployKindStep "cluster" (StepFrame "host" "Host") (const (pure StepChanged))]
 
 migrationCandidateStepPlan :: StepPlan
-migrationCandidateStepPlan =
+migrationCandidateStepPlan = migrationClusterPlanAt 2
+
+migrationClusterPlanAt :: Word64 -> StepPlan
+migrationClusterPlanAt revision =
     either (error . show) id $
         mkStepPlan
             [ implementedAt
-                (either error id (mkStepImplementationRevision 2))
+                (either error id (mkStepImplementationRevision revision))
                 (deployKindStep "cluster" (StepFrame "host" "Host") (const (pure StepChanged)))
             ]
 
@@ -5979,21 +7185,29 @@ writeMigrationResourceRecords ::
     ProtectedStore ->
     ProjectPlan scope specDigest planId configId cfg ->
     IO ()
-writeMigrationResourceRecords store plan = case NonEmpty.toList (forward plan) of
+writeMigrationResourceRecords store plan = do
+    (key, bytes) <- migrationResourceRecord plan 1
+    written <- withProtectedEntry store $ \session ->
+        compareAndSwapProtectedRecord session key ExpectAbsent bytes
+    either (assertFailure . show) (const (pure ())) written
+
+migrationResourceRecord ::
+    ProjectPlan scope specDigest planId configId cfg ->
+    Word64 ->
+    IO (RecordKey, ByteString.ByteString)
+migrationResourceRecord plan generation = case NonEmpty.toList (forward plan) of
     [node] ->
         either (assertFailure . show) id $
             withPlannedResourceOfKind plan ClusterResourceKind (plannedStepOperationKey node) $ \planned -> do
                 let operation = Text.pack (operationKeyText (plannedStepOperationKey node))
                 bytes <-
                     either (assertFailure . show) pure $
-                        renderResourceRecordBundle plan planned 1 operation 1 "running" "adapter-v1" True
+                        renderResourceRecordBundle plan planned generation operation 1 "running" "adapter-v1" True
                 rawKey <-
                     either (assertFailure . show) pure $
                         resourceRecordKey (stablePlanSnapshotDigest (renderSnapshot plan)) (plannedResourceFrame planned) (plannedResourceKey planned)
                 key <- either (assertFailure . show) pure (mkRecordKey rawKey)
-                written <- withProtectedEntry store $ \session ->
-                    compareAndSwapProtectedRecord session key ExpectAbsent bytes
-                either (assertFailure . show) (const (pure ())) written
+                pure (key, bytes)
     _ -> assertFailure "the migration old-plan fixture is not a singleton"
 
 -- | The recorded migration side of the barrier, read back off the durable record.
@@ -6009,6 +7223,50 @@ readRecordedRevisionKind ::
 readRecordedRevisionKind session project bound = do
     observed <- readRecordedOpenRevisionKind session project bound
     expectRight observed
+
+prospectiveMigrationKeys :: ProtectedSession session -> IO [RecordKey]
+prospectiveMigrationKeys session =
+    filter (Text.isPrefixOf "prospective." . recordKeyText) <$> (expectRight =<< listProtectedRecords session)
+
+completedMigrationRecords ::
+    ProtectedSession session -> InstalledProjectIdentity projectId -> IO (ProtectedRecord, ProtectedRecord)
+completedMigrationRecords session project = do
+    (leaseKey, modeKey) <- projectRunRecordKeys project "production"
+    (,) <$> readRequired leaseKey <*> readRequired modeKey
+  where
+    readRequired key = do
+        observed <- expectRight =<< readProtectedRecord session key
+        maybe (assertFailure ("missing committed migration record " <> Text.unpack (recordKeyText key))) pure observed
+
+readMigrationFixtureRecord :: ProtectedSession session -> RecordKey -> IO ProtectedRecord
+readMigrationFixtureRecord session key = do
+    observed <- expectRight =<< readProtectedRecord session key
+    maybe (assertFailure ("missing migration fixture record " <> Text.unpack (recordKeyText key))) pure observed
+
+migrationFixtureKeys :: InstalledProjectIdentity projectId -> IO (RecordKey, RecordKey)
+migrationFixtureKeys project = do
+    (leaseKey, _) <- projectRunRecordKeys project "production"
+    encodedProject <- expectRight (mkRecordName (installedProjectName project))
+    revisionKey <- expectKey ("migration." <> encodedProject <> recordTupleSeparator <> "production")
+    pure (leaseKey, revisionKey)
+
+withMigrationFixtureRecord ::
+    ProtectedSession session -> RecordKey -> ByteString.ByteString -> IO result -> IO result
+withMigrationFixtureRecord session key replacement use = do
+    original <- readMigrationFixtureRecord session key
+    version <- expectRight =<< compareAndSwapProtectedRecord session key
+        (ExpectVersion (protectedRecordVersion original)) replacement
+    result <- use
+    _ <- expectRight =<< compareAndSwapProtectedRecord session key
+        (ExpectVersion version) (protectedRecordBytes original)
+    pure result
+
+assertMigrationRefusal :: ProtectedSession session -> ModeError -> IO (Either ModeError result) -> IO ()
+assertMigrationRefusal session expected attempt = do
+    before <- expectRight =<< protectedStoreImageIn session
+    observed <- attempt
+    (() <$ observed) @?= Left expected
+    (expectRight =<< protectedStoreImageIn session) >>= (@?= before)
 
 withBoundSnapshot ::
     CanonicalPlanSnapshot ->

@@ -20,14 +20,14 @@ module WslGlobalWallHostSpec (tests) where
 
 import ConditionalCase (conditionalCase)
 import Control.Concurrent (forkFinally, forkIO, threadDelay, throwTo)
-import Control.Exception (AsyncException (ThreadKilled), fromException)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, tryPutMVar)
+import Control.Exception (AsyncException (ThreadKilled), fromException)
 import Control.Monad (void)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import Data.Foldable (for_)
-import Data.List (isInfixOf, isPrefixOf, sort)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (isInfixOf, isPrefixOf, sort)
 import Expect (expectRightLabelled)
 import HostBootstrap.Ownership.Object (ObjectIdentity, OwnershipFault (OwnershipProbeFailed), mkObjectIdentity, objectIdentityBytes)
 import HostBootstrap.Ownership.Posix (posixOwnershipRow)
@@ -583,13 +583,73 @@ codecGoldenRecord = do
 codecGoldenBytes :: ByteString
 codecGoldenBytes =
     ByteString.pack
-    [ 72, 66, 87, 83, 76, 72, 48, 51, 3, 1, 0, 0
-    , 0, 0, 0, 0, 0, 1, 0, 0, 0, 97, 1, 0
-    , 0, 0, 98, 1, 0, 0, 0, 99, 1, 0, 0, 0
-    , 100, 1, 0, 0, 0, 120, 1, 1, 5, 0, 0, 0
-    , 115, 116, 97, 103, 101, 1, 8, 0, 0, 0, 1, 2
-    , 3, 4, 5, 6, 7, 8
-    ]
+        [ 72
+        , 66
+        , 87
+        , 83
+        , 76
+        , 72
+        , 48
+        , 51
+        , 3
+        , 1
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 1
+        , 0
+        , 0
+        , 0
+        , 97
+        , 1
+        , 0
+        , 0
+        , 0
+        , 98
+        , 1
+        , 0
+        , 0
+        , 0
+        , 99
+        , 1
+        , 0
+        , 0
+        , 0
+        , 100
+        , 1
+        , 0
+        , 0
+        , 0
+        , 120
+        , 1
+        , 1
+        , 5
+        , 0
+        , 0
+        , 0
+        , 115
+        , 116
+        , 97
+        , 103
+        , 101
+        , 1
+        , 8
+        , 0
+        , 0
+        , 0
+        , 1
+        , 2
+        , 3
+        , 4
+        , 5
+        , 6
+        , 7
+        , 8
+        ]
 
 patchBytes :: Int -> ByteString -> ByteString -> ByteString
 patchBytes offset replacement bytes =
@@ -636,14 +696,16 @@ requestAdmissionCases =
                 , mkCurrentUserWallRequest "owner" "spec" "reservation" "receipt" [big]
                 ]
         mapM_
-            (\result -> case result of
+            ( \result -> case result of
                 Left (HostWallModelFailure (InvalidWallIdentity _)) -> pure ()
-                other -> assertFailure ("expected InvalidWallIdentity, got " <> show other))
+                other -> assertFailure ("expected InvalidWallIdentity, got " <> show other)
+            )
             invalids
         mapM_
-            (\result -> case result of
+            ( \result -> case result of
                 Left (HostWallUnsupported _) -> pure ()
-                other -> assertFailure ("expected HostWallUnsupported, got " <> show other))
+                other -> assertFailure ("expected HostWallUnsupported, got " <> show other)
+            )
             oversize
     , testCase "managed-spec admission refuses each malformed section, line and missing key" $ do
         let malformed =
@@ -661,9 +723,10 @@ requestAdmissionCases =
                 | key <- ["instanceIdleTimeout=", "processors=", "memory=", "swap=", "vmIdleTimeout="]
                 ]
         mapM_
-            (\body -> case mkManagedWslConfigSpec body of
+            ( \body -> case mkManagedWslConfigSpec body of
                 Left (InvalidManagedSpec _) -> pure ()
-                other -> assertFailure ("expected InvalidManagedSpec, got " <> show other))
+                other -> assertFailure ("expected InvalidManagedSpec, got " <> show other)
+            )
             (malformed <> missing)
     ]
 
@@ -743,11 +806,15 @@ foreignRequestCases =
     [ rowCase "ownership refusals" label $ \target location -> do
         mine <- request "owner" managedBody
         theirs <-
-            expectRightLabelled "foreign request"
-                (mkCurrentUserWallRequest "owner" "spec"
+            expectRightLabelled
+                "foreign request"
+                ( mkCurrentUserWallRequest
+                    "owner"
+                    "spec"
                     (if reservation then "foreign-reservation" else "reservation")
                     (if reservation then "receipt" else "foreign-receipt")
-                    managedBody)
+                    managedBody
+                )
         _ <- applyGlobalWall ownershipRowForHost location mine >>= expectRightLabelled "apply"
         before <- ByteString.readFile target
         recordBefore <- readActiveRecord location
@@ -873,9 +940,10 @@ refusedPhaseCases =
         before <- ByteString.readFile target
         rewindJournal location record{persistedWallPhase = phase}
         active <- readActiveRecord location
-        result <- if applying
-            then fmap (fmap (const ())) (applyGlobalWall ownershipRowForHost location wall)
-            else restoreGlobalWall ownershipRowForHost location wall
+        result <-
+            if applying
+                then fmap (fmap (const ())) (applyGlobalWall ownershipRowForHost location wall)
+                else restoreGlobalWall ownershipRowForHost location wall
         case result of
             Left (HostWallModelFailure (IllegalWallTransition observed _)) -> observed @?= phase
             other -> assertFailure ("expected the exact illegal phase, got " <> show other)
@@ -1101,14 +1169,16 @@ observationRaceCases =
         wall <- request "owner" managedBody
         let parked = target <> ".read-original"
         withOwnershipRow ownershipRowForHost $ \primitives -> do
-            let raced = ownershipRow primitives
-                    { rowReadObject = \handle -> do
-                        contents <- rowReadObject primitives handle
-                        _ <- expectRightLabelled "read original" contents
-                        renameFile target parked
-                        if vanished then pure () else ByteString.writeFile target "# replacement bytes\n"
-                        pure contents
-                    }
+            let raced =
+                    ownershipRow
+                        primitives
+                            { rowReadObject = \handle -> do
+                                contents <- rowReadObject primitives handle
+                                _ <- expectRightLabelled "read original" contents
+                                renameFile target parked
+                                if vanished then pure () else ByteString.writeFile target "# replacement bytes\n"
+                                pure contents
+                            }
             result <- applyGlobalWall raced location wall
             case result of
                 Left (HostWallBusy _) -> pure ()
@@ -1130,7 +1200,8 @@ recordEnvelopeSnapshot :: FilePath -> IO [(FilePath, ByteString)]
 recordEnvelopeSnapshot target = do
     let directory = takeDirectory target </> "state" </> "records"
     entries <- sort <$> listDirectory directory
-    mapM (\name -> do bytes <- ByteString.readFile (directory </> name); pure (name, bytes))
+    mapM
+        (\name -> do bytes <- ByteString.readFile (directory </> name); pure (name, bytes))
         (filter (\name -> takeExtension name == ".rec") entries)
 
 namespaceDurabilityCases :: [TestTree]
@@ -1146,19 +1217,22 @@ namespaceDurabilityCases =
                         snapshot <- recordEnvelopeSnapshot target
                         modifyIORef' events ((operation, path, snapshot) :)
                         pure outcome
-                recording = ownershipRow primitives
-                    { rowLinkNoReplace = \source destination ->
-                        rowLinkNoReplace primitives source destination >>= remember "link" destination
-                    , rowRemoveObject = \path -> rowRemoveObject primitives path >>= remember "remove" path
-                    , rowSyncParent = \path -> rowSyncParent primitives path >>= remember "sync" path
-                    }
+                recording =
+                    ownershipRow
+                        primitives
+                            { rowLinkNoReplace = \source destination ->
+                                rowLinkNoReplace primitives source destination >>= remember "link" destination
+                            , rowRemoveObject = \path -> rowRemoveObject primitives path >>= remember "remove" path
+                            , rowSyncParent = \path -> rowSyncParent primitives path >>= remember "sync" path
+                            }
             _ <- applyGlobalWall recording location wall >>= expectRightLabelled "recorded apply"
             _ <- restoreGlobalWall recording location wall >>= expectRightLabelled "recorded restore"
             pure ()
         observed <- reverse <$> readIORef events
         length [() | ("link", _, _) <- observed] @?= 5
         length [() | ("remove", _, _) <- observed] @?= 6
-        assertBool "record snapshots cover real version advances"
+        assertBool
+            "record snapshots cover real version advances"
             (length (uniqueSnapshots [snapshot | (_, _, snapshot) <- observed]) > 2)
         verifySyncs observed
         readActiveRecord location >>= (@?= Nothing)
@@ -1185,12 +1259,14 @@ namespaceFailureCases =
         wall <- request "owner" managedBody
         original <- observeRowIdentity target
         withOwnershipRow ownershipRowForHost $ \primitives -> do
-            let refused = ownershipRow primitives
-                    { rowRemoveObject = \path ->
-                        if path == target
-                            then pure (Left (OwnershipProbeFailed "remove source" "declared sharing violation"))
-                            else rowRemoveObject primitives path
-                    }
+            let refused =
+                    ownershipRow
+                        primitives
+                            { rowRemoveObject = \path ->
+                                if path == target
+                                    then pure (Left (OwnershipProbeFailed "remove source" "declared sharing violation"))
+                                    else rowRemoveObject primitives path
+                            }
             result <- applyGlobalWall refused location wall
             result @?= Left (HostWallFailure "remove source" "declared sharing violation")
         stored <- readActiveRecord location
@@ -1215,23 +1291,27 @@ namespaceFailureCases =
                     else pure ()
                 removed <- newIORef False
                 withOwnershipRow ownershipRowForHost $ \primitives -> do
-                    let refused = ownershipRow primitives
-                            { rowRemoveObject = \path -> do
-                                result <- rowRemoveObject primitives path
-                                case result of
-                                    Right () | (restoring && path == target) || (not restoring && takeExtension path == ".stage") ->
-                                        writeIORef removed True
-                                    _ -> pure ()
-                                pure result
-                            , rowSyncParent = \path -> do
-                                changed <- readIORef removed
-                                if changed
-                                    then pure (Left (OwnershipProbeFailed "sync changed namespace" "declared flush failure"))
-                                    else rowSyncParent primitives path
-                            }
-                    result <- if restoring
-                        then restoreGlobalWall refused location wall
-                        else fmap (fmap (const ())) (applyGlobalWall refused location wall)
+                    let refused =
+                            ownershipRow
+                                primitives
+                                    { rowRemoveObject = \path -> do
+                                        result <- rowRemoveObject primitives path
+                                        case result of
+                                            Right ()
+                                                | (restoring && path == target) || (not restoring && takeExtension path == ".stage") ->
+                                                    writeIORef removed True
+                                            _ -> pure ()
+                                        pure result
+                                    , rowSyncParent = \path -> do
+                                        changed <- readIORef removed
+                                        if changed
+                                            then pure (Left (OwnershipProbeFailed "sync changed namespace" "declared flush failure"))
+                                            else rowSyncParent primitives path
+                                    }
+                    result <-
+                        if restoring
+                            then restoreGlobalWall refused location wall
+                            else fmap (fmap (const ())) (applyGlobalWall refused location wall)
                     result @?= Left (HostWallFailure "sync changed namespace" "declared flush failure")
                 active <- readActiveRecord location
                 record <- case active of
@@ -1240,14 +1320,16 @@ namespaceFailureCases =
                 persistedWallPhase record @?= if restoring then WallRestoreOutcomeUnknown else WallApplyOutcomeUnknown
                 syncs <- newIORef []
                 withOwnershipRow ownershipRowForHost $ \primitives -> do
-                    let recording = ownershipRow primitives
-                            { rowSyncParent = \path -> do
-                                result <- rowSyncParent primitives path
-                                case result of
-                                    Right () -> modifyIORef' syncs (path :)
-                                    Left _ -> pure ()
-                                pure result
-                            }
+                    let recording =
+                            ownershipRow
+                                primitives
+                                    { rowSyncParent = \path -> do
+                                        result <- rowSyncParent primitives path
+                                        case result of
+                                            Right () -> modifyIORef' syncs (path :)
+                                            Left _ -> pure ()
+                                        pure result
+                                    }
                     if restoring
                         then restoreGlobalWall recording location wall >>= (@?= Right ())
                         else do
@@ -1285,30 +1367,34 @@ scopedReadCases =
                 ready <- newEmptyMVar
                 gate <- newEmptyMVar
                 completed <- newEmptyMVar
-                let interrupted = ownershipRow (primitives
-                        { rowOpenExclusive = \path -> do
-                            opened <- rowOpenExclusive primitives path
-                            case opened of
-                                Left fault -> pure (Left fault)
-                                Right handle -> do
-                                    writeIORef targetRead (path == target)
-                                    if path == target
-                                        then writeIORef probe (Just (rowReadObject primitives handle))
-                                        else pure ()
-                                    pure (Right handle)
-                        , rowReadObject = \handle -> do
-                            contents <- rowReadObject primitives handle
-                            isTarget <- readIORef targetRead
-                            if isTarget
-                                then do
-                                    contents @?= Right beforeBytes
-                                    putMVar ready ()
-                                    takeMVar gate >>= \() -> pure contents
-                                else pure contents
-                        })
-                    operation = if restoring
-                        then restoreGlobalWall interrupted location wall
-                        else fmap (fmap (const ())) (applyGlobalWall interrupted location wall)
+                let interrupted =
+                        ownershipRow
+                            ( primitives
+                                { rowOpenExclusive = \path -> do
+                                    opened <- rowOpenExclusive primitives path
+                                    case opened of
+                                        Left fault -> pure (Left fault)
+                                        Right handle -> do
+                                            writeIORef targetRead (path == target)
+                                            if path == target
+                                                then writeIORef probe (Just (rowReadObject primitives handle))
+                                                else pure ()
+                                            pure (Right handle)
+                                , rowReadObject = \handle -> do
+                                    contents <- rowReadObject primitives handle
+                                    isTarget <- readIORef targetRead
+                                    if isTarget
+                                        then do
+                                            contents @?= Right beforeBytes
+                                            putMVar ready ()
+                                            takeMVar gate >>= \() -> pure contents
+                                        else pure contents
+                                }
+                            )
+                    operation =
+                        if restoring
+                            then restoreGlobalWall interrupted location wall
+                            else fmap (fmap (const ())) (applyGlobalWall interrupted location wall)
                 worker <- forkFinally operation $ \outcome -> do
                     _ <- tryPutMVar ready ()
                     putMVar completed outcome

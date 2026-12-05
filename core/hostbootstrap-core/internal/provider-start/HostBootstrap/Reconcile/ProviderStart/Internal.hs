@@ -22,6 +22,7 @@ provider start inside a package-private owning settlement bridge.
 -}
 data ProviderStartProjectionAuthority = ProviderStartProjectionAuthority
 
--- | Package-private permission for the dependency owner to project a managed
--- phase only after its fresh package probe has returned the exact generation.
+{- | Package-private permission for the dependency owner to project a managed
+phase only after its fresh package probe has returned the exact generation.
+-}
 data FreshManagedPhaseAuthority = FreshManagedPhaseAuthority

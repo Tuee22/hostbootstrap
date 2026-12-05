@@ -81,17 +81,17 @@ import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import HostBootstrap.Readiness.Kernel (
     BackendProbeKey (..),
     BackendReady (..),
-    ProviderResponding,
-    ProviderNetworkReady,
-    DurableShareReady,
-    DockerDaemonReady,
-    ObjectStoreRolloutReady,
-    RegistryReady,
     ClusterApiReady,
+    DockerDaemonReady,
+    DurableShareReady,
     GpuPluginReady,
+    ObjectStoreRolloutReady,
     ProbeConflict (..),
     ProbeFailure (..),
     ProbeResult (..),
+    ProviderNetworkReady,
+    ProviderResponding,
+    RegistryReady,
  )
 import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import HostBootstrap.Reconcile (

@@ -87,16 +87,9 @@ optimisation level does not decide whether store dependencies are reused (see
 
 GHC's cross-module inliner uses unfoldings written to `.hi` interface files by
 the upstream module. To expose unfoldings to downstream code, the upstream
-must annotate them:
-
-```haskell
-{-# INLINABLE searchOne #-}
-searchOne :: (Backend b, MonadIO m) => Config -> b -> m Result
-searchOne cfg b = ...
-
-{-# SPECIALISE searchOne :: Config -> CppBackend -> IO Result #-}
-{-# SPECIALISE searchOne :: Config -> RustBackend -> IO Result #-}
-```
+must annotate them: an `INLINABLE` pragma on a hot polymorphic function, and a `SPECIALISE` pragma for each monomorphic
+instantiation callers use. For a backend-polymorphic search function that is one `INLINABLE` and one `SPECIALISE` per backend
+type, so a caller handing it a concrete backend gets the specialised path.
 
 `INLINABLE` exposes the function's full unfolding; `SPECIALISE` pre-computes
 a monomorphic copy at known instantiations. Downstream code calling

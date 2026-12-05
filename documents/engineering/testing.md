@@ -459,7 +459,8 @@ are explicit fixture state. A test-tree source guard prevents the unused refusin
 
 The reusable engine runs a compiled, five-field `TestSuite` and aggregates `CaseResult`s into a report.
 Those fields are the safety precondition, assertion-environment opener, case matrix, per-case assertion,
-and post-reverse absence assertion. For each variant, `HostBootstrap.Command` retains one exact
+and post-reverse absence assertion. The per-case assertion returns an `AssertionVerdict`, pass or fail only; the
+engine alone classifies refusals, conflicts, skips, lifecycle breaks, and leaked cleanup into `CaseResult`. For each variant, `HostBootstrap.Command` retains one exact
 Harness-scoped plan and supplies an opaque `HarnessLifecycle`. The ownership bracket first recovers abandoned
 Harness state under project liveness, then evaluates the safety precondition before allocating that variant's
 fresh lease, data root, config, or plan. The engine invokes its forward action,
@@ -539,18 +540,13 @@ visit hard-kills the demo's host accelerator daemon, and separately the `project
 operation, and requires the supported `project down` and `project up` sequence to resolve the stale claims
 without an operator deleting records. Its dated results and source measurement belong in that phase.
 
-Three gaps separate the tree from this page's target contract:
+One gap separates the tree from this page's target contract:
 
 - **No root gate.** The `test` command's description calls the surface root-only, but the parser applies
   no binary-context root gate to `test init` or `test run`; root authority rests on the harness safety
   preconditions and the invocation location. No test pins an off-root refusal. The
   [`test` and `context` commands phase](../../DEVELOPMENT_PLAN/phase-20-test-and-context-commands.md)
   owns this gap; [harness workflow](../architecture/harness_workflow.md#current-status) states it in full.
-- **No runtime tripwire on `.data` or the production cluster.** The Harness profile derives the run-scoped
-  cluster name and `.test_data/<runId>`, so no Harness plan names either production target, but no
-  runtime check fails a run that touches them. The
-  [test harness and run ownership phase](../../DEVELOPMENT_PLAN/phase-19-test-harness-and-run-ownership.md)
-  owns this gap.
 
 ## Supported Fast Test Entries
 
@@ -613,12 +609,8 @@ Terminal close is not inferred from a successful callback: the command must prod
 `ProjectClosureEvidence`, `authorizeHarnessClose` must accept it, and the private ownership state machine
 must record the pending and settled handoff before the finalizer can consume the close authorization.
 
-The selector names a compiled **case id**, not a dynamically defined suite. In the demo:
-
-```haskell
-data TestVariantConfig = TestVariantConfig { variantName :: Text, variantMessage :: Text }
-data TestConfig = TestConfig { testResources :: Resources, testVariants :: [TestVariantConfig] }
-```
+The selector names a compiled **case id**, not a dynamically defined suite. In the demo, `TestConfig` carries the run's
+`testResources` and a list `testVariants` of `TestVariantConfig`, each a `variantName` and a `variantMessage`.
 
 `demoCases` is the executable source of truth for the **case** set. The **variant** set is a projection of
 decoded configuration: `demoTestMatrix` reads `testVariants` and validates each declared name into a
@@ -682,7 +674,7 @@ tests.
 |---|---|---|
 | 1 | an off-root command is refused before any lifecycle read or mutation | **owed**: no root gate exists (see [Current Status](#current-status)) |
 | 2 | the documented `<project>.test.dhall` schema and selector have one source of truth | held: the compiled case registry and the typed matrix projection, pinned by the schema and matrix tests |
-| 3 | demo bring-up records the exact Harness plan/profile, run-scoped name, and `.test_data/<runId>` path, and touches neither `.data` nor the production cluster | recording held by the demo gate; exclusion held by profile derivation alone, with no runtime tripwire (see [Current Status](#current-status)) |
+| 3 | demo bring-up records the exact Harness plan/profile, run-scoped name, and `.test_data/<runId>` path, and touches neither `.data` nor the production cluster | recording held by the demo gate; exclusion held by profile derivation and the runtime tripwire that fails a run whose variant changed `.data` or started a production cluster |
 | 4 | concurrent runs prove exclusive ownership, and an interrupted run releases only resources whose ownership receipts match | held without a production fault hook: cross-profile race and run-lease tests prove exclusion, and interruption is reached either by killing a real process (`RecoveryInterruptionSpec`) or by reconstructing an Applying descriptor from a real transition's records and original physical versions through [`HostBootstrap.Lifecycle.Session.Testing`](../../core/hostbootstrap-core/src/HostBootstrap/Lifecycle/Session/Testing.hs) and re-entering the ordinary entry point |
 | 5 | `down` and `destroy` visit all child frames before stopping or deleting the parent | held: the local root/VM/container process cases, and the live recursive reverse of the worked demo gate |
 | 6 | the engine allocates a fresh same-run lifecycle invocation, a workload writes durable bytes, the full stack is destroyed and recreated, and both host and pod read the same bytes before the final settled destroy closes the run | held: `AssertAcrossRestart` in the engine, exercised live by the worked demo gate |

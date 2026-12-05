@@ -1,5 +1,5 @@
-{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
@@ -18,9 +18,8 @@ import qualified BudgetSpec as BudgetFixture
 import qualified CompileFailSpec
 import Control.Concurrent (forkFinally, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Concurrent.MVar (newMVar, readMVar)
-import Control.Monad (forM_)
 import qualified Control.Exception as Exception
-import qualified HostBootstrap.Authority.FailedUp.Internal as FailedUp
+import Control.Monad (forM_)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LazyByteString
@@ -29,62 +28,42 @@ import Data.List (isInfixOf, sort)
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.Maybe (isNothing)
 import Data.Text (Text)
-import Data.Word (Word64)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified Data.Text.IO as TextIO
+import Data.Word (Word64)
+import Expect (expectRight)
 import qualified Fixture
 import qualified HandoffSpec as HandoffFixture
-import qualified LifecycleSpec as LivePrepareFixture
-import qualified RecursiveLifecycleSpec as RecursiveFixture
-import Expect (expectRight)
-import qualified HostBootstrap.Authority as Authority
-import qualified HostBootstrap.Authority.Testing as AuthorityFixture
-import qualified HostBootstrap.Authority.ProjectPlan as ProjectAuthority
-import HostBootstrap.Config.Class (ProjectCfg (withProductionProjectCodec))
-import HostBootstrap.Config.Schema (withValidatedConfig)
-import qualified HostBootstrap.Lifecycle.Context as LifecycleContext
-import qualified HostBootstrap.Lifecycle.Session as Session
-import HostBootstrap.Lifecycle.Prepared (decodeFields, encodeFields)
-import HostBootstrap.Lifecycle.Mode (LifecycleCursor, productionActiveMode, productionRootAuthority, productionRootModeLease, productionRootUnboundLease, withAcquisitionJournal, withExecuteLifecycleCursor, withLifecycleCursor, withProductionLifecycleProfile, withProductionRoot)
-import qualified HostBootstrap.Lift.Context as LiftContext
-import HostBootstrap.ProjectPlan.Construct (finalizedProjectCodec, projectPlanDrafts, withFinalizedProjectSpec, withProjectPlan)
-import HostBootstrap.ProjectPlan.Snapshot (withPersistedPlanSnapshot)
-import HostBootstrap.ProjectRoot (canonicalProjectRootPath, withCanonicalProjectRoot)
-import HostBootstrap.Protected
-import qualified HostBootstrap.Reconcile as Reconcile
-import HostBootstrap.Service (emptyServiceRegistry)
-import qualified TestCatalogFixtures
-import qualified TestForwardHandoff
-import qualified TestHandoffRuntime
-import qualified TestRootedSession
-import qualified TestRootedNode
-import qualified TestFrameExecutor
-import qualified TestPreparedGate
-import qualified TestRootedReceipt
-import qualified HostBootstrap.Handoff.Rooted as Rooted
-import qualified TestLifecyclePlan
-import qualified TestRootedPlan
-import qualified TestTeardown
-import qualified TestReversePolicy
-import qualified TestTeardownExecutor
-import qualified TestTeardownInternal
 import HostBootstrap.Authority (
     ProjectVerb (..),
     VerbDestroy,
     VerbDown,
     projectVerbName,
  )
+import qualified HostBootstrap.Authority as Authority
+import qualified HostBootstrap.Authority.FailedUp.Internal as FailedUp
+import qualified HostBootstrap.Authority.ProjectPlan as ProjectAuthority
+import qualified HostBootstrap.Authority.Testing as AuthorityFixture
+import HostBootstrap.Config.Class (ProjectCfg (withProductionProjectCodec))
+import HostBootstrap.Config.Schema (withValidatedConfig)
 import HostBootstrap.Config.Vocab (Production)
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Handoff (frameWire, harnessScopeTagFor, productionScopeTag, renderLifecycleObservations)
 import qualified HostBootstrap.Handoff as Handoff
 import qualified HostBootstrap.Handoff.Completion as Completion
-import qualified HostBootstrap.Handoff.TerminalReport as TerminalReport
 import qualified HostBootstrap.Handoff.Internal as HandoffInternal
+import qualified HostBootstrap.Handoff.Relay as Relay
+import qualified HostBootstrap.Handoff.Rooted as Rooted
+import qualified HostBootstrap.Handoff.TerminalReport as TerminalReport
 import HostBootstrap.HostConfig (HostConfig, buildHostConfig)
+import qualified HostBootstrap.Lifecycle.Context as LifecycleContext
+import HostBootstrap.Lifecycle.Mode (LifecycleCursor, productionActiveMode, productionRootAuthority, productionRootModeLease, productionRootUnboundLease, withAcquisitionJournal, withExecuteLifecycleCursor, withLifecycleCursor, withProductionLifecycleProfile, withProductionRoot)
+import HostBootstrap.Lifecycle.Prepared (decodeFields, encodeFields)
+import qualified HostBootstrap.Lifecycle.Session as Session
 import HostBootstrap.Lift (localContext)
+import qualified HostBootstrap.Lift.Context as LiftContext
 import HostBootstrap.ProjectPlan (
     ProjectPlan,
     forward,
@@ -94,11 +73,19 @@ import HostBootstrap.ProjectPlan (
     stablePlanSnapshotDigest,
  )
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
+import HostBootstrap.ProjectPlan.Construct (finalizedProjectCodec, projectPlanDrafts, withFinalizedProjectSpec, withProjectPlan)
 import HostBootstrap.ProjectPlan.Frame (CurrentFrame, currentFrameId, withCurrentFrame)
+import HostBootstrap.ProjectPlan.Snapshot (withPersistedPlanSnapshot)
+import HostBootstrap.ProjectRoot (canonicalProjectRootPath, withCanonicalProjectRoot)
+import HostBootstrap.Protected
+import qualified HostBootstrap.Reconcile as Reconcile
+import HostBootstrap.Service (emptyServiceRegistry)
 import HostBootstrap.Step
 import HostBootstrap.Substrate (detect)
 import HostBootstrap.Teardown
 import HostBootstrap.Teardown.Preparation (PreparationFacts (..), classifyPreparedRecord, renderReverseAdapterKernel, validatePreparation, validateRecoveryOfferScope)
+import qualified LifecycleSpec as LivePrepareFixture
+import qualified RecursiveLifecycleSpec as RecursiveFixture
 import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
 import System.Environment (getExecutablePath)
@@ -110,6 +97,20 @@ import System.Process (readProcessWithExitCode)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import qualified TestCatalogFixtures
+import qualified TestForwardHandoff
+import qualified TestFrameExecutor
+import qualified TestHandoffRuntime
+import qualified TestLifecyclePlan
+import qualified TestPreparedGate
+import qualified TestReversePolicy
+import qualified TestRootedNode
+import qualified TestRootedPlan
+import qualified TestRootedReceipt
+import qualified TestRootedSession
+import qualified TestTeardown
+import qualified TestTeardownExecutor
+import qualified TestTeardownInternal
 import Unsafe.Coerce (unsafeCoerce)
 
 data ExecutorFixtureNode = ExecutorFixtureNode Text Text [(Text, Text)] [Text] (Maybe ())
@@ -128,7 +129,8 @@ tests =
                 (code, output, diagnostic) <- readProcessWithExitCode executable [] ""
                 assertBool (output <> diagnostic) (code == ExitSuccess)
         , testGroup "preparation admission" preparationTests
-        , testGroup "rooted frame openings"
+        , testGroup
+            "rooted frame openings"
             [ testCase "nested canonical and direct openings retain catalog lineage in distinct rows" $
                 withNestedRootedCatalog $ \store project root catalog -> do
                     signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 36))
@@ -250,13 +252,13 @@ tests =
                                         , ("ordinal", path, token, stage, ordinal + 1)
                                         ]
                                 forM_ variants $ \(label, foreignPath, foreignToken, foreignStage, foreignOrdinal) -> do
-                                    unsigned <- expectRight (Rooted.rootedOpenedResponseUnsignedKernel (Handoff.childConfigDigest wire) foreignPath foreignToken foreignStage foreignOrdinal)
+                                    unsigned <- expectRight (Fixture.checkedRootedOpened (Handoff.childConfigDigest wire) foreignPath foreignToken foreignStage foreignOrdinal)
                                     signed <- sign unsigned
                                     result <- TestRootedSession.withRootedFrameOpeningKernel runtime session store path wire (\_ -> pure (Right signed)) (\_ _ -> assertFailure "a foreign signed opening attached")
                                     result @?= Left "rooted frame session: the signed opening differs from the rendered Opened response"
                                     protectedImage store >>= (@?= before)
                                     assertBool ("tested " <> label) (not (null label))
-                                postRequest <- expectRight (Rooted.rootedNextNodeRequestKernel path token stage ordinal (ByteString.replicate 32 12) (Text.replicate 64 "a"))
+                                postRequest <- expectRight ((Fixture.checkedRootedRequest Rooted.rootedNextNodeRequestKernel) path token stage ordinal (ByteString.replicate 32 12) (Text.replicate 64 "a"))
                                 let postWire = Rooted.renderRootedLifecycleRequestKernel postRequest
                                 postDigest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest postWire))
                                 checkedToken <- expectRight (Rooted.mkLifecycleSession token)
@@ -328,7 +330,8 @@ tests =
                                             "mode" -> Just <$> LivePrepareFixture.changePrepareModeEpoch store authority
                                             "broker" -> do
                                                 allocated <- withProtectedEntry store $ \protected -> fmap Right $
-                                                    AuthorityFixture.withFreshBrokerEpochKernel protected project $ \_ -> pure (Right ())
+                                                    AuthorityFixture.withFreshBrokerEpochKernel protected project $
+                                                        \_ -> pure (Right ())
                                                 _ <- expectRight =<< expectRight allocated
                                                 pure (Just (Session.SessionAuthorityFailure (Authority.AuthorityInvalidIdentity "the recorded broker generation does not match the allocated counter")))
                                             "missing-lease" -> do
@@ -424,12 +427,17 @@ tests =
                         Left failure -> failure @?= "rooted resource observation: required resource was not observed"
                         Right _ -> assertFailure "a different frame selected the existing record"
                     let releasedBytes = ByteString.concat (map frameWire ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 planDigest, TextEncoding.encodeUtf8 frame, TextEncoding.encodeUtf8 operation, "1", TextEncoding.encodeUtf8 operation, "2", "released", "fixture", "released"])
-                    _ <- expectRight =<< withProtectedEntry store (\protected -> do
-                        found <- readProtectedRecord protected key
-                        case found of
-                            Right (Just current) -> compareAndSwapProtectedRecord protected key (ExpectVersion (protectedRecordVersion current)) releasedBytes
-                            Left failure -> pure (Left failure)
-                            Right Nothing -> pure (Left (ProtectedInvalid "resource disappeared")))
+                    _ <-
+                        expectRight
+                            =<< withProtectedEntry
+                                store
+                                ( \protected -> do
+                                    found <- readProtectedRecord protected key
+                                    case found of
+                                        Right (Just current) -> compareAndSwapProtectedRecord protected key (ExpectVersion (protectedRecordVersion current)) releasedBytes
+                                        Left failure -> pure (Left failure)
+                                        Right Nothing -> pure (Left (ProtectedInvalid "resource disappeared"))
+                                )
                     stale <- expectRight =<< withProtectedEntry store (\protected -> Right <$> TestRootedSession.validateRootedProbePrerequisiteInEntryKernel protected identity observation)
                     staleGeneration <- expectRight =<< withProtectedEntry store (\protected -> Right <$> TestRootedSession.observeRootedProviderGenerationInEntryKernel protected identity observation)
                     staleGeneration @?= Left "rooted resource observation: physical version changed"
@@ -464,12 +472,17 @@ tests =
                         foreignResult <- expectRight =<< withProtectedEntry foreignStore (\protected -> Right <$> TestRootedSession.validateRootedResourceObservationInEntryKernel protected observation)
                         foreignResult @?= Left "rooted resource observation: protected store differs"
                         protectedImage foreignStore >>= (@?= foreignBefore)
-                    _ <- expectRight =<< withProtectedEntry store (\protected -> do
-                        found <- readProtectedRecord protected key
-                        case found of
-                            Right (Just current) -> compareAndSwapProtectedRecord protected key (ExpectVersion (protectedRecordVersion current)) bytes
-                            Left failure -> pure (Left failure)
-                            Right Nothing -> pure (Left (ProtectedInvalid "resource disappeared")))
+                    _ <-
+                        expectRight
+                            =<< withProtectedEntry
+                                store
+                                ( \protected -> do
+                                    found <- readProtectedRecord protected key
+                                    case found of
+                                        Right (Just current) -> compareAndSwapProtectedRecord protected key (ExpectVersion (protectedRecordVersion current)) bytes
+                                        Left failure -> pure (Left failure)
+                                        Right Nothing -> pure (Left (ProtectedInvalid "resource disappeared"))
+                                )
                     before <- protectedImage store
                     stale <- expectRight =<< withProtectedEntry store (\protected -> Right <$> TestRootedSession.validateRootedResourceObservationInEntryKernel protected observation)
                     stale @?= Left "rooted resource observation: physical version changed"
@@ -510,12 +523,17 @@ tests =
                             _ <- expectRight =<< withProtectedEntry store (\protected -> compareAndSwapProtectedRecord protected otherKey ExpectAbsent otherBytes)
                             otherCaptured <- expectRight =<< withProtectedEntry store (\protected -> Right <$> TestRootedSession.observeRootedResourceInEntryKernel protected frame plan other)
                             otherObservation <- expectRight otherCaptured
-                            _ <- expectRight =<< withProtectedEntry store (\protected -> do
-                                found <- readProtectedRecord protected key
-                                case found of
-                                    Right (Just record) -> compareAndSwapProtectedRecord protected key (ExpectVersion (protectedRecordVersion record)) bytes
-                                    Left failure -> pure (Left failure)
-                                    Right Nothing -> pure (Left (ProtectedInvalid "resource disappeared")))
+                            _ <-
+                                expectRight
+                                    =<< withProtectedEntry
+                                        store
+                                        ( \protected -> do
+                                            found <- readProtectedRecord protected key
+                                            case found of
+                                                Right (Just record) -> compareAndSwapProtectedRecord protected key (ExpectVersion (protectedRecordVersion record)) bytes
+                                                Left failure -> pure (Left failure)
+                                                Right Nothing -> pure (Left (ProtectedInvalid "resource disappeared"))
+                                        )
                             ordered <- expectRight (select [(plan, frame, other), (plan, frame, operation)] [single, otherObservation])
                             results <- mapM (\selected -> expectRight =<< withProtectedEntry store (\protected -> Right <$> TestRootedSession.validateRootedResourceObservationInEntryKernel protected selected)) ordered
                             results @?= [Right (), Left "rooted resource observation: physical version changed"]
@@ -532,9 +550,10 @@ tests =
                                 pure (Right (Handoff.renderRootedLifecycleResponse response))
                         TestRootedSession.withRootOpenedFrameSessionKernel runtime catalog store Authority.ProjectUp "vm-orchestrator-1" $ \session ->
                             TestRootedSession.withRootedFrameOpeningKernel runtime session store ["vm-orchestrator-1"] wire sign $ \attached _ -> do
-                                let selectedPlans = [ planDigest
-                                                    | Just planDigest <- TestRootedPlan.withRootedPlanCatalogEntriesKernel catalog (\plan _ _ _ (TestRootedPlan.ChildFrameId child) _ _ _ _ _ _ -> if child == "vm-orchestrator-1" then Just (stablePlanSnapshotDigest (renderSnapshot plan)) else Nothing)
-                                                    ]
+                                let selectedPlans =
+                                        [ planDigest
+                                        | Just planDigest <- TestRootedPlan.withRootedPlanCatalogEntriesKernel catalog (\plan _ _ _ (TestRootedPlan.ChildFrameId child) _ _ _ _ _ _ -> if child == "vm-orchestrator-1" then Just (stablePlanSnapshotDigest (renderSnapshot plan)) else Nothing)
+                                        ]
                                 before <- protectedImage store
                                 withPreparedKernelFixture $ \foreignStore _ _ _ _ foreignCatalog _ _ _ -> do
                                     foreignBefore <- protectedImage foreignStore
@@ -583,12 +602,17 @@ tests =
                                     Left failure -> failure @?= "rooted resource observation: required resource was not observed"
                                     Right _ -> assertFailure "a missing resource observation prepared a gate"
                                 protectedImage store >>= (@?= beforeMissing)
-                                _ <- expectRight =<< withProtectedEntry store (\protected -> do
-                                    found <- readProtectedRecord protected prerequisiteKey
-                                    case found of
-                                        Right (Just current) -> compareAndSwapProtectedRecord protected prerequisiteKey (ExpectVersion (protectedRecordVersion current)) prerequisiteBytes
-                                        Left failure -> pure (Left failure)
-                                        Right Nothing -> pure (Left (ProtectedInvalid "prerequisite disappeared")))
+                                _ <-
+                                    expectRight
+                                        =<< withProtectedEntry
+                                            store
+                                            ( \protected -> do
+                                                found <- readProtectedRecord protected prerequisiteKey
+                                                case found of
+                                                    Right (Just current) -> compareAndSwapProtectedRecord protected prerequisiteKey (ExpectVersion (protectedRecordVersion current)) prerequisiteBytes
+                                                    Left failure -> pure (Left failure)
+                                                    Right Nothing -> pure (Left (ProtectedInvalid "prerequisite disappeared"))
+                                            )
                                 beforeStalePrerequisite <- protectedImage store
                                 stalePrerequisite <- TestRootedSession.prepareRootedOperationJournalForPrerequisitesKernel staleJournal [prerequisiteIdentity] [prerequisiteObservation] ["stale-prerequisite-operation"]
                                 case stalePrerequisite of
@@ -596,12 +620,17 @@ tests =
                                     Right _ -> assertFailure "a stale resource observation prepared a gate"
                                 protectedImage store >>= (@?= beforeStalePrerequisite)
                                 let releasedBytes = ByteString.concat (map frameWire ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 prerequisitePlan, TextEncoding.encodeUtf8 prerequisiteFrame, TextEncoding.encodeUtf8 prerequisite, "1", TextEncoding.encodeUtf8 prerequisite, "2", "released", "fixture", "released"])
-                                _ <- expectRight =<< withProtectedEntry store (\protected -> do
-                                    found <- readProtectedRecord protected prerequisiteKey
-                                    case found of
-                                        Right (Just current) -> compareAndSwapProtectedRecord protected prerequisiteKey (ExpectVersion (protectedRecordVersion current)) releasedBytes
-                                        Left failure -> pure (Left failure)
-                                        Right Nothing -> pure (Left (ProtectedInvalid "prerequisite disappeared")))
+                                _ <-
+                                    expectRight
+                                        =<< withProtectedEntry
+                                            store
+                                            ( \protected -> do
+                                                found <- readProtectedRecord protected prerequisiteKey
+                                                case found of
+                                                    Right (Just current) -> compareAndSwapProtectedRecord protected prerequisiteKey (ExpectVersion (protectedRecordVersion current)) releasedBytes
+                                                    Left failure -> pure (Left failure)
+                                                    Right Nothing -> pure (Left (ProtectedInvalid "prerequisite disappeared"))
+                                            )
                                 releasedResult <- expectRight =<< withProtectedEntry store (\protected -> Right <$> TestRootedSession.observeRootedResourceInEntryKernel protected prerequisiteFrame prerequisitePlan prerequisite)
                                 releasedObservation <- expectRight releasedResult
                                 beforeReleasedPrerequisite <- protectedImage store
@@ -610,12 +639,17 @@ tests =
                                     Left failure -> failure @?= "rooted probe prerequisite: resource is released"
                                     Right _ -> assertFailure "a released prerequisite prepared a gate"
                                 protectedImage store >>= (@?= beforeReleasedPrerequisite)
-                                _ <- expectRight =<< withProtectedEntry store (\protected -> do
-                                    found <- readProtectedRecord protected prerequisiteKey
-                                    case found of
-                                        Right (Just current) -> compareAndSwapProtectedRecord protected prerequisiteKey (ExpectVersion (protectedRecordVersion current)) prerequisiteBytes
-                                        Left failure -> pure (Left failure)
-                                        Right Nothing -> pure (Left (ProtectedInvalid "prerequisite disappeared")))
+                                _ <-
+                                    expectRight
+                                        =<< withProtectedEntry
+                                            store
+                                            ( \protected -> do
+                                                found <- readProtectedRecord protected prerequisiteKey
+                                                case found of
+                                                    Right (Just current) -> compareAndSwapProtectedRecord protected prerequisiteKey (ExpectVersion (protectedRecordVersion current)) prerequisiteBytes
+                                                    Left failure -> pure (Left failure)
+                                                    Right Nothing -> pure (Left (ProtectedInvalid "prerequisite disappeared"))
+                                            )
                                 refreshedResult <- expectRight =<< withProtectedEntry store (\protected -> Right <$> TestRootedSession.observeRootedResourceInEntryKernel protected prerequisiteFrame prerequisitePlan prerequisite)
                                 refreshed <- expectRight refreshedResult
                                 preparedGates <- expectRight =<< TestRootedSession.prepareRootedOperationJournalForPrerequisitesKernel journal [prerequisiteIdentity] [refreshed] ["routed-operation"]
@@ -666,8 +700,11 @@ tests =
                                         pure (Right ())
                                 wrappedGrant @?= Right ()
                                 let resourceBytes = ByteString.concat (map frameWire ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 plan, "vm-orchestrator-1", "routed-operation", "1", "routed-operation", "1", "active", "fixture", "owned"])
-                                report <- expectRight (Rooted.renderRootedNodeObservationKernel
-                                    (Rooted.RootedNodeObservation "routed-operation" True "" [Rooted.RootedProjectedObservation "routed-operation" True (Just ("vm-orchestrator-1", Nothing, resourceBytes))]))
+                                report <-
+                                    expectRight
+                                        ( Rooted.renderRootedNodeObservationKernel
+                                            (Rooted.RootedNodeObservation "routed-operation" True "" [Rooted.RootedProjectedObservation "routed-operation" True (Just ("vm-orchestrator-1", Nothing, resourceBytes))])
+                                        )
                                 retained <- newMVar [refreshed]
                                 beforeForeign <- protectedImage store
                                 foreignResult <- TestRootedSession.settleRootedOperationJournalRetainingKernel retained journal "vm-orchestrator-1" "foreign-operation" [] report
@@ -677,8 +714,13 @@ tests =
                                 first <- TestRootedSession.settleRootedOperationJournalRetainingKernel retained journal "vm-orchestrator-1" "routed-operation" [] report
                                 first @?= Right ()
                                 captured <- readMVar retained
-                                selected <- expectRight (TestRootedSession.selectRootedResourceObservationsKernel store
-                                    [(prerequisitePlan, prerequisiteFrame, prerequisite), (plan, "vm-orchestrator-1", "routed-operation")] captured)
+                                selected <-
+                                    expectRight
+                                        ( TestRootedSession.selectRootedResourceObservationsKernel
+                                            store
+                                            [(prerequisitePlan, prerequisiteFrame, prerequisite), (plan, "vm-orchestrator-1", "routed-operation")]
+                                            captured
+                                        )
                                 case selected of
                                     [_, resourceObservation] -> do
                                         valid <- expectRight =<< withProtectedEntry store (\protected -> Right <$> TestRootedSession.validateRootedResourceObservationInEntryKernel protected resourceObservation)
@@ -686,8 +728,11 @@ tests =
                                     _ -> assertFailure "settlement did not retain both exact resource observations"
                                 _ <- expectRight =<< TestRootedSession.prepareRootedOperationJournalKernel journal ["failed-operation"]
                                 let failedBytes = ByteString.concat (map frameWire ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 plan, "vm-orchestrator-1", "failed-operation", "1", "failed-operation", "1", "active", "fixture", "owned"])
-                                failedReport <- expectRight (Rooted.renderRootedNodeObservationKernel
-                                    (Rooted.RootedNodeObservation "failed-operation" False "fixture failure" [Rooted.RootedProjectedObservation "failed-operation" True (Just ("vm-orchestrator-1", Nothing, failedBytes))]))
+                                failedReport <-
+                                    expectRight
+                                        ( Rooted.renderRootedNodeObservationKernel
+                                            (Rooted.RootedNodeObservation "failed-operation" False "fixture failure" [Rooted.RootedProjectedObservation "failed-operation" True (Just ("vm-orchestrator-1", Nothing, failedBytes))])
+                                        )
                                 failedSettlement <- TestRootedSession.settleRootedOperationJournalRetainingKernel retained journal "vm-orchestrator-1" "failed-operation" [] failedReport
                                 failedSettlement @?= Right ()
                                 afterFailed <- readMVar retained
@@ -711,13 +756,45 @@ tests =
                                     Left failure -> assertFailure (show failure)
                                     Right settled -> settled @?= Right ()
                                 afterParallel <- readMVar retained
-                                parallelSelected <- expectRight (TestRootedSession.selectRootedResourceObservationsKernel store
-                                    [(plan, "vm-orchestrator-1", "parallel-one"), (plan, "vm-orchestrator-1", "parallel-two")] afterParallel)
+                                parallelSelected <-
+                                    expectRight
+                                        ( TestRootedSession.selectRootedResourceObservationsKernel
+                                            store
+                                            [(plan, "vm-orchestrator-1", "parallel-one"), (plan, "vm-orchestrator-1", "parallel-two")]
+                                            afterParallel
+                                        )
                                 length parallelSelected @?= 2
                                 let effectCoordinates = [("effect-operation", "ReservationOutcomeUnknown", "effect-digest")]
                                 beforeEffectRefusal <- protectedImage store
                                 wrongEffect <- TestRootedNode.withJournalPreparedRootedEffectNodeGrantKernel runtime attached journal plan "effect-operation" [] [] [] [] [("other-operation", "ReservationOutcomeUnknown", "effect-digest")] $ \_ -> assertFailure "other operation received a grant"
                                 assertBool "effect grant refuses another operation" (case wrongEffect of Left _ -> True; Right () -> False)
+                                reorderedEffect <- TestRootedNode.withJournalPreparedRootedEffectNodeGrantKernel
+                                    runtime
+                                    attached
+                                    journal
+                                    plan
+                                    "effect-operation"
+                                    []
+                                    ["effect-projection"]
+                                    []
+                                    []
+                                    [("effect-projection", "PhaseEffectOutcomeUnknown", "projected-digest"), ("effect-operation", "ReservationOutcomeUnknown", "effect-digest")]
+                                    $ \_ -> assertFailure "reordered operations received a grant"
+                                assertBool "effect grant refuses reordered operations" (case reorderedEffect of Left _ -> True; Right () -> False)
+                                malformedEffect <- TestRootedNode.withJournalPreparedRootedEffectNodeGrantKernel
+                                    runtime
+                                    attached
+                                    journal
+                                    plan
+                                    "effect-operation"
+                                    []
+                                    ["effect-projection"]
+                                    []
+                                    []
+                                    (effectCoordinates <> [("effect-projection", "MadeUpOutcomeUnknown", "projected-digest")])
+                                    $ \_ -> assertFailure "an unknown phase received a grant"
+                                malformedEffect @?= Left "rooted operation journal: invalid effect coordinates"
+                                protectedImage store >>= (@?= beforeEffectRefusal)
                                 refusedEffect <- TestRootedNode.withJournalPreparedRootedEffectNodeGrantKernel runtime attached journal plan "effect-operation" [] [] [prerequisiteIdentity] [] effectCoordinates $ \_ -> assertFailure "missing prerequisite granted an effect"
                                 assertBool "effect grant refuses a missing prerequisite" (case refusedEffect of Left _ -> True; Right () -> False)
                                 protectedImage store >>= (@?= beforeEffectRefusal)
@@ -733,8 +810,10 @@ tests =
                                 grantedEffect @?= Right ()
                                 effects <- expectRight =<< TestRootedSession.prepareRootedEffectJournalKernel journal effectCoordinates
                                 case effects of
-                                    [gate] -> TestPreparedGate.preparedGateEffect gate @?= Just
-                                        (TestPreparedGate.GateUnknownPhase "ReservationOutcomeUnknown", TestPreparedGate.GateCallDigest "effect-digest")
+                                    [gate] ->
+                                        TestPreparedGate.preparedGateEffect gate
+                                            @?= Just
+                                                (TestPreparedGate.GateUnknownPhase "ReservationOutcomeUnknown", TestPreparedGate.GateCallDigest "effect-digest")
                                     _ -> assertFailure "expected one effect gate"
                                 imageBeforeReuse <- protectedImage store
                                 reused <- expectRight =<< TestRootedSession.prepareRootedEffectJournalKernel journal effectCoordinates
@@ -743,7 +822,213 @@ tests =
                                 invalidEffect <- TestRootedSession.prepareRootedEffectJournalKernel journal [("bad-effect", "ReservationOutcomeUnknown", "")]
                                 invalidEffect @?= Left "rooted operation journal: invalid effect coordinates"
                                 protectedImage store >>= (@?= imageBeforeReuse)
+                                prior <- case effects of
+                                    [gate] -> pure gate
+                                    _ -> assertFailure "expected one predecessor effect"
+                                let operation = "effect-operation"
+                                    phase = TestPreparedGate.GateUnknownPhase "PhaseEffectOutcomeUnknown"
+                                    successorDigest = TestPreparedGate.GateCallDigest "ready-digest"
+                                    propose = TestPreparedGate.renderEffectProposalsKernel
+                                    provisionBytes =
+                                        ByteString.concat
+                                            ( map
+                                                frameWire
+                                                [ "hostbootstrap/resource-record-bundle"
+                                                , "1"
+                                                , TextEncoding.encodeUtf8 plan
+                                                , "vm-orchestrator-1"
+                                                , TextEncoding.encodeUtf8 operation
+                                                , "1"
+                                                , TextEncoding.encodeUtf8 operation
+                                                , "1"
+                                                , "active"
+                                                , "fixture"
+                                                , "owned"
+                                                ]
+                                            )
+                                resource <-
+                                    expectRight
+                                        ( Rooted.renderRootedNodeObservationKernel
+                                            ( Rooted.RootedNodeObservation
+                                                operation
+                                                True
+                                                ""
+                                                [Rooted.RootedProjectedObservation operation True (Just ("vm-orchestrator-1", Nothing, provisionBytes))]
+                                            )
+                                        )
+                                initialProposal <- expectRight (propose [(TestPreparedGate.GateOperationKey operation, TestPreparedGate.GateUnknownPhase "ReservationOutcomeUnknown", TestPreparedGate.GateCallDigest "effect-digest")])
+                                nextProposal <- expectRight (propose [(TestPreparedGate.GateOperationKey operation, phase, successorDigest)])
+                                continued <- TestRootedSession.withRootedFrameSessionKernel attached $ \_ _ _ _ _ path token stage ordinal previous -> do
+                                    predecessor <- maybe (assertFailure "the attached fixture lacks an opening predecessor") pure previous
+                                    next <- expectRight ((Fixture.checkedRootedBodyRequest Rooted.rootedNextNodeEffectRequestKernel) path token stage ordinal (ByteString.replicate 32 33) predecessor initialProposal)
+                                    let nextWire = Rooted.renderRootedLifecycleRequestKernel next
+                                    TestRootedNode.withJournalPreparedRootedEffectNodeGrantKernel runtime attached journal plan operation [] [] [] [] effectCoordinates $ \grant ->
+                                        TestPreparedGate.withPreparedNodeGrantKernel grant $ \_ _ initialPackage _ ->
+                                            Relay.withRootedPreparedResponseKernel broker attached nextWire grant $ \signed ->
+                                                TestRootedSession.withAdvancedRootedFrameSessionKernel attached nextWire signed $ \prepared ->
+                                                    TestRootedSession.withRootedFrameSessionKernel prepared $ \_ _ _ _ _ currentPath currentToken currentStage currentOrdinal previousPrepared -> do
+                                                        previousDigest <- maybe (assertFailure "the prepared fixture lacks a predecessor") pure previousPrepared
+                                                        let requestFor commitment = do
+                                                                body <- expectRight (Rooted.renderRootedEffectSuccessorBodyKernel commitment resource nextProposal)
+                                                                request <- expectRight ((Fixture.checkedRootedBodyRequest Rooted.rootedSettleNodeRequestKernel) currentPath currentToken currentStage currentOrdinal (ByteString.replicate 32 34) previousDigest body)
+                                                                pure (Rooted.renderRootedLifecycleRequestKernel request)
+                                                            requestGrant request =
+                                                                TestRootedNode.withJournalPreparedRootedEffectSuccessorGrantKernel
+                                                                    runtime
+                                                                    prepared
+                                                                    journal
+                                                                    plan
+                                                                    operation
+                                                                    []
+                                                                    []
+                                                                    currentPath
+                                                                    request
+                                                        foreignWire <- requestFor (Text.replicate 64 "0")
+                                                        wrong <- requestGrant foreignWire (\_ -> assertFailure "a foreign predecessor granted readiness")
+                                                        assertBool "foreign predecessor refused" (case wrong of Left _ -> True; Right () -> False)
+                                                        protectedImage store >>= (@?= imageBeforeReuse)
+                                                        continuedWire <- requestFor (Handoff.childConfigDigest initialPackage)
+                                                        requestGrant continuedWire $ \readyGrant ->
+                                                            Relay.withRootedPreparedResponseKernel broker prepared continuedWire readyGrant $ \_ ->
+                                                                TestPreparedGate.withPreparedNodeGrantKernel readyGrant $ \_ _ own _ -> do
+                                                                    (fenced, signedPhase, signedDigest) <- expectRight (TestPreparedGate.readEffectPreparedGatePackageKernel own)
+                                                                    (signedPhase, signedDigest) @?= (phase, successorDigest)
+                                                                    (_, _, _, _, _, _, _, successorAttempt, _) <- expectRight (TestPreparedGate.readFencedPreparedGatePackageKernel fenced)
+                                                                    successorAttempt @?= TestPreparedGate.preparedGateAttempt prior + 1
+                                                                    pure (Right ())
+                                continued @?= Right ()
+                                imageAfterSuccessor <- protectedImage store
+                                assertBool
+                                    "the successor retains the provision observation"
+                                    (any (\(_, _, bytes) -> bytes == provisionBytes) imageAfterSuccessor)
+                                TestRootedSession.advanceRootedEffectJournalKernel journal prior Nothing "PhaseEffectOutcomeUnknown" "ready-digest"
+                                    >>= (@?= Left "rooted operation journal: invalid successor or stale predecessor")
+                                protectedImage store >>= (@?= imageAfterSuccessor)
                                 TestRootedSession.settleRootedReverseOperationJournalKernel journal "effect-operation" TeardownReleased >>= (@?= Right ())
+                                let pendingNode = "pending-node"
+                                    pendingProjection = "pending-node/projection"
+                                    otherProjection = "other-node/projection"
+                                    pendingKeys = [pendingNode, pendingProjection]
+                                    pendingPhase = TestPreparedGate.effectBindingPendingPhase
+                                    pending = [(key, pendingPhase, "pending:" <> key) | key <- pendingKeys]
+                                    targetProposal key call =
+                                        propose [(TestPreparedGate.GateOperationKey key, TestPreparedGate.GateUnknownPhase "ReservationOutcomeUnknown", TestPreparedGate.GateCallDigest call)]
+                                    readyRequest currentSession nonce key commitment settlement call continue =
+                                        TestRootedSession.withRootedFrameSessionKernel currentSession $ \_ _ _ _ _ requestPath requestToken requestStage requestOrdinal previousResponse -> do
+                                            previousDigest <- maybe (assertFailure "the pending fixture lacks a predecessor") pure previousResponse
+                                            observed <-
+                                                expectRight
+                                                    ( Rooted.renderRootedNodeObservationKernel
+                                                        (Rooted.RootedNodeObservation key True "" [Rooted.RootedProjectedObservation key True settlement])
+                                                    )
+                                            description <- expectRight (targetProposal key call)
+                                            body <- expectRight (Rooted.renderRootedEffectSuccessorBodyKernel commitment observed description)
+                                            ready <-
+                                                expectRight
+                                                    ( (Fixture.checkedRootedBodyRequest Rooted.rootedSettleNodeRequestKernel)
+                                                        requestPath
+                                                        requestToken
+                                                        requestStage
+                                                        requestOrdinal
+                                                        (ByteString.replicate 32 nonce)
+                                                        previousDigest
+                                                        body
+                                                    )
+                                            continue (Rooted.renderRootedLifecycleRequestKernel ready)
+                                    bindingOf package = do
+                                        (fenced, recordedPhase, call) <- TestPreparedGate.readEffectPreparedGatePackageKernel package
+                                        (_, _, _, _, key, _, _, recordedAttempt, _) <- TestPreparedGate.readFencedPreparedGatePackageKernel fenced
+                                        pure (key, recordedPhase, call, recordedAttempt)
+                                pendingProposal <-
+                                    expectRight
+                                        ( propose
+                                            [ (TestPreparedGate.GateOperationKey key, TestPreparedGate.GateUnknownPhase phaseName, TestPreparedGate.GateCallDigest call)
+                                            | (key, phaseName, call) <- pending
+                                            ]
+                                        )
+                                bound <- TestRootedSession.withRootedFrameSessionKernel attached $ \_ _ _ _ frame path token stage ordinal previous -> do
+                                    predecessor <- maybe (assertFailure "the pending fixture lacks an opening predecessor") pure previous
+                                    next <-
+                                        expectRight
+                                            ( (Fixture.checkedRootedBodyRequest Rooted.rootedNextNodeEffectRequestKernel)
+                                                path
+                                                token
+                                                stage
+                                                ordinal
+                                                (ByteString.replicate 32 35)
+                                                predecessor
+                                                pendingProposal
+                                            )
+                                    let nextWire = Rooted.renderRootedLifecycleRequestKernel next
+                                    TestRootedNode.withJournalPreparedRootedEffectNodeGrantKernel runtime attached journal plan pendingNode [] [pendingProjection] [] [] pending $ \grant ->
+                                        TestPreparedGate.withPreparedNodeGrantKernel grant $ \_ _ initialOwn initialProjections ->
+                                            Relay.withRootedPreparedResponseKernel broker attached nextWire grant $ \signed ->
+                                                TestRootedSession.withAdvancedRootedFrameSessionKernel attached nextWire signed $ \prepared -> do
+                                                    initialAlias <-
+                                                        expectRight (TestPreparedGate.readPreparedGatePackagesKernel initialProjections)
+                                                            >>= \packages -> case packages of
+                                                                [single] -> pure single
+                                                                _ -> assertFailure "expected one pending projection"
+                                                    let bind currentSession request =
+                                                            TestRootedNode.withJournalPreparedRootedEffectSuccessorGrantKernel
+                                                                runtime
+                                                                currentSession
+                                                                journal
+                                                                plan
+                                                                pendingNode
+                                                                []
+                                                                [pendingProjection]
+                                                                path
+                                                                request
+                                                        commitAlias = Handoff.childConfigDigest initialAlias
+                                                        commitOwn = Handoff.childConfigDigest initialOwn
+                                                        beforeResource =
+                                                            ByteString.concat
+                                                                ( map
+                                                                    frameWire
+                                                                    [ "hostbootstrap/resource-record-bundle"
+                                                                    , "1"
+                                                                    , TextEncoding.encodeUtf8 plan
+                                                                    , TextEncoding.encodeUtf8 frame
+                                                                    , TextEncoding.encodeUtf8 pendingProjection
+                                                                    , "1"
+                                                                    , TextEncoding.encodeUtf8 pendingProjection
+                                                                    , "1"
+                                                                    , "active"
+                                                                    , "fixture"
+                                                                    , "owned"
+                                                                    ]
+                                                                )
+                                                    beforeBinding <- protectedImage store
+                                                    let refuse nonce key commitment settlement =
+                                                            readyRequest prepared nonce key commitment settlement "alias-call" $ \request -> do
+                                                                rejected <- bind prepared request (\_ -> assertFailure "a mismatched pending request was granted")
+                                                                assertBool "the pending request was refused" (case rejected of Left _ -> True; Right () -> False)
+                                                                protectedImage store >>= (@?= beforeBinding)
+                                                                pure (Right ())
+                                                    expectRight =<< refuse 36 otherProjection commitAlias Nothing
+                                                    expectRight =<< refuse 37 pendingProjection commitOwn Nothing
+                                                    expectRight =<< refuse 38 pendingProjection commitAlias (Just (frame, Nothing, beforeResource))
+                                                    readyRequest prepared 39 pendingProjection commitAlias Nothing "alias-call" $ \aliasRequest -> bind prepared aliasRequest $ \aliasGrant ->
+                                                        TestPreparedGate.withPreparedNodeGrantKernel aliasGrant $ \name _ own projectedBytes -> do
+                                                            (name, own) @?= (pendingNode, initialOwn)
+                                                            aliasPackages <- expectRight (TestPreparedGate.readPreparedGatePackagesKernel projectedBytes)
+                                                            traverse bindingOf aliasPackages
+                                                                @?= Right
+                                                                    [(pendingProjection, TestPreparedGate.GateUnknownPhase "ReservationOutcomeUnknown", TestPreparedGate.GateCallDigest "alias-call", 2)]
+                                                            Relay.withRootedPreparedResponseKernel broker prepared aliasRequest aliasGrant $ \aliasSigned ->
+                                                                TestRootedSession.withAdvancedRootedFrameSessionKernel prepared aliasRequest aliasSigned $ \afterAlias ->
+                                                                    readyRequest afterAlias 40 pendingNode commitOwn Nothing "own-call" $ \ownRequest -> bind afterAlias ownRequest $ \ownGrant ->
+                                                                        TestPreparedGate.withPreparedNodeGrantKernel ownGrant $ \_ _ ownPackage currentProjections -> do
+                                                                            bindingOf ownPackage @?= Right (pendingNode, TestPreparedGate.GateUnknownPhase "ReservationOutcomeUnknown", TestPreparedGate.GateCallDigest "own-call", 2)
+                                                                            currentProjections @?= projectedBytes
+                                                                            observation <-
+                                                                                expectRight
+                                                                                    ( Rooted.renderRootedNodeObservationKernel
+                                                                                        (Rooted.RootedNodeObservation pendingNode True "" [Rooted.RootedProjectedObservation key True Nothing | key <- pendingKeys])
+                                                                                    )
+                                                                            TestRootedSession.settleRootedOperationJournalKernel journal frame pendingNode [pendingProjection] observation
+                                bound @?= Right ()
                                 closed <- TestRootedSession.closeRootedOperationJournalKernel journal
                                 closed @?= Right ()
                                 afterClose <- protectedImage store
@@ -780,13 +1065,19 @@ tests =
                                 TestRootedNode.withRootedFrameJournalKernel runtime root attached catalog store $ \operationSession fence permit -> do
                                     journal <- TestRootedSession.newRootedOperationJournalKernel attached store (Authority.rootAuthorityEpoch root) operationSession fence permit
                                     _ <- expectRight =<< TestRootedSession.prepareRootedOperationJournalKernel journal ["released", "foreign", "refused", "failed"]
-                                    mapM_ (\(operation, outcome) ->
-                                        TestRootedSession.settleRootedReverseOperationJournalKernel journal operation outcome >>= (@?= Right ()))
+                                    mapM_
+                                        ( \(operation, outcome) ->
+                                            TestRootedSession.settleRootedReverseOperationJournalKernel journal operation outcome >>= (@?= Right ())
+                                        )
                                         [("released", TeardownReleased), ("foreign", TeardownForeignRetained "foreign"), ("refused", TeardownRefused "policy"), ("failed", TeardownFailed "failure")]
                                     TestRootedSession.closeRootedOperationJournalKernel journal >>= (@?= Right ())
                                     rows <- protectedImage store
-                                    mapM_ (\(operation, phase) -> assertBool ("missing reverse phase for " <> Text.unpack operation)
-                                        (any (\(key, _, bytes) -> operation `Text.isSuffixOf` key && ByteString.isInfixOf phase bytes) rows))
+                                    mapM_
+                                        ( \(operation, phase) ->
+                                            assertBool
+                                                ("missing reverse phase for " <> Text.unpack operation)
+                                                (any (\(key, _, bytes) -> operation `Text.isSuffixOf` key && ByteString.isInfixOf phase bytes) rows)
+                                        )
                                         [("released", "Released"), ("foreign", "ObservedForeign"), ("refused", "StepObservedTerminal"), ("failed", "StepObservedTerminal")]
                                     pure (Right ())
                     expectRight brokered >>= expectRight
@@ -874,9 +1165,17 @@ tests =
                                     go <- newEmptyMVar
                                     finished <- newEmptyMVar
                                     spawned <- TestRootedSession.withRootedOperationJournalKernel journal $ \_ _ _ currentFence current pending -> do
-                                        _ <- forkFinally (takeMVar go >> withProtectedEntry rivalStore (\protected -> do
-                                            rotated <- Session.rotateFence protected current currentFence
-                                            pure (Right (Session.fenceEpochWord <$> rotated)))) (putMVar finished)
+                                        _ <-
+                                            forkFinally
+                                                ( takeMVar go
+                                                    >> withProtectedEntry
+                                                        rivalStore
+                                                        ( \protected -> do
+                                                            rotated <- Session.rotateFence protected current currentFence
+                                                            pure (Right (Session.fenceEpochWord <$> rotated))
+                                                        )
+                                                )
+                                                (putMVar finished)
                                         pure (Right (current, pending, ()))
                                     expectRight spawned
                                     lease <- expectRight =<< TestRootedNode.acquireRootedCleanupLeaseKernel journal "core:deploy-kind"
@@ -950,16 +1249,25 @@ tests =
                                     journal <- TestRootedSession.newRootedOperationJournalKernel attached store (Authority.rootAuthorityEpoch root) operationSession fence permit
                                     started <- newEmptyMVar
                                     finished <- newEmptyMVar
-                                    snapshot <- expectRight =<< withProtectedEntry store (\protected -> do
-                                        _ <- forkFinally (putMVar started () >> TestRootedSession.prepareRootedOperationJournalKernel journal ["raced-operation"]) (putMVar finished)
-                                        takeMVar started
-                                        _ <- expectRight =<< Session.rotateFence protected permit fence
-                                        keys <- expectRight =<< listProtectedRecords protected
-                                        rows <- mapM (\key -> do
-                                            observed <- expectRight =<< readProtectedRecord protected key
-                                            record <- maybe (assertFailure "protected record disappeared") pure observed
-                                            pure (recordKeyText key, recordVersionWord (protectedRecordVersion record), protectedRecordBytes record)) keys
-                                        pure (Right rows))
+                                    snapshot <-
+                                        expectRight
+                                            =<< withProtectedEntry
+                                                store
+                                                ( \protected -> do
+                                                    _ <- forkFinally (putMVar started () >> TestRootedSession.prepareRootedOperationJournalKernel journal ["raced-operation"]) (putMVar finished)
+                                                    takeMVar started
+                                                    _ <- expectRight =<< Session.rotateFence protected permit fence
+                                                    keys <- expectRight =<< listProtectedRecords protected
+                                                    rows <-
+                                                        mapM
+                                                            ( \key -> do
+                                                                observed <- expectRight =<< readProtectedRecord protected key
+                                                                record <- maybe (assertFailure "protected record disappeared") pure observed
+                                                                pure (recordKeyText key, recordVersionWord (protectedRecordVersion record), protectedRecordBytes record)
+                                                            )
+                                                            keys
+                                                    pure (Right rows)
+                                                )
                                     outcome <- timeout 10000000 (takeMVar finished)
                                     assertBool "queued preparation refused the superseded fence" (case outcome of Just (Right (Left _)) -> True; _ -> False)
                                     protectedImage store >>= (@?= snapshot)
@@ -1030,10 +1338,12 @@ tests =
                                         let record version = ByteString.concat (map frameWire ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 plan, "vm-orchestrator-1", "resource", "1", "resource", version, "active", "fixture", "owned"])
                                         keyText <- expectRight (Reconcile.resourceRecordKey plan "vm-orchestrator-1" "resource")
                                         key <- expectRight (mkRecordKey keyText)
-                                        if mode == "absent" then pure () else do
-                                            let bytes = if mode == "malformed" then "malformed" else record "1"
-                                            _ <- expectRight =<< withProtectedEntry store (\protected -> fmap (fmap (const ())) (compareAndSwapProtectedRecord protected key ExpectAbsent bytes))
-                                            pure ()
+                                        if mode == "absent"
+                                            then pure ()
+                                            else do
+                                                let bytes = if mode == "malformed" then "malformed" else record "1"
+                                                _ <- expectRight =<< withProtectedEntry store (\protected -> fmap (fmap (const ())) (compareAndSwapProtectedRecord protected key ExpectAbsent bytes))
+                                                pure ()
                                         _ <- expectRight =<< TestRootedSession.prepareRootedOperationJournalKernel journal ["resource"]
                                         selected <- newIORef Nothing
                                         readResult <- TestRootedSession.withRootedPreparedResourcePredecessorKernel journal attached "resource" (\value -> writeIORef selected (Just value) >> pure (Right ()))
@@ -1043,15 +1353,21 @@ tests =
                                                 readResult @?= Right ()
                                                 expected <- readIORef selected >>= maybe (assertFailure "no predecessor result") pure
                                                 expected @?= if mode == "absent" then Nothing else Just (record "1")
-                                                if mode == "changed" then do
-                                                    _ <- expectRight =<< withProtectedEntry store (\protected -> do
-                                                        found <- readProtectedRecord protected key
-                                                        case found of
-                                                            Right (Just current) -> fmap (fmap (const ())) (compareAndSwapProtectedRecord protected key (ExpectVersion (protectedRecordVersion current)) (record "2"))
-                                                            Left failure -> pure (Left failure)
-                                                            Right Nothing -> pure (Left (ProtectedInvalid "resource disappeared")))
-                                                    pure ()
-                                                  else pure ()
+                                                if mode == "changed"
+                                                    then do
+                                                        _ <-
+                                                            expectRight
+                                                                =<< withProtectedEntry
+                                                                    store
+                                                                    ( \protected -> do
+                                                                        found <- readProtectedRecord protected key
+                                                                        case found of
+                                                                            Right (Just current) -> fmap (fmap (const ())) (compareAndSwapProtectedRecord protected key (ExpectVersion (protectedRecordVersion current)) (record "2"))
+                                                                            Left failure -> pure (Left failure)
+                                                                            Right Nothing -> pure (Left (ProtectedInvalid "resource disappeared"))
+                                                                    )
+                                                        pure ()
+                                                    else pure ()
                                                 before <- protectedImage store
                                                 if mode == "interrupted"
                                                     then do
@@ -1100,51 +1416,77 @@ tests =
                                         observation <- expectRight (Rooted.renderRootedReverseObservationKernel (Rooted.RootedReverseObservation "resource" releaseBody [Rooted.RootedReverseResource attachedFrame "resource" previous successor]))
                                         let word value = LazyByteString.toStrict (Builder.toLazyByteString (Builder.word64BE value))
                                             checkpointRow = ByteString.concat (map frameWire ["hostbootstrap/rooted-node-settlement", word 1, "settled", TextEncoding.encodeUtf8 lineage, TextEncoding.encodeUtf8 catalogIdentity, TextEncoding.encodeUtf8 attachedFrame, TextEncoding.encodeUtf8 settlementToken, "resource", word ordinal, observation])
-                                        if mode == "checkpoint-conflict" then do
-                                            _ <- expectRight =<< withProtectedEntry store (\protected -> compareAndSwapProtectedRecord protected checkpointKey ExpectAbsent "foreign checkpoint")
-                                            pure ()
-                                          else pure ()
+                                        if mode == "checkpoint-conflict"
+                                            then do
+                                                _ <- expectRight =<< withProtectedEntry store (\protected -> compareAndSwapProtectedRecord protected checkpointKey ExpectAbsent "foreign checkpoint")
+                                                pure ()
+                                            else pure ()
                                         _ <- expectRight =<< withProtectedEntry store (\protected -> fmap (fmap (const ())) (compareAndSwapProtectedRecord protected key ExpectAbsent previous))
                                         _ <- expectRight =<< TestRootedSession.prepareRootedOperationJournalKernel journal ["resource"]
-                                        if mode == "interrupted" || mode == "interrupted-conflict" then do
-                                            _ <- expectRight =<< withProtectedEntry store (\protected -> do
-                                                found <- readProtectedRecord protected key
-                                                case found of
-                                                    Right (Just current) -> fmap (fmap (const ())) (compareAndSwapProtectedRecord protected key (ExpectVersion (protectedRecordVersion current)) successor)
-                                                    Left failure -> pure (Left failure)
-                                                    Right Nothing -> pure (Left (ProtectedInvalid "resource disappeared")))
-                                            pure ()
-                                          else pure ()
-                                        if mode == "stale-gate" then do
-                                            _ <- expectRight =<< TestRootedSession.withRootedOperationJournalKernel journal (\journalStore _ _ currentFence current pending -> do
-                                                rotated <- withProtectedEntry journalStore (\protected -> do
-                                                    result <- Session.rotateFence protected current currentFence
-                                                    pure (either (Left . ProtectedInvalid . Text.pack . show) (const (Right ())) result))
-                                                pure (case rotated of Left failure -> Left (Text.pack (show failure)); Right () -> Right (current, pending, ())))
-                                            pure ()
-                                          else pure ()
+                                        if mode == "interrupted" || mode == "interrupted-conflict"
+                                            then do
+                                                _ <-
+                                                    expectRight
+                                                        =<< withProtectedEntry
+                                                            store
+                                                            ( \protected -> do
+                                                                found <- readProtectedRecord protected key
+                                                                case found of
+                                                                    Right (Just current) -> fmap (fmap (const ())) (compareAndSwapProtectedRecord protected key (ExpectVersion (protectedRecordVersion current)) successor)
+                                                                    Left failure -> pure (Left failure)
+                                                                    Right Nothing -> pure (Left (ProtectedInvalid "resource disappeared"))
+                                                            )
+                                                pure ()
+                                            else pure ()
+                                        if mode == "stale-gate"
+                                            then do
+                                                _ <-
+                                                    expectRight
+                                                        =<< TestRootedSession.withRootedOperationJournalKernel
+                                                            journal
+                                                            ( \journalStore _ _ currentFence current pending -> do
+                                                                rotated <-
+                                                                    withProtectedEntry
+                                                                        journalStore
+                                                                        ( \protected -> do
+                                                                            result <- Session.rotateFence protected current currentFence
+                                                                            pure (either (Left . ProtectedInvalid . Text.pack . show) (const (Right ())) result)
+                                                                        )
+                                                                pure (case rotated of Left failure -> Left (Text.pack (show failure)); Right () -> Right (current, pending, ()))
+                                                            )
+                                                pure ()
+                                            else pure ()
                                         before <- protectedImage store
                                         let outcome = if mode == "foreign" then TeardownForeignRetained "foreign" else TeardownReleased
                                             old = if mode == "malformed" then "malformed" else if mode == "stale-predecessor" || mode == "interrupted-conflict" then record "2" "owned" else if "foreign-" `isInfixOf` mode then foreignRecord "owned" else previous
                                             new = if mode == "tampered" then record "1" "owned" else if mode == "stale-predecessor" || mode == "interrupted-conflict" then record "2" "released" else if "foreign-" `isInfixOf` mode then foreignRecord "released" else changed
-                                        result <- if mode == "response-interrupted" then do
-                                            prior <- maybe (assertFailure "attached frame has no predecessor") pure framePrior
-                                            let nonce = ByteString.replicate 32 34
-                                            request <- expectRight (Rooted.rootedSettleNodeRequestKernel framePath token stage ordinal nonce prior observation)
-                                            let requestWire = Rooted.renderRootedLifecycleRequestKernel request
-                                            digest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest requestWire))
-                                            checkedToken <- expectRight (Rooted.mkLifecycleSession token)
-                                            settledStage <- expectRight (Rooted.mkLifecycleStage "settled")
-                                            nextOrdinal <- expectRight (Rooted.mkLifecycleOrdinal (ordinal + 1))
-                                            unsigned <- expectRight (Rooted.rootedSettledResponseUnsignedKernel digest framePath checkedToken settledStage nextOrdinal nonce (TextEncoding.encodeUtf8 (Handoff.childConfigDigest observation)))
-                                            response <- expectRight =<< Handoff.signRootedLifecycleResponseKernel HandoffInternal.recoverySigningKernel broker requestWire unsigned
-                                            let signed = Handoff.renderRootedLifecycleResponse response
-                                            interrupted <- TestRootedNode.withSettledRootedNodeKernel runtime attached store "resource" requestWire signed
-                                                (\key' row -> TestRootedSession.settleRootedReverseResourceJournalKernel journal attached (Just (key', row)) "resource" outcome old new)
-                                                (\_ -> pure (Left "response interrupted"))
-                                            interrupted @?= Left "response interrupted"
-                                            pure (Right ())
-                                          else TestRootedSession.settleRootedReverseResourceJournalKernel journal attached (Just (checkpointKey, checkpointRow)) "resource" outcome old new
+                                        result <-
+                                            if mode == "response-interrupted"
+                                                then do
+                                                    prior <- maybe (assertFailure "attached frame has no predecessor") pure framePrior
+                                                    let nonce = ByteString.replicate 32 34
+                                                    request <- expectRight ((Fixture.checkedRootedBodyRequest Rooted.rootedSettleNodeRequestKernel) framePath token stage ordinal nonce prior observation)
+                                                    let requestWire = Rooted.renderRootedLifecycleRequestKernel request
+                                                    digest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest requestWire))
+                                                    checkedToken <- expectRight (Rooted.mkLifecycleSession token)
+                                                    settledStage <- expectRight (Rooted.mkLifecycleStage "settled")
+                                                    nextOrdinal <- expectRight (Rooted.mkLifecycleOrdinal (ordinal + 1))
+                                                    unsigned <- expectRight (Rooted.rootedSettledResponseUnsignedKernel digest framePath checkedToken settledStage nextOrdinal nonce (TextEncoding.encodeUtf8 (Handoff.childConfigDigest observation)))
+                                                    response <- expectRight =<< Handoff.signRootedLifecycleResponseKernel HandoffInternal.recoverySigningKernel broker requestWire unsigned
+                                                    let signed = Handoff.renderRootedLifecycleResponse response
+                                                    interrupted <-
+                                                        TestRootedNode.withSettledRootedNodeKernel
+                                                            runtime
+                                                            attached
+                                                            store
+                                                            "resource"
+                                                            requestWire
+                                                            signed
+                                                            (\key' row -> TestRootedSession.settleRootedReverseResourceJournalKernel journal attached (Just (key', row)) "resource" outcome old new)
+                                                            (\_ -> pure (Left "response interrupted"))
+                                                    interrupted @?= Left "response interrupted"
+                                                    pure (Right ())
+                                                else TestRootedSession.settleRootedReverseResourceJournalKernel journal attached (Just (checkpointKey, checkpointRow)) "resource" outcome old new
                                         if mode `elem` ["released", "response-interrupted", "interrupted"]
                                             then do
                                                 result @?= Right ()
@@ -1152,12 +1494,13 @@ tests =
                                                 fmap protectedRecordBytes saved @?= Just successor
                                                 checkpoint <- expectRight =<< withProtectedEntry store (\protected -> readProtectedRecord protected checkpointKey)
                                                 fmap protectedRecordBytes checkpoint @?= Just checkpointRow
-                                                if mode == "released" then do
-                                                    afterAcknowledgement <- protectedImage store
-                                                    retried <- TestRootedSession.settleRootedReverseResourceJournalKernel journal attached Nothing "resource" outcome old new
-                                                    assertBool "acknowledged release is not yet replayable" (case retried of Left _ -> True; Right () -> False)
-                                                    protectedImage store >>= (@?= afterAcknowledgement)
-                                                  else pure ()
+                                                if mode == "released"
+                                                    then do
+                                                        afterAcknowledgement <- protectedImage store
+                                                        retried <- TestRootedSession.settleRootedReverseResourceJournalKernel journal attached Nothing "resource" outcome old new
+                                                        assertBool "acknowledged release is not yet replayable" (case retried of Left _ -> True; Right () -> False)
+                                                        protectedImage store >>= (@?= afterAcknowledgement)
+                                                    else pure ()
                                             else do
                                                 assertBool ("refused " <> mode) (case result of Left _ -> True; Right () -> False)
                                                 protectedImage store >>= (@?= before)
@@ -1228,7 +1571,7 @@ tests =
                                     prior <- maybe (assertFailure "an attached session has no predecessor") pure predecessor
                                     let nonce = ByteString.replicate 32 11
                                         observation = "settled observation"
-                                        makeRequest p t o n b = Rooted.rootedSettleNodeRequestKernel p t stage o n prior b
+                                        makeRequest p t o n b = (Fixture.checkedRootedBodyRequest Rooted.rootedSettleNodeRequestKernel) p t stage o n prior b
                                     request <- expectRight (makeRequest path token ordinal nonce observation)
                                     let wire = Rooted.renderRootedLifecycleRequestKernel request
                                     digest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest wire))
@@ -1266,7 +1609,7 @@ tests =
                                     otherUnsigned <- expectRight (makeResponse otherDigest path checkedToken nextOrdinal nonce responseBody)
                                     otherSigned <- sign otherWire otherUnsigned
                                     reject "another signed request" wire otherSigned before
-                                    nextRequest <- expectRight (Rooted.rootedNextNodeRequestKernel path token stage ordinal nonce prior)
+                                    nextRequest <- expectRight ((Fixture.checkedRootedRequest Rooted.rootedNextNodeRequestKernel) path token stage ordinal nonce prior)
                                     let nextWire = Rooted.renderRootedLifecycleRequestKernel nextRequest
                                     nextDigest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest nextWire))
                                     descendStage <- expectRight (Rooted.mkLifecycleStage "descend")
@@ -1292,134 +1635,304 @@ tests =
                     expectRight brokered >>= expectRight
             , testCase "frame executor binds signed grants to current coordinates and exact packages" $
                 BudgetFixture.withRoutedReservationFixture $ \budgetPlan budgetOperation reserve ->
-                  withPreparedKernelFixture $ \store project root _authority _cursor catalog _prepare _probe _ -> do
-                    signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 43))
-                    brokered <- Handoff.withRootBroker (Handoff.productionHandoffScope project) store signing root $ \broker -> do
-                        runtime <- expectRight (TestHandoffRuntime.rootRecursiveHandoffRuntimeKernel broker (Handoff.productionHandoffScope project) (Handoff.rootBrokerRoute broker) root Authority.ProjectUp)
-                        authenticated <- expectRight =<< Handoff.signAuthenticatedRootScopeKernel HandoffInternal.recoverySigningKernel broker (Handoff.productionHandoffScope project)
-                        opening <- expectRight (Rooted.rootedOpenFrameRequestKernel (ByteString.replicate 32 10))
-                        let openingWire = Rooted.renderRootedLifecycleRequestKernel opening
-                            key = Handoff.rootBrokerVerificationKey broker
-                            nodes = unsafeCoerce [ExecutorFixtureNode budgetOperation "vm-orchestrator-1" [] ["projection-a", "projection-b"] Nothing]
-                            sign wire unsigned = do
-                                response <- expectRight =<< Handoff.signRootedLifecycleResponseKernel HandoffInternal.recoverySigningKernel broker wire unsigned
-                                pure (Handoff.renderRootedLifecycleResponse response)
-                        TestRootedSession.withRootOpenedFrameSessionKernel runtime catalog store Authority.ProjectUp "vm-orchestrator-1" $ \session ->
-                            TestRootedSession.withRootedFrameOpeningKernel runtime session store ["vm-orchestrator-1"] openingWire (\unsigned -> Right <$> sign openingWire unsigned) $ \attached signedOpened ->
-                                TestRootedSession.withRootedFrameSessionKernel attached $ \_ _ _ _ _ path token stage ordinal _ -> do
-                                    foreignUnsigned <- expectRight (Rooted.rootedOpenedResponseUnsignedKernel (Handoff.childConfigDigest openingWire) ["foreign-frame"] token stage ordinal)
-                                    foreignOpened <- sign openingWire foreignUnsigned
-                                    wrongOpen <- TestFrameExecutor.withOpenedFrameExecutorKernel key authenticated Authority.ProjectUp "vm-orchestrator-1" budgetPlan nodes openingWire foreignOpened (\_ -> assertFailure "foreign frame opened")
-                                    assertBool "foreign opening frame refused" (case wrongOpen of Left _ -> True; Right _ -> False)
-                                    TestFrameExecutor.withOpenedFrameExecutorKernel key authenticated Authority.ProjectUp "vm-orchestrator-1" budgetPlan nodes openingWire signedOpened $ \executor -> do
-                                        let nonce = ByteString.replicate 32 11
-                                            gate plan catalogName frameName sessionName operation generation = gateWithFence plan catalogName frameName sessionName operation generation 9
-                                            gateWithFence plan catalogName frameName sessionName operation generation fence = TestPreparedGate.renderFencedPreparedGatePackageKernel
-                                                (TestPreparedGate.GatePlanDigest plan) (TestPreparedGate.GateCatalogIdentity catalogName)
-                                                (TestPreparedGate.GateFrame frameName) (TestPreparedGate.GateSession sessionName)
-                                                (TestPreparedGate.GateOperationKey operation) (TestPreparedGate.GateSupersessionGeneration generation)
-                                                (TestPreparedGate.GateFence fence) (TestPreparedGate.GateAttempt 1) (TestPreparedGate.GateJournalVersion 1)
-                                            own = gate budgetPlan "catalog" "vm-orchestrator-1" token budgetOperation 1
-                                            first = gate budgetPlan "catalog" "vm-orchestrator-1" token "projection-a" 1
-                                            second = gate budgetPlan "catalog" "vm-orchestrator-1" token "projection-b" 1
-                                        TestFrameExecutor.withFrameExecutorRequestKernel executor TestFrameExecutor.FrameNextNode nonce $ \wire -> do
-                                            digest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest wire))
-                                            checkedToken <- expectRight (Rooted.mkLifecycleSession token)
-                                            preparedStage <- expectRight (Rooted.mkLifecycleStage "prepared")
-                                            nextOrdinal <- expectRight (Rooted.mkLifecycleOrdinal (ordinal + 1))
-                                            let makeSigned gateBytes projections = do
-                                                    unsigned <- expectRight (Rooted.rootedPreparedResponseUnsignedKernel digest path checkedToken preparedStage nextOrdinal nonce (TextEncoding.encodeUtf8 budgetOperation) (TestPreparedGate.renderPreparedNodeKeysKernel []) gateBytes (TestPreparedGate.renderPreparedGatePackagesKernel projections))
-                                                    sign wire unsigned
-                                            good <- makeSigned own [first, second]
-                                            calls <- newIORef (0 :: Int)
-                                            let invoke current request response = TestFrameExecutor.withExecutedFrameNodeKernel current key request response
-                                                    (\_ _ _ _ _ -> modifyIORef' calls (+ 1) >> pure (Right "observation"))
-                                                    (\_ -> pure (Right ()))
-                                                reject label response = do
-                                                    result <- invoke executor wire response
+                    withPreparedKernelFixture $ \store project root _authority _cursor catalog _prepare _probe _ -> do
+                        signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 43))
+                        brokered <- Handoff.withRootBroker (Handoff.productionHandoffScope project) store signing root $ \broker -> do
+                            runtime <- expectRight (TestHandoffRuntime.rootRecursiveHandoffRuntimeKernel broker (Handoff.productionHandoffScope project) (Handoff.rootBrokerRoute broker) root Authority.ProjectUp)
+                            authenticated <- expectRight =<< Handoff.signAuthenticatedRootScopeKernel HandoffInternal.recoverySigningKernel broker (Handoff.productionHandoffScope project)
+                            opening <- expectRight (Rooted.rootedOpenFrameRequestKernel (ByteString.replicate 32 10))
+                            let openingWire = Rooted.renderRootedLifecycleRequestKernel opening
+                                key = Handoff.rootBrokerVerificationKey broker
+                                nodes = unsafeCoerce [ExecutorFixtureNode budgetOperation "vm-orchestrator-1" [] ["projection-a", "projection-b"] Nothing]
+                                sign wire unsigned = do
+                                    response <- expectRight =<< Handoff.signRootedLifecycleResponseKernel HandoffInternal.recoverySigningKernel broker wire unsigned
+                                    pure (Handoff.renderRootedLifecycleResponse response)
+                            TestRootedSession.withRootOpenedFrameSessionKernel runtime catalog store Authority.ProjectUp "vm-orchestrator-1" $ \session ->
+                                TestRootedSession.withRootedFrameOpeningKernel runtime session store ["vm-orchestrator-1"] openingWire (\unsigned -> Right <$> sign openingWire unsigned) $ \attached signedOpened ->
+                                    TestRootedSession.withRootedFrameSessionKernel attached $ \_ _ _ _ _ path token stage ordinal _ -> do
+                                        foreignUnsigned <- expectRight (Fixture.checkedRootedOpened (Handoff.childConfigDigest openingWire) ["foreign-frame"] token stage ordinal)
+                                        foreignOpened <- sign openingWire foreignUnsigned
+                                        wrongOpen <- TestFrameExecutor.withOpenedFrameExecutorKernel key authenticated Authority.ProjectUp "vm-orchestrator-1" budgetPlan nodes openingWire foreignOpened (\_ -> assertFailure "foreign frame opened")
+                                        assertBool "foreign opening frame refused" (case wrongOpen of Left _ -> True; Right _ -> False)
+                                        let solo = unsafeCoerce [ExecutorFixtureNode budgetOperation "vm-orchestrator-1" [] [] Nothing]
+                                            firstNonce = ByteString.replicate 32 20
+                                            successorNonce = ByteString.replicate 32 21
+                                            reservation = TestPreparedGate.GateUnknownPhase "ReservationOutcomeUnknown"
+                                            provisioning = TestPreparedGate.GateCallDigest "provision-effect"
+                                            successorPhase = TestPreparedGate.GateUnknownPhase "PhaseEffectOutcomeUnknown"
+                                            call = TestPreparedGate.GateCallDigest "start-effect"
+                                            packageAt gateVersion =
+                                                TestPreparedGate.renderFencedPreparedGatePackageKernel
+                                                    (TestPreparedGate.GatePlanDigest budgetPlan)
+                                                    (TestPreparedGate.GateCatalogIdentity "catalog")
+                                                    (TestPreparedGate.GateFrame "vm-orchestrator-1")
+                                                    (TestPreparedGate.GateSession token)
+                                                    (TestPreparedGate.GateOperationKey budgetOperation)
+                                                    (TestPreparedGate.GateSupersessionGeneration 1)
+                                                    (TestPreparedGate.GateFence 9)
+                                                    (TestPreparedGate.GateAttempt gateVersion)
+                                                    (TestPreparedGate.GateJournalVersion gateVersion)
+                                            signedGate request nonce successorOrdinal package = do
+                                                digest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest request))
+                                                checkedToken <- expectRight (Rooted.mkLifecycleSession token)
+                                                preparedStage <- expectRight (Rooted.mkLifecycleStage "prepared")
+                                                nextOrdinal <- expectRight (Rooted.mkLifecycleOrdinal successorOrdinal)
+                                                expectRight
+                                                    ( Rooted.rootedPreparedResponseUnsignedKernel
+                                                        digest
+                                                        path
+                                                        checkedToken
+                                                        preparedStage
+                                                        nextOrdinal
+                                                        nonce
+                                                        (TextEncoding.encodeUtf8 budgetOperation)
+                                                        (TestPreparedGate.renderPreparedNodeKeysKernel [])
+                                                        package
+                                                        (TestPreparedGate.renderPreparedGatePackagesKernel [])
+                                                    )
+                                                    >>= sign request
+                                        initialProposal <- expectRight (TestPreparedGate.renderEffectProposalsKernel [(TestPreparedGate.GateOperationKey budgetOperation, reservation, provisioning)])
+                                        initialPackage <- expectRight (TestPreparedGate.renderEffectPreparedGatePackageKernel (packageAt 1) reservation provisioning)
+                                        successorRun <- TestFrameExecutor.withOpenedFrameExecutorKernel key authenticated Authority.ProjectUp "vm-orchestrator-1" budgetPlan solo openingWire signedOpened $ \executor ->
+                                            TestFrameExecutor.withFrameExecutorRequestKernel executor (TestFrameExecutor.FrameNextNodeEffect initialProposal) firstNonce $ \request -> do
+                                                initial <- signedGate request firstNonce (ordinal + 1) initialPackage
+                                                TestFrameExecutor.withAdvancedFrameExecutorKernel executor key request initial $ \prepared -> do
+                                                    observation <-
+                                                        expectRight
+                                                            ( Rooted.renderRootedNodeObservationKernel
+                                                                (Rooted.RootedNodeObservation budgetOperation True "" [Rooted.RootedProjectedObservation budgetOperation True Nothing])
+                                                            )
+                                                    proposal <- expectRight (TestPreparedGate.renderEffectProposalsKernel [(TestPreparedGate.GateOperationKey budgetOperation, successorPhase, call)])
+                                                    body <- expectRight (Rooted.renderRootedEffectSuccessorBodyKernel (Handoff.childConfigDigest initialPackage) observation proposal)
+                                                    let verify requestWire nonce package = do
+                                                            response <- signedGate requestWire nonce (ordinal + 2) package
+                                                            TestFrameExecutor.withVerifiedFramePreparedGateKernel
+                                                                prepared
+                                                                key
+                                                                requestWire
+                                                                response
+                                                                (\observed exact -> pure (Right (TestPreparedGate.preparedGateEffect observed, exact)))
+                                                    correct <- expectRight (TestPreparedGate.renderEffectPreparedGatePackageKernel (packageAt 2) successorPhase call)
+                                                    wrong <- expectRight (TestPreparedGate.renderEffectPreparedGatePackageKernel (packageAt 2) successorPhase (TestPreparedGate.GateCallDigest "other-effect"))
+                                                    TestFrameExecutor.withFrameExecutorRequestKernel prepared (TestFrameExecutor.FrameSettleNode body) successorNonce $ \wire -> do
+                                                        mismatched <- verify wire successorNonce wrong
+                                                        assertBool "signed successor with a different call is refused" (case mismatched of Left _ -> True; Right _ -> False)
+                                                        outdated <- signedGate wire successorNonce (ordinal + 2) correct
+                                                        rejected <-
+                                                            TestFrameExecutor.withVerifiedFramePreparedGateKernel
+                                                                executor
+                                                                key
+                                                                wire
+                                                                outdated
+                                                                (\_ _ -> assertFailure "a successor used the opening coordinates")
+                                                        assertBool "the successor belongs only to the prepared executor" (case rejected of Left _ -> True; Right () -> False)
+                                                        verify wire successorNonce correct >>= (@?= Right (Just (successorPhase, call), correct))
+                                                        TestFrameExecutor.withAdvancedFrameExecutorKernel prepared key wire outdated (\_ -> pure (Right ()))
+                                        successorRun @?= Right ()
+                                        TestFrameExecutor.withOpenedFrameExecutorKernel key authenticated Authority.ProjectUp "vm-orchestrator-1" budgetPlan nodes openingWire signedOpened $ \executor -> do
+                                            let nonce = ByteString.replicate 32 11
+                                                gate plan catalogName frameName sessionName operation generation = gateWithFence plan catalogName frameName sessionName operation generation 9
+                                                gateWithFence plan catalogName frameName sessionName operation generation fence =
+                                                    TestPreparedGate.renderFencedPreparedGatePackageKernel
+                                                        (TestPreparedGate.GatePlanDigest plan)
+                                                        (TestPreparedGate.GateCatalogIdentity catalogName)
+                                                        (TestPreparedGate.GateFrame frameName)
+                                                        (TestPreparedGate.GateSession sessionName)
+                                                        (TestPreparedGate.GateOperationKey operation)
+                                                        (TestPreparedGate.GateSupersessionGeneration generation)
+                                                        (TestPreparedGate.GateFence fence)
+                                                        (TestPreparedGate.GateAttempt 1)
+                                                        (TestPreparedGate.GateJournalVersion 1)
+                                                own = gate budgetPlan "catalog" "vm-orchestrator-1" token budgetOperation 1
+                                                first = gate budgetPlan "catalog" "vm-orchestrator-1" token "projection-a" 1
+                                                second = gate budgetPlan "catalog" "vm-orchestrator-1" token "projection-b" 1
+                                            TestFrameExecutor.withFrameExecutorRequestKernel executor TestFrameExecutor.FrameNextNode nonce $ \wire -> do
+                                                digest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest wire))
+                                                checkedToken <- expectRight (Rooted.mkLifecycleSession token)
+                                                preparedStage <- expectRight (Rooted.mkLifecycleStage "prepared")
+                                                nextOrdinal <- expectRight (Rooted.mkLifecycleOrdinal (ordinal + 1))
+                                                let makeSigned gateBytes projections = do
+                                                        unsigned <- expectRight (Rooted.rootedPreparedResponseUnsignedKernel digest path checkedToken preparedStage nextOrdinal nonce (TextEncoding.encodeUtf8 budgetOperation) (TestPreparedGate.renderPreparedNodeKeysKernel []) gateBytes (TestPreparedGate.renderPreparedGatePackagesKernel projections))
+                                                        sign wire unsigned
+                                                good <- makeSigned own [first, second]
+                                                calls <- newIORef (0 :: Int)
+                                                let invoke current request response =
+                                                        TestFrameExecutor.withExecutedFrameNodeKernel
+                                                            current
+                                                            key
+                                                            request
+                                                            response
+                                                            (\_ _ _ _ _ -> modifyIORef' calls (+ 1) >> pure (Right "observation"))
+                                                            (\_ -> pure (Right ()))
+                                                    reject label response = do
+                                                        result <- invoke executor wire response
+                                                        assertBool label (case result of Left _ -> True; Right _ -> False)
+                                                let phase = TestPreparedGate.GateUnknownPhase "EffectOutcomeUnknown"
+                                                    ownDigest = TestPreparedGate.GateCallDigest "own-effect"
+                                                    projectedDigest = TestPreparedGate.GateCallDigest "projected-effect"
+                                                    wrongDigest = TestPreparedGate.GateCallDigest "another-effect"
+                                                    proposed =
+                                                        [ (TestPreparedGate.GateOperationKey operation, phase, value)
+                                                        | (operation, value) <- [(budgetOperation, ownDigest), ("projection-a", projectedDigest), ("projection-b", projectedDigest)]
+                                                        ]
+                                                effectProposal <- expectRight (TestPreparedGate.renderEffectProposalsKernel proposed)
+                                                effectOwn <- expectRight (TestPreparedGate.renderEffectPreparedGatePackageKernel own phase ownDigest)
+                                                effectFirst <- expectRight (TestPreparedGate.renderEffectPreparedGatePackageKernel first phase projectedDigest)
+                                                effectSecond <- expectRight (TestPreparedGate.renderEffectPreparedGatePackageKernel second phase projectedDigest)
+                                                mismatched <- expectRight (TestPreparedGate.renderEffectPreparedGatePackageKernel first phase wrongDigest)
+                                                effectRun <- TestFrameExecutor.withFrameExecutorRequestKernel executor (TestFrameExecutor.FrameNextNodeEffect effectProposal) nonce $ \effectWire -> do
+                                                    effectRequestDigest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest effectWire))
+                                                    let effectResponse gateBytes projections =
+                                                            expectRight
+                                                                ( Rooted.rootedPreparedResponseUnsignedKernel
+                                                                    effectRequestDigest
+                                                                    path
+                                                                    checkedToken
+                                                                    preparedStage
+                                                                    nextOrdinal
+                                                                    nonce
+                                                                    (TextEncoding.encodeUtf8 budgetOperation)
+                                                                    (TestPreparedGate.renderPreparedNodeKeysKernel [])
+                                                                    gateBytes
+                                                                    (TestPreparedGate.renderPreparedGatePackagesKernel projections)
+                                                                )
+                                                                >>= sign effectWire
+                                                    mismatchedResponse <- effectResponse effectOwn [mismatched, effectSecond]
+                                                    mismatchedResult <- invoke executor effectWire mismatchedResponse
+                                                    assertBool
+                                                        "a differently signed projection digest is refused"
+                                                        (case mismatchedResult of Left _ -> True; Right _ -> False)
+                                                    missingResponse <- effectResponse own [effectFirst, effectSecond]
+                                                    missingResult <- invoke executor effectWire missingResponse
+                                                    assertBool
+                                                        "a legacy gate cannot answer a proposed effect"
+                                                        (case missingResult of Left _ -> True; Right _ -> False)
+                                                    effectSigned <- effectResponse effectOwn [effectFirst, effectSecond]
+                                                    checked <-
+                                                        TestFrameExecutor.withExecutedFrameNodeKernel
+                                                            executor
+                                                            key
+                                                            effectWire
+                                                            effectSigned
+                                                            ( \_ ownGate projections _ _ -> do
+                                                                TestPreparedGate.preparedGateEffect ownGate @?= Just (phase, ownDigest)
+                                                                map TestPreparedGate.preparedGateEffect projections @?= replicate 2 (Just (phase, projectedDigest))
+                                                                pure (Right "observation")
+                                                            )
+                                                            (\_ -> pure (Right ()))
+                                                    checked @?= Right ()
+                                                    TestFrameExecutor.withAdvancedFrameExecutorKernel
+                                                        executor
+                                                        key
+                                                        effectWire
+                                                        effectSigned
+                                                        (\_ -> pure (Right ()))
+                                                effectRun @?= Right ()
+                                                reject "wrong plan" =<< makeSigned (gate "foreign" "catalog" "vm-orchestrator-1" token budgetOperation 1) [first, second]
+                                                reject "wrong frame" =<< makeSigned (gate budgetPlan "catalog" "foreign" token budgetOperation 1) [first, second]
+                                                reject "wrong session" =<< makeSigned (gate budgetPlan "catalog" "vm-orchestrator-1" "foreign" budgetOperation 1) [first, second]
+                                                reject "zero generation" =<< makeSigned (gate budgetPlan "catalog" "vm-orchestrator-1" token budgetOperation 0) [first, second]
+                                                reject "zero fence" =<< makeSigned (gateWithFence budgetPlan "catalog" "vm-orchestrator-1" token budgetOperation 1 0) [first, second]
+                                                reject "foreign projected fence" =<< makeSigned own [first, gateWithFence budgetPlan "catalog" "vm-orchestrator-1" token "projection-b" 1 10]
+                                                reject "foreign projected generation" =<< makeSigned own [first, gate budgetPlan "catalog" "vm-orchestrator-1" token "projection-b" 2]
+                                                reject "wrong operation" =<< makeSigned (gate budgetPlan "catalog" "vm-orchestrator-1" token "other" 1) [first, second]
+                                                reject "reordered projections" =<< makeSigned own [second, first]
+                                                reject "foreign projection catalog" =<< makeSigned own [first, gate budgetPlan "other-catalog" "vm-orchestrator-1" token "projection-b" 1]
+                                                descendStage <- expectRight (Rooted.mkLifecycleStage "descend")
+                                                wrongFamily <- expectRight (Rooted.rootedDescendResponseUnsignedKernel digest path checkedToken descendStage nextOrdinal nonce "child") >>= sign wire
+                                                reject "wrong response family" wrongFamily
+                                                nonSuccessor <- expectRight (Rooted.mkLifecycleOrdinal ordinal)
+                                                staleUnsigned <- expectRight (Rooted.rootedPreparedResponseUnsignedKernel digest path checkedToken preparedStage nonSuccessor nonce (TextEncoding.encodeUtf8 budgetOperation) (TestPreparedGate.renderPreparedNodeKeysKernel []) own (TestPreparedGate.renderPreparedGatePackagesKernel [first, second]))
+                                                reject "non-successor ordinal" =<< sign wire staleUnsigned
+                                                forM_ [("ancestry", ["foreign-frame"], token, ordinal), ("session coordinate", path, "foreign-session", ordinal), ("ordinal coordinate", path, token, ordinal + 1)] $ \(label, foreignPath, foreignToken, foreignOrdinal) -> do
+                                                    changed <- expectRight ((Fixture.checkedRootedRequest Rooted.rootedNextNodeRequestKernel) foreignPath foreignToken stage foreignOrdinal nonce (Handoff.childConfigDigest signedOpened))
+                                                    let changedWire = Rooted.renderRootedLifecycleRequestKernel changed
+                                                    changedDigest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest changedWire))
+                                                    changedToken <- expectRight (Rooted.mkLifecycleSession foreignToken)
+                                                    changedResponse <- expectRight (Rooted.rootedPreparedResponseUnsignedKernel changedDigest foreignPath changedToken preparedStage nextOrdinal nonce (TextEncoding.encodeUtf8 budgetOperation) (TestPreparedGate.renderPreparedNodeKeysKernel []) own (TestPreparedGate.renderPreparedGatePackagesKernel [first, second])) >>= sign changedWire
+                                                    result <- invoke executor changedWire changedResponse
                                                     assertBool label (case result of Left _ -> True; Right _ -> False)
-                                            reject "wrong plan" =<< makeSigned (gate "foreign" "catalog" "vm-orchestrator-1" token budgetOperation 1) [first, second]
-                                            reject "wrong frame" =<< makeSigned (gate budgetPlan "catalog" "foreign" token budgetOperation 1) [first, second]
-                                            reject "wrong session" =<< makeSigned (gate budgetPlan "catalog" "vm-orchestrator-1" "foreign" budgetOperation 1) [first, second]
-                                            reject "zero generation" =<< makeSigned (gate budgetPlan "catalog" "vm-orchestrator-1" token budgetOperation 0) [first, second]
-                                            reject "zero fence" =<< makeSigned (gateWithFence budgetPlan "catalog" "vm-orchestrator-1" token budgetOperation 1 0) [first, second]
-                                            reject "foreign projected fence" =<< makeSigned own [first, gateWithFence budgetPlan "catalog" "vm-orchestrator-1" token "projection-b" 1 10]
-                                            reject "foreign projected generation" =<< makeSigned own [first, gate budgetPlan "catalog" "vm-orchestrator-1" token "projection-b" 2]
-                                            reject "wrong operation" =<< makeSigned (gate budgetPlan "catalog" "vm-orchestrator-1" token "other" 1) [first, second]
-                                            reject "reordered projections" =<< makeSigned own [second, first]
-                                            reject "foreign projection catalog" =<< makeSigned own [first, gate budgetPlan "other-catalog" "vm-orchestrator-1" token "projection-b" 1]
-                                            descendStage <- expectRight (Rooted.mkLifecycleStage "descend")
-                                            wrongFamily <- expectRight (Rooted.rootedDescendResponseUnsignedKernel digest path checkedToken descendStage nextOrdinal nonce "child") >>= sign wire
-                                            reject "wrong response family" wrongFamily
-                                            nonSuccessor <- expectRight (Rooted.mkLifecycleOrdinal ordinal)
-                                            staleUnsigned <- expectRight (Rooted.rootedPreparedResponseUnsignedKernel digest path checkedToken preparedStage nonSuccessor nonce (TextEncoding.encodeUtf8 budgetOperation) (TestPreparedGate.renderPreparedNodeKeysKernel []) own (TestPreparedGate.renderPreparedGatePackagesKernel [first, second]))
-                                            reject "non-successor ordinal" =<< sign wire staleUnsigned
-                                            forM_ [("ancestry", ["foreign-frame"], token, ordinal), ("session coordinate", path, "foreign-session", ordinal), ("ordinal coordinate", path, token, ordinal + 1)] $ \(label, foreignPath, foreignToken, foreignOrdinal) -> do
-                                                changed <- expectRight (Rooted.rootedNextNodeRequestKernel foreignPath foreignToken stage foreignOrdinal nonce (Handoff.childConfigDigest signedOpened))
-                                                let changedWire = Rooted.renderRootedLifecycleRequestKernel changed
-                                                changedDigest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest changedWire))
-                                                changedToken <- expectRight (Rooted.mkLifecycleSession foreignToken)
-                                                changedResponse <- expectRight (Rooted.rootedPreparedResponseUnsignedKernel changedDigest foreignPath changedToken preparedStage nextOrdinal nonce (TextEncoding.encodeUtf8 budgetOperation) (TestPreparedGate.renderPreparedNodeKeysKernel []) own (TestPreparedGate.renderPreparedGatePackagesKernel [first, second])) >>= sign changedWire
-                                                result <- invoke executor changedWire changedResponse
-                                                assertBool label (case result of Left _ -> True; Right _ -> False)
-                                            readIORef calls >>= (@?= 0)
-                                            valid <- TestFrameExecutor.withExecutedFrameNodeKernel executor key wire good
-                                                (\_ ownGate projectedGates carrier resourcePrevious -> do
-                                                    resourcePrevious @?= Nothing
-                                                    TestPreparedGate.preparedGateFence ownGate @?= 9
-                                                    reserve ownGate @?= Right 9
-                                                    TestPreparedGate.preparedGateSupersessionGeneration ownGate @?= Just 1
-                                                    map TestPreparedGate.preparedGateFence projectedGates @?= [9, 9]
-                                                    reopened <- TestFrameExecutor.withOpenedFrameExecutorForPlanKernel key authenticated Authority.ProjectUp "vm-orchestrator-1" budgetPlan nodes carrier openingWire signedOpened $ \forPlan ->
-                                                        TestFrameExecutor.withFrameExecutorRequestKernel forPlan TestFrameExecutor.FrameNextNode nonce $ \firstWire -> do
-                                                            decoded <- expectRight (Rooted.rootedLifecycleRequestFromWireKernel firstWire)
-                                                            let found = Rooted.withRootedLifecycleRequestKernel decoded
-                                                                    (const Nothing) (\_ _ _ _ _ previous -> Just previous)
-                                                                    (\_ _ _ _ _ _ _ -> Nothing) (\_ _ _ _ _ _ _ -> Nothing)
-                                                                    (\_ _ _ _ _ _ -> Nothing) (\_ _ _ _ _ _ -> Nothing)
-                                                            found @?= Just (Handoff.childConfigDigest signedOpened)
-                                                            pure (Right ())
-                                                    expectRight reopened
-                                                    modifyIORef' calls (+ 1)
-                                                    pure (Right "observation"))
-                                                (\_ -> pure (Right ()))
-                                            valid @?= Right ()
-                                            advanced <- TestFrameExecutor.withAdvancedFrameExecutorKernel executor key wire good $ \next -> do
-                                                replay <- invoke next wire good
-                                                assertBool "replayed Prepared refused" (case replay of Left _ -> True; Right _ -> False)
-                                                TestFrameExecutor.withFrameExecutorRequestKernel next TestFrameExecutor.FrameNextNode nonce $ \nextWire -> do
-                                                    nextDigest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest nextWire))
-                                                    laterOrdinal <- expectRight (Rooted.mkLifecycleOrdinal (ordinal + 2))
-                                                    let foreignOwn = gate budgetPlan "later-catalog" "vm-orchestrator-1" token budgetOperation 1
-                                                        foreignFirst = gate budgetPlan "later-catalog" "vm-orchestrator-1" token "projection-a" 1
-                                                        foreignSecond = gate budgetPlan "later-catalog" "vm-orchestrator-1" token "projection-b" 1
-                                                    laterUnsigned <- expectRight (Rooted.rootedPreparedResponseUnsignedKernel nextDigest path checkedToken preparedStage laterOrdinal nonce (TextEncoding.encodeUtf8 budgetOperation) (TestPreparedGate.renderPreparedNodeKeysKernel []) foreignOwn (TestPreparedGate.renderPreparedGatePackagesKernel [foreignFirst, foreignSecond]))
-                                                    laterSigned <- sign nextWire laterUnsigned
-                                                    result <- invoke next nextWire laterSigned
-                                                    assertBool "later foreign catalog refused" (case result of Left _ -> True; Right _ -> False)
-                                                    pure (Right ())
-                                            expectRight advanced
-                                            readIORef calls >>= (@?= 1)
-                                            reverseCheck <- TestFrameExecutor.withOpenedReverseFrameExecutorKernel key authenticated Authority.ProjectDown "vm-orchestrator-1" budgetPlan nodes openingWire signedOpened $ \reverseExecutor -> do
-                                                wrapped <- expectRight (Rooted.renderReversePreparedGateEnvelopeKernel own (Just "predecessor"))
-                                                signedReverse <- makeSigned wrapped [first, second]
-                                                let execute response = TestFrameExecutor.withExecutedFrameNodeKernel reverseExecutor key wire response
-                                                        (\_ _ _ _ previous -> (previous @?= Just "predecessor") >> pure (Right "observation")) (\_ -> pure (Right ()))
-                                                execute signedReverse >>= (@?= Right ())
-                                                rawReverse <- execute good
-                                                assertBool "reverse executor rejects an unwrapped gate" (case rawReverse of Left _ -> True; Right () -> False)
-                                                TestFrameExecutor.withAdvancedFrameExecutorKernel reverseExecutor key wire signedReverse (\_ -> pure (Right ()))
-                                            expectRight reverseCheck
-                                            failedUpCheck <- TestFrameExecutor.withOpenedReverseFrameExecutorKernel key authenticated Authority.ProjectUp "vm-orchestrator-1" budgetPlan nodes openingWire signedOpened $ \reverseExecutor -> do
-                                                wrapped <- expectRight (Rooted.renderReversePreparedGateEnvelopeKernel own (Just "predecessor"))
-                                                signedReverse <- makeSigned wrapped [first, second]
-                                                executed <- TestFrameExecutor.withExecutedFrameNodeKernel reverseExecutor key wire signedReverse
-                                                    (\_ _ _ _ previous -> (previous @?= Just "predecessor") >> pure (Right "observation")) (\_ -> pure (Right ()))
-                                                executed @?= Right ()
-                                                TestFrameExecutor.withAdvancedFrameExecutorKernel reverseExecutor key wire signedReverse (\_ -> pure (Right ()))
-                                            expectRight failedUpCheck
-                                            pure (Right ())
-                    expectRight brokered >>= expectRight
+                                                readIORef calls >>= (@?= 0)
+                                                valid <-
+                                                    TestFrameExecutor.withExecutedFrameNodeKernel
+                                                        executor
+                                                        key
+                                                        wire
+                                                        good
+                                                        ( \_ ownGate projectedGates carrier resourcePrevious -> do
+                                                            resourcePrevious @?= Nothing
+                                                            TestPreparedGate.preparedGateFence ownGate @?= 9
+                                                            reserve ownGate @?= Right 9
+                                                            TestPreparedGate.preparedGateSupersessionGeneration ownGate @?= Just 1
+                                                            map TestPreparedGate.preparedGateFence projectedGates @?= [9, 9]
+                                                            reopened <- TestFrameExecutor.withOpenedFrameExecutorForPlanKernel key authenticated Authority.ProjectUp "vm-orchestrator-1" budgetPlan nodes carrier openingWire signedOpened $ \forPlan ->
+                                                                TestFrameExecutor.withFrameExecutorRequestKernel forPlan TestFrameExecutor.FrameNextNode nonce $ \firstWire -> do
+                                                                    decoded <- expectRight (Rooted.rootedLifecycleRequestFromWireKernel firstWire)
+                                                                    let found =
+                                                                            Rooted.withRootedLifecycleRequestKernel
+                                                                                decoded
+                                                                                (const Nothing)
+                                                                                (\_ _ _ _ _ previous -> Just previous)
+                                                                                (\_ _ _ _ _ _ _ -> Nothing)
+                                                                                (\_ _ _ _ _ _ _ -> Nothing)
+                                                                                (\_ _ _ _ _ _ -> Nothing)
+                                                                                (\_ _ _ _ _ _ -> Nothing)
+                                                                    found @?= Just (Handoff.childConfigDigest signedOpened)
+                                                                    pure (Right ())
+                                                            expectRight reopened
+                                                            modifyIORef' calls (+ 1)
+                                                            pure (Right "observation")
+                                                        )
+                                                        (\_ -> pure (Right ()))
+                                                valid @?= Right ()
+                                                advanced <- TestFrameExecutor.withAdvancedFrameExecutorKernel executor key wire good $ \next -> do
+                                                    replay <- invoke next wire good
+                                                    assertBool "replayed Prepared refused" (case replay of Left _ -> True; Right _ -> False)
+                                                    TestFrameExecutor.withFrameExecutorRequestKernel next TestFrameExecutor.FrameNextNode nonce $ \nextWire -> do
+                                                        nextDigest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest nextWire))
+                                                        laterOrdinal <- expectRight (Rooted.mkLifecycleOrdinal (ordinal + 2))
+                                                        let foreignOwn = gate budgetPlan "later-catalog" "vm-orchestrator-1" token budgetOperation 1
+                                                            foreignFirst = gate budgetPlan "later-catalog" "vm-orchestrator-1" token "projection-a" 1
+                                                            foreignSecond = gate budgetPlan "later-catalog" "vm-orchestrator-1" token "projection-b" 1
+                                                        laterUnsigned <- expectRight (Rooted.rootedPreparedResponseUnsignedKernel nextDigest path checkedToken preparedStage laterOrdinal nonce (TextEncoding.encodeUtf8 budgetOperation) (TestPreparedGate.renderPreparedNodeKeysKernel []) foreignOwn (TestPreparedGate.renderPreparedGatePackagesKernel [foreignFirst, foreignSecond]))
+                                                        laterSigned <- sign nextWire laterUnsigned
+                                                        result <- invoke next nextWire laterSigned
+                                                        assertBool "later foreign catalog refused" (case result of Left _ -> True; Right _ -> False)
+                                                        pure (Right ())
+                                                expectRight advanced
+                                                readIORef calls >>= (@?= 1)
+                                                reverseCheck <- TestFrameExecutor.withOpenedReverseFrameExecutorKernel key authenticated Authority.ProjectDown "vm-orchestrator-1" budgetPlan nodes openingWire signedOpened $ \reverseExecutor -> do
+                                                    wrapped <- expectRight (Rooted.renderReversePreparedGateEnvelopeKernel own (Just "predecessor"))
+                                                    signedReverse <- makeSigned wrapped [first, second]
+                                                    let execute response =
+                                                            TestFrameExecutor.withExecutedFrameNodeKernel
+                                                                reverseExecutor
+                                                                key
+                                                                wire
+                                                                response
+                                                                (\_ _ _ _ previous -> (previous @?= Just "predecessor") >> pure (Right "observation"))
+                                                                (\_ -> pure (Right ()))
+                                                    execute signedReverse >>= (@?= Right ())
+                                                    rawReverse <- execute good
+                                                    assertBool "reverse executor rejects an unwrapped gate" (case rawReverse of Left _ -> True; Right () -> False)
+                                                    TestFrameExecutor.withAdvancedFrameExecutorKernel reverseExecutor key wire signedReverse (\_ -> pure (Right ()))
+                                                expectRight reverseCheck
+                                                failedUpCheck <- TestFrameExecutor.withOpenedReverseFrameExecutorKernel key authenticated Authority.ProjectUp "vm-orchestrator-1" budgetPlan nodes openingWire signedOpened $ \reverseExecutor -> do
+                                                    wrapped <- expectRight (Rooted.renderReversePreparedGateEnvelopeKernel own (Just "predecessor"))
+                                                    signedReverse <- makeSigned wrapped [first, second]
+                                                    executed <-
+                                                        TestFrameExecutor.withExecutedFrameNodeKernel
+                                                            reverseExecutor
+                                                            key
+                                                            wire
+                                                            signedReverse
+                                                            (\_ _ _ _ previous -> (previous @?= Just "predecessor") >> pure (Right "observation"))
+                                                            (\_ -> pure (Right ()))
+                                                    executed @?= Right ()
+                                                    TestFrameExecutor.withAdvancedFrameExecutorKernel reverseExecutor key wire signedReverse (\_ -> pure (Right ()))
+                                                expectRight failedUpCheck
+                                                pure (Right ())
+                        expectRight brokered >>= expectRight
             , testCase "receipt confirmation refuses a stale completion before receiving" $
                 withPreparedKernelFixture $ \store project root _authority _cursor catalog _prepare _probe _ -> do
                     signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 42))
@@ -1436,7 +1949,7 @@ tests =
                                     let stale = Text.replicate 64 "a"
                                         nonce = ByteString.replicate 32 13
                                     assertBool "fixture completion differs from recorded predecessor" (predecessor /= Just stale)
-                                    request <- expectRight (Rooted.rootedReceiptConfirmRequestKernel path token stage ordinal nonce stale)
+                                    request <- expectRight ((Fixture.checkedRootedRequest Rooted.rootedReceiptConfirmRequestKernel) path token stage ordinal nonce stale)
                                     let wire = Rooted.renderRootedLifecycleRequestKernel request
                                     digest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest wire))
                                     checkedToken <- expectRight (Rooted.mkLifecycleSession token)
@@ -1480,7 +1993,7 @@ tests =
                                     TestRootedSession.rootedEmptyFrameProofKernel catalog "absent-frame" @?= Left "the frame is not exactly one catalog entry"
                                     TestRootedSession.withRootedFrameSessionKernel attached $ \_ _ _ _ _ path token stage ordinal predecessor -> do
                                         prior <- maybe (assertFailure "an attached session has no predecessor") pure predecessor
-                                        request <- expectRight (Rooted.rootedNextNodeRequestKernel path token stage ordinal (ByteString.replicate 32 11) prior)
+                                        request <- expectRight ((Fixture.checkedRootedRequest Rooted.rootedNextNodeRequestKernel) path token stage ordinal (ByteString.replicate 32 11) prior)
                                         let wire = Rooted.renderRootedLifecycleRequestKernel request
                                             nonce = ByteString.replicate 32 11
                                         digest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest wire))
@@ -1495,7 +2008,7 @@ tests =
                                             protectedImage store >>= (@?= before)
                                             pure (Right ())
                                         expectRight unfinishedResult
-                                        settleRequest <- expectRight (Rooted.rootedSettleNodeRequestKernel path token stage ordinal nonce prior "observation")
+                                        settleRequest <- expectRight ((Fixture.checkedRootedBodyRequest Rooted.rootedSettleNodeRequestKernel) path token stage ordinal nonce prior "observation")
                                         let settleWire = Rooted.renderRootedLifecycleRequestKernel settleRequest
                                         settleDigest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest settleWire))
                                         settledStage <- expectRight (Rooted.mkLifecycleStage "settled")
@@ -1537,7 +2050,8 @@ tests =
                         expectRight brokered >>= expectRight
             , testCase "an empty child is not an admitted step-plan frame" $ do
                 let rootOnly =
-                        [ descendsVia (LiftContext.vmContext (LiftContext.inVM (LiftContext.IncusVM "fixture-vm" "fixture:image") LiftContext.emptyVMStack))
+                        [ descendsVia
+                            (LiftContext.vmContext (LiftContext.inVM (LiftContext.IncusVM "fixture-vm" "fixture:image") LiftContext.emptyVMStack))
                             (deployVMStep "launch" metalFrame noop)
                         ]
                 case mkStepPlan rootOnly of
@@ -1560,92 +2074,105 @@ tests =
                         current @?= child
                         assertBool "the admitted child has no forward node" (not (null nodes))
             , testCase "advancement requires one ordinal and refuses terminal stages" $
-              mapM_ (\(child, expectedPath) ->
-                withPreparedKernelFixtureWith True $ \store project root _authority _cursor catalog _prepare _probe _ -> do
-                    signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 40))
-                    brokered <- Handoff.withRootBroker (Handoff.productionHandoffScope project) store signing root $ \broker -> do
-                        runtime <- expectRight (TestHandoffRuntime.rootRecursiveHandoffRuntimeKernel broker (Handoff.productionHandoffScope project) (Handoff.rootBrokerRoute broker) root Authority.ProjectUp)
-                        opening <- expectRight (Rooted.rootedOpenFrameRequestKernel (ByteString.replicate 32 10))
-                        let openingWire = Rooted.renderRootedLifecycleRequestKernel opening
-                            sign request unsigned = do
-                                response <- expectRight =<< Handoff.signRootedLifecycleResponseKernel HandoffInternal.recoverySigningKernel broker request unsigned
-                                pure (Handoff.renderRootedLifecycleResponse response)
-                        TestRootedSession.withRootOpenedFrameSessionKernel runtime catalog store Authority.ProjectUp child $ \session ->
-                            do
-                              TestRootedSession.withFailedRootedFrameSessionKernel session (\_ _ _ _ _ _ -> ())
-                                  @?= Left "rooted frame session: the failed session was never attached"
-                              TestRootedSession.withRootedFrameOpeningKernel runtime session store expectedPath openingWire (\unsigned -> Right <$> sign openingWire unsigned) $ \attached _ -> do
-                                TestRootedSession.withFailedRootedFrameSessionKernel attached (\_ _ _ _ _ _ -> ())
-                                    @?= Left "rooted frame session: the failed session has not reached a terminal failure stage"
-                                TestRootedSession.withRootedFrameSessionKernel attached $ \_ _ _ _ _ path token stage ordinal predecessor -> do
-                                    prior <- maybe (assertFailure "an attached session has no predecessor") pure predecessor
-                                    request <- expectRight (Rooted.rootedNextNodeRequestKernel path token stage ordinal (ByteString.replicate 32 11) prior)
-                                    let wire = Rooted.renderRootedLifecycleRequestKernel request
-                                    digest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest wire))
-                                    checkedToken <- expectRight (Rooted.mkLifecycleSession token)
-                                    refusedStage <- expectRight (Rooted.mkLifecycleStage "refused")
-                                    jumpOrdinal <- expectRight (Rooted.mkLifecycleOrdinal (ordinal + 2))
-                                    jumpUnsigned <- expectRight (Rooted.rootedRefusedResponseUnsignedKernel digest path checkedToken refusedStage jumpOrdinal (ByteString.replicate 32 11) "test refusal")
-                                    jump <- sign wire jumpUnsigned
-                                    TestRootedSession.withAdvancedRootedFrameSessionKernel attached wire jump (\_ -> assertFailure "a skipped ordinal advanced")
-                                        >>= (@?= Left "rooted frame session: the response does not advance the ordinal by exactly one")
-                                    nextOrdinal <- expectRight (Rooted.mkLifecycleOrdinal (ordinal + 1))
-                                    terminalUnsigned <- expectRight (Rooted.rootedRefusedResponseUnsignedKernel digest path checkedToken refusedStage nextOrdinal (ByteString.replicate 32 11) "test refusal")
-                                    terminal <- sign wire terminalUnsigned
-                                    refusedResult <- TestRootedSession.withAdvancedRootedFrameSessionKernel attached wire terminal $ \refused -> do
-                                        case TestRootedSession.withFailedRootedFrameSessionKernel refused (\_ _ frame actualPath _ _ -> (frame, actualPath)) of
-                                            Right (actualFrame, actualPath) | actualFrame == child && actualPath == expectedPath -> pure ()
-                                            other -> assertFailure ("terminal Up session refused: " <> show other)
-                                        HandoffFixture.withForwardLifecycleFixture 118 $ \binding _ -> do
-                                            report <- expectRight (Handoff.renderForwardFailedLifecycleReportWithObservations binding [("project:root", "failed", "failure")] "failure")
-                                            FailedUp.withFailedUpUnwindAuthorityKernel root catalog refused report binding ["project:root"] ["project:root"]
-                                                (\authority -> FailedUp.withFailedUpCleanupOperationsKernel authority id)
-                                                @?= Right ["project:root"]
-                                            FailedUp.withFailedUpUnwindAuthorityKernel root catalog refused report "foreign binding" ["project:root"] [] (const ())
-                                                @?= Left "failed-Up unwind authority: the failed report names another admitted binding"
-                                            withNestedRootedCatalog $ \_ _ _ foreignPlan ->
-                                                FailedUp.withFailedUpUnwindAuthorityKernel root (unsafeCoerce foreignPlan) refused report binding ["project:root"] [] (const ())
-                                                    @?= Left "failed-Up unwind authority: the failed session names another root plan"
-                                            withNestedRootedCatalogAtEpoch True $ \_ _ foreignRoot foreignCatalog -> do
-                                                FailedUp.withFailedUpUnwindAuthorityKernel root (unsafeCoerce foreignCatalog) refused report binding ["project:root"] [] (const ())
-                                                    @?= Left "failed-Up unwind authority: the failed session names another catalog"
-                                                FailedUp.withFailedUpUnwindAuthorityKernel (unsafeCoerce foreignRoot) catalog refused report binding ["project:root"] [] (const ())
-                                                    @?= Left "failed-Up unwind authority: the catalog root names another broker generation"
-                                                FailedUp.withRootFailedUpUnwindAuthorityKernel (unsafeCoerce foreignRoot) catalog report binding "host-orchestrator-0" ["project:root"] [] (const ())
-                                                    @?= Left "failed-Up unwind authority: the catalog root names another broker generation"
-                                            foreignProjectAction <- expectRight $
-                                                AuthorityFixture.withInstalledProjectKernel "foreign-fixture-project" $ \foreignProject ->
-                                                    withNestedRootedCatalogForProject False foreignProject $ \_ _ foreignRoot _ -> do
-                                                        FailedUp.withFailedUpUnwindAuthorityKernel (unsafeCoerce foreignRoot) catalog refused report binding ["project:root"] [] (const ())
-                                                            @?= Left "failed-Up unwind authority: the catalog root names another project"
-                                                        FailedUp.withRootFailedUpUnwindAuthorityKernel (unsafeCoerce foreignRoot) catalog report binding "host-orchestrator-0" ["project:root"] [] (const ())
-                                                            @?= Left "failed-Up unwind authority: the catalog root names another project"
-                                            foreignProjectAction
-                                        TestRootedSession.withAdvancedRootedFrameSessionKernel refused wire terminal (\_ -> assertFailure "a refused session advanced")
-                                            >>= (@?= Left "rooted frame session: a terminal rooted frame session cannot advance")
-                                        pure (Right ())
-                                    expectRight refusedResult
-                                    receiptRequest <- expectRight (Rooted.rootedReceiptConfirmRequestKernel path token stage ordinal (ByteString.replicate 32 13) prior)
-                                    let receiptWire = Rooted.renderRootedLifecycleRequestKernel receiptRequest
-                                    receiptDigest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest receiptWire))
-                                    receiptStage <- expectRight (Rooted.mkLifecycleStage "receipt-recorded")
-                                    completion <- expectRight (Rooted.mkPredecessorDigest prior)
-                                    receiptUnsigned <- expectRight (Rooted.rootedReceiptRecordedResponseUnsignedKernel receiptDigest path checkedToken receiptStage nextOrdinal (ByteString.replicate 32 13) completion)
-                                    receipt <- sign receiptWire receiptUnsigned
-                                    TestRootedSession.withAdvancedRootedFrameSessionKernel attached receiptWire receipt $ \recorded -> do
-                                        TestRootedSession.withAdvancedRootedFrameSessionKernel recorded receiptWire receipt (\_ -> assertFailure "a recorded session advanced")
-                                            >>= (@?= Left "rooted frame session: a terminal rooted frame session cannot advance")
-                                        pure (Right ())
-                    expectRight brokered >>= expectRight
-              ) [("vm-orchestrator-1", ["vm-orchestrator-1"]), ("vm-project-container-2", ["vm-orchestrator-1", "vm-project-container-2"])]
+                mapM_
+                    ( \(child, expectedPath) ->
+                        withPreparedKernelFixtureWith True $ \store project root _authority _cursor catalog _prepare _probe _ -> do
+                            signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 40))
+                            brokered <- Handoff.withRootBroker (Handoff.productionHandoffScope project) store signing root $ \broker -> do
+                                runtime <- expectRight (TestHandoffRuntime.rootRecursiveHandoffRuntimeKernel broker (Handoff.productionHandoffScope project) (Handoff.rootBrokerRoute broker) root Authority.ProjectUp)
+                                opening <- expectRight (Rooted.rootedOpenFrameRequestKernel (ByteString.replicate 32 10))
+                                let openingWire = Rooted.renderRootedLifecycleRequestKernel opening
+                                    sign request unsigned = do
+                                        response <- expectRight =<< Handoff.signRootedLifecycleResponseKernel HandoffInternal.recoverySigningKernel broker request unsigned
+                                        pure (Handoff.renderRootedLifecycleResponse response)
+                                TestRootedSession.withRootOpenedFrameSessionKernel runtime catalog store Authority.ProjectUp child $ \session ->
+                                    do
+                                        TestRootedSession.withFailedRootedFrameSessionKernel session (\_ _ _ _ _ _ -> ())
+                                            @?= Left "rooted frame session: the failed session was never attached"
+                                        TestRootedSession.withRootedFrameOpeningKernel runtime session store expectedPath openingWire (\unsigned -> Right <$> sign openingWire unsigned) $ \attached _ -> do
+                                            TestRootedSession.withFailedRootedFrameSessionKernel attached (\_ _ _ _ _ _ -> ())
+                                                @?= Left "rooted frame session: the failed session has not reached a terminal failure stage"
+                                            TestRootedSession.withRootedFrameSessionKernel attached $ \_ _ _ _ _ path token stage ordinal predecessor -> do
+                                                prior <- maybe (assertFailure "an attached session has no predecessor") pure predecessor
+                                                request <- expectRight ((Fixture.checkedRootedRequest Rooted.rootedNextNodeRequestKernel) path token stage ordinal (ByteString.replicate 32 11) prior)
+                                                let wire = Rooted.renderRootedLifecycleRequestKernel request
+                                                digest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest wire))
+                                                checkedToken <- expectRight (Rooted.mkLifecycleSession token)
+                                                refusedStage <- expectRight (Rooted.mkLifecycleStage "refused")
+                                                jumpOrdinal <- expectRight (Rooted.mkLifecycleOrdinal (ordinal + 2))
+                                                jumpUnsigned <- expectRight (Rooted.rootedRefusedResponseUnsignedKernel digest path checkedToken refusedStage jumpOrdinal (ByteString.replicate 32 11) "test refusal")
+                                                jump <- sign wire jumpUnsigned
+                                                TestRootedSession.withAdvancedRootedFrameSessionKernel attached wire jump (\_ -> assertFailure "a skipped ordinal advanced")
+                                                    >>= (@?= Left "rooted frame session: the response does not advance the ordinal by exactly one")
+                                                nextOrdinal <- expectRight (Rooted.mkLifecycleOrdinal (ordinal + 1))
+                                                terminalUnsigned <- expectRight (Rooted.rootedRefusedResponseUnsignedKernel digest path checkedToken refusedStage nextOrdinal (ByteString.replicate 32 11) "test refusal")
+                                                terminal <- sign wire terminalUnsigned
+                                                refusedResult <- TestRootedSession.withAdvancedRootedFrameSessionKernel attached wire terminal $ \refused -> do
+                                                    case TestRootedSession.withFailedRootedFrameSessionKernel refused (\_ _ frame actualPath _ _ -> (frame, actualPath)) of
+                                                        Right (actualFrame, actualPath) | actualFrame == child && actualPath == expectedPath -> pure ()
+                                                        other -> assertFailure ("terminal Up session refused: " <> show other)
+                                                    HandoffFixture.withForwardLifecycleFixture 118 $ \binding _ -> do
+                                                        report <- expectRight (Handoff.renderForwardFailedLifecycleReportWithObservations binding [("project:root", "failed", "failure")] "failure")
+                                                        FailedUp.withFailedUpUnwindAuthorityKernel
+                                                            root
+                                                            catalog
+                                                            refused
+                                                            report
+                                                            binding
+                                                            ["project:root"]
+                                                            ["project:root"]
+                                                            (\authority -> FailedUp.withFailedUpCleanupOperationsKernel authority id)
+                                                            @?= Right ["project:root"]
+                                                        FailedUp.withFailedUpUnwindAuthorityKernel root catalog refused report "foreign binding" ["project:root"] [] (const ())
+                                                            @?= Left "failed-Up unwind authority: the failed report names another admitted binding"
+                                                        withNestedRootedCatalog $ \_ _ _ foreignPlan ->
+                                                            FailedUp.withFailedUpUnwindAuthorityKernel root (unsafeCoerce foreignPlan) refused report binding ["project:root"] [] (const ())
+                                                                @?= Left "failed-Up unwind authority: the failed session names another root plan"
+                                                        withNestedRootedCatalogAtEpoch True $ \_ _ foreignRoot foreignCatalog -> do
+                                                            FailedUp.withFailedUpUnwindAuthorityKernel root (unsafeCoerce foreignCatalog) refused report binding ["project:root"] [] (const ())
+                                                                @?= Left "failed-Up unwind authority: the failed session names another catalog"
+                                                            FailedUp.withFailedUpUnwindAuthorityKernel (unsafeCoerce foreignRoot) catalog refused report binding ["project:root"] [] (const ())
+                                                                @?= Left "failed-Up unwind authority: the catalog root names another broker generation"
+                                                            FailedUp.withRootFailedUpUnwindAuthorityKernel (unsafeCoerce foreignRoot) catalog report binding "host-orchestrator-0" ["project:root"] [] (const ())
+                                                                @?= Left "failed-Up unwind authority: the catalog root names another broker generation"
+                                                        foreignProjectAction <- expectRight $
+                                                            AuthorityFixture.withInstalledProjectKernel "foreign-fixture-project" $ \foreignProject ->
+                                                                withNestedRootedCatalogForProject False foreignProject $ \_ _ foreignRoot _ -> do
+                                                                    FailedUp.withFailedUpUnwindAuthorityKernel (unsafeCoerce foreignRoot) catalog refused report binding ["project:root"] [] (const ())
+                                                                        @?= Left "failed-Up unwind authority: the catalog root names another project"
+                                                                    FailedUp.withRootFailedUpUnwindAuthorityKernel (unsafeCoerce foreignRoot) catalog report binding "host-orchestrator-0" ["project:root"] [] (const ())
+                                                                        @?= Left "failed-Up unwind authority: the catalog root names another project"
+                                                        foreignProjectAction
+                                                    TestRootedSession.withAdvancedRootedFrameSessionKernel refused wire terminal (\_ -> assertFailure "a refused session advanced")
+                                                        >>= (@?= Left "rooted frame session: a terminal rooted frame session cannot advance")
+                                                    pure (Right ())
+                                                expectRight refusedResult
+                                                receiptRequest <- expectRight ((Fixture.checkedRootedRequest Rooted.rootedReceiptConfirmRequestKernel) path token stage ordinal (ByteString.replicate 32 13) prior)
+                                                let receiptWire = Rooted.renderRootedLifecycleRequestKernel receiptRequest
+                                                receiptDigest <- expectRight (Rooted.mkRequestDigest (Handoff.childConfigDigest receiptWire))
+                                                receiptStage <- expectRight (Rooted.mkLifecycleStage "receipt-recorded")
+                                                completion <- expectRight (Rooted.mkPredecessorDigest prior)
+                                                receiptUnsigned <- expectRight (Rooted.rootedReceiptRecordedResponseUnsignedKernel receiptDigest path checkedToken receiptStage nextOrdinal (ByteString.replicate 32 13) completion)
+                                                receipt <- sign receiptWire receiptUnsigned
+                                                TestRootedSession.withAdvancedRootedFrameSessionKernel attached receiptWire receipt $ \recorded -> do
+                                                    TestRootedSession.withAdvancedRootedFrameSessionKernel recorded receiptWire receipt (\_ -> assertFailure "a recorded session advanced")
+                                                        >>= (@?= Left "rooted frame session: a terminal rooted frame session cannot advance")
+                                                    pure (Right ())
+                            expectRight brokered >>= expectRight
+                    )
+                    [("vm-orchestrator-1", ["vm-orchestrator-1"]), ("vm-project-container-2", ["vm-orchestrator-1", "vm-project-container-2"])]
             ]
-        , testGroup "catalog forward-package rechecks"
+        , testGroup
+            "catalog forward-package rechecks"
             [ testCase label $
                 withPreparedKernelFixture $ \store _project _root _authority _cursor catalog _prepare _probe _ -> do
                     called <- newIORef (0 :: Int)
-                    let invoke candidate = TestForwardHandoff.withCatalogForwardHandoffKernel
-                            candidate "host-orchestrator-0" "vm-orchestrator-1"
-                            (\_ -> modifyIORef' called (+ 1) >> pure (Right ()))
+                    let invoke candidate =
+                            TestForwardHandoff.withCatalogForwardHandoffKernel
+                                candidate
+                                "host-orchestrator-0"
+                                "vm-orchestrator-1"
+                                (\_ -> modifyIORef' called (+ 1) >> pure (Right ()))
                     invoke catalog >>= (@?= Right ())
                     readIORef called >>= (@?= 1)
                     before <- protectedImage store
@@ -1674,19 +2201,27 @@ tests =
 
 -- Build the same two-level catalog used by the recursive process fixture.
 withNestedRootedCatalog ::
-    (forall projectId planId generation catalogId.
-      ProtectedStore -> Authority.InstalledProjectIdentity projectId ->
+    ( forall projectId planId generation catalogId.
+      ProtectedStore ->
+      Authority.InstalledProjectIdentity projectId ->
       Authority.RootInvocationAuthority (Production projectId) generation Authority.VerbUp ->
-      TestRootedPlan.RootedPlanCatalog (Production projectId) planId generation catalogId -> IO ()) -> IO ()
+      TestRootedPlan.RootedPlanCatalog (Production projectId) planId generation catalogId ->
+      IO ()
+    ) ->
+    IO ()
 withNestedRootedCatalog = withNestedRootedCatalogAtEpoch False
 
 -- A prior allocation gives a second genuine catalog a different profile epoch.
 withNestedRootedCatalogAtEpoch ::
     Bool ->
-    (forall projectId planId generation catalogId.
-      ProtectedStore -> Authority.InstalledProjectIdentity projectId ->
+    ( forall projectId planId generation catalogId.
+      ProtectedStore ->
+      Authority.InstalledProjectIdentity projectId ->
       Authority.RootInvocationAuthority (Production projectId) generation Authority.VerbUp ->
-      TestRootedPlan.RootedPlanCatalog (Production projectId) planId generation catalogId -> IO ()) -> IO ()
+      TestRootedPlan.RootedPlanCatalog (Production projectId) planId generation catalogId ->
+      IO ()
+    ) ->
+    IO ()
 withNestedRootedCatalogAtEpoch priorAllocation use =
     Fixture.withFixtureInstalledProject $ \project -> withNestedRootedCatalogForProject priorAllocation project use
 
@@ -1694,46 +2229,56 @@ withNestedRootedCatalogForProject ::
     forall projectId.
     Bool ->
     Authority.InstalledProjectIdentity projectId ->
-    (forall planId generation catalogId.
-      ProtectedStore -> Authority.InstalledProjectIdentity projectId ->
+    ( forall planId generation catalogId.
+      ProtectedStore ->
+      Authority.InstalledProjectIdentity projectId ->
       Authority.RootInvocationAuthority (Production projectId) generation Authority.VerbUp ->
-      TestRootedPlan.RootedPlanCatalog (Production projectId) planId generation catalogId -> IO ()) -> IO ()
+      TestRootedPlan.RootedPlanCatalog (Production projectId) planId generation catalogId ->
+      IO ()
+    ) ->
+    IO ()
 withNestedRootedCatalogForProject priorAllocation project use =
-        withSystemTempDirectory "hostbootstrap-nested-rooted" $ \directory -> do
-            rooted <- withCanonicalProjectRoot (directory </> "fixture.dhall") directory $ \root -> do
-                let name = Authority.installedProjectName project
-                    value = Fixture.defaultProjectConfig name (Text.pack (canonicalProjectRootPath root)) Context.HostOrchestrator
-                store <- expectRight =<< openProtectedStore (directory </> ".hostbootstrap" </> "authority" </> Text.unpack name)
-                if priorAllocation
-                    then do
-                        allocated <- expectRight =<< withProtectedEntry store (\protected -> Right <$> AuthorityFixture.withFreshBrokerEpochKernel protected project (\_ -> pure (Right ())))
-                        expectRight allocated
-                    else pure ()
-                opened <- withProductionRoot store project Authority.ProjectUp $ \production -> do
-                    let authority = productionRootAuthority production
-                    profiled <- expectRight =<< withProductionLifecycleProfile
-                        (Authority.rootScopeAuthority authority)
-                        (productionActiveMode (productionRootModeLease production))
-                        (productionRootUnboundLease production)
-                        (\profile -> withProductionProjectCodec @Fixture.ProjectConfig @projectId $ \codec ->
-                            withFinalizedProjectSpec codec emptyServiceRegistry
-                                (\_ config -> mkStepPlan (RecursiveFixture.fixtureSteps directory False False config))
-                                (RecursiveFixture.projectChild directory False False) $ \spec -> do
-                                    validated <- withValidatedConfig (finalizedProjectCodec spec) value $ \_ config -> do
-                                        drafts <- expectRight (projectPlanDrafts spec root config)
-                                        action <- expectRight $ withProjectPlan profile root config drafts $ \plan -> do
-                                            contextual <- LifecycleContext.withValidatedLifecycleContext root store plan value.context $ \context -> do
-                                                currentAction <- expectRight $ withCurrentFrame plan value.context $ \current _ _ ->
-                                                    TestRootedPlan.withRootedPlanCatalogKernel spec authority plan (unsafeCoerce current) context $ \catalog ->
-                                                        use store project authority catalog >> pure (Right ())
-                                                expectRight =<< currentAction
-                                            expectRight contextual
-                                        action
-                                    expectRight validated)
-                    result <- profiled
-                    pure (Right result)
-                expectRight opened
-            expectRight rooted
+    withSystemTempDirectory "hostbootstrap-nested-rooted" $ \directory -> do
+        rooted <- withCanonicalProjectRoot (directory </> "fixture.dhall") directory $ \root -> do
+            let name = Authority.installedProjectName project
+                value = Fixture.defaultProjectConfig name (Text.pack (canonicalProjectRootPath root)) Context.HostOrchestrator
+            store <- expectRight =<< openProtectedStore (directory </> ".hostbootstrap" </> "authority" </> Text.unpack name)
+            if priorAllocation
+                then do
+                    allocated <- expectRight =<< withProtectedEntry store (\protected -> Right <$> AuthorityFixture.withFreshBrokerEpochKernel protected project (\_ -> pure (Right ())))
+                    expectRight allocated
+                else pure ()
+            opened <- withProductionRoot store project Authority.ProjectUp $ \production -> do
+                let authority = productionRootAuthority production
+                profiled <-
+                    expectRight
+                        =<< withProductionLifecycleProfile
+                            (Authority.rootScopeAuthority authority)
+                            (productionActiveMode (productionRootModeLease production))
+                            (productionRootUnboundLease production)
+                            ( \profile -> withProductionProjectCodec @Fixture.ProjectConfig @projectId $ \codec ->
+                                withFinalizedProjectSpec
+                                    codec
+                                    emptyServiceRegistry
+                                    (\_ config -> mkStepPlan (RecursiveFixture.fixtureSteps directory False False config))
+                                    (RecursiveFixture.projectChild directory False False)
+                                    $ \spec -> do
+                                        validated <- withValidatedConfig (finalizedProjectCodec spec) value $ \_ config -> do
+                                            drafts <- expectRight (projectPlanDrafts spec root config)
+                                            action <- expectRight $ withProjectPlan profile root config drafts $ \plan -> do
+                                                contextual <- LifecycleContext.withValidatedLifecycleContext root store plan value.context $ \context -> do
+                                                    currentAction <- expectRight $ withCurrentFrame plan value.context $ \current _ _ ->
+                                                        TestRootedPlan.withRootedPlanCatalogKernel spec authority plan (unsafeCoerce current) context $ \catalog ->
+                                                            use store project authority catalog >> pure (Right ())
+                                                    expectRight =<< currentAction
+                                                expectRight contextual
+                                            action
+                                        expectRight validated
+                            )
+                result <- profiled
+                pure (Right result)
+            expectRight opened
+        expectRight rooted
 
 -- Each fixture carries a genuine root reservation and the production preparation
 -- kernel. Only the negative cross-store case aligns its generative indices.
@@ -1753,7 +2298,8 @@ withPreparedKernelFixture ::
       IO (Either Text ()) ->
       IO () ->
       IO ()
-    ) -> IO ()
+    ) ->
+    IO ()
 withPreparedKernelFixture = withPreparedKernelFixtureWith False
 
 withPreparedKernelFixtureWith ::
@@ -1767,10 +2313,14 @@ withPreparedKernelFixtureWith ::
       TestRootedPlan.RootedPlanCatalog (Production projectId) planId generation catalogId ->
       ( Authority.CommandAuthority (Production projectId) planId frame generation Authority.VerbUp Authority.ExecutePhase ->
         LifecycleCursor (Production projectId) planId frame generation Authority.VerbUp Authority.ExecutePhase ->
-        IO () -> IO (Either Text ())
+        IO () ->
+        IO (Either Text ())
       ) ->
-      IO (Either Text ()) -> IO () -> IO ()
-    ) -> IO ()
+      IO (Either Text ()) ->
+      IO () ->
+      IO ()
+    ) ->
+    IO ()
 withPreparedKernelFixtureWith includeSecond use =
     Fixture.withFixtureInstalledProject $ \(project :: Authority.InstalledProjectIdentity projectId) ->
         withSystemTempDirectory "hostbootstrap-prepared-kernel" $ \directory -> do
@@ -1783,7 +2333,8 @@ withPreparedKernelFixtureWith includeSecond use =
                         if includeSecond
                             then RecursiveFixture.fixtureSteps rootPath False False value
                             else
-                                [ descendsVia (LiftContext.vmContext (LiftContext.inVM (LiftContext.IncusVM "fixture-vm" "fixture:image") LiftContext.emptyVMStack))
+                                [ descendsVia
+                                    (LiftContext.vmContext (LiftContext.inVM (LiftContext.IncusVM "fixture-vm" "fixture:image") LiftContext.emptyVMStack))
                                     (deployVMStep "launch" metalFrame noop)
                                 , buildPbStep "build" vmFrame noop
                                 ]
@@ -1792,276 +2343,347 @@ withPreparedKernelFixtureWith includeSecond use =
                 opened <- withProductionRoot store project Authority.ProjectUp $ \production -> do
                     let rootAuthority = productionRootAuthority production
                         unbound = productionRootUnboundLease production
-                    profiled <- expectRight =<< withProductionLifecycleProfile
-                        (Authority.rootScopeAuthority rootAuthority)
-                        (productionActiveMode (productionRootModeLease production))
-                        unbound
-                        (\profile -> withProductionProjectCodec @Fixture.ProjectConfig @projectId $ \baseCodec ->
-                            withFinalizedProjectSpec baseCodec emptyServiceRegistry
-                                (\_ _ -> Right graph)
-                                (if includeSecond then RecursiveFixture.projectChild rootPath False False else Fixture.projectingForwardChildPlan "/workspace/demo" steps) $ \spec -> do
-                                    validated <- withValidatedConfig (finalizedProjectCodec spec) value $ \_wire config -> do
-                                        drafts <- expectRight (projectPlanDrafts spec root config)
-                                        planAction <- expectRight $ withProjectPlan profile root config drafts $ \plan -> do
-                                            persisted <- withPersistedPlanSnapshot rootAuthority unbound plan $ \verified bound binding lease _ -> do
-                                                contextual <- LifecycleContext.withValidatedLifecycleContext root store plan exactContext $ \lifecycleContext -> do
-                                                    frameAction <- expectRight $ withCurrentFrame plan exactContext $ \current frame _ -> do
-                                                        journaled <- withAcquisitionJournal rootAuthority lease bound binding plan $ \journal -> do
-                                                            cursored <- withLifecycleCursor journal frame Authority.ProjectUp Authority.Prepare $ \prepareCursor -> do
-                                                                executed <- withExecuteLifecycleCursor prepareCursor $ \cursor -> do
-                                                                    let aligned = unsafeCoerce cursor
-                                                                        reauthorize = ProjectAuthority.authorizeRootProject rootAuthority Authority.ProjectUp verified bound binding lease plan journal aligned lifecycleContext project
-                                                                        reached = map (Text.pack . ProjectPlan.operationKeyText . plannedStepOperationKey) (NonEmpty.toList (forward plan))
-                                                                    authority <- expectRight =<< reauthorize
-                                                                    cataloged <- TestRootedPlan.withRootedPlanCatalogKernel spec rootAuthority plan (unsafeCoerce current) lifecycleContext $ \catalog -> do
-                                                                        projection <- expectRight (TestTeardown.failedUpTeardownPlanKernel plan current reached)
-                                                                        forest <- expectRight (openTeardownForest projection)
-                                                                        let seek pending = eliminateTeardownProgress (nextTeardownWork pending)
-                                                                                (\_ -> assertFailure "the fixture has no descent")
-                                                                                (\point -> withTeardownAuthorization point
-                                                                                    (\pre -> seek (attemptPreDescentStep pre TeardownReleased))
-                                                                                    (\_ work -> eliminateTeardownWork work
-                                                                                        (\local -> seek (attemptLocalWork local TeardownReleased))
-                                                                                        (\descent -> do
-                                                                                            let prepare candidate candidateCursor callback = do
-                                                                                                    result <- TestTeardownInternal.withPreparedReverseDescentKernel
-                                                                                                        TestLifecyclePlan.acquisitionJournalAdmissionKernel rootAuthority Authority.ProjectUp plan catalog lifecycleContext journal candidateCursor candidate (pure (Right candidate)) descent (\_ -> callback)
-                                                                                                    pure $ case result of
-                                                                                                        Left (TeardownReverseDescentRefused detail, _) -> Left detail
-                                                                                                        Left (failure, _) -> Left (Text.pack (teardownErrorMessage failure))
-                                                                                                        Right () -> Right ()
-                                                                                                boundForwardProbe = do
-                                                                                                    signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 61))
-                                                                                                    captured <- newIORef Nothing
-                                                                                                    brokered <- Handoff.withRootBroker (Handoff.productionHandoffScope project) store signing rootAuthority $ \broker -> do
-                                                                                                        let forwardPayload = "forward-config"
-                                                                                                            forwardInput = Handoff.HandoffBindingInput
-                                                                                                                { Handoff.requestedSpecDigest = "fixture-spec"
-                                                                                                                , Handoff.requestedPayloadKind = Handoff.NarrowedProjectConfig
-                                                                                                                , Handoff.requestedPlanRevision = "fixture-plan"
-                                                                                                                , Handoff.requestedParentFrame = "host-orchestrator-0"
-                                                                                                                , Handoff.requestedChildFrame = "vm-orchestrator-1"
-                                                                                                                , Handoff.requestedChildConfigDigest = Handoff.childConfigDigest forwardPayload
-                                                                                                                , Handoff.requestedPhase = "execute"
-                                                                                                                }
-                                                                                                        (forwardRelay, forwardToken) <- expectRight =<< Handoff.registerHandoffEdge broker forwardInput
-                                                                                                        forwardOffer <- expectRight (Handoff.mkHandoffOffer forwardRelay forwardPayload forwardToken)
-                                                                                                        prepared <- TestTeardownInternal.withPreparedReverseDescentKernel
-                                                                                                            TestLifecyclePlan.acquisitionJournalAdmissionKernel rootAuthority Authority.ProjectUp plan catalog lifecycleContext journal aligned authority (pure (Right authority)) descent $ \preparedDescent -> do
-                                                                                                                attached <- TestTeardownInternal.withBoundReverseDescentKernel HandoffInternal.recoverySigningKernel preparedDescent
-                                                                                                                    (\input payload -> do
-                                                                                                                        registered <- Handoff.registerHandoffEdge broker input
-                                                                                                                        pure $ case registered of
-                                                                                                                            Left failure -> Left (Text.pack (Handoff.handoffErrorMessage failure))
-                                                                                                                            Right (relay, token) -> either (Left . Text.pack . Handoff.handoffErrorMessage) Right (Handoff.mkHandoffOffer relay payload token))
-                                                                                                                    (\boundDescent offer -> do
-                                                                                                                        beforeReplay <- protectedImage store
-                                                                                                                        pendingReplay <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "unadopted Bound row minted settlement")
-                                                                                                                        case pendingReplay of
-                                                                                                                            Right (Right False) -> pure ()
-                                                                                                                            _ -> assertFailure "unadopted Bound row did not resume"
-                                                                                                                        protectedImage store >>= (@?= beforeReplay)
-                                                                                                                        keys <- withDescentWorkSubtree descent $ \childProjection ->
-                                                                                                                            teardownForestOutstanding <$> expectRight (openTeardownForest childProjection)
-                                                                                                                        assertBool "the fixture's child has observable work" (not (null keys))
-                                                                                                                        let observedBinding = Handoff.renderHandoffBinding (Handoff.handoffOfferBinding offer)
-                                                                                                                            exactRows = [(key, TeardownReleased) | key <- keys]
-                                                                                                                            verify rows = TestTeardownInternal.withVerifiedBoundReverseDescentObservationsKernel
-                                                                                                                                boundDescent observedBinding "up" rows (\_ -> assertFailure "invalid rows minted settlement")
-                                                                                                                            mismatch rows = Left (Text.pack (teardownErrorMessage (TeardownTerminalObservationsMismatch keys (map fst rows))))
-                                                                                                                        beforeVerification <- protectedImage store
-                                                                                                                        TestTeardownInternal.withVerifiedBoundReverseDescentObservationsKernel boundDescent "foreign-binding" "up" exactRows
-                                                                                                                            (\_ -> assertFailure "foreign binding minted settlement")
-                                                                                                                            >>= (@?= Left "the observed binding differs")
-                                                                                                                        TestTeardownInternal.withVerifiedBoundReverseDescentObservationsKernel boundDescent observedBinding "down" exactRows
-                                                                                                                            (\_ -> assertFailure "foreign verb minted settlement")
-                                                                                                                            >>= (@?= Left "the observed reverse verb differs")
-                                                                                                                        verify [] >>= (@?= mismatch [])
-                                                                                                                        verify (exactRows ++ [("foreign", TeardownReleased)]) >>= (@?= mismatch (exactRows ++ [("foreign", TeardownReleased)]))
-                                                                                                                        if includeSecond
-                                                                                                                            then do
-                                                                                                                                assertBool "the child fixture has at least two rows" (length exactRows >= 2)
-                                                                                                                                assertBool "the child fixture includes the nested container" (any (Text.isInfixOf "container") keys)
-                                                                                                                                verify (reverse exactRows) >>= (@?= mismatch (reverse exactRows))
-                                                                                                                                let withoutNested = filter (not . Text.isInfixOf "container" . fst) exactRows
-                                                                                                                                verify withoutNested >>= (@?= mismatch withoutNested)
-                                                                                                                            else pure ()
-                                                                                                                        case exactRows of
-                                                                                                                            [] -> assertFailure "the fixture has no rows to fail"
-                                                                                                                            (key, _) : rest -> do
-                                                                                                                                let failedRows = (key, TeardownFailed "fixture failure") : rest
-                                                                                                                                verify failedRows >>= (@?= Left (Text.pack (teardownErrorMessage (TeardownNonTerminalObservations failedRows))))
-                                                                                                                        protectedImage store >>= (@?= beforeVerification)
-                                                                                                                        let forwardBinding = Handoff.renderHandoffBinding (Handoff.handoffOfferBinding forwardOffer)
-                                                                                                                        report <- expectRight (Handoff.renderForwardRefusedLifecycleReport forwardBinding "policy")
-                                                                                                                        result <- Completion.withAcknowledgedBoundReverseLifecycleCompletionKernel boundDescent report
-                                                                                                                            (\_ _ -> assertFailure "a forward report was persisted")
-                                                                                                                            (\_ -> assertFailure "a forward report minted reverse completion")
-                                                                                                                        writeIORef captured (Just result)
-                                                                                                                        origin <- expectRight (TestTeardownInternal.renderPreparedReverseTerminalOriginKernel preparedDescent observedBinding)
-                                                                                                                        observations <- expectRight (renderTeardownObservations exactRows)
-                                                                                                                        reverseReport <- expectRight (Handoff.renderReverseCompletedLifecycleReport origin observations)
-                                                                                                                        acknowledgement <- expectRight (Handoff.renderLifecycleAcknowledgement reverseReport)
-                                                                                                                        challenge <- Handoff.freshChallenge
-                                                                                                                        _ <- expectRight =<< Handoff.grantHandoff broker offer challenge
-                                                                                                                        let noEffect = pure (Right ()) :: IO (Either () ())
-                                                                                                                        preparedAck <- Handoff.prepareLifecycleAcknowledgementKernel HandoffInternal.recoverySigningKernel broker offer challenge reverseReport acknowledgement (const noEffect) (const noEffect)
-                                                                                                                        expectRight preparedAck >>= (@?= Right ())
-                                                                                                                        adoptedAck <- Handoff.adoptLifecycleAcknowledgementKernel HandoffInternal.recoverySigningKernel broker offer challenge reverseReport acknowledgement noEffect noEffect
-                                                                                                                        expectRight adoptedAck >>= (@?= Right ())
-                                                                                                                        beforeAdoptedReplay <- protectedImage store
-                                                                                                                        replayed <- newIORef False
-                                                                                                                        recovered <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> writeIORef replayed True >> pure (Right ()))
-                                                                                                                        case recovered of
-                                                                                                                            Right (Right True) -> pure ()
-                                                                                                                            _ -> assertFailure "the exact Adopted report was not rehydrated"
-                                                                                                                        readIORef replayed >>= (@?= True)
-                                                                                                                        protectedImage store >>= (@?= beforeAdoptedReplay)
-                                                                                                                        pure (Right ()))
-                                                                                                                case attached of
-                                                                                                                    Left (failure, _) -> assertFailure (teardownErrorMessage failure)
-                                                                                                                    Right (Left failure) -> assertFailure (Text.unpack failure)
-                                                                                                                    Right (Right ()) -> pure ()
-                                                                                                        case prepared of
-                                                                                                            Left (failure, _) -> assertFailure (teardownErrorMessage failure)
-                                                                                                            Right () -> pure ()
-                                                                                                    _ <- expectRight brokered
-                                                                                                    readIORef captured >>= maybe (assertFailure "the bound completion was not checked") pure
-                                                                                                preparedReplayProbe = do
-                                                                                                    result <- TestTeardownInternal.withPreparedReverseDescentKernel
-                                                                                                        TestLifecyclePlan.acquisitionJournalAdmissionKernel rootAuthority Authority.ProjectUp plan catalog lifecycleContext journal aligned authority (pure (Right authority)) descent $ \preparedDescent -> do
-                                                                                                            resumed <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "Prepared minted settlement")
-                                                                                                            case resumed of
-                                                                                                                Right (Right False) -> pure ()
-                                                                                                                _ -> assertFailure "exact Prepared row did not resume"
-                                                                                                            rows <- protectedImage store
-                                                                                                            (keyText, preparedBytes) <- case filter (Text.isPrefixOf "reverse-descent." . first3) rows of
-                                                                                                                [(key, _, bytes)] -> pure (key, bytes)
-                                                                                                                _ -> assertFailure "expected one Prepared row"
-                                                                                                            key <- expectRight (mkRecordKey keyText)
-                                                                                                            changed <- withProtectedEntry store $ \session -> do
-                                                                                                                found <- expectRight =<< readProtectedRecord session key
-                                                                                                                record <- maybe (assertFailure "Prepared row disappeared") pure found
-                                                                                                                compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion record)) "malformed-bound"
-                                                                                                            _ <- expectRight changed
-                                                                                                            before <- protectedImage store
-                                                                                                            refused <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "malformed row minted settlement")
-                                                                                                            case refused of
-                                                                                                                Left (TeardownReverseDescentRefused "the bound record is malformed", _) -> pure ()
-                                                                                                                _ -> assertFailure "malformed Bound row was not refused"
-                                                                                                            protectedImage store >>= (@?= before)
-                                                                                                            let versionBytes = LazyByteString.toStrict (Builder.toLazyByteString (Builder.word64BE 1))
-                                                                                                                conflictingBound = ByteString.concat (map frameWire ["hostbootstrap/reverse-descent", versionBytes, "bound", "foreign-prepared", "binding"])
-                                                                                                                trailingBound = ByteString.concat (map frameWire ["hostbootstrap/reverse-descent", versionBytes, "bound", preparedBytes, "binding"]) <> "trailing"
-                                                                                                            conflicting <- withProtectedEntry store $ \session -> do
-                                                                                                                found <- expectRight =<< readProtectedRecord session key
-                                                                                                                record <- maybe (assertFailure "Bound row disappeared") pure found
-                                                                                                                compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion record)) conflictingBound
-                                                                                                            _ <- expectRight conflicting
-                                                                                                            conflictingImage <- protectedImage store
-                                                                                                            conflict <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "conflicting row minted settlement")
-                                                                                                            case conflict of
-                                                                                                                Left (TeardownReverseDescentRefused "the bound record is not canonical", _) -> pure ()
-                                                                                                                _ -> assertFailure "conflicting Bound row was not refused exactly"
-                                                                                                            protectedImage store >>= (@?= conflictingImage)
-                                                                                                            trailed <- withProtectedEntry store $ \session -> do
-                                                                                                                found <- expectRight =<< readProtectedRecord session key
-                                                                                                                record <- maybe (assertFailure "Bound row disappeared") pure found
-                                                                                                                compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion record)) trailingBound
-                                                                                                            _ <- expectRight trailed
-                                                                                                            trailingImage <- protectedImage store
-                                                                                                            trailing <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "non-canonical row minted settlement")
-                                                                                                            case trailing of
-                                                                                                                Left (TeardownReverseDescentRefused "the bound record is not canonical", _) -> pure ()
-                                                                                                                _ -> assertFailure "non-canonical Bound row was not refused exactly"
-                                                                                                            protectedImage store >>= (@?= trailingImage)
-                                                                                                            deleted <- withProtectedEntry store $ \session -> do
-                                                                                                                found <- expectRight =<< readProtectedRecord session key
-                                                                                                                record <- maybe (assertFailure "Bound row disappeared") pure found
-                                                                                                                compareAndDeleteProtectedRecord session key (ExpectVersion (protectedRecordVersion record))
-                                                                                                            _ <- expectRight deleted
-                                                                                                            absent <- protectedImage store
-                                                                                                            missing <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "missing row minted settlement")
-                                                                                                            case missing of
-                                                                                                                Left (TeardownReverseDescentRefused _, _) -> pure ()
-                                                                                                                _ -> assertFailure "missing row was not refused"
-                                                                                                            protectedImage store >>= (@?= absent)
-                                                                                                            recreated <- withProtectedEntry store $ \session ->
-                                                                                                                compareAndSwapProtectedRecord session key ExpectAbsent "foreign-prepared"
-                                                                                                            _ <- expectRight recreated
-                                                                                                            foreignImage <- protectedImage store
-                                                                                                            foreignPrepared <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "foreign Prepared row minted settlement")
-                                                                                                            case foreignPrepared of
-                                                                                                                Left (TeardownReverseDescentRefused _, _) -> pure ()
-                                                                                                                _ -> assertFailure "foreign version-one row resumed"
-                                                                                                            protectedImage store >>= (@?= foreignImage)
-                                                                                                            let recordPath = protectedStoreRoot store </> "records" </> Text.unpack keyText <> ".rec"
-                                                                                                            originalEnvelope <- ByteString.readFile recordPath
-                                                                                                            ByteString.writeFile recordPath "malformed protected envelope"
-                                                                                                            readFailure <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "unreadable row minted settlement")
-                                                                                                            case readFailure of
-                                                                                                                Left (TeardownReverseDescentRefused "the exact bound record is absent", _) -> pure ()
-                                                                                                                _ -> assertFailure "unreadable Bound row did not remain a refusal"
-                                                                                                            ByteString.readFile recordPath >>= (@?= "malformed protected envelope")
-                                                                                                            ByteString.writeFile recordPath originalEnvelope
-                                                                                                            advanced <- Session.withTeardownLifecycleCursor cursor (\_ -> pure ())
-                                                                                                            _ <- expectRight advanced
-                                                                                                            staleImage <- protectedImage store
-                                                                                                            stale <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "stale cursor minted settlement")
-                                                                                                            case stale of
-                                                                                                                Left (TeardownReverseDescentRefused "the lifecycle cursor is stale", _) -> pure ()
-                                                                                                                _ -> assertFailure "stale lifecycle cursor was not refused exactly"
-                                                                                                            protectedImage store >>= (@?= staleImage)
-                                                                                                            -- The adopted rebind checks the cursor in its own entry: with a rotated adopted
-                                                                                                            -- binding and the advanced cursor it refuses exactly and writes nothing.
-                                                                                                            currentRow <- withProtectedEntry store (\session -> readProtectedRecord session key)
-                                                                                                            currentRecord <- either (assertFailure . show) (maybe (assertFailure "the row disappeared") pure) currentRow
-                                                                                                            rebound <- TestTeardownInternal.rebindAdoptedReverseDescentKernel preparedDescent "binding" (protectedRecordVersion currentRecord) (protectedRecordBytes currentRecord) "rotated-binding"
-                                                                                                            case rebound of
-                                                                                                                Left failure -> failure @?= "the lifecycle cursor is stale"
-                                                                                                                Right _ -> assertFailure "a stale cursor rebound the adopted descent"
-                                                                                                            protectedImage store >>= (@?= staleImage)
-                                                                                                            -- The classifiers decide by type: exact Prepared bytes, a canonical Bound row,
-                                                                                                            -- and every other row, absence or read failure.
-                                                                                                            let canonicalBound = ByteString.concat (map frameWire ["hostbootstrap/reverse-descent", versionBytes, "bound", preparedBytes, "binding"])
-                                                                                                            TestTeardownInternal.parseBoundRecord preparedBytes canonicalBound @?= Right "binding"
-                                                                                                            case TestTeardownInternal.parseBoundRecord preparedBytes conflictingBound of
-                                                                                                                Left (TeardownReverseDescentRefused "the bound record is not canonical") -> pure ()
-                                                                                                                other -> assertFailure ("a conflicting Bound row parsed: " <> show (fmap (const ()) other))
-                                                                                                            case TestTeardownInternal.parseBoundRecord preparedBytes trailingBound of
-                                                                                                                Left _ -> pure ()
-                                                                                                                Right _ -> assertFailure "a trailing Bound row parsed"
-                                                                                                            rewritten <- withProtectedEntry store $ \session -> compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion currentRecord)) canonicalBound
-                                                                                                            _ <- expectRight rewritten
-                                                                                                            boundObserved <- withProtectedEntry store (\session -> Right <$> readProtectedRecord session key)
-                                                                                                            boundRead <- expectRight boundObserved
-                                                                                                            case TestTeardownInternal.classifyRehydratedBoundRecordKernel preparedBytes boundRead of
-                                                                                                                Right (Just (boundBinding, boundVersion, boundBytes)) -> (boundBinding, recordVersionWord boundVersion > 1, boundBytes) @?= ("binding", True, canonicalBound)
-                                                                                                                _ -> assertFailure "a canonical Bound row was not classified as Bound"
-                                                                                                            case TestTeardownInternal.classifyRehydratedBoundRecordKernel preparedBytes (Right Nothing) of
-                                                                                                                Left (TeardownReverseDescentRefused "the exact bound record is absent") -> pure ()
-                                                                                                                _ -> assertFailure "an absent row was not a refusal"
-                                                                                                            case TestTeardownInternal.classifyRehydratedBoundRecordKernel preparedBytes (Left (ProtectedInvalid "unreadable")) of
-                                                                                                                Left (TeardownReverseDescentRefused "the exact bound record is absent") -> pure ()
-                                                                                                                _ -> assertFailure "a read failure was not a refusal"
-                                                                                                            -- Preparation accepts its exact Prepared bytes or a canonical Bound row of the same preparation.
-                                                                                                            boundRecord <- either (assertFailure . show) (maybe (assertFailure "the Bound row disappeared") pure) boundRead
-                                                                                                            TestTeardownInternal.classifyPrepared preparedBytes boundRecord @?= Right (protectedRecordVersion boundRecord)
-                                                                                                    case result of
-                                                                                                        Left (failure, _) -> assertFailure (teardownErrorMessage failure)
-                                                                                                        Right () -> pure ()
-                                                                                            use store project rootAuthority authority aligned catalog prepare boundForwardProbe preparedReplayProbe)))
-                                                                        seek forest
-                                                                        pure (Right ())
-                                                                    expectRight cataloged
-                                                                expectRight executed
-                                                            expectRight cursored
-                                                        expectRight journaled
-                                                    frameAction
-                                                expectRight contextual
-                                            expectRight persisted
-                                        planAction
-                                    expectRight validated)
+                    profiled <-
+                        expectRight
+                            =<< withProductionLifecycleProfile
+                                (Authority.rootScopeAuthority rootAuthority)
+                                (productionActiveMode (productionRootModeLease production))
+                                unbound
+                                ( \profile -> withProductionProjectCodec @Fixture.ProjectConfig @projectId $ \baseCodec ->
+                                    withFinalizedProjectSpec
+                                        baseCodec
+                                        emptyServiceRegistry
+                                        (\_ _ -> Right graph)
+                                        (if includeSecond then RecursiveFixture.projectChild rootPath False False else Fixture.projectingForwardChildPlan "/workspace/demo" steps)
+                                        $ \spec -> do
+                                            validated <- withValidatedConfig (finalizedProjectCodec spec) value $ \_wire config -> do
+                                                drafts <- expectRight (projectPlanDrafts spec root config)
+                                                planAction <- expectRight $ withProjectPlan profile root config drafts $ \plan -> do
+                                                    persisted <- withPersistedPlanSnapshot rootAuthority unbound plan $ \verified bound binding lease _ -> do
+                                                        contextual <- LifecycleContext.withValidatedLifecycleContext root store plan exactContext $ \lifecycleContext -> do
+                                                            frameAction <- expectRight $ withCurrentFrame plan exactContext $ \current frame _ -> do
+                                                                journaled <- withAcquisitionJournal rootAuthority lease bound binding plan $ \journal -> do
+                                                                    cursored <- withLifecycleCursor journal frame Authority.ProjectUp Authority.Prepare $ \prepareCursor -> do
+                                                                        executed <- withExecuteLifecycleCursor prepareCursor $ \cursor -> do
+                                                                            let aligned = unsafeCoerce cursor
+                                                                                reauthorize = ProjectAuthority.authorizeRootProject rootAuthority Authority.ProjectUp verified bound binding lease plan journal aligned lifecycleContext project
+                                                                                reached = map (Text.pack . ProjectPlan.operationKeyText . plannedStepOperationKey) (NonEmpty.toList (forward plan))
+                                                                            authority <- expectRight =<< reauthorize
+                                                                            cataloged <- TestRootedPlan.withRootedPlanCatalogKernel spec rootAuthority plan (unsafeCoerce current) lifecycleContext $ \catalog -> do
+                                                                                projection <- expectRight (TestTeardown.failedUpTeardownPlanKernel plan current reached)
+                                                                                forest <- expectRight (openTeardownForest projection)
+                                                                                let seek pending =
+                                                                                        eliminateTeardownProgress
+                                                                                            (nextTeardownWork pending)
+                                                                                            (\_ -> assertFailure "the fixture has no descent")
+                                                                                            ( \point ->
+                                                                                                withTeardownAuthorization
+                                                                                                    point
+                                                                                                    (\pre -> seek (attemptPreDescentStep pre TeardownReleased))
+                                                                                                    ( \_ work ->
+                                                                                                        eliminateTeardownWork
+                                                                                                            work
+                                                                                                            (\local -> seek (attemptLocalWork local TeardownReleased))
+                                                                                                            ( \descent -> do
+                                                                                                                let prepare candidate candidateCursor callback = do
+                                                                                                                        result <-
+                                                                                                                            TestTeardownInternal.withPreparedReverseDescentKernel
+                                                                                                                                TestLifecyclePlan.acquisitionJournalAdmissionKernel
+                                                                                                                                rootAuthority
+                                                                                                                                Authority.ProjectUp
+                                                                                                                                plan
+                                                                                                                                catalog
+                                                                                                                                lifecycleContext
+                                                                                                                                journal
+                                                                                                                                candidateCursor
+                                                                                                                                candidate
+                                                                                                                                (pure (Right candidate))
+                                                                                                                                descent
+                                                                                                                                (\_ -> callback)
+                                                                                                                        pure $ case result of
+                                                                                                                            Left (TeardownReverseDescentRefused detail, _) -> Left detail
+                                                                                                                            Left (failure, _) -> Left (Text.pack (teardownErrorMessage failure))
+                                                                                                                            Right () -> Right ()
+                                                                                                                    boundForwardProbe = do
+                                                                                                                        signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 61))
+                                                                                                                        captured <- newIORef Nothing
+                                                                                                                        brokered <- Handoff.withRootBroker (Handoff.productionHandoffScope project) store signing rootAuthority $ \broker -> do
+                                                                                                                            let forwardPayload = "forward-config"
+                                                                                                                                forwardInput =
+                                                                                                                                    Handoff.HandoffBindingInput
+                                                                                                                                        { Handoff.requestedSpecDigest = "fixture-spec"
+                                                                                                                                        , Handoff.requestedPayloadKind = Handoff.NarrowedProjectConfig
+                                                                                                                                        , Handoff.requestedPlanRevision = "fixture-plan"
+                                                                                                                                        , Handoff.requestedParentFrame = "host-orchestrator-0"
+                                                                                                                                        , Handoff.requestedChildFrame = "vm-orchestrator-1"
+                                                                                                                                        , Handoff.requestedChildConfigDigest = Handoff.childConfigDigest forwardPayload
+                                                                                                                                        , Handoff.requestedPhase = "execute"
+                                                                                                                                        }
+                                                                                                                            (forwardRelay, forwardToken) <- expectRight =<< Handoff.registerHandoffEdge broker forwardInput
+                                                                                                                            forwardOffer <- expectRight (Handoff.mkHandoffOffer forwardRelay forwardPayload forwardToken)
+                                                                                                                            prepared <- TestTeardownInternal.withPreparedReverseDescentKernel
+                                                                                                                                TestLifecyclePlan.acquisitionJournalAdmissionKernel
+                                                                                                                                rootAuthority
+                                                                                                                                Authority.ProjectUp
+                                                                                                                                plan
+                                                                                                                                catalog
+                                                                                                                                lifecycleContext
+                                                                                                                                journal
+                                                                                                                                aligned
+                                                                                                                                authority
+                                                                                                                                (pure (Right authority))
+                                                                                                                                descent
+                                                                                                                                $ \preparedDescent -> do
+                                                                                                                                    attached <-
+                                                                                                                                        TestTeardownInternal.withBoundReverseDescentKernel
+                                                                                                                                            HandoffInternal.recoverySigningKernel
+                                                                                                                                            preparedDescent
+                                                                                                                                            ( \input payload -> do
+                                                                                                                                                registered <- Handoff.registerHandoffEdge broker input
+                                                                                                                                                pure $ case registered of
+                                                                                                                                                    Left failure -> Left (Text.pack (Handoff.handoffErrorMessage failure))
+                                                                                                                                                    Right (relay, token) -> either (Left . Text.pack . Handoff.handoffErrorMessage) Right (Handoff.mkHandoffOffer relay payload token)
+                                                                                                                                            )
+                                                                                                                                            ( \boundDescent offer -> do
+                                                                                                                                                beforeReplay <- protectedImage store
+                                                                                                                                                pendingReplay <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "unadopted Bound row minted settlement")
+                                                                                                                                                case pendingReplay of
+                                                                                                                                                    Right (Right False) -> pure ()
+                                                                                                                                                    _ -> assertFailure "unadopted Bound row did not resume"
+                                                                                                                                                protectedImage store >>= (@?= beforeReplay)
+                                                                                                                                                keys <- withDescentWorkSubtree descent $ \childProjection ->
+                                                                                                                                                    teardownForestOutstanding <$> expectRight (openTeardownForest childProjection)
+                                                                                                                                                assertBool "the fixture's child has observable work" (not (null keys))
+                                                                                                                                                let observedBinding = Handoff.renderHandoffBinding (Handoff.handoffOfferBinding offer)
+                                                                                                                                                    exactRows = [(key, TeardownReleased) | key <- keys]
+                                                                                                                                                    verify rows =
+                                                                                                                                                        TestTeardownInternal.withVerifiedBoundReverseDescentObservationsKernel
+                                                                                                                                                            boundDescent
+                                                                                                                                                            observedBinding
+                                                                                                                                                            "up"
+                                                                                                                                                            rows
+                                                                                                                                                            (\_ -> assertFailure "invalid rows minted settlement")
+                                                                                                                                                    mismatch rows = Left (Text.pack (teardownErrorMessage (TeardownTerminalObservationsMismatch keys (map fst rows))))
+                                                                                                                                                beforeVerification <- protectedImage store
+                                                                                                                                                TestTeardownInternal.withVerifiedBoundReverseDescentObservationsKernel
+                                                                                                                                                    boundDescent
+                                                                                                                                                    "foreign-binding"
+                                                                                                                                                    "up"
+                                                                                                                                                    exactRows
+                                                                                                                                                    (\_ -> assertFailure "foreign binding minted settlement")
+                                                                                                                                                    >>= (@?= Left "the observed binding differs")
+                                                                                                                                                TestTeardownInternal.withVerifiedBoundReverseDescentObservationsKernel
+                                                                                                                                                    boundDescent
+                                                                                                                                                    observedBinding
+                                                                                                                                                    "down"
+                                                                                                                                                    exactRows
+                                                                                                                                                    (\_ -> assertFailure "foreign verb minted settlement")
+                                                                                                                                                    >>= (@?= Left "the observed reverse verb differs")
+                                                                                                                                                verify [] >>= (@?= mismatch [])
+                                                                                                                                                verify (exactRows ++ [("foreign", TeardownReleased)]) >>= (@?= mismatch (exactRows ++ [("foreign", TeardownReleased)]))
+                                                                                                                                                if includeSecond
+                                                                                                                                                    then do
+                                                                                                                                                        assertBool "the child fixture has at least two rows" (length exactRows >= 2)
+                                                                                                                                                        assertBool "the child fixture includes the nested container" (any (Text.isInfixOf "container") keys)
+                                                                                                                                                        verify (reverse exactRows) >>= (@?= mismatch (reverse exactRows))
+                                                                                                                                                        let withoutNested = filter (not . Text.isInfixOf "container" . fst) exactRows
+                                                                                                                                                        verify withoutNested >>= (@?= mismatch withoutNested)
+                                                                                                                                                    else pure ()
+                                                                                                                                                case exactRows of
+                                                                                                                                                    [] -> assertFailure "the fixture has no rows to fail"
+                                                                                                                                                    (key, _) : rest -> do
+                                                                                                                                                        let failedRows = (key, TeardownFailed "fixture failure") : rest
+                                                                                                                                                        verify failedRows >>= (@?= Left (Text.pack (teardownErrorMessage (TeardownNonTerminalObservations failedRows))))
+                                                                                                                                                protectedImage store >>= (@?= beforeVerification)
+                                                                                                                                                let forwardBinding = Handoff.renderHandoffBinding (Handoff.handoffOfferBinding forwardOffer)
+                                                                                                                                                report <- expectRight (Handoff.renderForwardRefusedLifecycleReport forwardBinding "policy")
+                                                                                                                                                result <-
+                                                                                                                                                    Completion.withAcknowledgedBoundReverseLifecycleCompletionKernel
+                                                                                                                                                        boundDescent
+                                                                                                                                                        report
+                                                                                                                                                        (\_ _ -> assertFailure "a forward report was persisted")
+                                                                                                                                                        (\_ -> assertFailure "a forward report minted reverse completion")
+                                                                                                                                                writeIORef captured (Just result)
+                                                                                                                                                origin <- expectRight (TestTeardownInternal.renderPreparedReverseTerminalOriginKernel preparedDescent observedBinding)
+                                                                                                                                                observations <- expectRight (renderTeardownObservations exactRows)
+                                                                                                                                                reverseReport <- expectRight (Handoff.renderReverseCompletedLifecycleReport origin observations)
+                                                                                                                                                acknowledgement <- expectRight (Handoff.renderLifecycleAcknowledgement reverseReport)
+                                                                                                                                                challenge <- Handoff.freshChallenge
+                                                                                                                                                _ <- expectRight =<< Handoff.grantHandoff broker offer challenge
+                                                                                                                                                let noEffect = pure (Right ()) :: IO (Either () ())
+                                                                                                                                                preparedAck <- Handoff.prepareLifecycleAcknowledgementKernel HandoffInternal.recoverySigningKernel broker offer challenge reverseReport acknowledgement (const noEffect) (const noEffect)
+                                                                                                                                                expectRight preparedAck >>= (@?= Right ())
+                                                                                                                                                adoptedAck <- Handoff.adoptLifecycleAcknowledgementKernel HandoffInternal.recoverySigningKernel broker offer challenge reverseReport acknowledgement noEffect noEffect
+                                                                                                                                                expectRight adoptedAck >>= (@?= Right ())
+                                                                                                                                                beforeAdoptedReplay <- protectedImage store
+                                                                                                                                                replayed <- newIORef False
+                                                                                                                                                recovered <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> writeIORef replayed True >> pure (Right ()))
+                                                                                                                                                case recovered of
+                                                                                                                                                    Right (Right True) -> pure ()
+                                                                                                                                                    _ -> assertFailure "the exact Adopted report was not rehydrated"
+                                                                                                                                                readIORef replayed >>= (@?= True)
+                                                                                                                                                protectedImage store >>= (@?= beforeAdoptedReplay)
+                                                                                                                                                pure (Right ())
+                                                                                                                                            )
+                                                                                                                                    case attached of
+                                                                                                                                        Left (failure, _) -> assertFailure (teardownErrorMessage failure)
+                                                                                                                                        Right (Left failure) -> assertFailure (Text.unpack failure)
+                                                                                                                                        Right (Right ()) -> pure ()
+                                                                                                                            case prepared of
+                                                                                                                                Left (failure, _) -> assertFailure (teardownErrorMessage failure)
+                                                                                                                                Right () -> pure ()
+                                                                                                                        _ <- expectRight brokered
+                                                                                                                        readIORef captured >>= maybe (assertFailure "the bound completion was not checked") pure
+                                                                                                                    preparedReplayProbe = do
+                                                                                                                        result <- TestTeardownInternal.withPreparedReverseDescentKernel
+                                                                                                                            TestLifecyclePlan.acquisitionJournalAdmissionKernel
+                                                                                                                            rootAuthority
+                                                                                                                            Authority.ProjectUp
+                                                                                                                            plan
+                                                                                                                            catalog
+                                                                                                                            lifecycleContext
+                                                                                                                            journal
+                                                                                                                            aligned
+                                                                                                                            authority
+                                                                                                                            (pure (Right authority))
+                                                                                                                            descent
+                                                                                                                            $ \preparedDescent -> do
+                                                                                                                                resumed <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "Prepared minted settlement")
+                                                                                                                                case resumed of
+                                                                                                                                    Right (Right False) -> pure ()
+                                                                                                                                    _ -> assertFailure "exact Prepared row did not resume"
+                                                                                                                                rows <- protectedImage store
+                                                                                                                                (keyText, preparedBytes) <- case filter (Text.isPrefixOf "reverse-descent." . first3) rows of
+                                                                                                                                    [(key, _, bytes)] -> pure (key, bytes)
+                                                                                                                                    _ -> assertFailure "expected one Prepared row"
+                                                                                                                                key <- expectRight (mkRecordKey keyText)
+                                                                                                                                changed <- withProtectedEntry store $ \session -> do
+                                                                                                                                    found <- expectRight =<< readProtectedRecord session key
+                                                                                                                                    record <- maybe (assertFailure "Prepared row disappeared") pure found
+                                                                                                                                    compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion record)) "malformed-bound"
+                                                                                                                                _ <- expectRight changed
+                                                                                                                                before <- protectedImage store
+                                                                                                                                refused <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "malformed row minted settlement")
+                                                                                                                                case refused of
+                                                                                                                                    Left (TeardownReverseDescentRefused "the bound record is malformed", _) -> pure ()
+                                                                                                                                    _ -> assertFailure "malformed Bound row was not refused"
+                                                                                                                                protectedImage store >>= (@?= before)
+                                                                                                                                let versionBytes = LazyByteString.toStrict (Builder.toLazyByteString (Builder.word64BE 1))
+                                                                                                                                    conflictingBound = ByteString.concat (map frameWire ["hostbootstrap/reverse-descent", versionBytes, "bound", "foreign-prepared", "binding"])
+                                                                                                                                    trailingBound = ByteString.concat (map frameWire ["hostbootstrap/reverse-descent", versionBytes, "bound", preparedBytes, "binding"]) <> "trailing"
+                                                                                                                                conflicting <- withProtectedEntry store $ \session -> do
+                                                                                                                                    found <- expectRight =<< readProtectedRecord session key
+                                                                                                                                    record <- maybe (assertFailure "Bound row disappeared") pure found
+                                                                                                                                    compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion record)) conflictingBound
+                                                                                                                                _ <- expectRight conflicting
+                                                                                                                                conflictingImage <- protectedImage store
+                                                                                                                                conflict <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "conflicting row minted settlement")
+                                                                                                                                case conflict of
+                                                                                                                                    Left (TeardownReverseDescentRefused "the bound record is not canonical", _) -> pure ()
+                                                                                                                                    _ -> assertFailure "conflicting Bound row was not refused exactly"
+                                                                                                                                protectedImage store >>= (@?= conflictingImage)
+                                                                                                                                trailed <- withProtectedEntry store $ \session -> do
+                                                                                                                                    found <- expectRight =<< readProtectedRecord session key
+                                                                                                                                    record <- maybe (assertFailure "Bound row disappeared") pure found
+                                                                                                                                    compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion record)) trailingBound
+                                                                                                                                _ <- expectRight trailed
+                                                                                                                                trailingImage <- protectedImage store
+                                                                                                                                trailing <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "non-canonical row minted settlement")
+                                                                                                                                case trailing of
+                                                                                                                                    Left (TeardownReverseDescentRefused "the bound record is not canonical", _) -> pure ()
+                                                                                                                                    _ -> assertFailure "non-canonical Bound row was not refused exactly"
+                                                                                                                                protectedImage store >>= (@?= trailingImage)
+                                                                                                                                deleted <- withProtectedEntry store $ \session -> do
+                                                                                                                                    found <- expectRight =<< readProtectedRecord session key
+                                                                                                                                    record <- maybe (assertFailure "Bound row disappeared") pure found
+                                                                                                                                    compareAndDeleteProtectedRecord session key (ExpectVersion (protectedRecordVersion record))
+                                                                                                                                _ <- expectRight deleted
+                                                                                                                                absent <- protectedImage store
+                                                                                                                                missing <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "missing row minted settlement")
+                                                                                                                                case missing of
+                                                                                                                                    Left (TeardownReverseDescentRefused _, _) -> pure ()
+                                                                                                                                    _ -> assertFailure "missing row was not refused"
+                                                                                                                                protectedImage store >>= (@?= absent)
+                                                                                                                                recreated <- withProtectedEntry store $ \session ->
+                                                                                                                                    compareAndSwapProtectedRecord session key ExpectAbsent "foreign-prepared"
+                                                                                                                                _ <- expectRight recreated
+                                                                                                                                foreignImage <- protectedImage store
+                                                                                                                                foreignPrepared <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "foreign Prepared row minted settlement")
+                                                                                                                                case foreignPrepared of
+                                                                                                                                    Left (TeardownReverseDescentRefused _, _) -> pure ()
+                                                                                                                                    _ -> assertFailure "foreign version-one row resumed"
+                                                                                                                                protectedImage store >>= (@?= foreignImage)
+                                                                                                                                let recordPath = protectedStoreRoot store </> "records" </> Text.unpack keyText <> ".rec"
+                                                                                                                                originalEnvelope <- ByteString.readFile recordPath
+                                                                                                                                ByteString.writeFile recordPath "malformed protected envelope"
+                                                                                                                                readFailure <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "unreadable row minted settlement")
+                                                                                                                                case readFailure of
+                                                                                                                                    Left (TeardownReverseDescentRefused "the exact bound record is absent", _) -> pure ()
+                                                                                                                                    _ -> assertFailure "unreadable Bound row did not remain a refusal"
+                                                                                                                                ByteString.readFile recordPath >>= (@?= "malformed protected envelope")
+                                                                                                                                ByteString.writeFile recordPath originalEnvelope
+                                                                                                                                advanced <- Session.withTeardownLifecycleCursor cursor (\_ -> pure ())
+                                                                                                                                _ <- expectRight advanced
+                                                                                                                                staleImage <- protectedImage store
+                                                                                                                                stale <- TestTeardownInternal.withRehydratedSettledReverseDescentKernel preparedDescent (\_ -> assertFailure "stale cursor minted settlement")
+                                                                                                                                case stale of
+                                                                                                                                    Left (TeardownReverseDescentRefused "the lifecycle cursor is stale", _) -> pure ()
+                                                                                                                                    _ -> assertFailure "stale lifecycle cursor was not refused exactly"
+                                                                                                                                protectedImage store >>= (@?= staleImage)
+                                                                                                                                -- The adopted rebind checks the cursor in its own entry: with a rotated adopted
+                                                                                                                                -- binding and the advanced cursor it refuses exactly and writes nothing.
+                                                                                                                                currentRow <- withProtectedEntry store (\session -> readProtectedRecord session key)
+                                                                                                                                currentRecord <- either (assertFailure . show) (maybe (assertFailure "the row disappeared") pure) currentRow
+                                                                                                                                rebound <- TestTeardownInternal.rebindAdoptedReverseDescentKernel preparedDescent "binding" (protectedRecordVersion currentRecord) (protectedRecordBytes currentRecord) "rotated-binding"
+                                                                                                                                case rebound of
+                                                                                                                                    Left failure -> failure @?= "the lifecycle cursor is stale"
+                                                                                                                                    Right _ -> assertFailure "a stale cursor rebound the adopted descent"
+                                                                                                                                protectedImage store >>= (@?= staleImage)
+                                                                                                                                -- The classifiers decide by type: exact Prepared bytes, a canonical Bound row,
+                                                                                                                                -- and every other row, absence or read failure.
+                                                                                                                                let canonicalBound = ByteString.concat (map frameWire ["hostbootstrap/reverse-descent", versionBytes, "bound", preparedBytes, "binding"])
+                                                                                                                                TestTeardownInternal.parseBoundRecord preparedBytes canonicalBound @?= Right "binding"
+                                                                                                                                case TestTeardownInternal.parseBoundRecord preparedBytes conflictingBound of
+                                                                                                                                    Left (TeardownReverseDescentRefused "the bound record is not canonical") -> pure ()
+                                                                                                                                    other -> assertFailure ("a conflicting Bound row parsed: " <> show (fmap (const ()) other))
+                                                                                                                                case TestTeardownInternal.parseBoundRecord preparedBytes trailingBound of
+                                                                                                                                    Left _ -> pure ()
+                                                                                                                                    Right _ -> assertFailure "a trailing Bound row parsed"
+                                                                                                                                rewritten <- withProtectedEntry store $ \session -> compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion currentRecord)) canonicalBound
+                                                                                                                                _ <- expectRight rewritten
+                                                                                                                                boundObserved <- withProtectedEntry store (\session -> Right <$> readProtectedRecord session key)
+                                                                                                                                boundRead <- expectRight boundObserved
+                                                                                                                                case TestTeardownInternal.classifyRehydratedBoundRecordKernel preparedBytes boundRead of
+                                                                                                                                    Right (Just (boundBinding, boundVersion, boundBytes)) -> (boundBinding, recordVersionWord boundVersion > 1, boundBytes) @?= ("binding", True, canonicalBound)
+                                                                                                                                    _ -> assertFailure "a canonical Bound row was not classified as Bound"
+                                                                                                                                case TestTeardownInternal.classifyRehydratedBoundRecordKernel preparedBytes (Right Nothing) of
+                                                                                                                                    Left (TeardownReverseDescentRefused "the exact bound record is absent") -> pure ()
+                                                                                                                                    _ -> assertFailure "an absent row was not a refusal"
+                                                                                                                                case TestTeardownInternal.classifyRehydratedBoundRecordKernel preparedBytes (Left (ProtectedInvalid "unreadable")) of
+                                                                                                                                    Left (TeardownReverseDescentRefused "the exact bound record is absent") -> pure ()
+                                                                                                                                    _ -> assertFailure "a read failure was not a refusal"
+                                                                                                                                -- Preparation accepts its exact Prepared bytes or a canonical Bound row of the same preparation.
+                                                                                                                                boundRecord <- either (assertFailure . show) (maybe (assertFailure "the Bound row disappeared") pure) boundRead
+                                                                                                                                TestTeardownInternal.classifyPrepared preparedBytes boundRecord @?= Right (protectedRecordVersion boundRecord)
+                                                                                                                        case result of
+                                                                                                                            Left (failure, _) -> assertFailure (teardownErrorMessage failure)
+                                                                                                                            Right () -> pure ()
+                                                                                                                use store project rootAuthority authority aligned catalog prepare boundForwardProbe preparedReplayProbe
+                                                                                                            )
+                                                                                                    )
+                                                                                            )
+                                                                                seek forest
+                                                                                pure (Right ())
+                                                                            expectRight cataloged
+                                                                        expectRight executed
+                                                                    expectRight cursored
+                                                                expectRight journaled
+                                                            frameAction
+                                                        expectRight contextual
+                                                    expectRight persisted
+                                                planAction
+                                            expectRight validated
+                                )
                     result <- profiled
                     pure (Right result)
                 expectRight opened
@@ -2076,7 +2698,8 @@ preparedKernelTests =
         withPreparedKernelFixtureWith True $ \_ _ _ _ _ _ _ probe _ ->
             probe >>= (@?= Left "lifecycle completion: a reverse descent refuses a forward report")
     , testCase "rehydration resumes exact Prepared and refuses malformed, missing, foreign, or stale state without writing" $
-        withPreparedKernelFixture $ \_ _ _ _ _ _ _ _ probe -> probe
+        withPreparedKernelFixture $
+            \_ _ _ _ _ _ _ _ probe -> probe
     , testCase "the preparation callback observes the exact persisted version after readback" $
         withPreparedKernelFixture $ \store _project _root authority cursor _catalog prepare _ _ -> do
             before <- protectedImage store
@@ -2122,13 +2745,22 @@ first3 :: (a, b, c) -> a
 first3 (value, _, _) = value
 
 protectedImage :: ProtectedStore -> IO [(Text, Word64, ByteString.ByteString)]
-protectedImage store = expectRight =<< withProtectedEntry store (\session -> do
-    keys <- expectRight =<< listProtectedRecords session
-    rows <- mapM (\key -> do
-        observed <- expectRight =<< readProtectedRecord session key
-        record <- maybe (assertFailure "protected record disappeared") pure observed
-        pure (recordKeyText key, recordVersionWord (protectedRecordVersion record), protectedRecordBytes record)) keys
-    pure (Right rows))
+protectedImage store =
+    expectRight
+        =<< withProtectedEntry
+            store
+            ( \session -> do
+                keys <- expectRight =<< listProtectedRecords session
+                rows <-
+                    mapM
+                        ( \key -> do
+                            observed <- expectRight =<< readProtectedRecord session key
+                            record <- maybe (assertFailure "protected record disappeared") pure observed
+                            pure (recordKeyText key, recordVersionWord (protectedRecordVersion record), protectedRecordBytes record)
+                        )
+                        keys
+                pure (Right rows)
+            )
 
 preparationTests :: [TestTree]
 preparationTests =
@@ -2136,10 +2768,10 @@ preparationTests =
         validatePreparation validPreparation @?= Right ()
     , testCase "refuses equal frames, empty and duplicate observations, and a foreign store" $ do
         let cases =
-                [ (validPreparation {preparationParent = "child"}, "the parent and child frames are equal")
-                , (validPreparation {preparationObservations = []}, "the child observation order is empty")
-                , (validPreparation {preparationObservations = ["one", "one"]}, "the child observation order contains duplicates")
-                , (validPreparation {preparationCommandMatchesStore = False}, "the command belongs to a different store")
+                [ (validPreparation{preparationParent = "child"}, "the parent and child frames are equal")
+                , (validPreparation{preparationObservations = []}, "the child observation order is empty")
+                , (validPreparation{preparationObservations = ["one", "one"]}, "the child observation order contains duplicates")
+                , (validPreparation{preparationCommandMatchesStore = False}, "the command belongs to a different store")
                 ]
         forM_ cases $ \(facts, detail) -> validatePreparation facts @?= Left detail
     , testCase "recovery offer scopes admit only the canonical production or harness spelling" $ do
@@ -2157,15 +2789,20 @@ preparationTests =
             modeSource <- readFile modePath
             preparationSource <- readFile preparationPath
             let contains fragment source = SourceGuard.haskellTokens fragment `isInfixOf` SourceGuard.haskellTokens source
-            assertBool "mode wire has only production and harness constructors"
+            assertBool
+                "mode wire has only production and harness constructors"
                 (contains "data ModeWire = WireProduction | WireHarness RunKey" modeSource)
-            assertBool "mode wire has only the canonical scope spellings"
+            assertBool
+                "mode wire has only the canonical scope spellings"
                 (contains "modeWireName WireProduction = \"production\" modeWireName (WireHarness run) = \"harness:\" <> runKeyText run" modeSource)
-            assertBool "acquisition scope derives from the bound lease mode"
+            assertBool
+                "acquisition scope derives from the bound lease mode"
                 (contains "acquisitionBindingStableScope = modeWireName (runIdentityMode (boundRunLeaseIdentity bound))" modeSource)
-            assertBool "preparation requires plan and journal scope equality"
+            assertBool
+                "preparation requires plan and journal scope equality"
                 (contains "preparationPlanScope f == preparationJournalScope f" preparationSource)
-            assertBool "journal admission checks the plan against the same mode-derived scope"
+            assertBool
+                "journal admission checks the plan against the same mode-derived scope"
                 (contains "requireText \"plan stable scope\" expectedProfileName profileName" modeSource)
             sources <- SourceGuard.readLibrarySources packageRoot description
             let callers = sort [name | (name, _, source) <- sources, SourceGuard.countHaskellIdentifier "openAcquisitionJournalKernel" source > 0]
@@ -2177,8 +2814,8 @@ preparationTests =
         classifyPreparedRecord "expected" 2 "malformed" Nothing @?= Left "a conflicting prepared record exists"
         classifyPreparedRecord "expected" 0 "expected" Nothing @?= Left "a conflicting prepared record exists"
     , testCase "refuses an oversized adapter and prepared record" $ do
-        validatePreparation (validPreparation {preparationAdapter = "12345"}) @?= Left "the recovery adapter exceeds the handoff bound"
-        validatePreparation (validPreparation {preparationRecord = "12345"}) @?= Left "the prepared record exceeds the handoff bound"
+        validatePreparation (validPreparation{preparationAdapter = "12345"}) @?= Left "the recovery adapter exceeds the handoff bound"
+        validatePreparation (validPreparation{preparationRecord = "12345"}) @?= Left "the prepared record exceeds the handoff bound"
     ]
 
 validPreparation :: PreparationFacts
@@ -2331,8 +2968,9 @@ sourceShapeTests =
         internalSource <- TextIO.readFile internalPath
         commandModules <- SourceGuard.readHaskellSources (packageRoot </> "src" </> "HostBootstrap" </> "Command")
         assertBool "the command module tree is not empty" (not (null commandModules))
-        exports <- maybe (assertFailure "Teardown must have an explicit export list") pure $
-            SourceGuard.moduleExportTokens "HostBootstrap.Teardown" (Text.unpack source)
+        exports <-
+            maybe (assertFailure "Teardown must have an explicit export list") pure $
+                SourceGuard.moduleExportTokens "HostBootstrap.Teardown" (Text.unpack source)
         let has fragment body = SourceGuard.haskellTokens (Text.unpack fragment) `isInfixOf` SourceGuard.haskellTokens (Text.unpack body)
             commandSources = (commandPath, Text.unpack commandSource) : commandModules
         assertBool "commented code cannot satisfy a source guard" (not (has "teardownPlan plan current verb" "-- teardownPlan plan current verb"))
@@ -2480,15 +3118,20 @@ sourceShapeTests =
             ]
         forM_ commandSources $ \(path, body) -> do
             let commandModule = Text.pack body
-            assertBool (path <> " retains the former public cursor route")
+            assertBool
+                (path <> " retains the former public cursor route")
                 (not ("TeardownCursor" `has` commandModule))
             if path == entryPath
                 then pure ()
-                else assertBool (path <> " receives an unclassified teardown authorization point")
-                    (not ("withTeardownAuthorization" `has` commandModule))
-            assertBool (path <> " retains parallel command and teardown verb parameters")
+                else
+                    assertBool
+                        (path <> " receives an unclassified teardown authorization point")
+                        (not ("withTeardownAuthorization" `has` commandModule))
+            assertBool
+                (path <> " retains parallel command and teardown verb parameters")
                 (not ("commandVerb" `has` commandModule) && not ("teardownVerb" `has` commandModule))
-            assertBool (path <> " accepts an external cluster teardown callback")
+            assertBool
+                (path <> " accepts an external cluster teardown callback")
                 (not ("(ClusterPlan -> IO TeardownOutcome)" `has` commandModule))
         assertBool
             "the driver must not expose the former generic authorization-point handler"
@@ -2841,10 +3484,14 @@ projectionTests =
             refused "a Destroy adapter" "the supplied reverse child adapter is not canonical" (admit (adapter "destroy" expected))
             refused "an extra operation" "the supplied reverse child adapter is not canonical" (admit (adapter "down" (expected ++ ["project:extra"])))
             refused "a duplicate operation" "the supplied reverse child adapter is not canonical" (admit (adapter "down" (expected ++ take 1 expected)))
-            refused "a duplicated failed-Up operation" "the failed-Up adapter names duplicate or unadmitted operations"
+            refused
+                "a duplicated failed-Up operation"
+                "the failed-Up adapter names duplicate or unadmitted operations"
                 (TestTeardownExecutor.withStorelessReverseExecutorKernel plan current ProjectUp (adapter "up" (take 1 expected ++ take 1 expected)) (const ()))
         withPlan $ \plan current ->
-            refused "the root frame" "the reverse child frame is not one exact topology child"
+            refused
+                "the root frame"
+                "the reverse child frame is not one exact topology child"
                 (TestTeardownExecutor.withStorelessReverseExecutorKernel plan current ProjectDown "any adapter" (const ()))
     , testCase "the storeless reverse executor refuses mismatched Prepared and Descend responses without running work" $ do
         let containerContext root =
@@ -2852,8 +3499,11 @@ projectionTests =
             gate plan operation session =
                 TestPreparedGate.mintPreparedGate
                     (TestPreparedGate.GatePlanDigest (stablePlanSnapshotDigest (renderSnapshot plan)))
-                    (TestPreparedGate.GateOperationKey operation) (TestPreparedGate.GateSession session)
-                    (TestPreparedGate.GateFence 1) (TestPreparedGate.GateAttempt 1) (TestPreparedGate.GateJournalVersion 1)
+                    (TestPreparedGate.GateOperationKey operation)
+                    (TestPreparedGate.GateSession session)
+                    (TestPreparedGate.GateFence 1)
+                    (TestPreparedGate.GateAttempt 1)
+                    (TestPreparedGate.GateJournalVersion 1)
             noRun _ _ = assertFailure "the executor ran reverse work after a refusal"
             refused label expected outcome = case outcome of
                 Left (TeardownReverseDescentRefused detail) -> detail @?= expected
@@ -2873,7 +3523,9 @@ projectionTests =
                 =<< TestTeardownExecutor.runStorelessReversePreparedKernel hostConfigFixture noRun Right forest (gate plan "core:deploy-vm" "session") "core:deploy-vm"
         withPlan $ \plan current -> do
             forest <- openOrFail (teardownPlan plan current ProjectDown)
-            refused "a descent result for another child" "the Descend response names another child frame"
+            refused
+                "a descent result for another child"
+                "the Descend response names another child frame"
                 (TestTeardownExecutor.withStorelessReverseDescentResultKernel forest "another-frame" "" (const ()))
     , testCase "the durable share survives down and releases only after destroy's child subtree" $
         withExactPlan id workedDemoReversePlan $ \plan current -> do
@@ -2914,8 +3566,9 @@ projectionTests =
                 Left (TeardownReverseDescentRefused detail) ->
                     assertBool (Text.unpack detail) ("is not an ordered subset of the admitted plan" `Text.isInfixOf` detail)
                 other -> assertFailure ("a foreign reached operation was accepted: " ++ showProjection other)
-            skipped <- either (assertFailure . teardownErrorMessage) pure $
-                failedUpTeardownPlanKernel plan current ["core:build-pb"]
+            skipped <-
+                either (assertFailure . teardownErrorMessage) pure $
+                    failedUpTeardownPlanKernel plan current ["core:build-pb"]
             skippedForest <- openOrFail skipped
             teardownForestOutstanding skippedForest @?= ["core:build-pb"]
             case failedUpTeardownPlanKernel plan current ["core:build-pb", "core:deploy-vm"] of
@@ -3033,10 +3686,13 @@ forestTests =
                 pure TeardownReleased
         withExactPlan id (reachablePlan recorder) $ \plan current -> do
             forest <- openOrFail (teardownPlan plan current ProjectDestroy)
-            result <- driveTeardownForest forest (runPreDescentReachability hostConfigFixture)
-                (\_ _ -> pure TeardownReleased)
-                (\_ _ -> modifyIORef' seen (<> ["descent"]) >> pure (Left "stop after observation"))
-                (\_ _ -> pure ())
+            result <-
+                driveTeardownForest
+                    forest
+                    (runPreDescentReachability hostConfigFixture)
+                    (\_ _ -> pure TeardownReleased)
+                    (\_ _ -> modifyIORef' seen (<> ["descent"]) >> pure (Left "stop after observation"))
+                    (\_ _ -> pure ())
             case result of
                 Left _ -> pure ()
                 Right _ -> assertFailure "the intentionally refused descent completed"
@@ -3046,10 +3702,13 @@ forestTests =
         let recorder _cfg _action = pure (TeardownFailed "provider unreachable")
         withExactPlan id (reachablePlan recorder) $ \plan current -> do
             forest <- openOrFail (teardownPlan plan current ProjectDestroy)
-            result <- driveTeardownForest forest (runPreDescentReachability hostConfigFixture)
-                (\_ _ -> pure TeardownReleased)
-                (\_ _ -> modifyIORef' descents (+ 1) >> pure (Left "unexpected descent"))
-                (\_ _ -> pure ())
+            result <-
+                driveTeardownForest
+                    forest
+                    (runPreDescentReachability hostConfigFixture)
+                    (\_ _ -> pure TeardownReleased)
+                    (\_ _ -> modifyIORef' descents (+ 1) >> pure (Left "unexpected descent"))
+                    (\_ _ -> pure ())
             case result of
                 Left outstanding -> assertBool "the failed provider is named" ("core:deploy-vm" `elem` outstanding)
                 Right _ -> assertFailure "an unreachable provider completed"
@@ -3183,18 +3842,21 @@ forestTests =
                 siblingReleased = attempt failed TeardownReleased
                 retryFailed = attempt siblingReleased (TeardownFailed "boom")
             forM_
-                [ ( failed
-                  , ["project:cleanup-b", "project:cleanup-a", "core:deploy-vm"]
-                  , OfferedLocal "project:cleanup-a" ReleaseResource
-                  )
-                , ( siblingReleased
-                  , ["project:cleanup-b", "core:deploy-vm"]
-                  , OfferedLocal "project:cleanup-b" ReleaseResource
-                  )
-                , ( retryFailed
-                  , ["project:cleanup-b", "core:deploy-vm"]
-                  , OfferedLocal "project:cleanup-b" ReleaseResource
-                  )
+                [
+                    ( failed
+                    , ["project:cleanup-b", "project:cleanup-a", "core:deploy-vm"]
+                    , OfferedLocal "project:cleanup-a" ReleaseResource
+                    )
+                ,
+                    ( siblingReleased
+                    , ["project:cleanup-b", "core:deploy-vm"]
+                    , OfferedLocal "project:cleanup-b" ReleaseResource
+                    )
+                ,
+                    ( retryFailed
+                    , ["project:cleanup-b", "core:deploy-vm"]
+                    , OfferedLocal "project:cleanup-b" ReleaseResource
+                    )
                 ]
                 ( \(blocked, outstanding, expectedWork) -> do
                     teardownForestFailures blocked @?= [("project:cleanup-b", "boom")]
@@ -3297,11 +3959,14 @@ settlementTests =
             teardownForestForeign reached @?= []
             firstWork reached @?= Just (OfferedDescent "host-orchestrator-0" "vm-orchestrator-1")
             forM_ [TeardownForeignRetained "provider is foreign", TeardownRefused "provider refused"] $ \refusal -> do
-                result <- driveWithOffered forest
-                    (\work -> case work of
-                        OfferedPreDescent _ _ -> pure refusal
-                        _ -> assertFailure "unreached child work was offered")
-                    (\_ _ -> pure ())
+                result <-
+                    driveWithOffered
+                        forest
+                        ( \work -> case work of
+                            OfferedPreDescent _ _ -> pure refusal
+                            _ -> assertFailure "unreached child work was offered"
+                        )
+                        (\_ _ -> pure ())
                 case result of
                     Left outstanding -> outstanding @?= ["core:deploy-chart", "core:deploy-kind", "core:build-pb", "core:deploy-vm"]
                     Right _ -> assertFailure "a refused reachability step completed the forest"
@@ -3337,7 +4002,10 @@ settlementTests =
                                                 , "core:build-pb"
                                                 ]
                                         let foreignChild =
-                                                forgeSubtree ProjectDestroy "foreign-digest" (teardownPlanFrameId childProjection)
+                                                forgeSubtree
+                                                    ProjectDestroy
+                                                    "foreign-digest"
+                                                    (teardownPlanFrameId childProjection)
                                                     (subtreeSettledTerminalObservations childSettled)
                                         case settleDescentWork descent foreignChild of
                                             Left (TeardownPlanDigestMismatch _ "foreign-digest") -> pure ()

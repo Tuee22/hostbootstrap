@@ -36,6 +36,7 @@ module HostBootstrap.Substrate.Provider.Reconcile (
     preparedProviderBindingCallDigest,
     ProviderProvisionCallResult,
     PreparedProviderProvision,
+    providerProvisionCallDigest,
     withPreparedProviderProvision,
     preparedProviderProvisionBinding,
     preparedProviderProvisionHandle,
@@ -67,7 +68,10 @@ module HostBootstrap.Substrate.Provider.Reconcile (
     providerStartableAfterStop,
     ProviderReadyCallResult,
     PreparedProviderReady,
+    providerBootCallDigest,
+    describeProviderReadyEffect,
     withPreparedProviderReady,
+    withPreparedProviderReadinessSuccessor,
     preparedProviderReadyBinding,
     preparedProviderReadyHandle,
     ProviderPhaseAdvance,
@@ -82,12 +86,14 @@ module HostBootstrap.Substrate.Provider.Reconcile (
     withFreshRunningProviderHandle,
     ProviderStopCallResult,
     PreparedProviderStop,
+    describeProviderStopEffect,
     withPreparedProviderStop,
     preparedProviderStopBinding,
     preparedProviderStopHandle,
     settleProviderStop,
     ProviderDeleteCallResult,
     PreparedProviderDelete,
+    describeProviderDeleteEffect,
     withPreparedProviderDelete,
     preparedProviderDeleteBinding,
     preparedProviderDeleteHandle,
@@ -101,28 +107,28 @@ import qualified Data.Text as Text
 import Data.Word (Word64)
 import HostBootstrap.Lifecycle.Dependency.Internal (
     RuntimeDependencyPackage,
-    runtimeDependencyPackageKey,
-    runtimeDependencyPackageGeneration,
-    runtimeDependencyPackageResource,
     providerRuntimeObservationMetadata,
-    verifyRuntimeDependencyProbeOutcome,
+    runtimeDependencyPackageGeneration,
+    runtimeDependencyPackageKey,
+    runtimeDependencyPackageResource,
     runtimeDependencyProbeRequest,
+    verifyRuntimeDependencyProbeOutcome,
     verifyRuntimeDependencyProbeResponse,
     withCarriedProviderRuntimeDependencyCoordinates,
     withCarriedProviderShareRuntimeDependencyCoordinates,
     withProviderRuntimeDependencyCoordinates,
  )
+import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import HostBootstrap.Lifecycle.Execution (
     StepExecution,
     stepExecutionOperationKey,
     stepExecutionPlanDigest,
  )
 import qualified HostBootstrap.Lifecycle.Execution.Internal as ExecutionInternal
-import HostBootstrap.Lifecycle.Prepared (PreparedGate)
+import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateJournalVersion)
+import HostBootstrap.Lifecycle.Prepared.Internal (GateUnknownPhase (GateUnknownPhase), effectBindingPendingPhase, preparedGateEffect)
 import HostBootstrap.Ownership.Object (objectIdentityText)
-import HostBootstrap.Substrate.Provider.Report (classifyProviderNativeObservation, classifyProviderNativeRefusal, identityObservationVersion, providerReportFaultMessage)
 import HostBootstrap.ProjectPlan (PlannedResource, plannedResourceFrame)
-import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import HostBootstrap.Reconcile (
     BackendReconcileObservation (..),
@@ -136,6 +142,7 @@ import HostBootstrap.Reconcile (
     Managed,
     Observed,
     OwnershipReceipt,
+    PhaseAdvance,
     PhaseTransition,
     PlannedResourceKind (DurableShareResourceKind, ProviderResourceKind),
     PreparedOperation,
@@ -157,11 +164,13 @@ import HostBootstrap.Reconcile (
     completePreparedUnchanged,
     completeReconcile,
     emptyDependencySnapshot,
+    freshManagedResourcePhase,
+    operationDescriptorDependencies,
+    operationEffectCoordinates,
     planDestroy,
     planProviderBoot,
     planRestart,
     planStop,
-    operationDescriptorDependencies,
     plannedNodeOperation,
     plannedNodePhaseOperation,
     resourceHandleGeneration,
@@ -170,14 +179,16 @@ import HostBootstrap.Reconcile (
     validateOwnershipReceipt,
     withCarriedManagedResourceReceipt,
     withDependencySnapshotEntry,
+    withNodeObservedResource,
     withNodeResourceOfKind,
     withPhaseAdvance,
     withPlannedReboundManagedResourceEvidence,
-    freshManagedResourcePhase,
     withPreparedOperation,
     withPreparedZeroDependencyOperation,
     withPreparedZeroDependencyPhaseTransition,
     withReconcileResult,
+    withStepExecutionOperationEffect,
+    withStepExecutionPhaseSuccessor,
  )
 import HostBootstrap.Reconcile.ProviderStart.Internal (FreshManagedPhaseAuthority (FreshManagedPhaseAuthority))
 import HostBootstrap.Substrate.Provider.Dependency.Internal (
@@ -203,6 +214,7 @@ import HostBootstrap.Substrate.Provider.Observation.Internal (
     providerBackendSemanticFingerprint,
     providerOriginOwner,
  )
+import HostBootstrap.Substrate.Provider.Report (classifyProviderNativeObservation, classifyProviderNativeRefusal, identityObservationVersion, providerReportFaultMessage)
 import System.FilePath (isAbsolute)
 
 {- | Descriptive binding retained by every opaque provider call.
@@ -347,6 +359,10 @@ data PreparedProviderProvision scope planId backendId providerId operationKey ca
 
 type role PreparedProviderProvision nominal nominal nominal nominal nominal nominal nominal nominal
 
+-- | Describe the provision call for this exact resolved provider binding.
+providerProvisionCallDigest :: ProviderBackendBinding backendId -> Text
+providerProvisionCallDigest = providerCallDigest "provider:provision/v2"
+
 withPreparedProviderProvision ::
     StepExecution scope planId ->
     ProviderBackendBinding backendId ->
@@ -367,7 +383,7 @@ withPreparedProviderProvision ::
     ) ->
     Either ReconcileError result
 withPreparedProviderProvision execution backend planned handle gate consume = do
-    let callDigest = providerCallDigest "provider:provision/v2" backend
+    let callDigest = providerProvisionCallDigest backend
     descriptor <- plannedNodeOperation execution planned handle callDigest
     withPreparedZeroDependencyOperation descriptor gate $ \prepared sealed ->
         consume
@@ -601,24 +617,21 @@ withPreparedProviderShare
                                     )
                                 )
                         | otherwise ->
-                            withPreparedOperation
-                                descriptor
-                                ( withDependencySnapshotEntry
-                                    providerHandle
-                                    providerProbe
-                                    emptyDependencySnapshot
-                                )
-                                gate
-                                ( \prepared preparedPreconditions ->
-                                    consume
-                                        ( PreparedProviderShare
-                                            binding
-                                            spec
-                                            shareHandle
-                                            prepared
-                                            preparedPreconditions
-                                        )
-                                )
+                            let snapshot = withDependencySnapshotEntry providerHandle providerProbe emptyDependencySnapshot
+                                deliver active observed =
+                                    withPreparedOperation descriptor snapshot active $ \prepared preconditions ->
+                                        consume (PreparedProviderShare binding spec observed prepared preconditions)
+                             in case preparedGateEffect gate of
+                                    Just (GateUnknownPhase phase, _) | phase == effectBindingPendingPhase ->
+                                        withStepExecutionOperationEffect execution descriptor $ \active ->
+                                            either (pure . Left) id $
+                                                withNodeObservedResource
+                                                    execution
+                                                    planned
+                                                    (resourceHandleGeneration shareHandle)
+                                                    (preparedGateJournalVersion active)
+                                                    (deliver active)
+                                    _ -> deliver gate shareHandle
       where
         callDigest =
             providerShareCallDigest
@@ -776,7 +789,7 @@ carryProviderShareSettlement ::
     Text ->
     IO (Either ReconcileError ())
 carryProviderShareSettlement execution (ManagedProviderShareHandle _ handle receipt _) adapter =
-    carryManagedResourceSettlement execution handle receipt "provisioned" adapter
+    carryManagedResourceSettlement execution handle receipt adapter
 
 -- Managed phase preparations ------------------------------------------------
 
@@ -868,6 +881,37 @@ withPreparedProviderReady execution planned managed@(ManagedProviderHandle origi
                 )
         )
 
+{- | Carry the observed provisioned resource before preparing its distinct boot call.
+The interpreter commits the provisioned member before releasing the readiness
+gate, so the Running settlement can name that exact durable predecessor.
+-}
+withPreparedProviderReadinessSuccessor ::
+    StepExecution scope planId ->
+    PlannedResource scope planId providerId ProviderResource providerFrame ->
+    ManagedProviderHandle scope planId backendId providerId Provisioned ->
+    Text ->
+    ( forall operationKey callDigest attempt journalVersion.
+      PreparedGate ->
+      PreparedProviderReady scope planId backendId providerId Provisioned operationKey callDigest attempt journalVersion ->
+      IO (Either ReconcileError result)
+    ) ->
+    IO (Either ReconcileError result)
+withPreparedProviderReadinessSuccessor execution planned managed@(ManagedProviderHandle origin handle receipt) adapter consume =
+    case planProviderBoot handle of
+        Left failure -> pure (Left failure)
+        Right boot -> do
+            carried <- carryManagedResourceSettlement execution handle receipt adapter
+            case carried of
+                Left failure -> pure (Left failure)
+                Right () -> do
+                    let digest = providerBootCallDigest (providerOriginBackendBinding origin)
+                        startable = providerStartableAfterProvision managed
+                    requested <- withStepExecutionPhaseSuccessor execution boot digest $ \gate ->
+                        either (pure . Left) id (withPreparedProviderReady execution planned managed startable gate (consume gate))
+                    pure $ case requested of
+                        Left reason -> Left (Failure (FailureDetail "prepare provider readiness successor" reason ReprobeBeforeRetry))
+                        Right result -> result
+
 preparedProviderReadyBinding ::
     PreparedProviderReady scope planId backendId providerId fromPhase operationKey callDigest attempt journalVersion ->
     PreparedProviderBinding scope planId backendId providerId
@@ -887,6 +931,7 @@ data ProviderPhaseAdvance scope planId backendId providerId fromPhase toPhase wh
     ProviderRunningAdvance ::
         ProviderStartable scope planId backendId providerId fromPhase ->
         ManagedProviderHandle scope planId backendId providerId Running ->
+        PhaseAdvance scope planId providerId ProviderResource Running ->
         ProviderPhaseAdvance scope planId backendId providerId fromPhase Running
     ProviderStoppedAdvance ::
         ManagedProviderHandle scope planId backendId providerId Stopped ->
@@ -902,7 +947,7 @@ withProviderPhaseAdvance ::
     (ManagedProviderHandle scope planId backendId providerId toPhase -> result) ->
     result
 withProviderPhaseAdvance advance consume = case advance of
-    ProviderRunningAdvance _ managed -> consume managed
+    ProviderRunningAdvance _ managed _ -> consume managed
     ProviderStoppedAdvance managed -> consume managed
     ProviderDestroyedAdvance managed -> consume managed
 
@@ -911,12 +956,8 @@ carryRunningProviderSettlement ::
     ProviderPhaseAdvance scope planId backendId providerId fromPhase Running ->
     Text ->
     IO (Either ReconcileError ())
-carryRunningProviderSettlement execution (ProviderRunningAdvance startable (ManagedProviderHandle _ handle receipt)) adapter =
-    case startable of
-        ProvisionedProviderStartable _ _ ->
-            carryManagedResourcePhaseSettlement execution handle receipt "provisioned" "running" adapter
-        StoppedProviderStartable _ _ ->
-            carryManagedResourcePhaseSettlement execution handle receipt "stopped" "running" adapter
+carryRunningProviderSettlement execution (ProviderRunningAdvance _ _ advance) adapter =
+    carryManagedResourcePhaseSettlement execution advance adapter
 
 {- | Publish Running only for an acquisition created in this same step.
 The Provisioned source index prevents a restart from claiming an absent
@@ -929,7 +970,7 @@ carryCreatedRunningProviderSettlement ::
     IO (Either ReconcileError ())
 carryCreatedRunningProviderSettlement execution advance adapter =
     withProviderPhaseAdvance advance $ \(ManagedProviderHandle _ handle receipt) ->
-        carryManagedResourceSettlement execution handle receipt "running" adapter
+        carryManagedResourceSettlement execution handle receipt adapter
 
 {- | Recover a provider dependency only after the exact canonical package,
 carried ownership evidence, and a nonce-bound live backend reprobe all agree.
@@ -1182,7 +1223,9 @@ invokePackageProbe execution package nonce =
 
 -- Logical package generation and the native observation version are separate.
 invokeProviderPackageProbe ::
-    StepExecution scope planId -> RuntimeDependencyPackage scope planId -> Text ->
+    StepExecution scope planId ->
+    RuntimeDependencyPackage scope planId ->
+    Text ->
     IO (Either ReconcileError Word64)
 invokeProviderPackageProbe execution package nonce =
     case providerRuntimeObservationMetadata package of
@@ -1192,8 +1235,11 @@ invokeProviderPackageProbe execution package nonce =
             Right (_, identity) -> case runtimeDependencyProbeRequest package nonce of
                 Left refusal -> pure (failure refusal)
                 Right request -> do
-                    response <- ExecutionInternal.invokeStepRuntimeDependencyService
-                        (ExecutionInternal.stepExecutionRuntime execution) package request
+                    response <-
+                        ExecutionInternal.invokeStepRuntimeDependencyService
+                            (ExecutionInternal.stepExecutionRuntime execution)
+                            package
+                            request
                     pure $ case response of
                         Left refusal -> failure refusal
                         Right bytes -> case verifyRuntimeDependencyProbeOutcome package nonce bytes of
@@ -1201,10 +1247,16 @@ invokeProviderPackageProbe execution package nonce =
                             Right (Left refusal) -> maybe (failure refusal) Left (classifyProviderNativeRefusal refusal)
                             Right (Right observed)
                                 | observed == expected identity -> Right observed
-                                | otherwise -> Left (Conflict (ConflictDetail (runtimeDependencyPackageResource package)
-                                    ("native observation version=" <> Text.pack (show (expected identity)))
-                                    ("native observation version=" <> Text.pack (show observed))
-                                    "reconcile the provider identity before using its dependency"))
+                                | otherwise ->
+                                    Left
+                                        ( Conflict
+                                            ( ConflictDetail
+                                                (runtimeDependencyPackageResource package)
+                                                ("native observation version=" <> Text.pack (show (expected identity)))
+                                                ("native observation version=" <> Text.pack (show observed))
+                                                "reconcile the provider identity before using its dependency"
+                                            )
+                                        )
   where
     expected = identityObservationVersion . Text.unpack . objectIdentityText
     failure refusal = Left (Failure (FailureDetail "fresh provider dependency probe" refusal ReprobeBeforeRetry))
@@ -1217,8 +1269,8 @@ settleProviderReady
     (PreparedProviderReady binding managed startable prepared)
     (ProviderReadyCallResult observation) =
         case observation of
-            ProviderReadyObserved generation -> ProviderRunningAdvance startable <$> completeProviderPhaseAdvance managed prepared generation
-            ProviderReadyAlready generation -> ProviderRunningAdvance startable <$> completeProviderPhaseAdvance managed prepared generation
+            ProviderReadyObserved generation -> completeProviderPhaseAdvance managed prepared generation (ProviderRunningAdvance startable)
+            ProviderReadyAlready generation -> completeProviderPhaseAdvance managed prepared generation (ProviderRunningAdvance startable)
             ProviderReadyNotReady reason -> phaseNotAtTarget "reconcile provider ready" reason
             ProviderReadyAbsent -> phaseAbsent "reconcile provider ready"
             ProviderReadyReplaced generation foreignState ->
@@ -1241,16 +1293,21 @@ completeProviderPhaseAdvance ::
         attempt
         journalVersion ->
     Word64 ->
-    Either ReconcileError (ManagedProviderHandle scope planId backendId providerId toPhase)
+    ( ManagedProviderHandle scope planId backendId providerId toPhase ->
+      PhaseAdvance scope planId providerId ProviderResource toPhase ->
+      result
+    ) ->
+    Either ReconcileError result
 completeProviderPhaseAdvance
     (ManagedProviderHandle origin _ _)
     prepared
-    observedGeneration = do
+    observedGeneration
+    consume = do
         advanced <- completePreparedPhaseTransition prepared observedGeneration
         withPhaseAdvance advanced $ \handle receipt _verified -> do
             let successor = ManagedProviderHandle origin handle receipt
             validateManagedProviderHandle successor
-            Right successor
+            Right (consume successor advanced)
 
 validateProviderStartable ::
     ManagedProviderHandle scope planId backendId providerId fromPhase ->
@@ -1290,14 +1347,32 @@ providerStartTransition handle startable =
         ProvisionedProviderStartable _ _ -> planProviderBoot handle
         StoppedProviderStartable _ _ -> planRestart handle
 
+-- | Describe the exact boot or restart to journal for this provider.
+describeProviderReadyEffect ::
+    StepExecution scope planId ->
+    PlannedResource scope planId providerId ProviderResource providerFrame ->
+    ManagedProviderHandle scope planId backendId providerId fromPhase ->
+    ProviderStartable scope planId backendId providerId fromPhase ->
+    Either ReconcileError (Text, Text, Text)
+describeProviderReadyEffect execution planned managed@(ManagedProviderHandle origin handle receipt) startable = do
+    validateProviderStartable managed startable
+    transition <- providerStartTransition handle startable
+    let digest = providerReadyCallDigest (providerOriginBackendBinding origin) startable
+    descriptor <- plannedNodePhaseOperation execution planned handle receipt transition digest
+    operationEffectCoordinates descriptor
+
 providerReadyCallDigest ::
     ProviderBackendBinding backendId ->
     ProviderStartable scope planId backendId providerId fromPhase ->
     Text
 providerReadyCallDigest backend startable =
     case startable of
-        ProvisionedProviderStartable _ _ -> providerCallDigest "provider:boot-ready/v2" backend
+        ProvisionedProviderStartable _ _ -> providerBootCallDigest backend
         StoppedProviderStartable _ _ -> providerCallDigest "provider:restart-ready/v2" backend
+
+-- | Describe initial readiness for this exact resolved provider binding.
+providerBootCallDigest :: ProviderBackendBinding backendId -> Text
+providerBootCallDigest = providerCallDigest "provider:boot-ready/v2"
 
 startableKey :: ProviderStartable scope planId backendId providerId fromPhase -> Text
 startableKey startable =
@@ -1342,10 +1417,7 @@ withPreparedProviderStop ::
     Either ReconcileError result
 withPreparedProviderStop execution planned managed@(ManagedProviderHandle origin handle receipt) gate consume = do
     transition <- planStop handle
-    let callDigest =
-            providerCallDigest
-                "provider:stop/v2"
-                (providerOriginBackendBinding origin)
+    let callDigest = providerStopCallDigest origin
     binding <- providerBindingFromManaged execution managed callDigest
     prepareProviderPhase
         execution
@@ -1363,6 +1435,20 @@ withPreparedProviderStop execution planned managed@(ManagedProviderHandle origin
                     prepared
                 )
         )
+
+-- | Describe the exact stop to journal for this managed running provider.
+describeProviderStopEffect ::
+    StepExecution scope planId ->
+    PlannedResource scope planId providerId ProviderResource providerFrame ->
+    ManagedProviderHandle scope planId backendId providerId Running ->
+    Either ReconcileError (Text, Text, Text)
+describeProviderStopEffect execution planned (ManagedProviderHandle origin handle receipt) = do
+    transition <- planStop handle
+    descriptor <- plannedNodePhaseOperation execution planned handle receipt transition (providerStopCallDigest origin)
+    operationEffectCoordinates descriptor
+
+providerStopCallDigest :: ProviderOriginBinding scope planId backendId providerId -> Text
+providerStopCallDigest = providerCallDigest "provider:stop/v2" . providerOriginBackendBinding
 
 preparedProviderStopBinding ::
     PreparedProviderStop scope planId backendId providerId operationKey callDigest attempt journalVersion ->
@@ -1382,8 +1468,8 @@ settleProviderStop
     (PreparedProviderStop binding managed prepared)
     (ProviderStopCallResult observation) =
         case observation of
-            ProviderStopped generation -> ProviderStoppedAdvance <$> completeProviderPhaseAdvance managed prepared generation
-            ProviderAlreadyStopped generation -> ProviderStoppedAdvance <$> completeProviderPhaseAdvance managed prepared generation
+            ProviderStopped generation -> completeProviderPhaseAdvance managed prepared generation (const . ProviderStoppedAdvance)
+            ProviderAlreadyStopped generation -> completeProviderPhaseAdvance managed prepared generation (const . ProviderStoppedAdvance)
             ProviderStopStillRunning reason -> phaseNotAtTarget "stop provider" reason
             ProviderStopAbsent -> phaseAbsent "stop provider"
             ProviderStopReplaced generation foreignState ->
@@ -1423,10 +1509,7 @@ withPreparedProviderDelete ::
     Either ReconcileError result
 withPreparedProviderDelete execution planned managed@(ManagedProviderHandle origin handle receipt) gate consume = do
     transition <- planDestroy handle
-    let callDigest =
-            providerCallDigest
-                "provider:delete/v2"
-                (providerOriginBackendBinding origin)
+    let callDigest = providerDeleteCallDigest origin
     binding <- providerBindingFromManaged execution managed callDigest
     prepareProviderPhase
         execution
@@ -1444,6 +1527,20 @@ withPreparedProviderDelete execution planned managed@(ManagedProviderHandle orig
                     prepared
                 )
         )
+
+-- | Describe the exact deletion to journal for this managed stopped provider.
+describeProviderDeleteEffect ::
+    StepExecution scope planId ->
+    PlannedResource scope planId providerId ProviderResource providerFrame ->
+    ManagedProviderHandle scope planId backendId providerId Stopped ->
+    Either ReconcileError (Text, Text, Text)
+describeProviderDeleteEffect execution planned (ManagedProviderHandle origin handle receipt) = do
+    transition <- planDestroy handle
+    descriptor <- plannedNodePhaseOperation execution planned handle receipt transition (providerDeleteCallDigest origin)
+    operationEffectCoordinates descriptor
+
+providerDeleteCallDigest :: ProviderOriginBinding scope planId backendId providerId -> Text
+providerDeleteCallDigest = providerCallDigest "provider:delete/v2" . providerOriginBackendBinding
 
 preparedProviderDeleteBinding ::
     PreparedProviderDelete scope planId backendId providerId operationKey callDigest attempt journalVersion ->
@@ -1464,9 +1561,9 @@ settleProviderDelete
     (ProviderDeleteCallResult observation) =
         case observation of
             ProviderDeleted ->
-                ProviderDestroyedAdvance <$> completeProviderPhaseAdvance managed prepared (preparedProviderBindingGeneration binding)
+                completeProviderPhaseAdvance managed prepared (preparedProviderBindingGeneration binding) (const . ProviderDestroyedAdvance)
             ProviderAlreadyDeleted ->
-                ProviderDestroyedAdvance <$> completeProviderPhaseAdvance managed prepared (preparedProviderBindingGeneration binding)
+                completeProviderPhaseAdvance managed prepared (preparedProviderBindingGeneration binding) (const . ProviderDestroyedAdvance)
             ProviderDeleteStillPresent generation
                 | generation /= preparedProviderBindingGeneration binding ->
                     phaseReplacement

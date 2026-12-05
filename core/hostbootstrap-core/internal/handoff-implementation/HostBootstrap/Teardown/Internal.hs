@@ -47,7 +47,6 @@ import Data.Word (Word64)
 import HostBootstrap.Authority
 import HostBootstrap.Authority.Kernel (rootAuthorityStoreIdentity)
 import HostBootstrap.Handoff
-import qualified HostBootstrap.Handoff.Rooted as RootedWire
 import HostBootstrap.Handoff.Internal (
     RecoverySigningKernel,
     consumeRecoverySigningKernel,
@@ -59,16 +58,17 @@ import HostBootstrap.Handoff.Recovery (
     renderRecoveryChildPackageKernel,
     withRecoveryChildPackageKernel,
  )
+import qualified HostBootstrap.Handoff.Rooted as RootedWire
 import HostBootstrap.Lifecycle.Context (ValidatedLifecycleContext)
 import HostBootstrap.Lifecycle.Context.Internal (withValidatedRootLifecycleContext)
 import HostBootstrap.Lifecycle.Mode
 import qualified HostBootstrap.Lifecycle.Plan as Plan
 import HostBootstrap.Lifecycle.RootedPlan (
-    RootedPlanCatalog,
-    withRootedPlanCatalogEdgeKernel,
-    ParentFrameId (ParentFrameId),
     ChildFrameId (ChildFrameId),
     ConfigDigest (ConfigDigest),
+    ParentFrameId (ParentFrameId),
+    RootedPlanCatalog,
+    withRootedPlanCatalogEdgeKernel,
  )
 import HostBootstrap.Lift.Context (LiftContext, liftContextFromLayers, liftLayers)
 import HostBootstrap.ProjectPlan
@@ -97,15 +97,17 @@ decideReverseRequestKernel frame forest prepared pending offered terminal input 
             | existing == binding -> Right Nothing
             | otherwise -> Left "the reverse frame already retains another handoff offer"
     Right request ->
-        RootedWire.withRootedLifecycleRequestKernel request
+        RootedWire.withRootedLifecycleRequestKernel
+            request
             (const (Right Nothing))
             (\_ _ _ _ _ _ -> checkNext)
             (\_ _ _ _ _ _ body -> Just <$> settle body)
-            (\_ _ _ _ _ _ body -> case pending of
+            ( \_ _ _ _ _ _ body -> case pending of
                 Nothing -> Left "no completed descent awaits this result"
                 Just expected
                     | expected == body -> Right Nothing
-                    | otherwise -> Left "the descent result differs from the completed child")
+                    | otherwise -> Left "the descent result differs from the completed child"
+            )
             (\_ _ _ _ _ _ -> checkClose)
             (\_ _ _ _ _ _ -> if terminal then Right Nothing else Left "no FrameComplete has been issued for this session")
   where
@@ -113,11 +115,16 @@ decideReverseRequestKernel frame forest prepared pending offered terminal input 
         eliminateTeardownProgress
             (nextTeardownWork forest)
             (const (Left "the frame is complete; CloseFrame is required"))
-            ( \point -> withTeardownAuthorization point
-                (const (Right Nothing))
-                (\_ work -> eliminateTeardownWork work
-                    (\local -> maybe (Right Nothing) Left (lookup (localWorkKey local) (teardownForestFailures forest)))
-                    (const (Right Nothing)))
+            ( \point ->
+                withTeardownAuthorization
+                    point
+                    (const (Right Nothing))
+                    ( \_ work ->
+                        eliminateTeardownWork
+                            work
+                            (\local -> maybe (Right Nothing) Left (lookup (localWorkKey local) (teardownForestFailures forest)))
+                            (const (Right Nothing))
+                    )
             )
     checkClose =
         eliminateTeardownProgress
@@ -722,8 +729,11 @@ withBoundReverseDescentKernel kernel =
         require "the recovery offer binding is not canonical" (bindingBytes == renderHandoffBinding binding)
         require "the recovery offer project differs" (handoffInstalledProject binding == rootAuthorityProjectName root)
         either (Left . refusal) Right $
-            validateRecoveryOfferScope productionScopeTag harnessScopeTagFor
-                (acquisitionJournalStableScope journal) (handoffScope binding)
+            validateRecoveryOfferScope
+                productionScopeTag
+                harnessScopeTagFor
+                (acquisitionJournalStableScope journal)
+                (handoffScope binding)
         require "the recovery offer store differs" (handoffStoreIdentity binding == rootAuthorityStoreIdentity root)
         require "the recovery offer broker differs" (handoffBrokerGeneration binding == brokerEpochWord (rootAuthorityEpoch root))
         require "the recovery offer verb differs" (handoffVerb binding == projectVerbName verb)

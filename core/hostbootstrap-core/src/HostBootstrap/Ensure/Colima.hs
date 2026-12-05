@@ -26,6 +26,7 @@ module HostBootstrap.Ensure.Colima (
     ColimaWallObservation,
     PreparedColimaWallCall,
     prepareColimaWallCall,
+    prepareColimaWallCallWithGate,
     preparedColimaProfileName,
     runPreparedColimaWallCall,
     LiveColimaWall,
@@ -41,6 +42,7 @@ module HostBootstrap.Ensure.Colima (
     withColimaCleanupAuthority,
     PreparedColimaCleanupCall,
     prepareColimaCleanupCall,
+    prepareColimaCleanupCallWithGate,
     runColimaCleanup,
     validColimaProjectProfileName,
     colimaSocketNamespaceFits,
@@ -50,7 +52,7 @@ where
 #if !defined(mingw32_HOST_OS)
 import Control.Exception (IOException, try)
 #endif
-import Data.Bifunctor (first)
+import Data.Bifunctor (first, second)
 import qualified Data.ByteString as ByteString.Strict
 import Data.Char (isAsciiLower, isDigit)
 import qualified Data.Map.Strict as Map
@@ -81,12 +83,12 @@ import HostBootstrap.Digest (sha256Hex)
 import HostBootstrap.Effect.Interpreter (resolveLaunch)
 import HostBootstrap.Effect.Run (CapturedRun (..))
 import HostBootstrap.Effect.Vocabulary (HostCommand)
-import qualified HostBootstrap.Ensure.Colima.Backend.Identity as ColimaIdentity
 import HostBootstrap.Ensure.Colima.Backend.Identity (colimaOwnerToken, originRecordName)
+import qualified HostBootstrap.Ensure.Colima.Backend.Identity as ColimaIdentity
 import HostBootstrap.Ensure.Colima.Backend.Names (
+    colimaHomePath,
     deriveColimaNames,
     validColimaProjectProfileName,
-    colimaHomePath,
  )
 import HostBootstrap.Ensure.Colima.Backend.Resolver (
     TrustedAppleBrew,
@@ -111,8 +113,8 @@ import HostBootstrap.Ensure.Colima.Backend.Resolver.Install (
 import HostBootstrap.Ensure.Colima.Backend.Runner (BackendNamespace (..), BoundedToolResult (..), runBoundedTool, runShippedCommand)
 import HostBootstrap.Ensure.Colima.Command (DockerContextName, dockerContextForProfile, dockerContextNameText, mkColimaProfile, mkColimaStartArguments)
 import HostBootstrap.Ensure.Colima.Observation (
-    ColimaWallObservation (..),
     ColimaOwnedObservation (..),
+    ColimaWallObservation (..),
     ExpectedColimaWall (..),
  )
 import HostBootstrap.Ensure.Colima.Ownership (
@@ -122,11 +124,11 @@ import HostBootstrap.Ensure.Colima.Ownership (
     ColimaProfileMutationFault (..),
     ColimaStartedObservation (..),
     acquireManagedColimaProfileWith,
-    colimaMutationAcquireObservation,
     cleanupManagedColimaProfileWith,
+    colimaMutationAcquireObservation,
     runManagedColimaDockerWith,
  )
-import HostBootstrap.Ensure.Colima.Report (ColimaInstance (..), ColimaDockerRun (..), colimaDockerRunResult, ColimaInstallPolicy (..), ColimaResolutionChoice (..), colimaResolutionChoice, colimaCleanupCompletion)
+import HostBootstrap.Ensure.Colima.Report (ColimaDockerRun (..), ColimaInstallPolicy (..), ColimaInstance (..), ColimaResolutionChoice (..), colimaCleanupCompletion, colimaDockerRunResult, colimaResolutionChoice)
 import HostBootstrap.Ensure.Colima.Settlement.Internal (ColimaWallSettlementObservation (..), withColimaWallSettlement)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (HostTool (Colima, Docker, Lima), mkAbsExe)
@@ -171,14 +173,16 @@ import HostBootstrap.Reconcile (
     UnsupportedDetail (..),
     completePreparedPhaseTransition,
     completePreparedProviderStart,
-    withPreparedProviderStartParts,
-    withReconcileResult,
+    operationEffectCoordinates,
     ownershipReceiptOperationKey,
     planProviderForceDestroy,
+    plannedProjectOperation,
     plannedProjectPhaseOperation,
     resourceHandleGeneration,
     withPreparedProviderStart,
+    withPreparedProviderStartParts,
     withPreparedZeroDependencyPhaseTransition,
+    withReconcileResult,
  )
 import HostBootstrap.Substrate (detect, isAppleSilicon)
 import System.Exit (ExitCode (..))
@@ -287,35 +291,90 @@ prepareColimaWallCall ::
             )
         )
 prepareColimaWallCall plan providerResource providerHandle derivedTopology validated capability wall fit partition reservation gate =
+    prepareColimaWallCallWithGate
+        plan
+        providerResource
+        providerHandle
+        derivedTopology
+        validated
+        capability
+        wall
+        fit
+        partition
+        reservation
+        (\_ _ -> pure (Right gate))
+
+-- | Select a journal gate for the exact acquisition described by the admitted wall.
+prepareColimaWallCallWithGate ::
+    ProjectPlan scope specDigest planId configId cfg ->
+    PlannedResource scope planId providerResourceId ProviderResource providerFrame ->
+    ResourceHandle scope planId providerResourceId ProviderResource Unclassified Observed ->
+    DerivedTopology scope planId ->
+    ValidatedBudget scope planId budgetId ->
+    ProviderBudgetCapability scope planId ColimaProvider capabilityId ->
+    ProviderWallSpec scope planId budgetId ColimaProvider capabilityId wallSpecId ->
+    VerifiedWorkloadFit scope planId budgetId ColimaProvider capabilityId wallSpecId workloadSetId ->
+    BudgetPartition scope planId budgetId ColimaProvider capabilityId wallSpecId workloadSetId partitionId ->
+    ProviderWallReservation
+        scope
+        planId
+        budgetId
+        ColimaProvider
+        capabilityId
+        wallSpecId
+        workloadSetId
+        partitionId
+        reservationId
+        fence ->
+    (Word64 -> (Text.Text, Text.Text, Text.Text) -> IO (Either ReconcileError PreparedGate)) ->
+    IO
+        ( Either
+            ReconcileError
+            ( PreparedColimaWallCall
+                scope
+                specDigest
+                planId
+                configId
+                providerResourceId
+                providerFrame
+                budgetId
+                capabilityId
+                wallSpecId
+                workloadSetId
+                partitionId
+                reservationId
+                fence
+            )
+        )
+prepareColimaWallCallWithGate plan providerResource providerHandle derivedTopology validated capability wall fit partition reservation selectGate =
     case prepareBudgetCall of
         Left err -> pure (Left err)
         Right (profileName, namespaceKey, ownerToken, stateRoot, recordPath, prepared) -> do
             let callDigest = colimaAcquireCallDigest profileName namespaceKey ownerToken recordPath prepared
-            if preparedGateFence gate /= providerWallCallFence prepared
-                then
-                    pure
-                        ( Left
-                            ( Conflict
-                                ( ConflictDetail
-                                    (plannedResourceKey providerResource)
-                                    ("prepared provider fence " <> Text.pack (show (providerWallCallFence prepared)))
-                                    ("journal gate fence " <> Text.pack (show (preparedGateFence gate)))
-                                    "record this exact provider wall operation at the reservation fence"
-                                )
-                            )
-                        )
-                else
-                    let invocationDigest = colimaInvocationDigest callDigest gate
-                     in pure $
-                            withPreparedProviderStart plan providerResource providerHandle callDigest gate $ \start ->
-                                PreparedColimaWallCall
-                                    profileName
-                                    namespaceKey
-                                    ownerToken
-                                    stateRoot
-                                    recordPath
-                                    prepared
-                                    (PreparedColimaOperation invocationDigest start)
+                fence = providerWallCallFence prepared
+            case plannedProjectOperation plan providerResource providerHandle callDigest >>= operationEffectCoordinates of
+                Left err -> pure (Left err)
+                Right coordinates -> do
+                    selected <- selectGate fence coordinates
+                    pure $ do
+                        gate <- selected
+                        checkColimaGateFence
+                            providerResource
+                            "prepared provider fence "
+                            "journal gate fence "
+                            "record this exact provider wall operation at the reservation fence"
+                            fence
+                            gate
+                        let invocationDigest = colimaInvocationDigest callDigest gate
+                        withPreparedProviderStart plan providerResource providerHandle callDigest gate $ \start ->
+                            PreparedColimaWallCall
+                                profileName
+                                namespaceKey
+                                ownerToken
+                                stateRoot
+                                recordPath
+                                prepared
+                                (PreparedColimaOperation invocationDigest start)
   where
     prepareBudgetCall = do
         let snapshot = renderSnapshot plan
@@ -379,8 +438,12 @@ colimaAcquireCallDigest ::
     Text.Text
 colimaAcquireCallDigest profileName namespaceKey owner recordPath prepared =
     ColimaIdentity.colimaAcquireCallDigest
-        profileName namespaceKey owner recordPath
-        (providerWallCallFence prepared) (providerWallCallArgs prepared)
+        profileName
+        namespaceKey
+        owner
+        recordPath
+        (providerWallCallFence prepared)
+        (providerWallCallArgs prepared)
 
 colimaInvocationDigest :: Text.Text -> PreparedGate -> String
 colimaInvocationDigest callDigest gate =
@@ -663,7 +726,8 @@ discoverDirectColimaBackend ::
     PreparedColimaWallCall scope specDigest planId configId providerResourceId providerFrame budgetId capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
     IO (Either ReconcileError ColimaOwnershipBackend)
 discoverDirectColimaBackend call = do
-    discoverDirectColimaBackendAt ColimaMayInstall
+    discoverDirectColimaBackendAt
+        ColimaMayInstall
         (preparedColimaRecordPath call)
         (preparedColimaProfileName call)
         (preparedColimaNamespaceKey call)
@@ -767,8 +831,9 @@ ownershipBackendFromToolchain toolchain home recordPath profileName namespaceKey
                     , ownershipNamespace = ownershipNamespaceFor toolchain home recordPath namespaceKey
                     }
 
--- | The Darwin socket ceiling is a byte bound, independent of the gate host.
--- It is checked before the backend can grant profile-mutation authority.
+{- | The Darwin socket ceiling is a byte bound, independent of the gate host.
+It is checked before the backend can grant profile-mutation authority.
+-}
 colimaSocketNamespaceFits :: FilePath -> String -> String -> Bool
 colimaSocketNamespaceFits home namespaceKey profileName = socketPathBytes < 104
   where
@@ -885,7 +950,8 @@ preparedColimaOwner (PreparedColimaWallCall _ _ owner _ _ _ _) = owner
 bindColimaOwner :: String -> ColimaOwnershipBackend -> String
 bindColimaOwner ownerSeed backend =
     ColimaIdentity.bindColimaOwner
-        ownerSeed (ownershipNamespace backend)
+        ownerSeed
+        (ownershipNamespace backend)
         (trustedAppleToolchainFingerprint (ownershipToolchain backend))
 
 acquireObservation ::
@@ -1180,7 +1246,7 @@ runLiveColimaDocker live args = do
             result <- case configured of
                 Left err -> pure (Left (show err))
                 Right config ->
-                    fmap (first show . fmap (\(captured, postFailure) -> (captured, show <$> postFailure))) $
+                    fmap (first show . fmap (second (show <$>))) $
                         runManagedColimaDockerWith
                             (interpretNativeColima config (ownedNamespace owned))
                             (ownedStateRoot owned)
@@ -1295,33 +1361,64 @@ prepareColimaCleanupCall ::
             ReconcileError
             (PreparedColimaCleanupCall scope specDigest planId configId providerResourceId providerFrame wallSpecId wallEpoch fence)
         )
-prepareColimaCleanupCall plan planned gate authority@(ColimaCleanupAuthority _ _ _machineEpoch handle receipt fenceValue)
-    | preparedGateFence gate /= fenceValue =
-        pure
-            ( Left
-                ( Conflict
-                    ( ConflictDetail
-                        (plannedResourceKey planned)
-                        ("cleanup gate fence " <> Text.pack (show fenceValue))
-                        ("cleanup gate fence " <> Text.pack (show (preparedGateFence gate)))
-                        "journal the exact force-destroy operation at the retained wall fence"
-                    )
+prepareColimaCleanupCall plan planned gate authority =
+    prepareColimaCleanupCallWithGate plan planned authority (\_ _ -> pure (Right gate))
+
+-- | Select a journal gate for the force-destroy effect held by the live wall.
+prepareColimaCleanupCallWithGate ::
+    ProjectPlan scope specDigest planId configId cfg ->
+    PlannedResource scope planId providerResourceId ProviderResource providerFrame ->
+    ColimaCleanupAuthority scope specDigest planId configId providerResourceId providerFrame wallSpecId wallEpoch fence ->
+    (Word64 -> (Text.Text, Text.Text, Text.Text) -> IO (Either ReconcileError PreparedGate)) ->
+    IO
+        ( Either
+            ReconcileError
+            (PreparedColimaCleanupCall scope specDigest planId configId providerResourceId providerFrame wallSpecId wallEpoch fence)
+        )
+prepareColimaCleanupCallWithGate plan planned authority@(ColimaCleanupAuthority _ _ _ handle receipt fence) selectGate =
+    case effect of
+        Left err -> pure (Left err)
+        Right (transition, descriptor, coordinates) -> do
+            selected <- selectGate fence coordinates
+            pure $ do
+                gate <- selected
+                checkColimaGateFence
+                    planned
+                    "cleanup gate fence "
+                    "cleanup gate fence "
+                    "journal the exact force-destroy operation at the retained wall fence"
+                    fence
+                    gate
+                withPreparedZeroDependencyPhaseTransition handle receipt transition descriptor gate $ \prepared ->
+                    PreparedColimaCleanupCall authority gate prepared (colimaCleanupInvocationDigest callDigest gate)
+  where
+    callDigest = colimaCleanupCallDigest authority
+    effect = do
+        transition <- planProviderForceDestroy handle
+        descriptor <- plannedProjectPhaseOperation plan planned handle receipt transition callDigest
+        coordinates <- operationEffectCoordinates descriptor
+        pure (transition, descriptor, coordinates)
+
+checkColimaGateFence ::
+    PlannedResource scope planId id ProviderResource frame ->
+    Text.Text ->
+    Text.Text ->
+    Text.Text ->
+    Word64 ->
+    PreparedGate ->
+    Either ReconcileError ()
+checkColimaGateFence planned expected observed remedy fence gate
+    | preparedGateFence gate == fence = Right ()
+    | otherwise =
+        Left
+            ( Conflict
+                ( ConflictDetail
+                    (plannedResourceKey planned)
+                    (expected <> Text.pack (show fence))
+                    (observed <> Text.pack (show (preparedGateFence gate)))
+                    remedy
                 )
             )
-    | otherwise =
-        case planProviderForceDestroy handle of
-            Left err -> pure (Left err)
-            Right transition ->
-                case plannedProjectPhaseOperation plan planned handle receipt transition (colimaCleanupCallDigest authority) of
-                    Left err -> pure (Left err)
-                    Right descriptor ->
-                        pure $
-                            withPreparedZeroDependencyPhaseTransition handle receipt transition descriptor gate $ \prepared ->
-                                PreparedColimaCleanupCall
-                                    authority
-                                    gate
-                                    prepared
-                                    (colimaCleanupInvocationDigest (colimaCleanupCallDigest authority) gate)
 
 colimaCleanupInvocationDigest :: Text.Text -> PreparedGate -> String
 colimaCleanupInvocationDigest callDigest gate =

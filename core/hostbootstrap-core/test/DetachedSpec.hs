@@ -38,9 +38,9 @@ import HostBootstrap.Detached (
     detachedLaunchCommandLine,
     detachedOutputSinkPath,
     detachedWorkingDirectoryPath,
+    liftDetachedIO,
     mkDetachedOutputSink,
     mkDetachedWorkingDirectory,
-    liftDetachedIO,
     renderDetachedLaunchError,
     terminateDetachedChild,
     withDetachedChild,
@@ -220,7 +220,8 @@ launchedChildDoesTheLawfulThing =
                     assertBool
                         ("standard error did not reach the sink; retained output was:\n" ++ retained)
                         (stderrMarker `isInfixOf` retained)
-                    assertBool "the child received different arguments"
+                    assertBool
+                        "the child received different arguments"
                         (("detached-probe: arguments=" <> show [childProbeFlag, "stdio"]) `isInfixOf` retained)
                     onDisk <- readFile sinkPath
                     assertBool

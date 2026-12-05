@@ -139,6 +139,7 @@ import HostBootstrap.Handoff.Receiver.Internal (
     receivedEdgeRequestId,
     stopReceivedEdgeAnnouncement,
  )
+import HostBootstrap.Lifecycle.Recovery (decodeRecoveryAdapterWire, isRecoveryAdapterWire)
 
 -- ---------------------------------------------------------------------------
 -- The exchange
@@ -372,7 +373,8 @@ withProviderDependencyClientKernel edge use = do
         case incoming of
             Right message
                 | protocolMessageRequestId message == requestId
-                    && protocolMessageTag message == RefusedTag -> stopReceivedEdgeAnnouncement edge
+                    && protocolMessageTag message == RefusedTag ->
+                    stopReceivedEdgeAnnouncement edge
             _ -> pure ()
         pure incoming
     receivePackage = do
@@ -742,6 +744,16 @@ classifyVerified authenticated channel requestId active key evidence verified us
                 ( withVerifiedRecoveryChildPackage verified rooted $ \package _childConfig adapter ->
                     (package, adapter)
                 )
+        if isRecoveryAdapterWire adapter
+            then case decodeRecoveryAdapterWire adapter of
+                Left reason -> failAttempt (ReceiverWrongEdge reason)
+                Right (_setDigest, frame, kind, revision)
+                    | frame /= handoffChildFrame binding ->
+                        failAttempt (ReceiverWrongEdge "the recovered-frame adapter names a different child frame")
+                    | kind `notElem` ["preserve", "core-managed", "project-managed", "step-declared"] || revision /= 1 ->
+                        failAttempt (ReceiverWrongEdge "the recovered-frame adapter is not in the core's closed table")
+                    | otherwise -> pure ()
+            else pure ()
         inputAction <-
             fromHandoff
                 ( withRecoveryProjectionBindingInput
@@ -872,11 +884,12 @@ recordProgress ::
     IORef (Word64, Maybe ChildProtocolState) -> ProtocolMessage -> ChildProtocolState -> IO ()
 recordProgress active message state =
     atomicModifyIORef' active $ \(_, current) ->
-        ( ( protocolMessageRequestId message
-          , case current of
+        (
+            ( protocolMessageRequestId message
+            , case current of
                 Nothing -> Nothing
                 Just _ -> if childProtocolFinished state then Nothing else Just state
-          )
+            )
         , ()
         )
 

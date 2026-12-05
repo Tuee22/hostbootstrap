@@ -9,12 +9,12 @@ module HostBootstrap.Teardown.Preparation (
     renderReverseAdapterKernel,
 ) where
 
+import Data.Bits (shiftR)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import Data.List (nub)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Bits (shiftR)
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
 

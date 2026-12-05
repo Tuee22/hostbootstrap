@@ -28,6 +28,7 @@ module HostBootstrap.Substrate.Provider.Alias (
     guestAliasOwnershipTransaction,
     shippedAliasFailureRecovery,
     PreparedGuestAliasCall,
+    guestAliasCallDigest,
     withPreparedGuestAliasCall,
     AliasCallObservation,
     AliasCallResult,
@@ -73,15 +74,9 @@ import HostBootstrap.Lifecycle.Execution (
     StepExecution,
     stepExecutionTakeProjectedGate,
  )
-import HostBootstrap.Lifecycle.Prepared (PreparedGate)
+import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateJournalVersion)
+import HostBootstrap.Lifecycle.Prepared.Internal (GateUnknownPhase (GateUnknownPhase), effectBindingPendingPhase, preparedGateEffect)
 import HostBootstrap.Lift (LiftContext, SelfRef)
-import HostBootstrap.Substrate.Provider.Backend (
-    RootedAliasTarget,
-    checkRootedAliasTargetRecords,
-    rootedAliasTargetContext,
-    rootedAliasTargetPaths,
- )
-import HostBootstrap.Protected (ProtectedStore)
 import HostBootstrap.Ownership.Object (
     ConflictReport,
     Origin (..),
@@ -90,21 +85,21 @@ import HostBootstrap.Ownership.Object (
 import qualified HostBootstrap.Ownership.Object as Ownership
 import HostBootstrap.Ownership.Shipped (
     ShippedAct (..),
-    ShippedOutcome (..),
-    ShippedFailure (..),
     ShippedAuthorityPath,
-    ShippedTargetPath,
+    ShippedFailure (..),
     ShippedLinkTargetPath,
+    ShippedOutcome (..),
     ShippedOwnership,
+    ShippedTargetPath,
     mkShippedAuthorityPath,
-    mkShippedTargetPath,
     mkShippedLinkTargetPath,
+    mkShippedOwnership,
+    mkShippedTargetPath,
+    shipOwnedTransaction,
     shippedLinkTargetPath,
     shippedTargetPath,
-    mkShippedOwnership,
-    shipOwnedTransaction,
  )
-import HostBootstrap.Protected (RecordKey, mkRecordKey, protectedErrorMessage)
+import HostBootstrap.Protected (ProtectedStore, RecordKey, mkRecordKey, protectedErrorMessage)
 import HostBootstrap.Reconcile (
     BackendReconcileObservation (..),
     ChangeView,
@@ -134,10 +129,10 @@ import HostBootstrap.Reconcile (
     completePreparedUnchanged,
     completeReconcile,
     emptyDependencySnapshot,
+    ownershipReceiptOperationKey,
     plannedGuestAliasOperation,
     plannedResourceKey,
     plannedResourcePlanDigest,
-    ownershipReceiptOperationKey,
     resourceHandleGeneration,
     resourceHandleKey,
     resourceHandleObservationVersion,
@@ -147,6 +142,7 @@ import HostBootstrap.Reconcile (
     withNodeObservedResource,
     withPreparedOperation,
     withReconcileResult,
+    withStepExecutionOperationEffect,
  )
 import HostBootstrap.Substrate.Provider (
     GuestProviderDiscovery (..),
@@ -156,6 +152,12 @@ import HostBootstrap.Substrate.Provider (
     providerCapabilityDiscovery,
     providerCapabilityGeneration,
     providerCapabilityLiftContext,
+ )
+import HostBootstrap.Substrate.Provider.Backend (
+    RootedAliasTarget,
+    checkRootedAliasTargetRecords,
+    rootedAliasTargetContext,
+    rootedAliasTargetPaths,
  )
 import HostBootstrap.Substrate.Provider.Dependency.Internal (
     ProviderShareDependency,
@@ -244,12 +246,13 @@ trimGuestPath :: FilePath -> FilePath
 trimGuestPath "/" = "/"
 trimGuestPath value = reverse (dropWhile (== '/') (reverse value))
 
-aliasCallDigest ::
-    ProviderOriginBinding scope planId backendId providerId ->
-    ResourceHandle scope planId shareId DurableShareResource Managed Provisioned ->
+-- | Describe the alias call for the exact provider and mounted share.
+guestAliasCallDigest ::
+    ManagedProviderHandle scope planId backendId providerId Running ->
+    ManagedProviderShareHandle scope planId backendId providerId shareId Provisioned ->
     GuestAliasSpec ->
     Text
-aliasCallDigest origin share spec =
+guestAliasCallDigest (ManagedProviderHandle origin _ _) (ManagedProviderShareHandle _ share _ _) spec =
     "guest-alias:"
         <> sizedText (providerOriginOwner origin)
         <> ":"
@@ -309,7 +312,26 @@ withPreparedGuestAliasCall ::
       result
     ) ->
     IO (Either ReconcileError result)
-withPreparedGuestAliasCall
+withPreparedGuestAliasCall = withPreparedAliasOperation Nothing
+
+withPreparedAliasOperation ::
+    Maybe (StepExecution scope planId) ->
+    StrongAliasBackend scope planId providerId backendId capabilityId ->
+    ManagedProviderHandle scope planId backendId providerId Running ->
+    ManagedProviderShareHandle scope planId backendId providerId shareId Provisioned ->
+    PlannedResource scope planId aliasId DurableAliasResource aliasFrame ->
+    PlannedEdge scope planId aliasId DurableAliasResource aliasFrame shareId DurableShareResource shareFrame ->
+    ResourceHandle scope planId aliasId DurableAliasResource Unclassified Observed ->
+    DependencyProbe scope planId shareId DurableShareResource readiness ->
+    GuestAliasSpec ->
+    PreparedGate ->
+    ( forall operationKey callDigest attempt journalVersion.
+      PreparedGuestAliasCall scope planId providerId backendId capabilityId aliasId shareId operationKey callDigest attempt journalVersion ->
+      result
+    ) ->
+    IO (Either ReconcileError result)
+withPreparedAliasOperation
+    execution
     backend
     managedProvider@(ManagedProviderHandle providerOrigin providerHandle providerReceipt)
     managedShare@(ManagedProviderShareHandle shareOrigin shareHandle shareReceipt _)
@@ -365,28 +387,24 @@ withPreparedGuestAliasCall
                         planned
                         edge
                         aliasHandle
-                        (aliasCallDigest providerOrigin shareHandle spec) of
+                        (guestAliasCallDigest managedProvider managedShare spec) of
                         Left err -> pure (Left err)
                         Right descriptor ->
-                            withPreparedOperation
-                                descriptor
-                                ( withDependencySnapshotEntry
-                                    shareHandle
-                                    shareProbe
-                                    emptyDependencySnapshot
-                                )
-                                gate
-                                ( \prepared preconditions ->
-                                    consume
-                                        ( PreparedGuestAliasCall
-                                            spec
-                                            managedProvider
-                                            managedShare
-                                            aliasHandle
-                                            prepared
-                                            preconditions
-                                        )
-                                )
+                            let snapshot = withDependencySnapshotEntry shareHandle shareProbe emptyDependencySnapshot
+                                deliver active observed =
+                                    withPreparedOperation descriptor snapshot active $ \prepared preconditions ->
+                                        consume (PreparedGuestAliasCall spec managedProvider managedShare observed prepared preconditions)
+                             in case (execution, preparedGateEffect gate) of
+                                    (Just step, Just (GateUnknownPhase phase, _)) | phase == effectBindingPendingPhase ->
+                                        withStepExecutionOperationEffect step descriptor $ \active ->
+                                            joinAliasIO $
+                                                withNodeObservedResource
+                                                    step
+                                                    planned
+                                                    (resourceHandleGeneration aliasHandle)
+                                                    (preparedGateJournalVersion active)
+                                                    (deliver active)
+                                    _ -> deliver gate aliasHandle
 
 sameProviderOrigin ::
     ProviderOriginBinding scope planId backendId providerId ->
@@ -416,9 +434,10 @@ data AliasCallObservation
     | AliasCallFailed FailureDetail
     deriving (Eq, Show)
 
--- | Indexed proof that the strong backend ran this exact prepared call.
--- The generation is descriptive view metadata; settlement takes its generation
--- from the retained prepared handle.
+{- | Indexed proof that the strong backend ran this exact prepared call.
+The generation is descriptive view metadata; settlement takes its generation
+from the retained prepared handle.
+-}
 data AliasCallResult scope planId providerId backendId capabilityId aliasId shareId operationKey callDigest attempt journalVersion
     = AliasCallResult Word64 AliasCallObservation
 
@@ -478,9 +497,10 @@ managedGuestAliasObservationVersion ::
 managedGuestAliasObservationVersion (ManagedGuestAliasHandle _ handle _) =
     resourceHandleObservationVersion handle
 
--- | Descriptive journal metadata of this settled acquisition. The receipt and
--- generic managed handle remain private; verifying a prior commit still needs
--- the exact admitted plan, resource, generation and committed journal record.
+{- | Descriptive journal metadata of this settled acquisition. The receipt and
+generic managed handle remain private; verifying a prior commit still needs
+the exact admitted plan, resource, generation and committed journal record.
+-}
 managedGuestAliasOperationKey ::
     ManagedGuestAliasHandle scope planId providerId backendId capabilityId aliasId shareId phase ->
     Text
@@ -1012,14 +1032,23 @@ reconcileNodeGuestAlias
                                     )
                                 )
                             )
-                    else if not matchingShareDependency
-                        then pure (Left (Conflict (ConflictDetail (resourceHandleKey shareHandle)
-                            "the exact local provider share dependency"
-                            "a carried or different share dependency"
-                            "use the dependency minted from this managed share")))
-                    else joinAliasIO $
-                        withNodeGuestAliasProjection execution plannedProvider plannedShare $ \alias edge ->
-                            aliasCall alias edge
+                    else
+                        if not matchingShareDependency
+                            then
+                                pure
+                                    ( Left
+                                        ( Conflict
+                                            ( ConflictDetail
+                                                (resourceHandleKey shareHandle)
+                                                "the exact local provider share dependency"
+                                                "a carried or different share dependency"
+                                                "use the dependency minted from this managed share"
+                                            )
+                                        )
+                                    )
+                            else joinAliasIO $
+                                withNodeGuestAliasProjection execution plannedProvider plannedShare $ \alias edge ->
+                                    aliasCall alias edge
       where
         matchingShareDependency = withLocalProviderShareDependency shareDependency matches == Just True
         matches (ManagedProviderShareHandle origin handle receipt callDigest) =
@@ -1054,7 +1083,8 @@ reconcileNodeGuestAlias
                         withNodeObservedResource execution alias generation observationVersion $
                             \aliasHandle -> do
                                 prepared <-
-                                    withPreparedGuestAliasCall
+                                    withPreparedAliasOperation
+                                        (Just execution)
                                         backend
                                         managedProvider
                                         managedShare
@@ -1105,8 +1135,12 @@ observeRootedAlias config self store target = do
     case before >> uncurry mkGuestAliasSpec (rootedAliasTargetPaths target) of
         Left failure -> pure (Left failure)
         Right spec -> do
-            outcome <- shipOwnedTransaction config self (rootedAliasTargetContext target)
-                (guestAliasOwnershipTransaction spec (ShipObserveSymbolicLink (guestAliasLinkTarget spec)))
+            outcome <-
+                shipOwnedTransaction
+                    config
+                    self
+                    (rootedAliasTargetContext target)
+                    (guestAliasOwnershipTransaction spec (ShipObserveSymbolicLink (guestAliasLinkTarget spec)))
             after <- checkRootedAliasTargetRecords store target
             pure $ do
                 native <- case outcome of

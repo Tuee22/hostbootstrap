@@ -9,6 +9,8 @@ module HostBootstrapDemo.ClusterConfig (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.Char (isControl, isSpace)
+import Data.List (dropWhileEnd)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -22,8 +24,8 @@ import HostBootstrap.Cluster.Lifecycle (
     ClusterPlan (clusterName),
     PlanOwnedCluster,
     PlanOwnedClusterConfig,
-    planOwnedClusterName,
     planOwnedClusterDriver,
+    planOwnedClusterName,
     resolvePlanWithDriver,
     withPlanOwnedClusterConfig,
  )
@@ -58,8 +60,8 @@ renderExactClusterConfig driver dockerHostDataPath retainedDigest cfg clusterSli
         canonicalDemoConfigProjection retainedDigest cfg
     require (length clusterSlice == 1) "cluster slice is not singular"
     require (all ((== retainedDigest) . fst) clusterSlice) "cluster slice digest disagrees with the retained config"
-    requireCanonicalPath durableTarget
-    requireCanonicalPath dockerHostDataPath
+    requireCanonicalPath "cluster durable target" durableTarget
+    requireCanonicalPath "Docker-host data path" dockerHostDataPath
     intents <- exposureIntents driver cfg semanticTargets
     let bytes = TextEncoding.encodeUtf8 (renderYaml driver dockerHostDataPath)
         driverName = case driver of
@@ -142,11 +144,15 @@ renderYaml driver dockerHostDataPath =
             , "        containerPath: /var/lib/hostbootstrap-demo-data"
             ]
 
-requireCanonicalPath :: FilePath -> Either String ()
-requireCanonicalPath path = do
-    require (Posix.isAbsolute path) "cluster durable target is not absolute"
-    require (Posix.normalise path == path) "cluster durable target is not lexical-canonical"
-    require (all (`notElem` ["..", ".", ""]) (Posix.splitDirectories path)) "cluster durable target escapes lexically"
+requireCanonicalPath :: String -> FilePath -> Either String ()
+requireCanonicalPath role path = do
+    require (Posix.isAbsolute path) (named "is not absolute")
+    require (Posix.normalise path == path) (named "is not lexical-canonical")
+    require (all (`notElem` ["..", ".", ""]) (Posix.splitDirectories path)) (named "escapes lexically")
+    require (not (any (`elem` ("#:'\"\\" :: String)) path || any isControl path)) (named "holds a character a YAML scalar would not preserve")
+    require (path == dropWhileEnd isSpace (dropWhile isSpace path)) (named "has leading or trailing whitespace")
+  where
+    named reason = role ++ " " ++ show path ++ " " ++ reason
 
 require :: Bool -> String -> Either String ()
 require True _ = Right ()

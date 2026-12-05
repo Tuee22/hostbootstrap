@@ -87,13 +87,16 @@ identityTests =
         objectIdentityText other @?= "0103"
     , testCase "a kernel identity admits exactly eight or sixteen object bytes" $ do
         traverse_
-            (\size -> mkKernelObjectIdentity 1 (ByteString.replicate size 0x11)
-                @?= Left (OwnershipMalformed "a kernel object identifier is neither 8 nor 16 bytes"))
+            ( \size ->
+                mkKernelObjectIdentity 1 (ByteString.replicate size 0x11)
+                    @?= Left (OwnershipMalformed "a kernel object identifier is neither 8 nor 16 bytes")
+            )
             [0, 1, 7, 9, 15, 17, 64]
         traverse_
-            (\size -> do
+            ( \size -> do
                 identity <- expectRight (mkKernelObjectIdentity 1 (ByteString.replicate size 0x11))
-                ByteString.length (objectIdentityBytes identity) @?= 8 + size)
+                ByteString.length (objectIdentityBytes identity) @?= 8 + size
+            )
             [8, 16]
     , testCase "the POSIX kernel identity keeps its volume and inode bytes" $ do
         identity <- expectRight (mkKernelObjectIdentity 0x0102030405060708 (ByteString.pack [0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11]))

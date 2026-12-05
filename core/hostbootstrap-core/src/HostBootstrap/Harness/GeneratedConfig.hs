@@ -103,10 +103,10 @@ import HostBootstrap.Ownership.Tape (
     forgetRecord,
     publishBoundRecord,
     publishFreshRecord,
-    readStoredRecordUnder,
-    storedOriginRecord,
     readRawRecordUnder,
+    readStoredRecordUnder,
     recordTape,
+    storedOriginRecord,
  )
 import HostBootstrap.Protected (
     ProtectedError,
@@ -381,8 +381,9 @@ never adopts: it removes only the exact file that run installed.
 data RecoveredGeneratedConfig
     = -- | The recorded payload was found at the recorded identity and removed.
       GeneratedConfigAbsenceRestored
-    | -- | No record remained, or its target was authoritatively absent.
-      -- No-record recovery does not inspect the target path.
+    | {- | No record remained, or its target was authoritatively absent.
+      No-record recovery does not inspect the target path.
+      -}
       GeneratedConfigAlreadyAbsent
     deriving (Eq, Show)
 

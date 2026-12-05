@@ -103,21 +103,21 @@ import HostBootstrap.Ownership.Internal (
     Recorded (Recorded),
     Releasable (Releasable),
     boundEvidence,
-    enteredEvidence,
-    recordedEvidence,
-    releasableEvidence,
-    enteredSession,
-    recordedSession,
     boundSession,
+    enteredEvidence,
+    enteredSession,
+    recordedEvidence,
+    recordedSession,
+    releasableEvidence,
     releasableSession,
  )
 import HostBootstrap.Ownership.Object (
     ConflictReport (..),
     ObjectIdentity,
-    OwnerClaim,
     ObjectKind (OwnedDirectory, OwnedFile, ReportedObject),
     Origin (OriginAbsent, OriginPresent),
     OriginRecord,
+    OwnerClaim,
     OwnershipFault (
         OwnershipConflict,
         OwnershipMalformed,
@@ -365,8 +365,9 @@ reenterStoredOwnedObject row session target stored use =
     withOwnershipRow row $ \primitives ->
         case clauseRefusal (rowCapabilities primitives) ClauseRelease of
             Just refusal -> pure (Left refusal)
-            Nothing -> withLiveOwnershipEntry session $
-                reenterBoundRecord session target (storedOriginRecord stored) use
+            Nothing ->
+                withLiveOwnershipEntry session $
+                    reenterBoundRecord session target (storedOriginRecord stored) use
 
 {- | Re-enter reported ownership from the same entry's protected tape read.
 
@@ -648,9 +649,10 @@ resumeOwnedRemoval row bound forget =
                     boundEvidenceOf bound $ \target record _identity ->
                         case originRecordKind record of
                             ReportedObject _ -> pure (Left (OwnershipUnsupported "a reported object cannot use kernel removal recovery"))
-                            _ | originRecordOrigin record /= OriginAbsent ->
+                            _
+                                | originRecordOrigin record /= OriginAbsent ->
                                     pure (Left (OwnershipOccupied "the kernel removal record does not name a created object"))
-                              | otherwise -> do
+                                | otherwise -> do
                                     observed <- rowObserveIdentity primitives target
                                     case observed of
                                         Left fault -> pure (Left fault)

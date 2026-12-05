@@ -65,13 +65,18 @@ module HostBootstrap.Handoff.Rooted (
     RootedLifecycleRequest,
     rootedOpenFrameRequestKernel,
     rootedNextNodeRequestKernel,
+    rootedNextNodeEffectRequestKernel,
+    rootedNextNodeEffectProposalKernel,
     rootedSettleNodeRequestKernel,
+    renderRootedEffectSuccessorBodyKernel,
+    readRootedEffectSuccessorBodyKernel,
     rootedDescendResultRequestKernel,
     rootedCloseFrameRequestKernel,
     rootedReceiptConfirmRequestKernel,
     rootedLifecycleRequestFromWireKernel,
     renderRootedLifecycleRequestKernel,
     withRootedLifecycleRequestKernel,
+    withCheckedRootedLifecycleRequestKernel,
     RootedLifecycleResponse,
     rootedOpenedResponseUnsignedKernel,
     rootedPreparedResponseUnsignedKernel,
@@ -88,6 +93,7 @@ module HostBootstrap.Handoff.Rooted (
     rootedLifecycleResponsePairKernel,
     rootedLifecycleUnsignedResponsePairKernel,
     withRootedLifecycleResponseKernel,
+    withCheckedRootedLifecycleResponseKernel,
 )
 where
 
@@ -98,7 +104,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64, Word8)
-import HostBootstrap.Lifecycle.Prepared.Internal (readFencedPreparedGatePackageKernel)
+import HostBootstrap.Lifecycle.Prepared.Internal (GateOperationKey (GateOperationKey), readEffectProposalsKernel, readFencedPreparedGatePackageKernel)
 
 -- | One checked complete-payload digest. This descriptive data grants no authority.
 newtype PayloadDigest = PayloadDigest Text
@@ -361,7 +367,7 @@ bigEndianWord64 = foldl (\value byte -> (value `shiftL` 8) .|. fromIntegral byte
 -- | One closed, canonical request from a storeless frame executor.
 data RootedLifecycleRequest
     = OpenFrame ByteString
-    | NextNode [Text] Text Text Word64 ByteString Text
+    | NextNode [Text] Text Text Word64 ByteString Text (Maybe ByteString)
     | SettleNode [Text] Text Text Word64 ByteString Text ByteString
     | DescendResult [Text] Text Text Word64 ByteString Text ByteString
     | CloseFrame [Text] Text Text Word64 ByteString Text
@@ -398,80 +404,134 @@ rootedOpenFrameRequestKernel nonce = do
 
 rootedNextNodeRequestKernel ::
     [Text] ->
-    Text ->
-    Text ->
-    Word64 ->
+    LifecycleSession ->
+    LifecycleStage ->
+    LifecycleOrdinal ->
     ByteString ->
-    Text ->
+    PredecessorDigest ->
     Either Text RootedLifecycleRequest
-rootedNextNodeRequestKernel = rootedPostOpenRequest NextNode
+rootedNextNodeRequestKernel = rootedPostOpenRequest (\path session stage ordinal nonce predecessor -> NextNode path session stage ordinal nonce predecessor Nothing)
+
+-- | Bind a checked effect proposal to this exact next-node request.
+rootedNextNodeEffectRequestKernel ::
+    [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> PredecessorDigest -> ByteString -> Either Text RootedLifecycleRequest
+rootedNextNodeEffectRequestKernel path session stage ordinal nonce predecessor proposal = do
+    request <- rootedPostOpenBodyRequest withProposal path session stage ordinal nonce predecessor proposal
+    _ <- readEffectProposalsKernel proposal
+    pure request
+  where
+    withProposal p s st o n prior body = NextNode p s st o n prior (Just body)
+
+-- | The canonical proposal carried by an effect-bearing next-node request.
+rootedNextNodeEffectProposalKernel :: RootedLifecycleRequest -> Maybe ByteString
+rootedNextNodeEffectProposalKernel (NextNode _ _ _ _ _ _ proposal) = proposal
+rootedNextNodeEffectProposalKernel _ = Nothing
 
 rootedSettleNodeRequestKernel ::
     [Text] ->
-    Text ->
-    Text ->
-    Word64 ->
+    LifecycleSession ->
+    LifecycleStage ->
+    LifecycleOrdinal ->
     ByteString ->
-    Text ->
+    PredecessorDigest ->
     ByteString ->
     Either Text RootedLifecycleRequest
-rootedSettleNodeRequestKernel = rootedPostOpenBodyRequest SettleNode
+rootedSettleNodeRequestKernel path session stage ordinal nonce predecessor body = do
+    request <- rootedPostOpenBodyRequest SettleNode path session stage ordinal nonce predecessor body
+    _ <- readRootedEffectSuccessorBodyKernel body
+    pure request
+
+-- | Encode a successful observation and its sole proposed successor.
+renderRootedEffectSuccessorBodyKernel :: Text -> ByteString -> ByteString -> Either Text ByteString
+renderRootedEffectSuccessorBodyKernel commitment observation proposal = do
+    requireDigest "prior prepared gate" commitment
+    RootedNodeObservation operation succeeded _ entries <- readRootedNodeObservationKernel observation
+    require succeeded "an effect successor requires a successful observation"
+    require
+        (case entries of RootedProjectedObservation key True _ : _ -> key == operation; _ -> False)
+        "the prior effect's gate was not taken"
+    effects <- readEffectProposalsKernel proposal
+    require
+        (case effects of [(GateOperationKey key, _, _)] -> key == operation; _ -> False)
+        "the successor must name the observed operation alone"
+    let body =
+            ByteString.concat
+                (map rootedFrame [rootedEffectSuccessorDomain, TextEncoding.encodeUtf8 commitment, observation, proposal])
+    require (ByteString.length body <= rootedLifecycleBodyLimit) "has an oversized effect successor body"
+    pure body
+
+-- | Decode a canonical successor body and preserve ordinary observations.
+readRootedEffectSuccessorBodyKernel :: ByteString -> Either Text (Maybe (Text, ByteString, ByteString))
+readRootedEffectSuccessorBodyKernel body
+    | not (rootedFrame rootedEffectSuccessorDomain `ByteString.isPrefixOf` body) = Right Nothing
+    | otherwise = do
+        fields <- collect 4 takeLifecycleFrame "has too many effect successor fields" body
+        case fields of
+            [_, rawCommitment, observation, proposal] -> do
+                commitment <- decodeDigest "prior prepared gate" rawCommitment
+                canonical <- renderRootedEffectSuccessorBodyKernel commitment observation proposal
+                require (body == canonical) "is not a canonical effect successor body"
+                pure (Just (commitment, observation, proposal))
+            _ -> Left "has the wrong effect successor field count"
+
+rootedEffectSuccessorDomain :: ByteString
+rootedEffectSuccessorDomain = "hostbootstrap/rooted-effect-successor/v1"
 
 rootedDescendResultRequestKernel ::
     [Text] ->
-    Text ->
-    Text ->
-    Word64 ->
+    LifecycleSession ->
+    LifecycleStage ->
+    LifecycleOrdinal ->
     ByteString ->
-    Text ->
+    PredecessorDigest ->
     ByteString ->
     Either Text RootedLifecycleRequest
 rootedDescendResultRequestKernel = rootedPostOpenBodyRequest DescendResult
 
 rootedCloseFrameRequestKernel ::
     [Text] ->
-    Text ->
-    Text ->
-    Word64 ->
+    LifecycleSession ->
+    LifecycleStage ->
+    LifecycleOrdinal ->
     ByteString ->
-    Text ->
+    PredecessorDigest ->
     Either Text RootedLifecycleRequest
 rootedCloseFrameRequestKernel = rootedPostOpenRequest CloseFrame
 
 rootedReceiptConfirmRequestKernel ::
     [Text] ->
-    Text ->
-    Text ->
-    Word64 ->
+    LifecycleSession ->
+    LifecycleStage ->
+    LifecycleOrdinal ->
     ByteString ->
-    Text ->
+    PredecessorDigest ->
     Either Text RootedLifecycleRequest
 rootedReceiptConfirmRequestKernel = rootedPostOpenRequest ReceiptConfirm
 
 rootedPostOpenRequest ::
     ([Text] -> Text -> Text -> Word64 -> ByteString -> Text -> RootedLifecycleRequest) ->
     [Text] ->
-    Text ->
-    Text ->
-    Word64 ->
+    LifecycleSession ->
+    LifecycleStage ->
+    LifecycleOrdinal ->
     ByteString ->
-    Text ->
+    PredecessorDigest ->
     Either Text RootedLifecycleRequest
-rootedPostOpenRequest makeRequest path session stage ordinal nonce predecessor = do
+rootedPostOpenRequest makeRequest path (LifecycleSession session) (LifecycleStage stage) (LifecycleOrdinal ordinal) nonce (PredecessorDigest predecessor) = do
     requireLifecyclePostOpen path session stage ordinal nonce predecessor
     boundedLifecycleRequest (makeRequest path session stage ordinal nonce predecessor)
 
 rootedPostOpenBodyRequest ::
     ([Text] -> Text -> Text -> Word64 -> ByteString -> Text -> ByteString -> RootedLifecycleRequest) ->
     [Text] ->
-    Text ->
-    Text ->
-    Word64 ->
+    LifecycleSession ->
+    LifecycleStage ->
+    LifecycleOrdinal ->
     ByteString ->
-    Text ->
+    PredecessorDigest ->
     ByteString ->
     Either Text RootedLifecycleRequest
-rootedPostOpenBodyRequest makeRequest path session stage ordinal nonce predecessor body = do
+rootedPostOpenBodyRequest makeRequest path (LifecycleSession session) (LifecycleStage stage) (LifecycleOrdinal ordinal) nonce (PredecessorDigest predecessor) body = do
     requireLifecyclePostOpen path session stage ordinal nonce predecessor
     require (not (ByteString.null body)) "has an empty lifecycle request body"
     require
@@ -541,8 +601,9 @@ rootedLifecycleRequestFromWireKernel raw = do
 decodeLifecycleVariant :: ByteString -> [ByteString] -> Either Text RootedLifecycleRequest
 decodeLifecycleVariant "open-frame" [nonce] = rootedOpenFrameRequestKernel nonce
 decodeLifecycleVariant "open-frame" _ = Left "open-frame has the wrong field count"
-decodeLifecycleVariant "next-node" fields =
-    decodeLifecyclePostOpen rootedNextNodeRequestKernel fields
+decodeLifecycleVariant "next-node" fields = case fields of
+    [_, _, _, _, _, _, _] -> decodeLifecyclePostOpenBody rootedNextNodeEffectRequestKernel fields
+    _ -> decodeLifecyclePostOpen rootedNextNodeRequestKernel fields
 decodeLifecycleVariant "settle-node" fields =
     decodeLifecyclePostOpenBody rootedSettleNodeRequestKernel fields
 decodeLifecycleVariant "descend-result" fields =
@@ -554,7 +615,7 @@ decodeLifecycleVariant "receipt-confirm" fields =
 decodeLifecycleVariant _ _ = Left "has an unknown rooted lifecycle request variant"
 
 decodeLifecyclePostOpen ::
-    ([Text] -> Text -> Text -> Word64 -> ByteString -> Text -> Either Text RootedLifecycleRequest) ->
+    ([Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> PredecessorDigest -> Either Text RootedLifecycleRequest) ->
     [ByteString] ->
     Either Text RootedLifecycleRequest
 decodeLifecyclePostOpen makeRequest fields = case fields of
@@ -564,11 +625,11 @@ decodeLifecyclePostOpen makeRequest fields = case fields of
         stage <- decodeLifecycleText "stage" stageRaw
         ordinal <- decodeLifecycleOrdinal ordinalRaw
         predecessor <- decodeLifecyclePredecessor predecessorRaw
-        makeRequest path session stage ordinal nonce predecessor
+        makeRequest path (LifecycleSession session) (LifecycleStage stage) (LifecycleOrdinal ordinal) nonce (PredecessorDigest predecessor)
     _ -> Left "post-open rooted lifecycle request has the wrong field count"
 
 decodeLifecyclePostOpenBody ::
-    ([Text] -> Text -> Text -> Word64 -> ByteString -> Text -> ByteString -> Either Text RootedLifecycleRequest) ->
+    ([Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> PredecessorDigest -> ByteString -> Either Text RootedLifecycleRequest) ->
     [ByteString] ->
     Either Text RootedLifecycleRequest
 decodeLifecyclePostOpenBody makeRequest fields = case reverse fields of
@@ -618,8 +679,8 @@ decodeLifecycleOrdinal raw = do
 renderRootedLifecycleRequestKernel :: RootedLifecycleRequest -> ByteString
 renderRootedLifecycleRequestKernel request = case request of
     OpenFrame nonce -> lifecycleRequestWire "open-frame" [nonce]
-    NextNode path session stage ordinal nonce predecessor ->
-        lifecyclePostOpenWire "next-node" path session stage ordinal nonce predecessor []
+    NextNode path session stage ordinal nonce predecessor proposal ->
+        lifecyclePostOpenWire "next-node" path session stage ordinal nonce predecessor (maybe [] pure proposal)
     SettleNode path session stage ordinal nonce predecessor body ->
         lifecyclePostOpenWire "settle-node" path session stage ordinal nonce predecessor [body]
     DescendResult path session stage ordinal nonce predecessor body ->
@@ -674,7 +735,7 @@ withRootedLifecycleRequestKernel ::
 withRootedLifecycleRequestKernel request onOpen onNext onSettle onDescend onClose onReceipt =
     case request of
         OpenFrame nonce -> onOpen nonce
-        NextNode path session stage ordinal nonce predecessor ->
+        NextNode path session stage ordinal nonce predecessor _ ->
             onNext path session stage ordinal nonce predecessor
         SettleNode path session stage ordinal nonce predecessor body ->
             onSettle path session stage ordinal nonce predecessor body
@@ -684,6 +745,38 @@ withRootedLifecycleRequestKernel request onOpen onNext onSettle onDescend onClos
             onClose path session stage ordinal nonce predecessor
         ReceiptConfirm path session stage ordinal nonce predecessor ->
             onReceipt path session stage ordinal nonce predecessor
+
+-- | Project the checked roles of an admitted request to the selected callback.
+withCheckedRootedLifecycleRequestKernel ::
+    RootedLifecycleRequest ->
+    (ByteString -> result) ->
+    ([Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> PredecessorDigest -> result) ->
+    ([Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> PredecessorDigest -> ByteString -> result) ->
+    ([Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> PredecessorDigest -> ByteString -> result) ->
+    ([Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> PredecessorDigest -> result) ->
+    ([Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> PredecessorDigest -> result) ->
+    result
+withCheckedRootedLifecycleRequestKernel request onOpen onNext onSettle onDescend onClose onReceipt =
+    withRootedLifecycleRequestKernel
+        request
+        onOpen
+        (checkedRequestFields onNext)
+        (checkedRequestFields onSettle)
+        (checkedRequestFields onDescend)
+        (checkedRequestFields onClose)
+        (checkedRequestFields onReceipt)
+
+checkedRequestFields ::
+    ([Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> PredecessorDigest -> result) ->
+    [Text] ->
+    Text ->
+    Text ->
+    Word64 ->
+    ByteString ->
+    Text ->
+    result
+checkedRequestFields use path session stage ordinal nonce previous =
+    use path (LifecycleSession session) (LifecycleStage stage) (LifecycleOrdinal ordinal) nonce (PredecessorDigest previous)
 
 collectLifecycleFrames :: ByteString -> Either Text [ByteString]
 collectLifecycleFrames = collect 10 takeLifecycleFrame "has more than ten rooted lifecycle request fields"
@@ -745,8 +838,8 @@ rootedLifecycleResponseDomain = "hostbootstrap/rooted-lifecycle-response"
 rootedLifecycleResponseSignatureBytes :: Int
 rootedLifecycleResponseSignatureBytes = 64
 
-rootedOpenedResponseUnsignedKernel :: Text -> [Text] -> Text -> Text -> Word64 -> Either Text ByteString
-rootedOpenedResponseUnsignedKernel digest path session stage ordinal = do
+rootedOpenedResponseUnsignedKernel :: RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> Either Text ByteString
+rootedOpenedResponseUnsignedKernel (RequestDigest digest) path (LifecycleSession session) (LifecycleStage stage) (LifecycleOrdinal ordinal) = do
     requireResponseCommon digest path session stage ordinal
     boundedResponseUnsigned (responseWire "opened" (responseCommon digest path session stage ordinal))
 
@@ -886,7 +979,7 @@ decodeUnsignedResponse :: ByteString -> ByteString -> [ByteString] -> (Text -> [
 decodeUnsignedResponse raw variant fields onOpened onPrepared onDescend onSettled onComplete onReceipt onRefused = case (variant, fields) of
     ("opened", [digestRaw, pathRaw, sessionRaw, stageRaw, ordinalRaw]) -> do
         (digest, path, session, stage, ordinal) <- decodeResponseCommon digestRaw pathRaw sessionRaw stageRaw ordinalRaw
-        canonical <- rootedOpenedResponseUnsignedKernel digest path session stage ordinal
+        canonical <- rootedOpenedResponseUnsignedKernel (RequestDigest digest) path (LifecycleSession session) (LifecycleStage stage) (LifecycleOrdinal ordinal)
         require (canonical == raw) "is not a canonical opened response"
         pure (onOpened digest path session stage ordinal)
     ("prepared", postFields) -> do
@@ -1011,8 +1104,14 @@ rootedLifecycleUnsignedResponsePairKernel expected request unsigned = do
     post variant report completion digest path session _ _ nonce = do
         require (digest == expected) "names a different rooted lifecycle request"
         (requestPath, requestSession, requestNonce, predecessor) <- case request of
-            NextNode p s _ _ n _ | variant `elem` ["prepared", "descend", "refused"] -> Right (p, s, n, Nothing)
-            SettleNode p s _ _ n _ _ | variant `elem` ["settled", "refused"] -> Right (p, s, n, Nothing)
+            NextNode p s _ _ n _ _ | variant `elem` ["prepared", "descend", "refused"] -> Right (p, s, n, Nothing)
+            SettleNode p s _ _ n _ body -> do
+                successor <- readRootedEffectSuccessorBodyKernel body
+                let answers = case successor of
+                        Nothing -> ["settled", "refused"]
+                        Just _ -> ["prepared", "refused"]
+                require (variant `elem` answers) "rooted lifecycle response does not answer this request family"
+                Right (p, s, n, Nothing)
             DescendResult p s _ _ n _ _ | variant `elem` ["settled", "refused"] -> Right (p, s, n, Nothing)
             CloseFrame p s _ _ n _ | variant `elem` ["frame-complete", "refused"] -> Right (p, s, n, Nothing)
             ReceiptConfirm p s _ _ n predecessorDigest | variant `elem` ["receipt-recorded", "refused"] -> Right (p, s, n, Just predecessorDigest)
@@ -1034,6 +1133,42 @@ withRootedLifecycleResponseKernel response onOpened onPrepared onDescend onSettl
     ReceiptRecorded digest path session stage ordinal nonce completion signature -> onReceipt digest path session stage ordinal nonce completion signature
     Refused digest path session stage ordinal nonce detail signature -> onRefused digest path session stage ordinal nonce detail signature
 
+-- | Project the checked roles of an admitted response to the selected callback.
+withCheckedRootedLifecycleResponseKernel ::
+    RootedLifecycleResponse ->
+    (RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> result) ->
+    (RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> ByteString -> ByteString -> ByteString -> ByteString -> ByteString -> result) ->
+    (RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> ByteString -> ByteString -> result) ->
+    (RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> ByteString -> ByteString -> result) ->
+    (RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> ByteString -> ByteString -> result) ->
+    (RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> PredecessorDigest -> ByteString -> result) ->
+    (RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> ByteString -> Text -> ByteString -> result) ->
+    result
+withCheckedRootedLifecycleResponseKernel response onOpened onPrepared onDescend onSettled onComplete onReceipt onRefused =
+    withRootedLifecycleResponseKernel
+        response
+        (checkedResponseFields onOpened)
+        (checkedResponseFields onPrepared)
+        (checkedResponseFields onDescend)
+        (checkedResponseFields onSettled)
+        (checkedResponseFields onComplete)
+        ( checkedResponseFields
+            ( \digest path session stage ordinal nonce completion signature ->
+                onReceipt digest path session stage ordinal nonce (PredecessorDigest completion) signature
+            )
+        )
+        (checkedResponseFields onRefused)
+
+checkedResponseFields ::
+    (RequestDigest -> [Text] -> LifecycleSession -> LifecycleStage -> LifecycleOrdinal -> result) ->
+    Text ->
+    [Text] ->
+    Text ->
+    Text ->
+    Word64 ->
+    result
+checkedResponseFields use digest path session stage ordinal =
+    use (RequestDigest digest) path (LifecycleSession session) (LifecycleStage stage) (LifecycleOrdinal ordinal)
 
 -- | Frame an already-fenced gate and its optional resource predecessor.
 renderReversePreparedGateEnvelopeKernel :: ByteString -> Maybe ByteString -> Either Text ByteString
@@ -1193,19 +1328,36 @@ recoveryObservationRequestDomain = "hostbootstrap/recovery-observation/request/v
 
 renderRecoveryObservationRequestKernel :: RecoveryObservationRequest -> Either Text ByteString
 renderRecoveryObservationRequestKernel (RecoveryObservationRequest profile epoch project store digest frame operation version attempt observer revision config) = do
-    mapM_ (uncurry requireLifecycleText)
-        [("recovery profile", profile), ("recovery project", project), ("recovery store", store), ("recovery plan digest", digest)
-        , ("recovery frame", frame), ("recovery operation", operation), ("recovery observer", observer)]
+    mapM_
+        (uncurry requireLifecycleText)
+        [ ("recovery profile", profile)
+        , ("recovery project", project)
+        , ("recovery store", store)
+        , ("recovery plan digest", digest)
+        , ("recovery frame", frame)
+        , ("recovery operation", operation)
+        , ("recovery observer", observer)
+        ]
     require (epoch > 0 && version > 0 && attempt > 0 && revision > 0) "has a zero recovery request coordinate"
     require (not (ByteString.null config)) "has an empty recovery child config"
     let word = ByteString.pack . word64BigEndian
         encoded =
             ByteString.concat
-                ( map rootedFrame
+                ( map
+                    rootedFrame
                     [ recoveryObservationRequestDomain
-                    , TextEncoding.encodeUtf8 profile, word epoch, TextEncoding.encodeUtf8 project, TextEncoding.encodeUtf8 store
-                    , TextEncoding.encodeUtf8 digest, TextEncoding.encodeUtf8 frame, TextEncoding.encodeUtf8 operation
-                    , word version, word attempt, TextEncoding.encodeUtf8 observer, word revision, config
+                    , TextEncoding.encodeUtf8 profile
+                    , word epoch
+                    , TextEncoding.encodeUtf8 project
+                    , TextEncoding.encodeUtf8 store
+                    , TextEncoding.encodeUtf8 digest
+                    , TextEncoding.encodeUtf8 frame
+                    , TextEncoding.encodeUtf8 operation
+                    , word version
+                    , word attempt
+                    , TextEncoding.encodeUtf8 observer
+                    , word revision
+                    , config
                     ]
                 )
     require (ByteString.length encoded <= rootedLifecycleBodyLimit) "has an oversized recovery observation request"
@@ -1265,12 +1417,13 @@ renderRootedReverseObservationKernel (RootedReverseObservation operation observa
     let keys = [key | RootedReverseResource _ key _ _ <- resources]
     require (length keys == length (unique keys)) "has duplicate reverse resource transitions"
     mapM_ validate resources
-    let encoded = ByteString.concat
-            [ rootedFrame "hostbootstrap/reverse-node-observation/v1"
-            , rootedFrame (TextEncoding.encodeUtf8 operation)
-            , rootedFrame observation
-            , rootedFrame (ByteString.concat (map encode resources))
-            ]
+    let encoded =
+            ByteString.concat
+                [ rootedFrame "hostbootstrap/reverse-node-observation/v1"
+                , rootedFrame (TextEncoding.encodeUtf8 operation)
+                , rootedFrame observation
+                , rootedFrame (ByteString.concat (map encode resources))
+                ]
     require (ByteString.length encoded <= rootedLifecycleBodyLimit) "has an oversized reverse observation"
     pure encoded
   where
@@ -1280,12 +1433,14 @@ renderRootedReverseObservationKernel (RootedReverseObservation operation observa
         requireLifecycleText "reverse resource frame" frame
         requireLifecycleText "reverse resource key" key
         require (not (ByteString.null previous) && not (ByteString.null successor)) "has an empty reverse resource transition"
-    encode (RootedReverseResource frame key previous successor) = rootedFrame $ ByteString.concat
-        [ rootedFrame (TextEncoding.encodeUtf8 frame)
-        , rootedFrame (TextEncoding.encodeUtf8 key)
-        , rootedFrame previous
-        , rootedFrame successor
-        ]
+    encode (RootedReverseResource frame key previous successor) =
+        rootedFrame $
+            ByteString.concat
+                [ rootedFrame (TextEncoding.encodeUtf8 frame)
+                , rootedFrame (TextEncoding.encodeUtf8 key)
+                , rootedFrame previous
+                , rootedFrame successor
+                ]
 
 -- | Decode only the ordered resource subset belonging to this exact node and frame.
 readRootedReverseObservationForPlanKernel :: Text -> Text -> [Text] -> ByteString -> Either Text RootedReverseObservation
@@ -1323,13 +1478,20 @@ readRootedReverseObservationForPlanKernel frame operation allowed raw = do
             (RootedReverseResource resourceFrame key previous successor :) <$> readResources (count + 1) rest
 
 -- | A projected gate's use and optional durable resource settlement.
-data RootedProjectedObservation = RootedProjectedObservation
-    Text Bool (Maybe (Text, Maybe ByteString, ByteString))
+data RootedProjectedObservation
+    = RootedProjectedObservation
+        Text
+        Bool
+        (Maybe (Text, Maybe ByteString, ByteString))
     deriving (Eq, Show)
 
 -- | The complete observation returned by one forward frame node.
-data RootedNodeObservation = RootedNodeObservation
-    Text Bool Text [RootedProjectedObservation]
+data RootedNodeObservation
+    = RootedNodeObservation
+        Text
+        Bool
+        Text
+        [RootedProjectedObservation]
     deriving (Eq, Show)
 
 -- | Render bounded, canonical node and projection evidence.
@@ -1341,13 +1503,14 @@ renderRootedNodeObservationKernel (RootedNodeObservation operation succeeded det
     let keys = [key | RootedProjectedObservation key _ _ <- projections]
     require (length keys == length (unique keys)) "has duplicate projected observations"
     mapM_ validateProjection projections
-    let encoded = ByteString.concat
-            [ rootedFrame "hostbootstrap/forward-node-observation/v2"
-            , rootedFrame (TextEncoding.encodeUtf8 operation)
-            , rootedFrame (if succeeded then "succeeded" else "failed")
-            , rootedFrame (TextEncoding.encodeUtf8 detail)
-            , rootedFrame (ByteString.concat (map renderProjection projections))
-            ]
+    let encoded =
+            ByteString.concat
+                [ rootedFrame "hostbootstrap/forward-node-observation/v2"
+                , rootedFrame (TextEncoding.encodeUtf8 operation)
+                , rootedFrame (if succeeded then "succeeded" else "failed")
+                , rootedFrame (TextEncoding.encodeUtf8 detail)
+                , rootedFrame (ByteString.concat (map renderProjection projections))
+                ]
     require (ByteString.length encoded <= rootedLifecycleBodyLimit) "has an oversized node observation"
     pure encoded
   where
@@ -1361,18 +1524,23 @@ renderRootedNodeObservationKernel (RootedNodeObservation operation succeeded det
             Just (frame, _, bytes) -> do
                 requireLifecycleText "resource frame" frame
                 require (not (ByteString.null bytes)) "has an empty resource settlement"
-    renderProjection (RootedProjectedObservation key taken settlement) = rootedFrame $ ByteString.concat
-        [ rootedFrame (TextEncoding.encodeUtf8 key)
-        , rootedFrame (if taken then "taken" else "unused")
-        , rootedFrame (case settlement of
-            Nothing -> rootedFrame "none"
-            Just (frame, previous, bytes) -> ByteString.concat
-                [ rootedFrame "resource"
-                , rootedFrame (TextEncoding.encodeUtf8 frame)
-                , rootedFrame (case previous of Nothing -> rootedFrame "absent"; Just old -> rootedFrame "present" <> rootedFrame old)
-                , rootedFrame bytes
-                ])
-        ]
+    renderProjection (RootedProjectedObservation key taken settlement) =
+        rootedFrame $
+            ByteString.concat
+                [ rootedFrame (TextEncoding.encodeUtf8 key)
+                , rootedFrame (if taken then "taken" else "unused")
+                , rootedFrame
+                    ( case settlement of
+                        Nothing -> rootedFrame "none"
+                        Just (frame, previous, bytes) ->
+                            ByteString.concat
+                                [ rootedFrame "resource"
+                                , rootedFrame (TextEncoding.encodeUtf8 frame)
+                                , rootedFrame (case previous of Nothing -> rootedFrame "absent"; Just old -> rootedFrame "present" <> rootedFrame old)
+                                , rootedFrame bytes
+                                ]
+                    )
+                ]
 
 -- | Reject malformed, noncanonical, or oversized node observation bytes.
 readRootedNodeObservationKernel :: ByteString -> Either Text RootedNodeObservation

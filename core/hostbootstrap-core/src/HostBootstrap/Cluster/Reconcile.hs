@@ -1,3 +1,4 @@
+{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
@@ -15,6 +16,7 @@ module HostBootstrap.Cluster.Reconcile (
     ClusterReconcileResultView (..),
     clusterReconcileResultView,
     PreparedClusterReconcile,
+    configuredClusterCallDigest,
     withPreparedClusterReconcile,
     preparedClusterReconcileHandle,
     preparedClusterName,
@@ -80,6 +82,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
+import GHC.TypeLits (KnownSymbol)
 import HostBootstrap.Cluster.Cordon.Foundation (
     ResourceBudget,
     budgetCpu,
@@ -124,15 +127,16 @@ import HostBootstrap.Cluster.Observation.Internal (
     managedClusterReceipt,
     managedClusterResourceHandle,
  )
+import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import HostBootstrap.Lifecycle.Execution (StepExecution)
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,
     preparedGateJournalVersion,
  )
+import HostBootstrap.Lifecycle.Prepared.Internal (GateUnknownPhase (GateUnknownPhase), effectBindingPendingPhase, preparedGateEffect)
 import HostBootstrap.ProjectPlan (
     ClusterResource,
  )
-import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import HostBootstrap.Reconcile (
     BackendReconcileObservation (..),
@@ -152,6 +156,7 @@ import HostBootstrap.Reconcile (
     ReconcileResult,
     RecoveryDisposition (DoNotRetry, ReprobeBeforeRetry),
     ResourceHandle,
+    ResourcePhaseName,
     Unclassified,
     carryManagedResourceSettlement,
     completePreparedUnchanged,
@@ -168,6 +173,7 @@ import HostBootstrap.Reconcile (
     withObservedProjectResource,
     withPreparedOperation,
     withReconcileResult,
+    withStepExecutionOperationEffect,
  )
 import HostBootstrap.Substrate.Provider.Dependency.Internal (
     ProviderShareDependency,
@@ -280,20 +286,30 @@ withPreparedClusterReconcile
             ( \plan cluster ->
                 case withObservedProjectResource plan cluster generation version id of
                     Left err -> pure (Left err)
-                    Right observed -> finish observed (plannedProjectOperation plan cluster observed digest)
+                    Right observed -> finish gate observed (plannedProjectOperation plan cluster observed digest)
             )
             ( \execution cluster ->
-                case withNodeObservedResource execution cluster generation version id of
-                    Left err -> pure (Left err)
-                    Right observed -> finish observed (plannedNodeOperation execution cluster observed digest)
+                let observe active = withNodeObservedResource execution cluster generation (preparedGateJournalVersion active) id
+                 in case observe gate of
+                        Left err -> pure (Left err)
+                        Right observed -> case plannedNodeOperation execution cluster observed digest of
+                            Left err -> pure (Left err)
+                            Right descriptor
+                                | Just (GateUnknownPhase phase, _) <- preparedGateEffect gate
+                                , phase == effectBindingPendingPhase ->
+                                    withStepExecutionOperationEffect execution descriptor $ \active ->
+                                        case observe active of
+                                            Left err -> pure (Left err)
+                                            Right fresh -> finish active fresh (Right descriptor)
+                                | otherwise -> finish gate observed (Right descriptor)
             )
       where
         package = planOwnedClusterConfigBase configured
         configBinding = Just (PreparedClusterConfig (planOwnedRenderedConfigPath configured) (planOwnedClusterConfigDigest configured))
         generation = clusterResourceGeneration package
         version = preparedGateJournalVersion gate
-        digest = clusterCallDigest package configBinding
-        finish observed described = case described of
+        digest = configuredClusterCallDigest configured
+        finish active observed described = case described of
             Left err -> pure (Left err)
             Right descriptor -> do
                 let snapshot =
@@ -308,7 +324,7 @@ withPreparedClusterReconcile
                                 (providerShareDependencyHandle share)
                                 (providerShareDependencyProbe share)
                                 emptyDependencySnapshot
-                withPreparedOperation descriptor snapshot gate $ \prepared preconditions ->
+                withPreparedOperation descriptor snapshot active $ \prepared preconditions ->
                     consume (PreparedClusterReconcile configured configBinding observed prepared preconditions)
 
 {- | Stable generation of this exact admitted cluster resource.
@@ -329,10 +345,11 @@ clusterResourceGeneration package =
         generation = Text.foldl' (\value digit -> value * 16 + fromIntegral (digitToInt digit)) 0 hex
      in if generation == 0 then 1 else generation
 
-clusterCallDigest :: PlanOwnedCluster scope specDigest planId configId cfg clusterId clusterFrame providerId providerFrame budgetId provider capabilityId wallSpecId workloadSetId partitionId -> Maybe PreparedClusterConfig -> Text
-clusterCallDigest package configBinding =
+-- | Describe the call for the admitted cluster and its bound configuration.
+configuredClusterCallDigest :: PlanOwnedClusterConfig scope specDigest planId configId cfg clusterId clusterFrame providerId providerFrame budgetId provider capabilityId wallSpecId workloadSetId partitionId -> Text
+configuredClusterCallDigest configured =
     let budget = planOwnedClusterBudget package
-        configDigest = maybe "config-absent" (\(PreparedClusterConfig _ digest) -> "config-" <> digest) configBinding
+        configDigest = "config-" <> planOwnedClusterConfigDigest configured
      in Text.intercalate
             ":"
             [ "cluster-reconcile"
@@ -345,6 +362,8 @@ clusterCallDigest package configBinding =
             , Text.pack (show (budgetStorageBytes budget))
             , configDigest
             ]
+  where
+    package = planOwnedClusterConfigBase configured
 
 preparedClusterReconcileHandle ::
     PreparedClusterReconcile scope specDigest planId configId cfg clusterId clusterFrame providerId providerFrame budgetId provider capabilityId wallSpecId workloadSetId partitionId operationKey callDigest attempt journalVersion ->
@@ -455,12 +474,13 @@ withClusterReconcileSettlement settlement consumeManaged consumeForeign =
             consumeForeign key generation version foreignObservation
 
 carryClusterReconcileSettlement ::
+    (KnownSymbol (ResourcePhaseName phase)) =>
     StepExecution scope planId ->
     ManagedClusterHandle scope planId clusterId phase ->
     OwnershipReceipt scope planId clusterId ClusterResource ->
     IO (Either ReconcileError ())
 carryClusterReconcileSettlement execution managed receipt =
-    carryManagedResourceSettlement execution (managedClusterResourceHandle managed) receipt "provisioned" "cluster-reconcile-v1"
+    carryManagedResourceSettlement execution (managedClusterResourceHandle managed) receipt "cluster-reconcile-v1"
 
 settleClusterReconcile ::
     Maybe (PriorCommitProof scope planId clusterId ClusterResource) ->

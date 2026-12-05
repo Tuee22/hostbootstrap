@@ -1,8 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Release retained descendants without inventing an origin for each one.
--- The directory's bound token retains the live entry and root authority; the
--- manifest entry retains the descendant's exact raw name, kind and identity.
+{- | Release retained descendants without inventing an origin for each one.
+The directory's bound token retains the live entry and root authority; the
+manifest entry retains the descendant's exact raw name, kind and identity.
+-}
 module HostBootstrap.Ownership.Remainder (releaseManifestRemainder) where
 
 import HostBootstrap.Ownership.Clause (Bound, releasableEvidence)
@@ -24,9 +25,10 @@ import HostBootstrap.Ownership.Primitive (
  )
 import HostBootstrap.Ownership.Row (ownershipRowForHost)
 
--- | Absence is success only below the same, still-live owned directory.
--- Both capability checks precede even the root re-observation. Its producer
--- also verifies the bound token's actual entry and owner thread before IO.
+{- | Absence is success only below the same, still-live owned directory.
+Both capability checks precede even the root re-observation. Its producer
+also verifies the bound token's actual entry and owner thread before IO.
+-}
 releaseManifestRemainder :: Bound session object -> OwnershipManifestEntry -> IO (Either OwnershipFault ())
 releaseManifestRemainder parent entry =
     withOwnershipRow ownershipRowForHost $ \primitives ->
@@ -40,9 +42,10 @@ releaseManifestRemainder parent entry =
                         Left fault -> pure (Left fault)
                         Right live ->
                             releasableEvidence
-                                (\root record identity ->
+                                ( \root record identity ->
                                     if originRecordKind record == OwnedDirectory
                                         && originRecordOrigin record == OriginAbsent
                                         then posixReleaseManifestEntry root identity entry
-                                        else pure (Left (OwnershipMalformed "manifest release requires a directory created by this owner")))
+                                        else pure (Left (OwnershipMalformed "manifest release requires a directory created by this owner"))
+                                )
                                 live

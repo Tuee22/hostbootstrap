@@ -139,6 +139,7 @@ import HostBootstrap.Service (
     serviceId,
     serviceProgramDefinition,
     serviceRegistry,
+    serviceRoleSchemaFamilies,
     withFinalizedServiceRegistry,
     withSelectedServiceProgram,
  )
@@ -274,7 +275,7 @@ tests =
             scopeKindOf (Proxy :: Proxy (V.Harness FixtureProject ())) @?= HarnessScope
         , testCase "wire classification distinguishes codec-rendered full and role configs" $
             withProductionProjectCodec @ProjectConfig @FixtureProject $ \baseCodec ->
-                withFinalizedServiceRegistry ProductionScope baseCodec schemaServiceRegistry $ \codec registry -> do
+                withFinalizedServiceRegistry baseCodec schemaServiceRegistry $ \codec registry -> do
                     let cfg = defaultProjectConfig "demo" "." ClusterService
                         fullText = renderProjectCodecValue codec cfg
                     inspectConfigWireKind Dhall.defaultInputSettings fullText >>= (@?= FullProjectWire)
@@ -332,6 +333,20 @@ tests =
                         frameworkWireKind validation @?= FullProjectWire
                         frameworkScopeKind validation @?= HarnessScope
                         frameworkSpecDigest validation @?= projectCodecSpecDigest codec
+                    )
+        , testCase "a Harness-scoped finalization stamps HarnessScope into its role codecs and schema family" $
+            withFixtureHarnessAuthority $ \_project authority ->
+                withHarnessProjectCodec
+                    @ProjectConfig
+                    (V.harnessConfigAuthority authority)
+                    ( \baseCodec ->
+                        withFinalizedServiceRegistry baseCodec schemaServiceRegistry $ \_codec registry ->
+                            serviceRoleSchemaFamilies registry `seq`
+                                assertBool
+                                    "the only family is the Harness family"
+                                    ( "service schema family Harness:" `T.isPrefixOf` serviceRoleSchemaFamilies registry
+                                        && not ("service schema family Production:" `T.isInfixOf` serviceRoleSchemaFamilies registry)
+                                    )
                     )
         , testCase "default role configs decode and re-render stably" $ do
             mapM_
@@ -597,26 +612,27 @@ tests =
                     setLocaleEncoding latin1
                     runConfigAssembly [declared] (readConfigInput declared)
                         >>= (@?= Left ("config assembly could not decode " ++ path ++ " as UTF-8"))
-        , localOption (mkTimeout 60000000) $ testCase "init publication refuses under a concurrent peer" $
-            withProductionProjectCodec @ProjectConfig @FixtureProject $ \codec ->
-                forM_ [1 .. 50 :: Int] $ \roundNumber ->
-                    withSystemTempDirectory ("hostbootstrap-config-race-" <> show roundNumber) $ \directory -> do
-                        let path = directory </> "demo.dhall"
-                            firstConfig = defaultProjectConfig "demo" "." HostOrchestrator
-                            secondConfig = firstConfig{dockerfile = "docker/é.Dockerfile"}
-                            firstBytes = renderScopedProjectConfigBytes codec firstConfig
-                            secondBytes = renderScopedProjectConfigBytes codec secondConfig
-                        assertBool "the competing fixture configs have different bytes" (firstBytes /= secondBytes)
-                        outcomes <-
-                            runPublicationRace
-                                (publishScopedProjectConfigFile RefuseExistingOutput codec path firstConfig)
-                                (publishScopedProjectConfigFile RefuseExistingOutput codec path secondConfig)
-                        winnerBytes <- case outcomes of
-                            (ConfigPublished, ConfigRefusedExisting) -> pure firstBytes
-                            (ConfigRefusedExisting, ConfigPublished) -> pure secondBytes
-                            other -> assertFailure ("expected one creator and one refusal, got " <> show other)
-                        BS.readFile path >>= (@?= winnerBytes)
-                        listDirectory directory >>= (@?= ["demo.dhall"])
+        , localOption (mkTimeout 60000000) $
+            testCase "init publication refuses under a concurrent peer" $
+                withProductionProjectCodec @ProjectConfig @FixtureProject $ \codec ->
+                    forM_ [1 .. 50 :: Int] $ \roundNumber ->
+                        withSystemTempDirectory ("hostbootstrap-config-race-" <> show roundNumber) $ \directory -> do
+                            let path = directory </> "demo.dhall"
+                                firstConfig = defaultProjectConfig "demo" "." HostOrchestrator
+                                secondConfig = firstConfig{dockerfile = "docker/é.Dockerfile"}
+                                firstBytes = renderScopedProjectConfigBytes codec firstConfig
+                                secondBytes = renderScopedProjectConfigBytes codec secondConfig
+                            assertBool "the competing fixture configs have different bytes" (firstBytes /= secondBytes)
+                            outcomes <-
+                                runPublicationRace
+                                    (publishScopedProjectConfigFile RefuseExistingOutput codec path firstConfig)
+                                    (publishScopedProjectConfigFile RefuseExistingOutput codec path secondConfig)
+                            winnerBytes <- case outcomes of
+                                (ConfigPublished, ConfigRefusedExisting) -> pure firstBytes
+                                (ConfigRefusedExisting, ConfigPublished) -> pure secondBytes
+                                other -> assertFailure ("expected one creator and one refusal, got " <> show other)
+                            BS.readFile path >>= (@?= winnerBytes)
+                            listDirectory directory >>= (@?= ["demo.dhall"])
         , testCase "init publication applies each existing-file policy without leaving temporaries" $
             withProductionProjectCodec @ProjectConfig @FixtureProject $ \codec ->
                 withSystemTempDirectory "hostbootstrap-config-publication" $ \directory -> do
@@ -670,8 +686,16 @@ tests =
                 cliSource <- readFile cliPath
                 SourceGuard.recordFieldNames "ProjectSpec" cliSource
                     @?= Right
-                        [ "psTestSuite", "psCheckCode", "psArtifacts", "psTestCodec", "psAssemblyInputs"
-                        , "psServices", "psStepPlan", "psForwardChildPlan", "psTestInit", "psAssemble"
+                        [ "psTestSuite"
+                        , "psCheckCode"
+                        , "psArtifacts"
+                        , "psTestCodec"
+                        , "psAssemblyInputs"
+                        , "psServices"
+                        , "psStepPlan"
+                        , "psForwardChildPlan"
+                        , "psTestInit"
+                        , "psAssemble"
                         ]
                 let directories =
                         sort . nub . concatMap SourceGuard.componentSourceDirs $
@@ -717,6 +741,8 @@ schemaServiceRegistry =
     backendForSchema =
         ServiceBackend
             { backendServe = \_ -> pure (Left "schema fixture declares no effects")
+            , backendCallDigest = \_ _ -> Nothing
+            , backendWorkDigest = \_ _ -> Nothing
             , backendCall = \_ _ -> pure (Left "schema fixture declares no effects")
             , backendWork = \_ _ -> pure (Left "schema fixture declares no effects")
             }
@@ -752,18 +778,21 @@ definitionTokenCases =
     [ testCase ("complete value definition: " <> label) $
         SourceGuard.haskellDefinitionTokens "publisher" source @?= Right expectedTokens
     | (label, source, expectedTokens) <-
-        [ ( "a multiline signature is excluded"
-          , unlines ["publisher ::", "  Int -> IO Int", "publisher value = pure value", "next = BS.writeFile path bytes"]
-          , ["publisher", "value", "=", "pure", "value"]
-          )
-        , ( "guards, nested patterns, and local bindings remain in the body"
-          , unlines ["publisher (Just value)", "  | value > 0 = result", "  | otherwise = []", "  where", "    result = [(value, \"}\")]", "next = BS.writeFile path bytes"]
-          , ["publisher", "(", "Just", "value", ")", "|", "value", ">", "0", "=", "result", "|", "otherwise", "=", "[", "]", "where", "result", "=", "[", "(", "value", ",", "\"}\"", ")", "]"]
-          )
-        , ( "comments and quoted fake definitions are ignored"
-          , unlines ["{- publisher = BS.writeFile path bytes -}", "quoted = \"publisher = BS.writeFile path bytes\"", "publisher value = pure value -- BS.writeFile path bytes"]
-          , ["publisher", "value", "=", "pure", "value"]
-          )
+        [
+            ( "a multiline signature is excluded"
+            , unlines ["publisher ::", "  Int -> IO Int", "publisher value = pure value", "next = BS.writeFile path bytes"]
+            , ["publisher", "value", "=", "pure", "value"]
+            )
+        ,
+            ( "guards, nested patterns, and local bindings remain in the body"
+            , unlines ["publisher (Just value)", "  | value > 0 = result", "  | otherwise = []", "  where", "    result = [(value, \"}\")]", "next = BS.writeFile path bytes"]
+            , ["publisher", "(", "Just", "value", ")", "|", "value", ">", "0", "=", "result", "|", "otherwise", "=", "[", "]", "where", "result", "=", "[", "(", "value", ",", "\"}\"", ")", "]"]
+            )
+        ,
+            ( "comments and quoted fake definitions are ignored"
+            , unlines ["{- publisher = BS.writeFile path bytes -}", "quoted = \"publisher = BS.writeFile path bytes\"", "publisher value = pure value -- BS.writeFile path bytes"]
+            , ["publisher", "value", "=", "pure", "value"]
+            )
         ]
     ]
         <> [ testCase ("value definition extraction refuses " <> label) $
@@ -792,29 +821,32 @@ recordFieldCases =
     [ testCase ("ordered record fields: " ++ label) $
         SourceGuard.recordFieldNames "Target" source @?= Right expectedFields
     | (label, source, expectedFields) <-
-        [ ( "multiline grouped and rank-2 fields"
-          , unlines
+        [
+            ( "multiline grouped and rank-2 fields"
+            , unlines
                 [ "data Target cfg = Target"
                 , "  { first, second"
                 , "      :: forall scope. (cfg scope, [Maybe Int]) -> ()"
                 , "  , third :: Proxy (Ghost :: Type)"
                 , "  } deriving (Show)"
                 ]
-          , ["first", "second", "third"]
-          )
-        , ( "comments, literals, and other records are not fields"
-          , unlines
+            , ["first", "second", "third"]
+            )
+        ,
+            ( "comments, literals, and other records are not fields"
+            , unlines
                 [ "-- data Target = Fake { fake :: Int }"
                 , "quoted = \"data Target = Fake { fake :: Int }\""
                 , "data Other = Other { unrelated :: Int }"
                 , "data Target = Target { zed :: Proxy \"{ fake :: Int }\", {- nested {- comment -} -} alpha :: [Int] }"
                 ]
-          , ["zed", "alpha"]
-          )
-        , ( "renamed extra fields remain visible"
-          , "data Target = Target { allowed :: Int, renamedBuilder :: Bool }"
-          , ["allowed", "renamedBuilder"]
-          )
+            , ["zed", "alpha"]
+            )
+        ,
+            ( "renamed extra fields remain visible"
+            , "data Target = Target { allowed :: Int, renamedBuilder :: Bool }"
+            , ["allowed", "renamedBuilder"]
+            )
         ]
     ]
         <> [ testCase ("record field extraction refuses " ++ label) $

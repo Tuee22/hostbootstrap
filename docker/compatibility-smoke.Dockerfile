@@ -91,7 +91,7 @@ RUN set -eu; \
       '    , dhall' \
       '    , filepath' \
       '    , optparse-applicative' \
-      '    , split' \
+      '    , edit-distance' \
       '    , text' \
       > /tmp/compatibility-smoke/hostbootstrap-compatibility-smoke.cabal; \
     printf '%s\n' \

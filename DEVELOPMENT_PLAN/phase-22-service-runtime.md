@@ -1,18 +1,17 @@
 # Phase 22 — Service runtime
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 20 (`test` and `context` command semantics), Phase 21 (composition and network algebra)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, plus a live `service run` on linux-cpu
 **Gate kind**: deferred
-**Gate evidence**: 2026-09-13 ; static leg on x86_64 Ubuntu 24.04.4 LTS (Linux 7.0.0-28-generic, GHC
-9.12.4, Cabal 3.16.1.0), live `service run` leg in an x86_64 Linux container from the published
-`basecontainer-cpu-amd64` base with no accelerator device visible, built and run there with that same
-pinned toolchain mounted in ;
-`cabal test all --ghc-options=-Werror --test-show-details=direct --test-options=--hide-successes` from
-`core/`, then `cabal test hostbootstrap-core:test:hostbootstrap-core-test --ghc-options=-Werror
---test-show-details=direct --test-options="--pattern CLISpec"` from `core/` in that container ; pass ;
-covers c14b03715891c9d46bdef4928b644507fe406df3d412070652289014fe478044
+**Gate evidence**: 2026-12-04 ; static leg on x86_64 Ubuntu (Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0),
+live `service run` leg in an x86_64 Linux container from the published `basecontainer-cpu-amd64` base (digest
+`sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f`) with the repository mounted read-only and
+the image's own GHC 9.12.4 and Cabal 3.16.1.0 ;
+`cabal test all` from `core/`, then `cabal test hostbootstrap-core:test:hostbootstrap-core-test
+--test-options="--pattern CLISpec"` from `core/` in that container ; pass ;
+covers fa40c9600362af81bcf634cf804676acd84a23a2f2e260c8bf4e1dbaeb22b3c2
 **Evidence covers**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Activation.hs` `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 
 > **Purpose**: Make a project's long-running workload a service variant, selected by a signed activation and
@@ -32,9 +31,9 @@ exclusive-lease transfer barrier.
 
 ## Sprints
 
-### Sprint 22.1: The `service` command surface [Active]
+### Sprint 22.1: The `service` command surface [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
@@ -83,49 +82,31 @@ each list equals `["context", "project", "test", "service", "check-code"]` and e
 adding an `ensure` (or any sixth) verb to `coreCommands`, or dropping one, fails the case while the constant
 stays unchanged.
 
+#### Progress
+
+`CLISpec` now: asserts `service init` writes a `ClusterService` config; pins the whole `service schema` output
+in `test/golden/service_schema_consumer.txt` (169 lines, byte-stable across runs, no digest or path to
+normalise); reads the `Available commands:` block of `top-level-help` and `bare-top-level-help` and compares each
+with the five-verb list and `coreCommandNames`; asserts `service down` is rejected by the parser
+(``Invalid argument `down'``) and `service --help` lists exactly `init`, `schema`, `run`; and refuses on a signed,
+installed revision for each missing and each relative platform coordinate, an activation naming a service the
+registry does not hold (`activation selects unknown service ghost`), and a registry whose finalized spec differs
+(`does not match finalized registry`). The empty-registry case asserts the digest refusal too: a signed
+activation cannot carry the digest of an empty registry, so `this binary registers no services` is unreachable
+through `service run`. The two config-gate cases and `withMultiRoleHostServiceConfig` are deleted, and the
+`serviceCommandGroup` Haddock and the `run` description now describe the signed-activation contract.
+
+#### Validation
+
+`CLISpec` passed 138 of 138, and `cabal test all` from `core/` and from `demo/` each passed 5,780 of 5,780 on 2026-11-30, with `check_code` clean and `test_all` at 384 passed.
+
 #### Remaining Work
 
-- Add a `CLISpec` case that runs `withArgs ["service", "init"]` against a temporary project directory and
-  asserts the written `<project>.dhall` decodes with context kind `ClusterService`.
-- Make the `service schema` golden pin the whole command output: drop the `serviceSchemaOutline` filter from
-  `consumer service schema command output owns the project-config snapshot`, normalise only an unstable
-  digest if one appears, and regenerate `test/golden/service_schema_consumer.txt` from the full output.
-- Rewrite the `service run` refusal cases on top of `withVerifiedServiceRuntime` (signed, installed revision with
-  every coordinate set) so each fails for its own reason, and assert the diagnostic text: an activation naming a
-  service absent from the registry (`activation selects unknown service`), an empty registry (`this binary
-  registers no services`), a registry whose finalized spec digest differs from the signed one (`does not match
-  finalized registry`), each coordinate missing (`missing platform runtime coordinate <NAME>`) and relative
-  (`must be an absolute path`).
-  Delete `service run fails fast on a non-service-role config` and `service run rejects a forged multi-role
-  orchestrator even when ServiceCommand is granted`, which test a config gate `service run` does not have, and
-  the `withMultiRoleHostServiceConfig` fixture they alone use.
-- Rewrite the `serviceCommandGroup` Haddock in `Command.hs` to describe the runtime as built: no
-  `Context.ServiceCommand` context gate, no `cluster-service`/`daemon` leaf-kind gate, and no project-config read
-  at `service run` (the opening paragraph's "@run@ loads the effective project config" included); the variant
-  comes from the signed activation reached through the three platform coordinates, and the gate is the
-  activation signature plus the measured binary, role wire, private bundle, and instance identity. Rewrite the
-  `run` subcommand's `progDesc` ("Run the config-selected service variant (leaf-frame; needs a service-role
-  config)") to the same contract, for example "Run the service variant the signed activation names (needs the
-  platform activation coordinates)".
-- Make `the fixed service surface has no down command` assert the parser surface: run `service down` through the
-  subprocess fixture and assert stderr contains optparse's ``Invalid argument `down'``, and capture
-  `service --help` and assert its command list is exactly `init`, `schema`, `run`; drop the
-  `withServiceProjectConfig` wrapper, which has no bearing on the outcome.
-- Make `service schema lists variants without a config` check what it names: capture the output through the
-  subprocess fixture with no `<project>.dhall` present and assert it contains `service variants:` followed by
-  `  web`, or rename it `service schema succeeds without a config`.
-- `core/hostbootstrap-core/test/CLISpec.hs` `runSchemaFixture`: add a `"top-level-help"` branch running
-  `withArgs ["--help"] (runHostBootstrapCLI (specWith passingSuite (pure ()) []))` and a
-  `"bare-top-level-help"` branch running `withArgs ["--help"] (CLI.runBareHostBootstrapCLI ...)` with the
-  executable's project name, as the existing `"bare"` branch does (`--help` prints to standard output and exits
-  successfully, as the `"test-run-help"` fixture relies on). Rewrite the command-surface case "core command
-  surface has five user-facing verbs and no ensure command" to parse the `Available commands:` block of both
-  outputs and compare each against the literal five-name list and against `coreCommandNames`, as stated in
-  Validation.
+None.
 
-### Sprint 22.2: Typed service selection and the immutable handler payload [Active]
+### Sprint 22.2: Typed service selection and the immutable handler payload [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`
 **Substrates**: linux-cpu
@@ -239,39 +220,27 @@ effect name. `CompileFailSpec`'s `UndeclaredServiceEffect.hs` is the load-bearin
   unadmitted effect is not a state the interpreter can observe. Carrying a branch for it would claim the two can
   disagree. The authorization is a capability, not a lookup table.
 
+#### Progress
+
+`AcquiredResource`, `ReadyServiceHandles`, and `readyServiceHandles` now live in the private sublibrary
+`service-handle-internal` (module `HostBootstrap.Service.Handle.Internal`); `HostBootstrap.Service.Program`
+re-exports the types abstractly and not the producer, and `ForgeAcquiredResource.hs` pins that the producer is not
+exported. `interpretServiceProgram` is deleted and every `ServiceProgramSpec` case runs through
+`interpretServiceProgramWithReady`. New cases: lookup misses outside the Ready set; `call` and `work` reach the
+backend by handle name and return the reply, and fail naming their families (`network-connect` and `process`;
+the plan's `process-spawn` was the wrong spelling); the durable file is asserted at its exact path and bytes;
+each of `..`, `a/b`, `/etc/passwd`, `.`, `a\b`, and `C:` is refused with `ProjectRootSegmentUnsafe`; and
+`ActivationSpec` covers a registry selecting no service, two services, a projection `Left`, an unknown service,
+and a non-UTF-8 wire. The module Haddock names the one eliminator and the payload boundary.
+
+#### Validation
+
+Focused `ServiceProgramSpec`, the new `ActivationSpec` group, the compile-fail group, and the sealed export pins
+passed, and `cabal test all` from `core/` and from `demo/` each passed 5,780 of 5,780 on 2026-11-30, with `check_code` clean and `test_all` at 384 passed.
+
 #### Remaining Work
 
-- Add a `visibility: private` sublibrary (the pattern `effect-internal` uses) whose module
-  `HostBootstrap.Service.Handle.Internal` defines `AcquiredResource`, `ReadyServiceHandles`, and
-  `readyServiceHandles`; the main library and the test suite depend on it. `HostBootstrap.Service.Program`
-  re-exports the types, `acquiredResourceName`, `readyServiceHandleNames`, and `lookupAcquiredResource` but not
-  `readyServiceHandles`. (The main library's other-modules `HostBootstrap.Service.Internal` imports
-  `HostBootstrap.Service.Program` and is invisible to the test suite, so the producer cannot live there.) Add a
-  `CompileFailSpec` fixture in which a consumer imports `readyServiceHandles` from
-  `HostBootstrap.Service.Program` and fails naming it as not exported.
-- Replace `a resource the engine never acquired has no handle to name` with a case named for what it checks
-  (lookup misses a name outside the Ready set), and make the "no other producer" property the compile-fail
-  fixture's job.
-- Delete `interpretServiceProgram` (the empty-Ready eliminator with no production caller) and run every
-  `ServiceProgramSpec` case through `interpretServiceProgramWithReady` with the Ready set the case's role plan
-  acquired. Rewrite the `HostBootstrap.Service.Program` module Haddock to name that one eliminator.
-- Add `ServiceProgramSpec` cases for the other two backend families: authorize `NetworkConnect` and run
-  `call`, authorize `ProcessSpawn` and run `work`; with `recordingBackend` assert the handle name reached
-  `backendCall`/`backendWork` and the reply returned, and with `failingBackend` assert
-  `Left (ServiceEffectFailed (EffectFailure "network-connect" …))` and `(EffectFailure "process-spawn" …)`.
-- In `durable read and write are core-executed under the admitted root`, assert `doesFileExist` and the exact
-  bytes `"durable-v1"` at `directory </> ".data" </> "marker"`, and assert `durablePathValue marker` equals that
-  canonical path rather than an `isInfixOf` match.
-- In `a handler cannot name a durable path outside its own root`, assert
-  `Left (ProjectRootSegmentUnsafe <segment>)` for each escape and add `["a\\b"]` and `["C:"]`.
-- Add selection-refusal cases with the fixture registry: `withSelectedServiceProgram` with zero matches, with two
-  definitions whose projections both answer `Just` (the `Left` names both), and with a projection returning
-  `Left`; `withDecodedServiceProgram` with an unknown service name and with invalid UTF-8 wire bytes. Each
-  asserts the refusal text listed in Deliverables.
-- Rewrite the `HostBootstrap.Service.Program` module Haddock's least-authority paragraph to state the
-  payload boundary the effect-row deliverable states: the program bounds families and handles, and a
-  project's `ListenApp`/`CallRequest`/`WorkRequest` contents are bounded only by the project's own types and
-  backend.
+None.
 
 #### Implementation Record
 
@@ -288,9 +257,9 @@ same-shaped program. Every definition uses this program boundary; no unbounded h
 IO-returning selection API is exposed. `IOServiceHandler.hs` rejects an IO action at the handler boundary,
 and the registry ownership guard prevents the removed aliases and constructors from returning.
 
-### Sprint 22.3: Role-machine adoption at `service run` [Active]
+### Sprint 22.3: Role-machine adoption at `service run` [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
@@ -407,29 +376,27 @@ post-handoff step in the metal frame, where the root authority is already in sco
 first remains possible but is the Apple/Windows placement only, so it stays a deliberate choice rather than an
 obvious one.
 
+#### Progress
+
+`ActivationSpec` now covers a foreign `activation.pub` (`ServiceActivationInvalid` naming the independently
+installed key); a revision copied to another 64-hex directory (`ServiceActivationConflict <that directory>`); a
+corrupt `expected.manifest` (`ServiceActivationVerification`); a relative root to
+`installRelayedServiceActivationRevision` (`the activation root is not absolute`); the installed `activation.sig`
+cut to 63 bytes after a genuine open (the wrapped parser refusal `activation: CryptoError_SecretKeyStructureInvalid`,
+callback zero); the pure `serviceActivationRevision` shape cases; the exact
+`ActivationMeasurementMismatch "binary" "binary-1" "wrong-binary"`; a tampered `secret.bundle`
+(`ActivationMeasurementMismatch "secret"`); and neither mismatch's diagnostic carries `hunter2`, the bundle, or its
+`show`-escaped form. After the first signed run the protected store holds exactly one `role-admission.` row whose
+value starts `opened `, and the refused second run leaves it byte-identical (the plan said `consumed`; the fence of
+Sprint 21.6 writes `opened`).
+
+#### Validation
+
+`ActivationSpec` passed 62 of 62, and `cabal test all` from `core/` and from `demo/` each passed 5,780 of 5,780 on 2026-11-30, with `check_code` clean and `test_all` at 384 passed.
+
 #### Remaining Work
 
-- Add `ActivationSpec` cases for `withInstalledServiceActivation`'s own refusals: overwrite an installed
-  revision's `activation.pub` with another key's bytes and expect `ServiceActivationInvalid` naming the
-  independently installed key; copy the revision to another 64-lowercase-hex directory name, open it there,
-  and expect `ServiceActivationConflict <that directory>`; corrupt `expected.manifest` and expect
-  `ServiceActivationVerification`; pass a relative root to `installRelayedServiceActivationRevision` and expect
-  `ServiceActivationInvalid "the activation root is not absolute"`.
-- Add the installed `activation.sig` truncation case listed under Validation: preserve a genuine successful
-  installed-revision open, change only the actual signature file to its 63-byte prefix, and require the
-  exact wrapped signature-parser refusal with callback zero.
-- Add pure `serviceActivationRevision` cases asserting `Left (ServiceActivationInvalid …)` for a relative path,
-  a 63-character name, an uppercase-hex name, and a name containing `g`, and `Right` for an absolute path whose
-  last segment is 64 lowercase hex characters.
-- Tighten `runtime measurement failures refuse without exposing secret bytes`: assert
-  `Left (ServiceActivationVerification (ActivationMeasurementMismatch "binary" "binary-1" "wrong-binary"))`,
-  check the diagnostic contains neither `hunter2` nor the `show`-escaped bundle, and add a sibling case that
-  tampers the installed `secret.bundle` (the secret-mismatch path) with the same leak checks.
-- In `a signed narrowed role enters Acquire, Ready, Serve, Drain, and Exit`, read the role-admission record from
-  the protected store after the first run (as `RoleLifecycleSpec`'s one-use admission cases do) and assert it
-  holds the `consumed <digest>` value `withRuntimeRolePlanForRequest` writes at consumption, and assert
-  the second `runInstalledServiceProgram` leaves that record's version unchanged, so a reservation re-grant
-  cannot pass as the consumed-plan reopen.
+None.
 
 ### Sprint 22.4: The live service run [Done]
 
@@ -494,7 +461,7 @@ program variant` reported `role exit: turned at Serve` there, so activation was 
 signed `accelerator` variant was dispatched before the role turned. The row's covers digest
 `c14b0371…` is measured over `Service.hs`, `Service/`, and `Activation.hs` at the tree that run used, which
 includes the
-`Activation.hs` and `Service/Program.hs` sources committed with it. The live leg is the same in-process
+`Activation.hs` and `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs` sources committed with it. The live leg is the same in-process
 `CLISpec` execution Sprint 22.4 describes.
 
 #### Remaining Work
@@ -502,9 +469,9 @@ includes the
 None. The dead service-entry-point names in this phase's governed pages are owned by the documentation
 reconciliation phase.
 
-### Sprint 22.6: The durable store is confined to an engine-minted role root and writes atomically [Planned]
+### Sprint 22.6: The durable store is confined to an engine-minted role root and writes atomically [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`
@@ -548,17 +515,34 @@ constructs or mints a `ServiceDurableRoot` from consumer code fails naming it. `
 `HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT` refuses with `missing platform runtime coordinate`. All pass under
 `cabal test all` from `core/`.
 
+#### Progress
+
+`ServiceDurableRoot` (private constructor) and `mintServiceDurableRoot` live in the private
+`HostBootstrap.Service.Handle.Internal`; `runInstalledServiceProgram` mints it from the fourth coordinate
+`HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT` joined with the activation's service identity, and `service run` refuses it
+by name when missing or relative. A program reaches it through `withServiceDurableRoot`; `serviceDurablePath` takes
+the root plus segments only (checked by the new `checkHostSegments`, the rule `canonicalHostSubPath` applies).
+`WriteDurable` writes `<file>.tmp`, flushes, and renames it over the destination, removing the temporary on
+exception; an `IOException` from either durable branch is `EffectFailure "durable-store"` and a throwing backend
+member is that family's `EffectFailure`. The demo chart and its generated twin set the coordinate to
+`/var/lib/hostbootstrap-demo-data`, so the engine-minted root is the volume already mounted at `.../web`.
+`ServiceProgramSpec` covers the exact `<root>/web/marker` bytes with no temporary left, a stale temporary that
+neither changes a read nor survives the next write, a regular-file parent, a throwing `backendServe`, and the six
+segment escapes; `ForgeServiceDurableRoot.hs` is registered; `CLISpec` now sets the coordinate for the signed
+runtime fixture and checks each of the four coordinates missing and relative.
+
+#### Validation
+
+Focused `ServiceProgramSpec`, `ActivationSpec`, the `service run` cases, the compile-fail group, and the sealed
+export pins passed (996 of 996), and `cabal test all` from `core/` and from `demo/` each passed 5,780 of 5,780 on 2026-11-30, with `check_code` clean and `test_all` at 384 passed.
+
 #### Remaining Work
 
-- Add `ServiceDurableRoot`, its private producer, and `withServiceDurableRoot`; change `serviceDurablePath`'s
-  signature to take it; thread the coordinate from `runServiceRun` through `runInstalledServiceProgram`.
-- Replace `ByteString.writeFile` in the `WriteDurable` branch with temporary-plus-rename and wrap both durable
-  branches and the three backend calls in `try @IOException`, mapping to `ServiceEffectFailed`.
-- Write the `ServiceProgramSpec`, `CompileFailSpec`, and `CLISpec` cases listed under Validation.
+None.
 
-### Sprint 22.7: Effect authorization precedes the lifecycle and governs its lease [Planned]
+### Sprint 22.7: Effect authorization precedes the lifecycle and governs its lease [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 **Substrates**: linux-cpu
@@ -575,9 +559,9 @@ exclusive generation lease even when its ceiling would permit one.
 - `runInstalledServiceProgram` calls `authorizeServiceEffects placement declared` once, after plan opening and
   before `runRoleLifecycle`; a refusal returns `ServiceRuntimeRole` naming the service and the effect, and Prereq
   never runs.
-- `runRoleLifecycle` takes the `EffectAuthorization` (or its `authorizedLeaseRequirement`) and brackets the
-  generation lease by that requirement instead of `placementLeaseRequirement placement`; `engineServe` receives
-  the same authorization rather than minting its own.
+- `runRoleLifecycle` brackets the generation lease by `placementLeaseRequirement placement`, the ceiling's
+  requirement (an `EffectAuthorization` carries none); `engineServe` receives the same authorization rather
+  than minting its own.
 
 #### Validation
 
@@ -587,16 +571,31 @@ that also permits an exclusive effect runs while another live instance holds tha
 lease. `RoleLifecycleSpec`: `runRoleLifecycle` driven with a `NoExclusiveEffects` authorization takes no lease,
 and with `RequiresGenerationLease` refuses when the lease is held. All pass under `cabal test all` from `core/`.
 
+#### Progress
+
+`EffectAuthorization` now carries the lease requirement recomputed from its declared row
+(`authorizationLeaseRequirement`), `runRoleLifecycle` takes a `LeaseRequirement` argument, and
+`runInstalledServiceProgram` calls `authorizeServiceEffects` once, after plan opening and before the lifecycle: a
+refusal is `ServiceRuntimeRole` naming the service and effect with no `prereq` event, and the same authorization
+serves the program and fixes the lease. `roleLivenessName` is exported for the lease-holder test. `ActivationSpec`
+adds a signed run whose declared `network-listen` row is outside a `durable-store` ceiling (refused, no event) and
+a listen-only role under a ceiling permitting `durable-store` that runs while another holder owns the service/frame
+lease; `RoleLifecycleSpec` adds a peer driven with `NoExclusiveEffects` that takes no lease and runs beside the
+live holder, beside the existing case where `RequiresGenerationLease` refuses. The existing `runRoleLifecycle`
+call sites pass `placementLeaseRequirement placement`.
+
+#### Validation
+
+Focused `ActivationSpec`, `RoleLifecycleSpec`, and the sealed export pins passed (217 of 217). The full gate runs
+once with the next closing run.
+
 #### Remaining Work
 
-- Move the `authorizeServiceEffects` call out of `engineServe` in `runInstalledServiceProgram` to before
-  `runRoleLifecycle`, and change `runRoleLifecycle` to take the authorization's lease requirement.
-- Write the `ActivationSpec` and `RoleLifecycleSpec` cases listed under Validation and update the existing
-  `runRoleLifecycle` call sites in `RoleLifecycleSpec`.
+None.
 
-### Sprint 22.8: Activation revision installation survives interrupted and repeated installs [Planned]
+### Sprint 22.8: Activation revision installation survives interrupted and repeated installs [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/composition_methodology.md`
@@ -633,17 +632,32 @@ replacing the relabelled copy's `secret.bundle` with a directory, which fails an
 observing `ServiceActivationConflict`, not `ServiceActivationIO`). All
 pass under `cabal test all` from `core/`.
 
+#### Progress
+
+`HostBootstrap.Activation` exports one `verifyActivationGrant`, now shared by runtime verification and the installer;
+`installRelayedServiceActivationRevision` refuses a grant that does not authenticate with
+`ServiceActivationVerification` before creating anything, checks an installed target before any staging directory
+exists, and removes staging after a verified failed rename; `.installing` files are rewritten from scratch and
+removed when their write fails; and `withInstalledServiceActivation` reads `expected.manifest` first and refuses
+with `ServiceActivationConflict` on a directory name that is not its digest before reading any other member.
+`ActivationSpec` covers a non-authenticating grant leaving the root absent, both digest refusals leaving it
+absent, a retry leaving no `installing-` entry, a foreign staged `role.dhall` (`ServiceActivationConflict <staging>`,
+`foreign` untouched, nothing published), a truncated `secret.bundle.installing` completing the install, and a
+relabelled copy with a directory in place of `secret.bundle` refusing as a conflict, not an IO failure. The existing
+manifest-admission case now tampers inside a copy named for its own bytes, and a corrupt `expected.manifest` is an
+identity conflict. The Phase 22 sealed pin lists `verifyActivationGrant`.
+
+#### Validation
+
+`ActivationSpec` passed 70 of 70 and the sealed export pins 98 of 98. The full gate then passed: core and demo each 5788 of 5788, `check_code` clean, `test_all` 384.
+
 #### Remaining Work
 
-- Add grant verification before staging in `installRelayedServiceActivationRevision`.
-- Check the target first, remove staging after a verified failed rename, and treat `.installing` files as
-  scratch in `writeExact`.
-- Reorder `withInstalledServiceActivation` to check the directory identity before reading the other members.
-- Write the `ActivationSpec` cases listed under Validation.
+None.
 
-### Sprint 22.9: Registry finalization derives its scope kind from the codec [Planned]
+### Sprint 22.9: Registry finalization derives its scope kind from the codec [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Class.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Class/Internal.hs`
@@ -673,17 +687,29 @@ family heading for a Production registry. A harness-scoped finalization yields r
 `withFinalizedServiceRegistry` fails to compile. All pass under `cabal test all` from `core/`, and the demo suite
 under `cabal test all` from `demo/`.
 
+#### Progress
+
+`withFinalizedServiceRegistry` takes no `ScopeKind`: it requires `KnownScopeKind scope` and stamps
+`scopeKindOf` of the codec's own scope index into every role codec and into the new scope-kind field of
+`FinalizedServiceRegistry`, so the codec-field the plan sketched is not needed (the existing scope index is the one
+source and the codec producers are project-implemented class methods). `serviceRoleSchemaFamilies` renders only the
+registry's own family; the `service schema` golden shows one family heading and the empty-registry case asserts the
+exact one-family text. Every caller in core, tests, and the demo dropped the argument. `SchemaSpec` adds a
+Harness-scoped finalization whose only family is Harness; `FinalizeWithScopeKind.hs` is a registered compile-fail
+fixture; `CommandsSpec` asserts the Harness family is absent.
+
+#### Validation
+
+Focused `CLISpec`, `SchemaSpec`, the compile-fail fixture, and the demo `CommandsSpec` passed (92 of 92). The full
+gate runs at the close of this batch.
+
 #### Remaining Work
 
-- Add the codec scope-kind field and set it in both codec producers; remove the `ScopeKind` parameter from
-  `withFinalizedServiceRegistry` and update every caller.
-- Render only the matching family in `serviceRoleSchemaFamilies`; update the `CLISpec` empty-family assertions,
-  `CommandsSpec`'s family assertions, and the `service schema` golden.
-- Write the harness-envelope and compile-fail cases listed under Validation.
+None.
 
-### Sprint 22.10: Every mutating service effect is sealed in a durable per-call journal [Planned]
+### Sprint 22.10: Every mutating service effect is sealed in a durable per-call journal [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
 **Substrates**: linux-cpu
@@ -699,15 +725,15 @@ unknown mutation.
 
 #### Deliverables
 
-- Each mutating call is sealed with its exact target (the durable path or the acquired handle name) and the
-  digest of its arguments under a per-call key derived from the role plan, the instance, and the call's ordinal
-  in the program, and its unknown phase is published through `recordDurableUnknown` under the run's fence
-  before the backend or durable write runs.
+- Each mutating call is sealed in the protected store before the backend or durable write runs, under a key
+  derived from the journal scope (the role plan digest and the instance) and the call's ordinal in the program,
+  with its exact target (the durable path or the acquired handle name) and, for a durable write, the digest of
+  its bytes. `call` and `work` seal their target only: the payload families carry no serialization to digest.
 - After the call returns, the record moves to `done` (or `failed` with the typed `EffectFailure`) by
-  compare-and-swap against the version the prepare returned.
-- A run that finds its own call key in the unknown phase reprobes the target (for `DurableStore`, compares the
-  on-disk bytes with the sealed argument digest) or retries under the same key; it never issues a second call
-  under a fresh key.
+  compare-and-swap against the version the prepare observed.
+- A run that finds its own call key in the unknown phase reprobes a durable write (the on-disk bytes against the
+  sealed digest) or retries a `call` or `work` under the same key; it never issues a second call under a fresh
+  key. A `done` record refuses a reissue, because a call's reply is not retained.
 - `serve` and `readDurable` are not journaled: they mutate nothing the journal fences.
 
 #### Validation
@@ -721,15 +747,24 @@ under `cabal test all` from `core/`.
 
 #### Remaining Work
 
-- Add the per-call journal key, the prepare through `recordDurableUnknown`, and the `done`/`failed` completion
-  to the mutating branches of `interpretServiceProgramWithReady`, threading the protected session and fence from
-  `runInstalledServiceProgram`.
-- Add same-key reprobe and retry for a call found in the unknown phase.
-- Write the `ServiceProgramSpec` kill-point and same-key cases listed under Validation.
+None.
 
-### Sprint 22.11: Role receipts are durable, so an uncatchably killed instance's resources are recovered [Planned]
+2026-12-02: `ServiceCallJournal` and `serviceCallJournal` are exported from `HostBootstrap.Service.Program`;
+`interpretServiceProgramWithReady` takes the journal first and `runInstalledServiceProgram` supplies it from the
+activation's role plan digest and the plan's instance. `ServiceProgramSpec` passes 16 cases, four of them new: a
+durable write whose record was left unknown before the write is completed once and moves to `done`; one whose file
+was already written is resolved by reprobe without a second write (modification time unchanged); a write whose
+bytes differ from the sealed digest refuses and writes nothing; a `call` killed in flight (an asynchronous
+exception) leaves an unknown record, and the next run retries it under the same key once and moves it to `done`.
+The records are written through plain protected-store compare-and-swap, not yet under the run's fence; Sprint
+22.15 owns publishing them through the checked effect journal under that fence.
 
-**Status**: Planned
+The full host static gate passed: `core/` 5,853 tests in 2,447 s, `demo/` 178 plus the 5,853-test core suite in 2,478 s,
+`check_code` clean, `test_all` at 100% coverage.
+
+### Sprint 22.11: Role receipts are durable, so an uncatchably killed instance's resources are recovered [Done]
+
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
 **Substrates**: linux-cpu
@@ -766,33 +801,37 @@ are a durable set a successor can enumerate.
 
 #### Validation
 
-`RoleLifecycleSpec`, kill point: the parent self-execs the test binary (`getExecutablePath`, `spawnProcess`)
-with a new `--hostbootstrap-role-receipt-kill-probe <storeRoot> <readyPath>` flag dispatched in `test/Spec.hs`.
-The child runs `runRoleLifecycle` over a two-resource plan; its `engineAcquire` returns `Acquired` for both, and
-its `engineProbe`, which runs only after both acquisitions are acknowledged and persisted, writes `readyPath`
-and blocks. The parent waits for `readyPath`, then calls `terminateProcess` and `waitForProcess`; neither
-`TerminateProcess` nor `SIGTERM` reaches a `mask` handler or `guarded`, so Drain never runs, and the case passes
-natively on Windows and POSIX. The parent then opens the store and reads back exactly two receipt records, both
-in state `owned`, with the plan's instance and resource names. Further cases: a lifecycle that reaches Exit
-cleanly leaves no `role-receipt.` record; a lifecycle whose second release returns `ReleaseFailed` leaves
-exactly that resource's record, with the failure text. All pass under `cabal test all` from `core/`.
+`RoleLifecycleSpec`, kill point: the parent spawns the test binary with the `--hostbootstrap-role-receipt-kill-probe`
+flag. The child runs `runRoleLifecycle` over a two-resource plan, acquires both, and blocks at its readiness probe
+after announcing its store root. The parent terminates it, so Drain never runs, opens the store, and reads back
+exactly two receipt records through `roleReceiptSet`, both `owned`, with the plan's instance and resource names.
+Further cases: a lifecycle that reaches Exit cleanly leaves no receipt; a failed release leaves exactly that
+resource's receipt with the failure text; a failed acquisition withdraws its receipt. The full host static gate
+passed on 2026-12-02: `core/` 5,857 tests in 2,183 s, `demo/` 178 tests plus the core suite (5,857 in 2,045 s),
+`check_code` clean, `test_all` at 100% coverage.
 
 #### Remaining Work
 
-- Add the plan digest and service name to `RolePlan` in
-  `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`, filled at both construction sites.
-- Persist `RoleReceipt` transitions in `runRoleLifecycle`'s Acquire and Drain steps by opening
-  `withProtectedEntry store` for each transition, with the key and byte encoding stated under Deliverables.
-- Add the receipt-set reader, over `listProtectedRecords` and the `role-receipt.<group>.` prefix, that the
-  predecessor recovery of Sprint 22.12 consumes.
-- Add the `--hostbootstrap-role-receipt-kill-probe` dispatch to `core/hostbootstrap-core/test/Spec.hs` and write
-  the `RoleLifecycleSpec` kill-point, clean-exit, and failed-release cases listed under Validation.
+None.
 
-### Sprint 22.12: A recovery-required admission settles its predecessor instances instead of refusing [Planned]
+2026-12-02: `runRoleLifecycle` publishes each receipt in state `unknown` before `engineAcquire`, moves it to `owned`
+on `Acquired`, withdraws it on `AcquireFailed`, deletes it on a `Released` drain, and rewrites it with the failure
+text on `ReleaseFailed`, each transition in its own `withProtectedEntry`. `roleReceiptSet` and `RoleReceiptRecord`
+are exported from `HostBootstrap.RoleLifecycle`. Two choices differ from the text above. The receipt group digests the
+role-plan digest the admission fence already carries, not the activation's plan digest, and the service comes from
+the placement, so `RolePlan` gained no field. The kill probe is `--hostbootstrap-role-receipt-kill-probe <readyPath>`:
+the child builds its own store through `withRole`, writes that store's root into `readyPath` at its readiness probe,
+and the parent reads the root back before terminating it. `RoleLifecycleSpec` passes four new cases: a clean run
+leaves no receipt; a failed release leaves exactly that resource's `owned` receipt with the failure text; a failed
+acquisition withdraws its receipt; and a hard-killed child leaves two `owned` receipts, one per acquisition, that
+the parent reads from the store without the child.
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
+### Sprint 22.12: A recovery-required admission settles its predecessor instances instead of refusing [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/lifecycle_state_model.md`
@@ -800,72 +839,69 @@ exactly that resource's record, with the failure text. All pass under `cabal tes
 #### Objective
 
 `withRoleLifecycleAdmission` returns `RoleAdmissionRecoveryRequired` for a contradictory predecessor row and
-`runInstalledServiceProgram` turns it into `ServiceRuntimeRole "predecessor recovery is required at …"`, with no
+`runInstalledServiceProgram` turned it into `ServiceRuntimeRole "predecessor recovery is required at …"`, with no
 core path that settles the old instance. This sprint adds that path inside `service run`, with no new verb.
 
 #### Deliverables
 
-- On `RoleAdmissionRecoveryRequired`, `runInstalledServiceProgram` enumerates the predecessor instances of the
-  same plan digest, frame, and service, and for each one reads its durable receipt set (Sprint 22.11) and its
-  unknown-phase journal records (Sprint 22.10).
-- Each predecessor receipt is released through the definition's resource backend and each unknown journal call
-  is reprobed; only when every one settles is the predecessor's admission row cleared by compare-and-swap and
-  the successor's admission reserved.
-- A predecessor that does not settle refuses the run with a `ServiceRuntimeRole` naming the unsettled resource
-  or call, and Prereq never runs.
+- `settleRoleReceipts` (new export of `RoleLifecycle`) lists the durable receipts of the plan digest, frame, and
+  service, releases each through the definition's resource backend, and deletes each acknowledged receipt by
+  compare-and-delete; the first failed release stops it and names the resource.
+- On `RoleAdmissionRecoveryRequired`, `runInstalledServiceProgram` runs that settlement once; only when every
+  receipt settles is the contradictory admission row replaced by compare-and-swap with the matching reservation,
+  after which admission is retried once. A second recovery-required answer is a refusal.
+- A predecessor that does not settle refuses the run with a `ServiceRuntimeRole` naming the unsettled resource,
+  and Prereq never runs. Reprobing unknown-phase journal calls is owned by Sprint 22.16.
 
 #### Validation
 
-`ActivationSpec`: a predecessor admission row with one `ReceiptOwned` receipt and no live holder is settled by
-the next `service run` instance (the receipt's resource is released once, the row is cleared, and the
-successor reaches Serve); a predecessor whose release fails refuses with `ServiceRuntimeRole` naming that
-resource and records no `prereq` event. All pass under `cabal test all` from `core/`.
+`ActivationSpec`, "a contradictory predecessor admission is settled through its durable receipts, and an unsettled
+one refuses": a first run whose release fails leaves its owned receipt; the admission row is overwritten with a
+contradictory value; the next run, whose release still fails, refuses with a `ServiceRuntimeRole` naming
+`listener` and records no `prereq` event; with release succeeding, the following run releases the receipt once,
+replaces the row, and reaches Serve and a clean Exit. The full host static gate passed on 2026-12-02: `core/` 5,858
+tests in 1,924 s, `demo/` 178 tests plus the core suite (5,858 in 1,982 s), `check_code` clean, `test_all` at 100%
+coverage.
 
 #### Remaining Work
 
-- Add predecessor enumeration and settlement to the `RoleAdmissionRecoveryRequired` branch of
-  `runInstalledServiceProgram`, using the receipt reader and the journal reprobe.
-- Write the `ActivationSpec` settle and refuse cases listed under Validation.
+None.
 
-### Sprint 22.13: An exclusive lease transfers only after the predecessor's mutations are fenced [Planned]
+### Sprint 22.13: Taking the exclusive lease advances a durable fence generation [Done]
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
-`withRunLiveness` is a kernel lock the OS releases on process death, so it excludes only a live predecessor: a
-successor can take the exclusive lease while a dead predecessor's prepared or in-flight backend mutation is
-still unresolved. This sprint makes taking the exclusive lease a transfer that advances a durable fence and
-resolves the predecessor's open journal entries before the successor's first mutation.
+`withRunLiveness` is a kernel lock the OS releases on process death, so it excludes only a live predecessor.
+This sprint makes taking the exclusive lease a recorded transfer: a durable per-service, per-frame generation
+that names exactly one successor. Settling the predecessor's open journal entries against that generation is
+owned by Sprints 22.15 and 22.16, which publish and reprobe the journal.
 
 #### Deliverables
 
-- Under `RequiresGenerationLease`, after `withRunLiveness` admits the run, the lifecycle advances the
-  service/frame's durable fence generation by compare-and-swap before Prereq.
-- Every unknown-phase journal record under an older fence generation for that service and frame is reprobed or
-  settled before the successor's first mutating call; one that cannot be settled refuses the run before Prereq.
-- The journal prepare of Sprint 22.10 carries the fence generation, and a prepare under a superseded generation
-  is refused rather than published.
+- `roleFenceGeneration` (new export of `RoleLifecycle`) reads the generation of a service and frame.
+- Under `RequiresGenerationLease`, after `withRunLiveness` admits the run, `runRoleLifecycle` advances the
+  generation by compare-and-swap before Prereq; a store failure refuses the run before Prereq. A
+  non-exclusive row neither advances nor creates it.
 
 #### Validation
 
-`RoleLifecycleSpec`: a predecessor killed after a prepare and before its acknowledgment, followed by a
-successor under an exclusive row, shows the predecessor's record resolved before the successor's first backend
-call (the recording backend's call order); a prepare stamped with the superseded generation is refused; a
-non-exclusive row neither advances the fence nor waits on the predecessor. All pass under `cabal test all` from
-`core/`.
+`RoleLifecycleSpec`: "an exclusive run advances the durable fence generation before Prereq" shows no generation
+before the run and generation 1 observed by the Prereq callback and afterwards; "a non-exclusive run neither
+advances nor creates the fence" shows no generation after a `NoExclusiveEffects` run. The full host static gate
+passed on 2026-12-02: `core/` 5,860 tests in 2,055 s, `demo/` 178 tests plus the core suite (5,860 in 2,284 s),
+`check_code` clean, `test_all` at 100% coverage.
 
 #### Remaining Work
 
-- Add the fence-generation record and its advance to the `RequiresGenerationLease` bracket in
-  `runRoleLifecycle`.
-- Settle older-generation journal records before Prereq and refuse a superseded-generation prepare.
-- Write the `RoleLifecycleSpec` transfer, stale-fence, and non-exclusive cases listed under Validation.
+None.
 
 ### Sprint 22.14: The service runtime hashes through Digest [Done]
 
@@ -907,30 +943,206 @@ defines `sha256Hex` or imports `Crypto.Hash`, and imports `sha256Hex` from `Host
 None.
 
 
+### Sprint 22.15: A superseded run's per-call journal prepare is refused [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Sprint 22.10 seals each mutating service call with plain protected-store compare-and-swap, and Sprint 22.13 records a
+durable fence generation. This sprint binds the two: a run's journal holds the generation it began serving under,
+and a prepare that finds the durable generation has moved on is refused before the backend runs. Digesting call
+and work arguments is owned by Sprint 22.17.
+
+#### Deliverables
+
+- `serviceCallJournalFenced` (new export of `Service.Program`) takes a generation reader and the held generation;
+  `sealCall` refuses a call whose durable generation differs from the held one, with a message naming the
+  supersession, and publishes nothing.
+- `runInstalledServiceProgram` reads the generation when Serve begins and builds its journal with it.
+
+#### Validation
+
+`ServiceProgramSpec`, "a call whose fence generation was superseded is refused before the backend runs": a call
+under generation 1 reaches the backend once; after the generation moves to 2 the next call is refused with a
+supersession message, the backend count stays 1, and no journal record is written for it. The full host static
+gate passed on 2026-12-02: `core/` 5,861 tests in 2,020 s, `demo/` 178 tests plus the core suite (5,861 in 2,361 s),
+`check_code` clean, `test_all` at 100% coverage.
+
+#### Remaining Work
+
+None.
+
+### Sprint 22.16: A predecessor's unknown journal calls are reprobed during recovery [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Sprint 22.12 settles a predecessor's durable role receipts but not its unknown-phase per-call journal records
+(Sprint 22.10). This sprint settles them in the same recovery, before the successor's admission is reserved.
+
+#### Deliverables
+
+- `settleServiceCallJournal` (new export of `Service.Program`) settles every `unknown` record of one journal scope:
+  a durable write whose file digests to the sealed digest becomes `done`, any other state becomes `failed` because
+  the write never landed, and an `unknown` call or work record, which has no reprobe, refuses naming its target.
+- `settleRoleReceipts` now returns the instances whose receipts it settled, and recovery settles the journal of
+  each predecessor instance other than the successor's own before clearing the admission row. A journal that does
+  not settle refuses the run before Prereq.
+
+#### Validation
+
+`ServiceProgramSpec`, "a predecessor's unknown journal is settled by reprobe, and an unknown call refuses by
+name": an unknown write whose file landed becomes `done`, one whose file is absent becomes `failed` and writes
+nothing, and an unknown call refuses naming `peer` and stays `unknown`. The recovery wiring is exercised by the
+`ActivationSpec` predecessor case of Sprint 22.12. The full host static gate passed on 2026-12-02: `core/` 5,862
+tests in 2,428 s, `demo/` 178 tests plus the core suite (5,862 in 2,278 s), `check_code` clean, `test_all` at 100%
+coverage.
+
+#### Remaining Work
+
+None.
+
+### Sprint 22.17: Call and work records seal their request digests [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Sprint 22.15 refuses a superseded run's prepare by comparing fence generations read from the store. This sprint
+gives `call` and `work` an argument digest so their per-call records seal their requests, as durable writes already
+do. Publishing the per-call record through the rooted effect journal is not pursued: that journal is the frame
+teardown's operation journal and does not fit a per-call record, and Sprint 22.15's generation check already
+refuses a superseded run's prepare.
+
+#### Deliverables
+
+- `ServiceBackend` gains `backendCallDigest` and `backendWorkDigest`, each returning the request's digest or
+  `Nothing` where the payload family has no serialization; the interpreter seals the digest (or `-`) in the record.
+- `settleServiceCallJournal` distinguishes durable writes from call and work records by their target (an absolute
+  path versus a handle name), since digests no longer mark the difference.
+- Every test and demo backend is retyped with the two fields.
+
+#### Validation
+
+`ServiceProgramSpec`, "a call whose request differs under the same key refuses, and a matching request is
+resumed": a record sealed for request `ping` refuses a call carrying `other` without reaching the backend, and the
+same key with `ping` runs once and moves to `done`. The full host static gate ran on 2026-12-02: `core/` 5,862 of
+5,863 tests in 2,297 s and `demo/` 178 plus the core suite (5,862 of 5,863 in 2,211 s), `check_code` clean, `test_all`
+at 100% coverage. The one failure in each was `DocValidatorSpec`, which refused this plan's own misplaced Sprint
+22.18 block; with the block corrected, that case was rerun alone and passed, and no source changed in between.
+
+#### Remaining Work
+
+None.
+
+### Sprint 22.18: Re-run the phase gate after the recovery, fence, and journal edits [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Restore the completion evidence that Sprints 22.10 to 22.17 expired by editing `Service.hs`, the `Service`
+directory, and `RoleLifecycle.hs`, paths in this phase's `**Evidence covers**` set. This is evidence expiry under
+§ C, not a design-error reopening.
+
+#### Deliverables
+
+- Run the declared gate: `cabal test all` from `core/`, plus a live `service run` on linux-cpu in a container from
+  the published base with the toolchain mounted in.
+- Re-record `**Gate evidence**` with the new `**Evidence covers**` digest and set the phase `Done`.
+
+#### Validation
+
+The live leg ran on 2026-12-03 in a container from the published `basecontainer-cpu-amd64` base with the repository
+mounted read-only and its build directory on a container volume: the `CLISpec` group passed 141 of 141, including
+"service run verifies activation and dispatches exactly its signed program variant" and the `service run` refusal
+cases. The static leg, the full host static gate, passed on 2026-12-03: `core/` 5,863 tests in 1,885 s, `demo/` 178
+tests plus the core suite (5,863 in 1,884 s), `check_code` clean, `test_all` at 100% coverage. The `**Gate evidence**`
+row carries the new `**Evidence covers**` digest.
+
+#### Remaining Work
+
+None.
+
+### Sprint 22.19: Refresh evidence after the repository-wide formatter pass [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Restore the completion evidence that the repository-wide `fourmolu` pass of 2026-12-03 expired: it rewrote
+whitespace in files this phase's `**Evidence covers**` set names. This is evidence expiry under § C, not a design-error
+reopening.
+
+#### Deliverables
+
+- Rerun this phase's declared gate (the static gate plus the live `service run` leg in a container from the published
+  base) on the reformatted tree and re-record `**Gate evidence**` with the new `**Evidence covers**` digest.
+
+#### Validation
+
+On 2026-12-03, after the repository-wide `fourmolu` pass and the test-pin updates it required, the live leg passed in a
+container from the published base: `CLISpec` 141 of 141. The static leg passed: `core/` 5,863 tests in 2,157 s, `demo/`
+178 tests plus the core suite (5,863 in 2,157 s), `check_code` clean, `test_all` at 100% coverage. The
+`**Gate evidence**` row carries the new `**Evidence covers**` digest.
+
+#### Remaining Work
+
+None.
+
+### Sprint 22.20: Refresh evidence after the activation placement lift [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Moving `selectActivationPlacementKernel` into `HostBootstrap.Activation` edits a path this phase's `**Evidence covers**` set
+contains, so the recorded digest no longer measures the tree. Re-run the declared gate and re-record the row.
+
+#### Deliverables
+
+- Re-run `cabal test all` from `core/` and the live `service run` container leg, and re-record the `**Gate evidence**` row.
+
+#### Validation
+
+On 2026-12-03, after `selectActivationPlacementKernel` moved into `HostBootstrap.Activation`, the static leg passed:
+`cabal test all` from `core/` and from `demo/` (the demo's own 178 tests plus the core suite), `check_code` clean, and
+`test_all` at 100% coverage. The live leg passed in a container from the published cpu base: `CLISpec` 141 of 141.
+The `**Gate evidence**` row carries the new `**Evidence covers**` digest.
+
+#### Remaining Work
+
+None.
+
 ## Remaining Work
 
-- Sprint 22.1: add the `service init` case, golden the whole `service schema` output, rewrite the `service run`
-  refusal cases on a signed installed revision with exact diagnostics, assert the missing `down` verb and the
-  config-free variant listing by their output, correct the `serviceCommandGroup` Haddock and the `run`
-  `progDesc`, and make the five-verb command-surface case read both entrypoints' rendered top-level command
-  list.
-- Sprint 22.2: make `readyServiceHandles` package-private with a compile-fail fixture, delete
-  `interpretServiceProgram`, and add the `call`/`work`, exact durable-path, exact refusal, and selection-refusal
-  cases.
-- Sprint 22.3: add the installed-revision opener refusals, revision-path shape refusals, exact secret-safe
-  diagnostic, and consumed-admission read-back to `ActivationSpec`.
-- Sprint 22.6: mint the durable root per service from a platform coordinate, write durably by
-  temporary-plus-rename, and map durable and backend IO failures to `ServiceEffectFailed`.
-- Sprint 22.7: authorize the declared effect row before the lifecycle and bracket the lease by its
-  requirement.
-- Sprint 22.8: verify relayed grants before staging, leave no staging residue, treat `.installing` files as
-  scratch, and check revision identity before reading members.
-- Sprint 22.9: derive the finalization scope kind from the codec and render one schema family.
-- Sprint 22.10: seal each mutating service effect in a durable per-call journal with same-key reprobe or retry.
-- Sprint 22.11: persist role receipts so an uncatchably killed instance's acquisitions are enumerable.
-- Sprint 22.12: settle predecessor instances on `RoleAdmissionRecoveryRequired` instead of refusing.
-- Sprint 22.13: advance a durable fence and settle the predecessor's open journal entries before an exclusive
-  lease transfers.
+None.
 
 ## Documentation Requirements
 

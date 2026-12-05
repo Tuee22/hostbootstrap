@@ -26,18 +26,18 @@ module GeneratedConfigSpec (tests) where
 import Control.Concurrent (forkFinally, throwTo)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar, tryPutMVar)
 import Control.Exception (AsyncException (ThreadKilled), fromException)
-import Data.Foldable (for_)
-import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
+import Data.Foldable (for_)
+import Data.IORef (newIORef, readIORef, writeIORef)
 import qualified Data.Text as Text
 import Expect (expectRight)
 import HostBootstrap.Harness.GeneratedConfig
 import HostBootstrap.Ownership.Object (
     ObjectIdentity,
-    OwnershipFault (OwnershipProbeFailed),
     ObjectKind (OwnedFile),
     Origin (OriginAbsent),
+    OwnershipFault (OwnershipProbeFailed),
     bindOriginRecord,
     mkPayload,
     originRecord,
@@ -537,36 +537,41 @@ scopedPayloadReadTests =
                     ready <- newEmptyMVar
                     gate <- newEmptyMVar
                     completed <- newEmptyMVar
-                    let interrupted = ownershipRow (primitives
-                            { rowOpenExclusive = \target -> do
-                                opened <- rowOpenExclusive primitives target
-                                case opened of
-                                    Left fault -> pure (Left fault)
-                                    Right handle -> do
-                                        writeIORef targetRead (target == path)
-                                        if target == path
-                                            then writeIORef probe (Just (rowReadObject primitives handle))
-                                            else pure ()
-                                        pure (Right handle)
-                            , rowReadObject = \handle -> do
-                                contents <- rowReadObject primitives handle
-                                isTarget <- readIORef targetRead
-                                if isTarget
-                                    then do
-                                        contents @?= Right payload
-                                        putMVar ready ()
-                                        takeMVar gate >>= \() -> pure contents
-                                    else pure contents
-                            })
+                    let interrupted =
+                            ownershipRow
+                                ( primitives
+                                    { rowOpenExclusive = \target -> do
+                                        opened <- rowOpenExclusive primitives target
+                                        case opened of
+                                            Left fault -> pure (Left fault)
+                                            Right handle -> do
+                                                writeIORef targetRead (target == path)
+                                                if target == path
+                                                    then writeIORef probe (Just (rowReadObject primitives handle))
+                                                    else pure ()
+                                                pure (Right handle)
+                                    , rowReadObject = \handle -> do
+                                        contents <- rowReadObject primitives handle
+                                        isTarget <- readIORef targetRead
+                                        if isTarget
+                                            then do
+                                                contents @?= Right payload
+                                                putMVar ready ()
+                                                takeMVar gate >>= \() -> pure contents
+                                            else pure contents
+                                    }
+                                )
                         operation session =
                             if recovering
                                 then fmap (fmap (const ())) (recoverGeneratedConfig interrupted session key path)
                                 else fmap (fmap (const ())) (releaseGeneratedConfig interrupted session key acquired)
-                    worker <- forkFinally
-                        (withProtectedEntry store (\session -> Right <$> operation session))
-                        (\outcome -> do
-                            _ <- tryPutMVar ready ()
-                            putMVar completed outcome)
+                    worker <-
+                        forkFinally
+                            (withProtectedEntry store (\session -> Right <$> operation session))
+                            ( \outcome -> do
+                                _ <- tryPutMVar ready ()
+                                putMVar completed outcome
+                            )
                     takeMVar ready
                     throwTo worker ThreadKilled
                     outcome <- takeMVar completed

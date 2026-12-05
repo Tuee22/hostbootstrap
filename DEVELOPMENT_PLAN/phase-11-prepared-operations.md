@@ -50,11 +50,9 @@ obligations remain explicit in their owning phases.
 #### Objective
 
 Seal the six retained PreparedGate coordinates against record update while preserving ordinary
-inspection, Show and canonical bytes. This is held-value opacity, not closure of every producer:
-`withPreparedGate` is the checked local production path; the still-public low-level
-`recordDurableUnknown` accepts caller coordinates. The routed mint in Lifecycle.FrameExecutor and
-removal of that public writer remain owned by Sprint 17.72. Field transport and canonical test
-addresses are separate contracts in Sprints 11.2 and 11.3.
+inspection, Show and canonical bytes. `withPreparedGate` is the checked local production path.
+Sprint 17.72 owns the routed mint in Lifecycle.FrameExecutor and the private home of the fixture
+writer. Sprints 11.2 and 11.3 own field transport and canonical test addresses.
 
 The production same-origin law remains: the local mint publishes the unknown phase through the
 protected transaction at the canonical plan/session/operation address, re-reads that committed row,

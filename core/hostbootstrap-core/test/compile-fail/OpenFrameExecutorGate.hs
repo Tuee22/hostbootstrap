@@ -8,5 +8,6 @@ import HostBootstrap.Lifecycle.Prepared (
     mintPreparedGate,
     readFencedPreparedGatePackageKernel,
     readPreparedGatePackagesKernel,
+    recordDurableUnknown,
     renderPreparedNodeKeysKernel,
  )

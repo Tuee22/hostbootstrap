@@ -49,13 +49,13 @@ where
 
 import Data.Char (toLower)
 import Data.List (isInfixOf)
-import HostBootstrap.Effect.Run
-    ( BoundedRun (..)
-    , CapturedRun (capturedExit, capturedStdout)
-    , RunBounds (..)
-    , RunNamespace (..)
-    , runBoundedGrouped
-    )
+import HostBootstrap.Effect.Run (
+    BoundedRun (..),
+    CapturedRun (capturedExit, capturedStdout),
+    RunBounds (..),
+    RunNamespace (..),
+    runBoundedGrouped,
+ )
 import HostBootstrap.HostTool (HostTool (NvidiaSmi), absExePath, discover)
 import System.Directory (doesPathExist, getCurrentDirectory)
 import System.Environment (getEnvironment, lookupEnv)
@@ -273,8 +273,9 @@ nvidiaProbePlan LinuxFrame markerPresent = if markerPresent then NvidiaPresent e
 nvidiaProbePlan AppleFrame _ = NvidiaAbsent
 nvidiaProbePlan WindowsFrame _ = NvidiaListing
 
--- | Only a successful bounded listing is device evidence. Missing tools,
--- timeouts, output limits and launch failures all answer "no GPU".
+{- | Only a successful bounded listing is device evidence. Missing tools,
+timeouts, output limits and launch failures all answer "no GPU".
+-}
 nvidiaProbeAnswer :: NvidiaProbePlan -> Maybe BoundedRun -> Bool
 nvidiaProbeAnswer NvidiaPresent _ = True
 nvidiaProbeAnswer NvidiaAbsent _ = False

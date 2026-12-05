@@ -47,9 +47,13 @@ import HostBootstrap.Lift (LiftLeaf (RawCmd), foldLeafCommand)
 import HostBootstrap.Ownership.Clause (Bound, Recorded, recordedEvidence)
 import HostBootstrap.Ownership.Object
 import HostBootstrap.Ownership.Primitive (
-    bindReportedIdentity, enterReportedObject, recordReportedOrigin,
-    reenterStoredReportedObject, reobserveReportedIdentity,
-    rowObserveIdentity, withOwnershipRow,
+    bindReportedIdentity,
+    enterReportedObject,
+    recordReportedOrigin,
+    reenterStoredReportedObject,
+    reobserveReportedIdentity,
+    rowObserveIdentity,
+    withOwnershipRow,
  )
 import HostBootstrap.Ownership.Row (ownershipRowForHost)
 import HostBootstrap.Ownership.Shipped (
@@ -57,17 +61,30 @@ import HostBootstrap.Ownership.Shipped (
  )
 import qualified HostBootstrap.Ownership.Shipped as Shipped
 import HostBootstrap.Ownership.Tape (
-    RecordSubject (RecordSubject), RecordTape, publishBoundRecord, publishFreshRecord,
-    readRecordUnder, readStoredRecordUnder, recordTape, storedOriginRecord,
+    RecordSubject (RecordSubject),
+    RecordTape,
+    publishBoundRecord,
+    publishFreshRecord,
+    readRecordUnder,
+    readStoredRecordUnder,
+    recordTape,
+    storedOriginRecord,
  )
 import HostBootstrap.Protected (ProtectedError, ProtectedSession, RecordKey, mkRecordKey, openExistingProtectedStore, openProtectedStore, withProtectedEntry)
 import HostBootstrap.Substrate.Provider (
-    HostPathShare (..), ProviderKind (..), SubstrateProvider, providerKind,
-    providerLiftContext, providerVmId, windowsPathToWslMount,
+    HostPathShare (..),
+    ProviderKind (..),
+    SubstrateProvider,
+    providerKind,
+    providerLiftContext,
+    providerVmId,
+    windowsPathToWslMount,
  )
 import HostBootstrap.Substrate.Provider.Command
 import HostBootstrap.Substrate.Provider.Ownership (
-    ProviderOwnershipFault (..), ProviderProvisionOutcome (..), ProviderReadyOutcome (..),
+    ProviderOwnershipFault (..),
+    ProviderProvisionOutcome (..),
+    ProviderReadyOutcome (..),
  )
 import HostBootstrap.Substrate.Provider.Report
 import HostBootstrap.Substrate.Provider.Resume
@@ -89,8 +106,13 @@ ownedGuestVmClaim :: OwnedGuestVm -> OwnerClaim
 ownedGuestVmClaim = mkOwnerClaim . TextEncoding.encodeUtf8 . ownedGuestVmOwner
 
 namespaceTag :: OwnedGuestVm -> Text
-namespaceTag owned = ownerClaimText (mkOwnerClaim (TextEncoding.encodeUtf8
-    (Text.pack (show (providerKind provider) <> ":" <> providerVmId provider))))
+namespaceTag owned =
+    ownerClaimText
+        ( mkOwnerClaim
+            ( TextEncoding.encodeUtf8
+                (Text.pack (show (providerKind provider) <> ":" <> providerVmId provider))
+            )
+        )
   where
     provider = ownedGuestVmProvider owned
 
@@ -126,7 +148,8 @@ validateGuestVm owned = do
         sizing = ownedGuestVmSizing owned
         name = providerVmId (ownedGuestVmProvider owned)
     when (null name || length name > 128 || any isControl name) (bad "the guest-VM name is not bounded non-empty text")
-    unless (isAbsolute (hpsHostPath share) && PosixPath.isAbsolute (hpsGuestPath share))
+    unless
+        (isAbsolute (hpsHostPath share) && PosixPath.isAbsolute (hpsGuestPath share))
         (bad "the guest-VM share requires absolute host and guest paths")
     when (any isControl (hpsHostPath share <> hpsGuestPath share)) (bad "the guest-VM share contains a control character")
     when (sizingCpu sizing == 0) (bad "the guest-VM CPU quantity is zero")
@@ -143,13 +166,16 @@ validateGuestVm owned = do
 guestBudget :: OwnedGuestVm -> GuestAction ResourceBudget
 guestBudget owned = case budgetFromResources
     (ResourceEnvelope (fromIntegral (sizingCpu sizing)) (Text.pack (sizingMemory sizing)) (Text.pack (sizingStorage sizing))) of
-        Left failure -> bad ("the guest-VM budget is invalid: " <> Text.pack (show failure))
-        Right budget -> do
-            when (providerKind (ownedGuestVmProvider owned) == ProviderWsl2
-                && budgetStorageBytes budget `mod` (1024 * 1024 * 1024) /= 0)
-                (bad "WSL2 installation requires a whole GiB disk budget")
-            pure budget
-  where sizing = ownedGuestVmSizing owned
+    Left failure -> bad ("the guest-VM budget is invalid: " <> Text.pack (show failure))
+    Right budget -> do
+        when
+            ( providerKind (ownedGuestVmProvider owned) == ProviderWsl2
+                && budgetStorageBytes budget `mod` (1024 * 1024 * 1024) /= 0
+            )
+            (bad "WSL2 installation requires a whole GiB disk budget")
+        pure budget
+  where
+    sizing = ownedGuestVmSizing owned
 
 withGuestVmEntry ::
     OwnedGuestVm ->
@@ -158,7 +184,8 @@ withGuestVmEntry ::
 withGuestVmEntry = withGuestVmEntryMode False
 
 -- Read-only observations must never manufacture a namespace, lease, or store.
-withGuestVmEntryMode :: forall value.
+withGuestVmEntryMode ::
+    forall value.
     Bool ->
     OwnedGuestVm ->
     (forall lease session. ShippedDirectoryLease lease -> ProtectedSession session -> RecordKey -> GuestAction value) ->
@@ -175,9 +202,11 @@ withGuestVmEntryMode existingOnly owned action = runExceptT $ do
             records <- store ((if existingOnly then openExistingProtectedStore else openProtectedStore) (ownedGuestVmRecordDirectory owned))
             entered <- store (withProtectedEntry records (\session -> Right <$> runExceptT (action lease session vmKey)))
             either throwE pure entered
-    nested <- clause $ if existingOnly
-        then Shipped.withExistingShippedDirectoryLease ownershipRowForHost transaction consume
-        else Shipped.withShippedDirectoryLease ownershipRowForHost transaction consume
+    nested <-
+        clause $
+            if existingOnly
+                then Shipped.withExistingShippedDirectoryLease ownershipRowForHost transaction consume
+                else Shipped.withShippedDirectoryLease ownershipRowForHost transaction consume
     either throwE pure nested
 
 guestTape :: ProtectedSession session -> RecordTape session
@@ -191,19 +220,27 @@ interpret lease cfg command = clause (Shipped.useShippedDirectoryLease lease (in
 observe :: ShippedDirectoryLease lease -> HostConfig -> OwnedGuestVm -> GuestAction GuestObservation
 observe lease cfg owned = case providerKind provider of
     ProviderLima -> do
-        listed <- report =<< (classifyLimaInstanceReport name <$> interpret lease cfg (listLimaInstanceCommand name))
+        listed <- report . classifyLimaInstanceReport name =<< interpret lease cfg (listLimaInstanceCommand name)
         case listed of
             Nothing -> pure (GuestObservation Nothing OriginAbsent ProviderConfigUnset Nothing)
             Just native -> do
                 let directory = limaInstanceDirectory native
-                facts <- liftIO (try ((,) <$> doesDirectoryExist directory <*> pathIsSymbolicLink directory)
-                    :: IO (Either IOException (Bool, Bool)))
+                facts <-
+                    liftIO
+                        ( try ((,) <$> doesDirectoryExist directory <*> pathIsSymbolicLink directory) ::
+                            IO (Either IOException (Bool, Bool))
+                        )
                 case facts of
                     Right (True, False) -> pure ()
                     Right _ -> bad "the native Lima instance directory is absent or is a symbolic link"
-                    Left failure -> throwE (ProviderOwnershipClause
-                        (OwnershipProbeFailed "observe the native Lima instance directory"
-                            (Text.take 512 (Text.pack (displayException failure)))))
+                    Left failure ->
+                        throwE
+                            ( ProviderOwnershipClause
+                                ( OwnershipProbeFailed
+                                    "observe the native Lima instance directory"
+                                    (Text.take 512 (Text.pack (displayException failure)))
+                                )
+                            )
                 identity <- clause (withOwnershipRow ownershipRowForHost (\row -> rowObserveIdentity row directory))
                 origin <- report (providerObservedOrigin (Just (limaInstanceListing native)) identity)
                 pure (GuestObservation (Just (listedState (limaInstanceListing native))) origin (limaInstanceClaim native) (Just (limaInstanceSizing native)))
@@ -211,22 +248,38 @@ observe lease cfg owned = case providerKind provider of
         registration <- clause (Shipped.useShippedDirectoryLease lease (observeWslRegistration name)) >>= either (throwE . ProviderOwnershipClause) pure
         pure $ case registration of
             Nothing -> GuestObservation Nothing OriginAbsent ProviderConfigUnset Nothing
-            Just native -> GuestObservation Nothing (OriginPresent (wslRegistrationIdentity native))
-                (wslLocationClaim (ownedGuestVmInstallLocation owned) (ownedGuestVmClaim owned) native) Nothing
+            Just native ->
+                GuestObservation
+                    Nothing
+                    (OriginPresent (wslRegistrationIdentity native))
+                    (wslLocationClaim (ownedGuestVmInstallLocation owned) (ownedGuestVmClaim owned) native)
+                    Nothing
     _ -> bad "the guest-VM transaction received a non-VM provider"
   where
     provider = ownedGuestVmProvider owned
     name = providerVmId provider
 
-standing :: ShippedDirectoryLease lease -> HostConfig -> ProtectedSession session -> RecordKey -> OwnedGuestVm ->
+standing ::
+    ShippedDirectoryLease lease ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedGuestVm ->
     GuestAction (ProviderStanding, GuestObservation)
 standing lease cfg session key owned = do
     observation@(GuestObservation _ origin carried _) <- observe lease cfg owned
     record <- clause (readRecordUnder (guestTape session) key)
     case record of
-        Just held | ReportedObject claim <- originRecordKind held, claim /= ownedGuestVmClaim owned ->
-            throwE (ProviderOwnershipStanding (InstanceUnderAnotherClaim
-                (ownerClaimText (ownedGuestVmClaim owned)) (ownerClaimText claim)))
+        Just held
+            | ReportedObject claim <- originRecordKind held
+            , claim /= ownedGuestVmClaim owned ->
+                throwE
+                    ( ProviderOwnershipStanding
+                        ( InstanceUnderAnotherClaim
+                            (ownerClaimText (ownedGuestVmClaim owned))
+                            (ownerClaimText claim)
+                        )
+                    )
         _ -> pure ()
     value <- either (throwE . ProviderOwnershipStanding) pure (providerStanding record origin carried)
     pure (value, observation)
@@ -243,10 +296,13 @@ provisionOwnedGuestVm cfg owned = withGuestVmEntry owned $ \lease session key ->
             case sizing of
                 Just actual -> do
                     declared <- guestBudget owned
-                    unless (providerSizingMatches declared (NativeProviderSizing actual))
+                    unless
+                        (providerSizingMatches declared (NativeProviderSizing actual))
                         (throwE (ProviderOwnershipSizing declared (NativeProviderSizing actual)))
-                Nothing -> unless (providerKind (ownedGuestVmProvider owned) == ProviderWsl2)
-                    (bad "the owned Lima instance has no native sizing observation")
+                Nothing ->
+                    unless
+                        (providerKind (ownedGuestVmProvider owned) == ProviderWsl2)
+                        (bad "the owned Lima instance has no native sizing observation")
             pure (ProvisionAlreadyOwned identity)
         _ -> withOrigin session key owned $ \recorded -> do
             case current of
@@ -254,15 +310,22 @@ provisionOwnedGuestVm cfg owned = withGuestVmEntry owned $ \lease session key ->
                 _ -> do
                     command <- creationCommand owned
                     void (report . classifyProviderReport 65536 =<< interpret lease cfg command)
-            recordedEvidence (\_ record -> do
-                GuestObservation _ origin carried _ <- observe lease cfg owned
-                state <- either (throwE . ProviderOwnershipStanding) pure (providerStanding (Just record) origin carried)
-                identity <- maybe (bad "the guest-VM create command produced no claimed native instance") pure (standingIdentity state)
-                void (clause (bindReportedIdentity recorded identity (publishBoundRecord (guestTape session) key)))
-                pure (case current of InstanceCreated _ _ -> ProvisionRecovered identity; _ -> ProvisionCreated identity)) recorded
+            recordedEvidence
+                ( \_ record -> do
+                    GuestObservation _ origin carried _ <- observe lease cfg owned
+                    state <- either (throwE . ProviderOwnershipStanding) pure (providerStanding (Just record) origin carried)
+                    identity <- maybe (bad "the guest-VM create command produced no claimed native instance") pure (standingIdentity state)
+                    void (clause (bindReportedIdentity recorded identity (publishBoundRecord (guestTape session) key)))
+                    pure (case current of InstanceCreated _ _ -> ProvisionRecovered identity; _ -> ProvisionCreated identity)
+                )
+                recorded
 
-withOrigin :: ProtectedSession session -> RecordKey -> OwnedGuestVm ->
-    (forall object. Recorded session object -> GuestAction value) -> GuestAction value
+withOrigin ::
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedGuestVm ->
+    (forall object. Recorded session object -> GuestAction value) ->
+    GuestAction value
 withOrigin session key owned action = do
     nested <- clause $ enterReportedObject session (providerVmId (ownedGuestVmProvider owned)) OriginAbsent $ \entered -> do
         recorded <- recordReportedOrigin entered (ownedGuestVmClaim owned) (publishFreshRecord (guestTape session) key)
@@ -284,8 +347,14 @@ creationCommand owned
     sizing = ownedGuestVmSizing owned
     share = ownedGuestVmShare owned
 
-withBound :: ShippedDirectoryLease lease -> HostConfig -> ProtectedSession session -> RecordKey -> OwnedGuestVm ->
-    (forall object. Bound session object -> GuestObservation -> GuestAction value) -> GuestAction value
+withBound ::
+    ShippedDirectoryLease lease ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedGuestVm ->
+    (forall object. Bound session object -> GuestObservation -> GuestAction value) ->
+    GuestAction value
 withBound lease cfg session key owned action = do
     (current, before) <- standing lease cfg session key owned
     identity <- case current of
@@ -304,8 +373,14 @@ observeOwnedGuestVm :: HostConfig -> OwnedGuestVm -> IO (Either ProviderOwnershi
 observeOwnedGuestVm cfg owned = withGuestVmEntry owned $ \lease session key ->
     withBound lease cfg session key owned (\_ _ -> pure ())
 
-boundCommand :: ShippedDirectoryLease lease -> HostConfig -> ProtectedSession session -> RecordKey -> OwnedGuestVm ->
-    HostCommand -> GuestAction (Either String CapturedRun)
+boundCommand ::
+    ShippedDirectoryLease lease ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedGuestVm ->
+    HostCommand ->
+    GuestAction (Either String CapturedRun)
 boundCommand lease cfg session key owned command = withBound lease cfg session key owned $ \bound _ -> do
     (_, GuestObservation _ beforeOrigin _ _) <- standing lease cfg session key owned
     void (clause (pure (reobserveReportedIdentity bound beforeOrigin)))
@@ -314,13 +389,22 @@ boundCommand lease cfg session key owned command = withBound lease cfg session k
     void (clause (pure (reobserveReportedIdentity bound afterOrigin)))
     pure captured
 
-execUnderEntry :: ShippedDirectoryLease lease -> HostConfig -> ProtectedSession session -> RecordKey -> OwnedGuestVm ->
-    [String] -> GuestAction CapturedRun
+execUnderEntry ::
+    ShippedDirectoryLease lease ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedGuestVm ->
+    [String] ->
+    GuestAction CapturedRun
 execUnderEntry lease cfg session key owned argv = do
     when (null argv || any (elem '\0') argv) (bad "guest probe argv must be non-empty and contain no NUL")
     command <- case argv of
-        exe : arguments -> either (throwE . ProviderOwnershipReport . ProviderCommandUnrun . Text.pack) pure
-            (foldLeafCommand (providerLiftContext (ownedGuestVmProvider owned)) (RawCmd exe arguments))
+        exe : arguments ->
+            either
+                (throwE . ProviderOwnershipReport . ProviderCommandUnrun . Text.pack)
+                pure
+                (foldLeafCommand (providerLiftContext (ownedGuestVmProvider owned)) (RawCmd exe arguments))
         [] -> bad "guest probe argv must be non-empty and contain no NUL"
     captured <- boundCommand lease cfg session key owned command
     case classifyProviderReport providerReportLineBound captured of
@@ -331,9 +415,10 @@ execUnderEntry lease cfg session key owned argv = do
 execInOwnedGuestVm :: HostConfig -> OwnedGuestVm -> [String] -> IO (Either ProviderOwnershipFault CapturedRun)
 execInOwnedGuestVm cfg owned argv = withGuestVmEntry owned $ \lease session key -> execUnderEntry lease cfg session key owned argv
 
--- | Run a probe only after reentering an already-bound, observed-running guest.
--- WSL registration alone does not establish a running state; in particular,
--- invoking WSL to discover that state can start a stopped distribution.
+{- | Run a probe only after reentering an already-bound, observed-running guest.
+WSL registration alone does not establish a running state; in particular,
+invoking WSL to discover that state can start a stopped distribution.
+-}
 execInExistingOwnedGuestVm :: HostConfig -> OwnedGuestVm -> [String] -> IO (Either ProviderOwnershipFault CapturedRun)
 execInExistingOwnedGuestVm cfg owned argv = withGuestVmEntryMode True owned $ \lease session key ->
     runningGuestExec lease cfg session key owned argv
@@ -345,8 +430,14 @@ none, and invoking a stopped distribution launches it, so WSL2 is observed in
 its running-distribution listing immediately before each command. That
 listing cannot exclude a distribution stopping between the two calls.
 -}
-runningGuestExec :: ShippedDirectoryLease lease -> HostConfig -> ProtectedSession session -> RecordKey -> OwnedGuestVm ->
-    [String] -> GuestAction CapturedRun
+runningGuestExec ::
+    ShippedDirectoryLease lease ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedGuestVm ->
+    [String] ->
+    GuestAction CapturedRun
 runningGuestExec lease cfg session key owned argv = do
     (current, GuestObservation state _ _ _) <- standing lease cfg session key owned
     running <- observedRunning lease cfg owned state
@@ -356,8 +447,9 @@ runningGuestExec lease cfg session key owned argv = do
 
 observedRunning :: ShippedDirectoryLease lease -> HostConfig -> OwnedGuestVm -> Maybe ProviderRunState -> GuestAction Bool
 observedRunning lease cfg owned state = case providerKind (ownedGuestVmProvider owned) of
-    ProviderWsl2 -> report =<< (classifyWslRunningReport (providerVmId (ownedGuestVmProvider owned))
-        <$> interpret lease cfg listRunningWslCommand)
+    ProviderWsl2 ->
+        report . classifyWslRunningReport (providerVmId (ownedGuestVmProvider owned))
+            =<< interpret lease cfg listRunningWslCommand
     _ -> pure (state == Just ProviderRunning)
 
 readyOwnedGuestVm :: HostConfig -> OwnedGuestVm -> IO (Either ProviderOwnershipFault ProviderReadyOutcome)
@@ -366,13 +458,23 @@ readyOwnedGuestVm cfg owned = withGuestVmEntry owned $ \lease session key -> do
     identity <- case current of
         InstanceOwned _ actual -> pure actual
         _ -> bad "the guest-VM record does not yet bind an owned native instance"
-    started <- if state == Just ProviderStopped then do
-        void (report . classifyProviderReport 65536 =<< boundCommand lease cfg session key owned
-            (startLimaInstanceCommand (providerVmId (ownedGuestVmProvider owned))))
-        (_, GuestObservation after _ _ _) <- standing lease cfg session key owned
-        unless (after == Just ProviderRunning) (bad "the Lima instance is not Running after its start command")
-        pure True
-      else pure False
+    started <-
+        if state == Just ProviderStopped
+            then do
+                void
+                    ( report . classifyProviderReport 65536
+                        =<< boundCommand
+                            lease
+                            cfg
+                            session
+                            key
+                            owned
+                            (startLimaInstanceCommand (providerVmId (ownedGuestVmProvider owned)))
+                    )
+                (_, GuestObservation after _ _ _) <- standing lease cfg session key owned
+                unless (after == Just ProviderRunning) (bad "the Lima instance is not Running after its start command")
+                pure True
+            else pure False
     captured <- execUnderEntry lease cfg session key owned ["true"]
     pure $ case capturedExit captured of
         ExitSuccess -> if started then ReadyStarted identity else ReadyAlready identity
@@ -419,11 +521,15 @@ observeExistingOwnedGuestShare cfg owned = withGuestVmEntryMode True owned $ \le
 
 -- The provider's configuration or WSL's DrvFs mount, never the guest's word
 -- alone, names the host side of a mount.
-nativeShareCorrespondence :: ShippedDirectoryLease lease -> HostConfig -> OwnedGuestVm ->
-    ([String] -> GuestAction CapturedRun) -> GuestAction ()
+nativeShareCorrespondence ::
+    ShippedDirectoryLease lease ->
+    HostConfig ->
+    OwnedGuestVm ->
+    ([String] -> GuestAction CapturedRun) ->
+    GuestAction ()
 nativeShareCorrespondence lease cfg owned execute = case providerKind provider of
     ProviderLima -> do
-        listed <- report =<< (classifyLimaInstanceReport name <$> interpret lease cfg (listLimaInstanceCommand name))
+        listed <- report . classifyLimaInstanceReport name =<< interpret lease cfg (listLimaInstanceCommand name)
         native <- maybe (bad "the owned Lima instance is absent") pure listed
         mounts <- either bad pure (limaInstanceMounts native)
         case filter ((== target) . limaMountPoint) mounts of
@@ -443,8 +549,9 @@ nativeShareCorrespondence lease cfg owned execute = case providerKind provider o
     source = PosixPath.dropTrailingPathSeparator (hpsHostPath share)
     target = PosixPath.dropTrailingPathSeparator (hpsGuestPath share)
 
--- | Sample a guest's mount and directory identities on both sides of its
--- readiness checks, refusing malformed output and replacement during the probe.
+{- | Sample a guest's mount and directory identities on both sides of its
+readiness checks, refusing malformed output and replacement during the probe.
+-}
 observeGuestShareFact ::
     ([String] -> IO (Either ProviderOwnershipFault CapturedRun)) -> FilePath -> IO (Either ProviderOwnershipFault Text)
 observeGuestShareFact execute target = runExceptT $ do
@@ -469,8 +576,9 @@ observeGuestShareFact execute target = runExceptT $ do
                 , all (`elem` (['0' .. '9'] ++ ['a' .. 'f'] ++ ":")) nodeId ->
                     pure (Text.pack (mountId <> ":" <> nodeId))
             _ -> throwE guestShareNotReady
-    guestShareNotReady = ProviderOwnershipClause
-        (OwnershipProbeFailed "observe the guest share mount" "the exact guest target is not a stable writable mounted directory")
+    guestShareNotReady =
+        ProviderOwnershipClause
+            (OwnershipProbeFailed "observe the guest share mount" "the exact guest target is not a stable writable mounted directory")
 
 {- | Whether a guest target lies on the DrvFs mount of its Windows host source.
 

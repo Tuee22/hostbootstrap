@@ -25,11 +25,11 @@ module OwnershipWindowsSpec (tests, runOwnershipWindowsLockProbe) where
 
 import ConditionalCase (conditionalCase)
 import Control.Exception (IOException, bracket, try)
-import Data.Char (isLower)
 import qualified Data.ByteString as ByteString
+import Data.Char (isLower)
 import Data.Foldable (traverse_)
-import qualified Data.Text as Text
 import Data.List (isInfixOf, isSuffixOf, nub, sort)
+import qualified Data.Text as Text
 import Expect (assertOwnershipReleaseOnDeath, expectOccupied, expectOwned, expectProbeFailure, expectRight, runOwnershipLockProbe)
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Ownership.Object (
@@ -59,10 +59,10 @@ import HostBootstrap.Ownership.Primitive (
  )
 import HostBootstrap.Ownership.Row (ownershipRowForHost)
 import HostBootstrap.Ownership.Windows (
+    windowsIdentityFilesystem,
     windowsOwnershipCapabilities,
     windowsOwnershipRow,
     windowsOwnershipSupported,
-    windowsIdentityFilesystem,
  )
 import qualified SourceGuard
 import System.Directory (createFileLink, doesFileExist, doesPathExist, getCurrentDirectory)
@@ -111,10 +111,11 @@ declarationTests =
     , testCase "only NTFS and ReFS admit stable object identity" $ do
         traverse_ (\filesystem -> windowsIdentityFilesystem filesystem @?= Nothing) ["NTFS", "ReFS"]
         traverse_
-            (\filesystem -> windowsIdentityFilesystem filesystem
-                @?= Just (OwnershipUnsupported ("stable object identity is unavailable on filesystem " <> filesystem)))
+            ( \filesystem ->
+                windowsIdentityFilesystem filesystem
+                    @?= Just (OwnershipUnsupported ("stable object identity is unavailable on filesystem " <> filesystem))
+            )
             ["FAT32", "exFAT", "FAT"]
-
     ]
 
 -- ---------------------------------------------------------------------------
@@ -276,14 +277,16 @@ exclusionTests =
         released <- onRow $ \row -> do
             bracket
                 (rowOpenExclusive row file)
-                (\opened -> case opened of
+                ( \opened -> case opened of
                     Left _ -> pure ()
-                    Right handle -> rowCloseHandle row handle >>= (@?= Right ()))
-                (\opened -> case opened of
+                    Right handle -> rowCloseHandle row handle >>= (@?= Right ())
+                )
+                ( \opened -> case opened of
                     Left fault -> assertFailure ("could not hold the first handle: " <> show fault)
                     Right _ -> do
                         contended <- fmap (fmap (const ())) (rowOpenExclusive row file)
-                        expectOccupied "open a second handle" contended)
+                        expectOccupied "open a second handle" contended
+                )
             fresh <- rowOpenExclusive row file
             case fresh of
                 Left fault -> pure (Left fault)
@@ -431,11 +434,12 @@ shapeTests =
                     , ("windowsSyncParent", "parentDirectoryFlags")
                     ]
             traverse_
-                (\(name, flags) -> do
+                ( \(name, flags) -> do
                     tokens <- expectRight (SourceGuard.haskellDefinitionTokens name source)
                     let body = unwords tokens
                     SourceGuard.countHaskellIdentifier "openObject" body @?= 1
-                    SourceGuard.countHaskellTokenSequence ["oPEN_EXISTING", flags] body @?= 1)
+                    SourceGuard.countHaskellTokenSequence ["oPEN_EXISTING", flags] body @?= 1
+                )
                 calls
             creationTokens <- expectRight (SourceGuard.haskellDefinitionTokens "windowsCreateFile" source)
             SourceGuard.countHaskellIdentifier "openObject" (unwords creationTokens) @?= 1
@@ -446,13 +450,15 @@ shapeTests =
             SourceGuard.countHaskellIdentifier "windowsOwnershipRow" source @?= 2
             assertBool "the selector has no third CPP arm" (not (isInfixOf "#elif" source))
             let rowNames =
-                    sort (nub
-                        [ token
-                        | token@(first : _) <- SourceGuard.haskellTokens source
-                        , isLower first
-                        , token /= "withOwnershipRow"
-                        , token == "ownershipRowForHost" || isSuffixOf "OwnershipRow" token
-                        ])
+                    sort
+                        ( nub
+                            [ token
+                            | token@(first : _) <- SourceGuard.haskellTokens source
+                            , isLower first
+                            , token /= "withOwnershipRow"
+                            , token == "ownershipRowForHost" || isSuffixOf "OwnershipRow" token
+                            ]
+                        )
             rowNames @?= ["ownershipRowForHost", "posixOwnershipRow", "windowsOwnershipRow"]
     , testCase "identity admits the opened handle filesystem before encoding FILE_ID_INFO" $
         withCoreSourceRoot $ \sourceRoot -> do
@@ -460,20 +466,25 @@ shapeTests =
             tokens <- expectRight (SourceGuard.haskellDefinitionTokens "identityOf" source)
             traverse_
                 (\name -> length (filter (== name) tokens) @?= 1)
-                ["rawGetVolumeInformationByHandleW", "windowsIdentityFilesystem",
-                    "rawGetFileInformationByHandleEx", "mkKernelObjectIdentity"]
+                [ "rawGetVolumeInformationByHandleW"
+                , "windowsIdentityFilesystem"
+                , "rawGetFileInformationByHandleEx"
+                , "mkKernelObjectIdentity"
+                ]
             let queried = dropWhile (/= "rawGetVolumeInformationByHandleW") tokens
                 admitted = dropWhile (/= "windowsIdentityFilesystem") queried
                 identified = dropWhile (/= "rawGetFileInformationByHandleEx") admitted
-            assertBool "the actual handle supplies the filesystem query"
+            assertBool
+                "the actual handle supplies the filesystem query"
                 (isInfixOf ["rawGetVolumeInformationByHandleW", "handle"] tokens)
             assertBool "admission precedes the full identity query" (not (null identified))
-            assertBool "the admitted full identity reaches the shared encoder"
+            assertBool
+                "the admitted full identity reaches the shared encoder"
                 (elem "mkKernelObjectIdentity" identified)
             missing <- expectRight (SourceGuard.haskellDefinitionTokens "confirmMissingIdentity" source)
-            assertBool "absence admits the nearest existing parent through the same identity path"
+            assertBool
+                "absence admits the nearest existing parent through the same identity path"
                 (isInfixOf ["identityOf", "parent", "handle"] missing)
-
     ]
 
 -- ---------------------------------------------------------------------------

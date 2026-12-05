@@ -36,12 +36,12 @@ import Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as Map
 import HandoffSpec (siblingConfigSymlinksSupported, windowsChildGroupObservationSupported)
 import HostBootstrap.Ownership.Posix (posixOwnershipSupported)
-import OwnershipPosixSpec (foreignManifestOwnerSupported)
 import HostBootstrap.Ownership.Row (hostOwnershipSupported)
 import HostBootstrap.Ownership.Windows (windowsOwnershipSupported)
 import HostBootstrap.Wsl2.GlobalWall.Windows (windowsGlobalWallSupported)
 import HostToolSpec (windowsResolutionSupported)
 import LiftSpec (posixShellSupported)
+import OwnershipPosixSpec (foreignManifestOwnerSupported)
 import ProjectPlanSpec (surrogateDirectorySupported)
 import ProviderAliasSpec (localGuestAliasSupported)
 import System.Info (os)
@@ -254,8 +254,8 @@ manifest =
         }
     , ConditionalFamily
         { familyPath = ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"]
-        , familyCases = 31
-        , familyRowCases = 28
+        , familyCases = 32
+        , familyRowCases = 29
         , familyRowHolds = posixOwnershipSupported
         , familyReason =
             "local guest execution needs the POSIX row and its canonical path grammar;"
@@ -270,7 +270,7 @@ manifest =
         }
     , ConditionalFamily
         { familyPath = ["recovery-interruption"]
-        , familyCases = 7
+        , familyCases = 8
         , familyRowCases = 3
         , familyRowHolds = posixOwnershipSupported
         , familyReason = "recursive destroy recovery uses the declared POSIX guest row; the native receiver refuses a different guest-root snapshot"

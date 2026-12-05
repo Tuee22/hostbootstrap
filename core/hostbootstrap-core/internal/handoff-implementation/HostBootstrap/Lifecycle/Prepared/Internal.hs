@@ -11,6 +11,10 @@ module HostBootstrap.Lifecycle.Prepared.Internal (
     GateAttempt (..),
     GateJournalVersion (..),
     GateUnknownPhase (..),
+    effectBindingPendingPhase,
+    isConcreteEffectPhase,
+    managedPhaseUnknown,
+    managedPhaseCoordinates,
     GateCallDigest (..),
     GateCatalogIdentity (..),
     GateFrame (..),
@@ -47,8 +51,11 @@ import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.List (nub)
+import Data.Maybe (isJust)
 import Data.Text (Text)
+import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
+import qualified Data.Text.Read as TextRead
 import Data.Word (Word64)
 
 {- | The coordinate roles a prepared gate is written in.
@@ -83,6 +90,53 @@ newtype GateJournalVersion = GateJournalVersion Word64
 -- | The journaled unknown transition and the digest of the effect it permits.
 newtype GateUnknownPhase = GateUnknownPhase Text
     deriving (Eq, Show)
+
+-- | A declared operation that is still waiting for its concrete call.
+effectBindingPendingPhase :: Text
+effectBindingPendingPhase = "EffectBindingPending"
+
+-- | Reconciliation effects that can replace a pending operation.
+isConcreteEffectPhase :: Text -> Bool
+isConcreteEffectPhase phase =
+    phase == "ReservationOutcomeUnknown"
+        || phase == "AdoptionOutcomeUnknown"
+        || either (const False) isJust (managedPhaseCoordinates (GateUnknownPhase phase))
+
+-- | Give a managed transition a canonical coordinate independently of its call digest.
+managedPhaseUnknown :: Text -> Text -> Either Text GateUnknownPhase
+managedPhaseUnknown fromPhase toPhase = do
+    requireGate (not (Text.null fromPhase || Text.null toPhase) && fromPhase /= toPhase) "has invalid managed phases"
+    let encoded = managedPhasePrefix <> Text.pack (show (Text.length fromPhase)) <> "/" <> fromPhase <> toPhase
+    requireGate
+        ( not (Text.any (== '\t') encoded)
+            && ByteString.length (TextEncoding.encodeUtf8 encoded) <= fromIntegral maxGateFieldBytes
+        )
+        "has an invalid managed phase coordinate"
+    pure (GateUnknownPhase encoded)
+
+-- | Decode the two phases. Existing unqualified phase coordinates keep their representation.
+managedPhaseCoordinates :: GateUnknownPhase -> Either Text (Maybe (Text, Text))
+managedPhaseCoordinates coordinate@(GateUnknownPhase encoded) =
+    traverse decode (Text.stripPrefix managedPhasePrefix encoded)
+  where
+    decode fields = do
+        let (sizeText, remainder) = Text.breakOn "/" fields
+        phases <- maybe (Left invalid) Right (Text.stripPrefix "/" remainder)
+        size <- case TextRead.decimal sizeText of
+            Right (parsed, rest)
+                | Text.null rest
+                , parsed > (0 :: Integer)
+                , parsed < toInteger (Text.length phases) ->
+                    Right (fromInteger parsed)
+            _ -> Left invalid
+        let (fromPhase, toPhase) = Text.splitAt size phases
+        canonical <- managedPhaseUnknown fromPhase toPhase
+        requireGate (coordinate == canonical) "has a noncanonical managed phase coordinate"
+        pure (fromPhase, toPhase)
+    invalid = gateFailure "has an invalid managed phase coordinate"
+
+managedPhasePrefix :: Text
+managedPhasePrefix = "PhaseEffectOutcomeUnknown/"
 
 newtype GateCallDigest = GateCallDigest Text
     deriving (Eq, Show)
@@ -247,12 +301,26 @@ instance Show (PreparedNodeGrant scope rootPlanId brokerGeneration catalogId fra
 
 -- | Version 3 carries the operation fence independently of the broker generation.
 renderFencedPreparedGatePackageKernel ::
-    GatePlanDigest -> GateCatalogIdentity -> GateFrame -> GateSession -> GateOperationKey ->
-    GateSupersessionGeneration -> GateFence -> GateAttempt -> GateJournalVersion -> ByteString
+    GatePlanDigest ->
+    GateCatalogIdentity ->
+    GateFrame ->
+    GateSession ->
+    GateOperationKey ->
+    GateSupersessionGeneration ->
+    GateFence ->
+    GateAttempt ->
+    GateJournalVersion ->
+    ByteString
 renderFencedPreparedGatePackageKernel
-    (GatePlanDigest plan) (GateCatalogIdentity catalog) (GateFrame frame) (GateSession session)
-    (GateOperationKey operation) (GateSupersessionGeneration generation) (GateFence fence)
-    (GateAttempt attempt) (GateJournalVersion journalVersion) =
+    (GatePlanDigest plan)
+    (GateCatalogIdentity catalog)
+    (GateFrame frame)
+    (GateSession session)
+    (GateOperationKey operation)
+    (GateSupersessionGeneration generation)
+    (GateFence fence)
+    (GateAttempt attempt)
+    (GateJournalVersion journalVersion) =
         ByteString.concat
             [ framed "hostbootstrap/prepared-node-gate"
             , framedWord 3
@@ -294,9 +362,16 @@ readFencedPreparedGatePackageKernel raw = do
             requireGate (rowVersion > 0) "has a zero journal version"
             requireGate
                 ( renderFencedPreparedGatePackageKernel
-                    (GatePlanDigest planName) (GateCatalogIdentity catalogName) (GateFrame frameName)
-                    (GateSession sessionName) (GateOperationKey operationName) (GateSupersessionGeneration epoch)
-                    (GateFence fenceEpoch) (GateAttempt attemptCount) (GateJournalVersion rowVersion) == raw
+                    (GatePlanDigest planName)
+                    (GateCatalogIdentity catalogName)
+                    (GateFrame frameName)
+                    (GateSession sessionName)
+                    (GateOperationKey operationName)
+                    (GateSupersessionGeneration epoch)
+                    (GateFence fenceEpoch)
+                    (GateAttempt attemptCount)
+                    (GateJournalVersion rowVersion)
+                    == raw
                 )
                 "is not a canonical gate package"
             pure decoded
@@ -305,8 +380,9 @@ readFencedPreparedGatePackageKernel raw = do
 -- | Extend a validated fenced package with the exact recorded effect coordinates.
 renderEffectPreparedGatePackageKernel ::
     ByteString -> GateUnknownPhase -> GateCallDigest -> Either Text ByteString
-renderEffectPreparedGatePackageKernel fenced (GateUnknownPhase phase) (GateCallDigest digest) = do
+renderEffectPreparedGatePackageKernel fenced unknown@(GateUnknownPhase phase) (GateCallDigest digest) = do
     _ <- readFencedPreparedGatePackageKernel fenced
+    _ <- managedPhaseCoordinates unknown
     _ <- gateText "unknown phase" (TextEncoding.encodeUtf8 phase)
     _ <- gateText "call digest" (TextEncoding.encodeUtf8 digest)
     requireGate (ByteString.length (TextEncoding.encodeUtf8 phase) <= fromIntegral maxGateFieldBytes) "has an oversized unknown phase"
@@ -341,6 +417,7 @@ renderEffectProposalsKernel proposals = do
         fields = concat [[key, phase, digest] | (GateOperationKey key, GateUnknownPhase phase, GateCallDigest digest) <- proposals]
     requireGate (not (null proposals) && length proposals <= maxGatePackages && length keys == length (nub keys)) "has invalid or duplicate effect operations"
     mapM_ validate fields
+    mapM_ (\(_, phase, _) -> managedPhaseCoordinates phase) proposals
     pure (ByteString.concat ([framed "hostbootstrap/effect-proposals", framedWord 1, framedWord (fromIntegral (length proposals))] ++ map framed fields))
   where
     validate value = do

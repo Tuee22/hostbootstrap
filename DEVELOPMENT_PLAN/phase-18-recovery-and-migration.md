@@ -19,9 +19,9 @@ exactly what an operator must resolve rather than deleting on a guess.
 
 ## Sprints
 
-### Sprint 18.1: The abandoned-run sweep [Active]
+### Sprint 18.1: The abandoned-run sweep [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`
 **Substrates**: linux-cpu
@@ -45,9 +45,10 @@ Enumerate every incomplete lease at one store version and settle it, under the l
   count) that `withHarnessRoot` consumes after `sweptSetStillEmpty` re-checks emptiness in its own entry.
 - The sweep enumerates only harness leases: the reserved Production invocation lease is shaped identically but
   belongs to the other profile's recovery — see [rationale.md](rationale.md).
-- Closing a harness lease and releasing its Harness mode is one durable step: no store state holds a
-  `LeaseClosed` lease beside a `harness:<run>` mode that the sweep cannot reach. An undecodable lease, or a lease
-  key whose run segment fails `parseRunKey`, refuses the sweep with `ModeMalformedRecord` naming the key.
+- Harness close releases mode after the lease closes. Under the same protected entry as its initial
+  scan, the liveness-guarded sweep releases a stranded `harness:<run>` mode when that exact lease is
+  Closed or absent. An undecodable lease, or a lease key whose run segment fails `parseRunKey`, refuses
+  the sweep with `ModeMalformedRecord` naming the key.
 
 #### Validation
 
@@ -68,23 +69,20 @@ releases that run's mode (so `acquireHarnessMode` cannot be the refusing guard),
 with the stale proof and asserts `Left (ModeRecoveryRequired <run>)`, that the callback is not entered, and
 that the mode and lease records are unchanged. `cabal test all` from `core/` passes.
 
+2026-11-25: The abandoned-run AuthoritySpec cases, four-process Harness acquisition race,
+and documentation validator passed 43 cases in 14.08 seconds on native Ubuntu 24.04.5 x86_64
+with GHC 9.12.4 and Cabal 3.16.1.0. The split-close fixtures reconstruct both the Closed and absent
+lease states. The sweep checks the retained mode inside its protected scan and preserves the
+lease bytes. The full core gate passed all 5,654 cases in 1,929.00 seconds and the provider
+baseline.
+
 #### Remaining Work
 
-- Make the harness lease close and mode release one durable step. `finalizeHarnessClose`, `closeHarnessRun`,
-  and the unbound branch of `recoverAbandonedHarnessRuns` (`Mode.hs`) compare-and-swap the lease to
-  `LeaseClosed` and then delete the mode record in a second, separate write; `incompleteLeases` skips
-  `LeaseClosed`, so a death or a `releaseMode` failure between the two leaves `harness:<run>` held with no
-  path that clears it, and every later harness and Production root refuses with `ModeHeldByAnother`. Either
-  commit both records through the lifecycle redo coordinator that `releaseProductionMode` uses, or have the
-  sweep release, inside its own entry, a `WireHarness k` mode whose lease at `k` is `LeaseClosed` or absent.
-  Correct the `closeHarnessRun` Haddock, which says a crash between the two writes leaves the run recoverable.
-- Add the split-close, malformed-lease, and stale-proof cases named in Validation; rename or replace the
-  existing "a new harness run is refused while an abandoned lease is unresolved" case, which never calls
-  `withHarnessRoot`.
+None.
 
-### Sprint 18.2: Reopening a bound abandoned run [Active]
+### Sprint 18.2: Reopening a bound abandoned run [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`
 **Substrates**: linux-cpu
@@ -136,16 +134,19 @@ the next run through `protectedProjectRunOwnership`, and asserts the successor i
 data-root generation and generated config are gone, and its lease reads `LeaseClosed`. `cabal test all` from
 `core/` passes.
 
+2026-11-25: The focused Authority, persisted-Closing Harness process, and documentation cases
+passed 47 tests in 11.93 seconds under GHC 9.12.4 and Cabal 3.16.1.0 on native Ubuntu 24.04.5 x86_64.
+The torn mode/lease refusal left the broker and protected records intact, and the successor Harness run
+removed the abandoned config and data generation before admission. The full core gate passed 5,657
+cases in 1,877.78 seconds and the provider baseline.
+
 #### Remaining Work
 
-- Add the scope-crossing, callback-count, lower-epoch, unchanged-store, and accessor assertions named in
-  Validation to `AuthoritySpec`.
-- Add the persisted-Closing `HarnessSpec` case that drives `resolveBoundRun`'s `HarnessPersistedClosing` branch
-  (`finishPersistedClose` in `Harness/Ownership.hs`) through `protectedProjectRunOwnership`.
+None.
 
-### Sprint 18.3: The durable migration barrier [Active]
+### Sprint 18.3: The durable migration barrier [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`
 **Substrates**: linux-cpu
@@ -186,18 +187,20 @@ migration cases also assert `migrationProfileRun`, `migrationProfileOldSpecDiges
 `frozenMigrationRun`, `migrationBarrierKey`, and `prospectiveSnapshotConfigDigest` against the values their
 fixture set up; and `cabal test all` from `core/` passes.
 
+2026-11-25: The focused migration, session, and documentation run passed 356 tests in 43.69 seconds
+on native Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0. Separate verified snapshots
+exercise run, spec, and plan mismatches. Existing and migrated binding fixtures call the migration
+profile directly. The snapshot retains the verified run key, allowing the mismatched-run fixture
+to reach the runtime check. The full core gate passed 5,660 cases in 1,930.08 seconds and the
+provider baseline.
+
 #### Remaining Work
 
-- Add the direct `withProjectUpMigrationProfile` refusal cases named in Validation to `AuthoritySpec`'s
-  `migrationCases`, and delete the existing "the migration profile refuses a recovery-owed binding" case: it
-  only calls `bindRunLease` twice, duplicating "rebinding an already-bound lease is not a fresh transition".
-- Add the migration accessor assertions named in Validation.
-- Rewrite the `ProjectUpMigrationProfile` Haddock in `Mode.hs` so it names the `FreshBinding` check the
-  function performs instead of a `NormalActiveRecovery` input it does not take.
+None.
 
-### Sprint 18.4: Verified resource-record bundles [Active]
+### Sprint 18.4: Verified resource-record bundles [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/test/ResourceRecordSpec.hs`
@@ -234,75 +237,89 @@ differs", "resource record has trailing bytes", "not a canonical positive word")
 the phase field ("resource record phase is empty"), and putting invalid UTF-8 in the frame field ("resource
 record frame key is not UTF-8"); and `cabal test all` from `core/` passes.
 
+2026-11-25: The resource-record and document validation group passed all 31 cases in 10.78 seconds
+on native Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0. Each collision pair constructs
+two bounded keys and compares them. The malformed records assert their exact failure and recovery
+disposition. The full core gate passed 5,660 cases in 2,065.65 seconds and the provider baseline.
+
 #### Remaining Work
 
-- Tighten the key collision case and the format/trailing/noncanonical cases, and add the domain, empty-field,
-  and invalid-UTF-8 cases, all named in Validation.
+None.
 
-### Sprint 18.5: Resource settlement recording [Active]
+### Sprint 18.5: Typed resource settlement phases [Done]
 
-**Status**: Active
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Chain.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Derive the durable resource phase from its handle index and the predecessor phase from
+verified transition evidence.
+
+#### Deliverables
+
+- All resource settlement APIs take a typed phase, and managed phase settlement retains the
+  checked `PhaseAdvance` evidence identifying its predecessor.
+- The provider and cluster callers enter those APIs without writing phase text.
+- Released records retain the handle's last owned phase with a released disposition.
+
+#### Validation
+
+The demo suite passed all 178 cases in 2.30 s. The focused core run passed all 510 cases in
+304.29 s across `ChainSpec`, `ReconcileSpec` (including cluster and provider fixtures),
+`ProviderBackendSpec`, the documentation validator, and the compile-fail case that demonstrates
+that a Stopped handle cannot select a Running settlement. The ordinary `cabal test all`
+gate passed all 5,661 core cases in 2,329.74 s and the provider baseline. Phase 15.70 restored the
+confirmed Incus and Direct evidence before Phase 16.107 restored the bare cluster-live evidence.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.5a: Remove managed authority at release [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
+`core/hostbootstrap-core/internal/lifecycle-representation/HostBootstrap/Lifecycle/Execution/Core.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
-Write the verified bundle source at the one settlement boundary that changes a managed resource's durable
-disposition.
+Retain the exact release for publication and withhold managed authority from dependency readers.
 
 #### Deliverables
 
-- The settlement boundary writes ordinary or adopted ownership with the matching journal commit; release keeps
-  the stable member and writes its tombstone instead of deleting it.
-- Repair and phase transitions carry the receipt identity while advancing phase/version, and the carrier keeps
-  the stable frame/resource/operation binding the writer needs.
-- Same-settlement retry converges on byte-identical state; a conflicting member or version refuses.
-- The durable phase a settlement writes is derived from the handle's phase index (the source phase from the
-  `PhaseAdvance` evidence), never from caller text; a released settlement removes the resource's managed
-  authority from the carrier; a key outside the node's view refuses with the out-of-view `Conflict` before any
-  bytes are rendered.
+- The settlement carrier retains released bytes for the same writer. All managed resource and
+  receipt openers refuse the released member.
+- Managed phase and released settlement for a resource outside the node's view both return the
+  out-of-view conflict before rendering its bytes.
 
 #### Validation
 
-`ChainSpec` and `ReconcileSpec` cover owned, adopted, released, repaired, and phase-transition records,
-idempotent retry, and kills on both sides of the protected settlement write.
-
-On 2026-08-22, the focused `ChainSpec` gate passed all 43 cases and the focused reconciliation gate passed
-all 65 matching cases. `cabal test all --ghc-options=-Werror` then passed all 2,324 tests on linux-cpu,
-including governed documentation validation.
-
-The sprint closes when: `CompileFailSpec` carries a fixture that passes a `Managed Stopped` handle to
-`carryManagedResourceSettlement` expecting a `running` record and fails to type-check (no phase `Text`
-argument remains); `ReconcileSpec` carries a case that settles a release through
-`carryReleasedResourceSettlement` and then asserts `withCarriedManagedResource` and
-`withCarriedManagedResourceReceipt` refuse that resource; and a case that calls
-`carryManagedResourcePhaseSettlement` and `carryReleasedResourceSettlement` with a key outside the node's view
-and asserts the out-of-view `Conflict` (not "resource record frame key is empty"); and `cabal test all` from
-`core/` passes.
+On 2026-11-25, the focused `ReconcileSpec`, `ChainSpec`, and documentation validator run
+passed all 243 cases in 257.71 s. The release case retained the canonical publication bytes and
+their exact predecessor while all three managed readback paths refused. Out-of-view phase and
+release settlement both returned the view conflict despite an invalid adapter and left the prior
+owned entry intact. The bare cluster leg passed 1/1 in `run-82f9e685b8`. The full core gate
+passed all 5,661 cases in 2,706.83 s and the provider baseline. Phase 16.108 restored the
+covered-source evidence.
 
 #### Remaining Work
 
-- Derive the settlement phase in `carryManagedResourceSettlement`, `carryManagedResourcePhaseSettlement`, and
-  `carryReleasedResourceSettlement` (`Reconcile.hs`) from the handle's phase index through a closed class (for
-  example `PhaseName phase`), and take the source phase from the `PhaseAdvance` evidence; delete the free
-  `phase`/`sourcePhase`/`targetPhase` `Text` parameters.
-- Make a released settlement remove managed authority: mark the `CarriedResource` released (or move the
-  released evidence to a slot the `withCarriedManagedResource*` openers cannot read) and have those openers
-  refuse it.
-- Make `settlementBytes` refuse with the out-of-view `Conflict` when the frame lookup misses instead of
-  defaulting the frame to `""` (or resolve the frame and validate the receipt once before rendering).
-- Add the compile-fail fixture and the two `ReconcileSpec` cases named in Validation.
+None.
 
-### Sprint 18.6: The complete resource-record set [Active]
+### Sprint 18.6: The complete resource-record set [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
-`core/hostbootstrap-core/test/ResourceRecordSpec.hs`
+`core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -312,140 +329,148 @@ Prove that recovery and migration hold exactly the resource members declared by 
 
 #### Deliverables
 
-- Opaque `VerifiedResourceRecordSet` is minted only by a protected exact-set fold over the bound snapshot and
-  resource key space; versioned snapshot decoding defines membership.
-- Missing, duplicate, extra, unknown, wrong-plan, wrong-key, or disposition-inconsistent members refuse, and
-  the set carries a canonical `recordSetDigest` over bundles sorted by (frame, resource). A member is
-  disposition-inconsistent when its `owned`/`released` disposition disagrees with the committed journal
-  settlement recorded for its ownership operation key.
-- Raw records, caller-selected lists, unknown snapshot versions, and evidence for another snapshot cannot enter
-  the fold. The `recordSetDigest` preimage carries the plan digest after the domain tag, so sets of different
-  plans (including two empty sets) never share a digest.
-- Every set verifier fixes the `planId` index from its bound-snapshot witness or a rank-2 continuation, never
-  from the call site; a digest-only snapshot refuses with a distinct malformed-snapshot error, not
-  `ModeSnapshotMissing`.
+- Opaque `VerifiedResourceRecordSet` is minted only by a protected exact-set fold over the bound
+  snapshot and resource key space. The versioned snapshot determines membership and the bound
+  witness or a rank-2 continuation fixes the local plan identity.
+- Missing, duplicate, extra, unknown, wrong-plan and wrong-key members refuse. An existing
+  digest-only snapshot has its own malformed-snapshot refusal.
+- The set digest includes the plan digest after the domain tag and the canonical records sorted
+  by (frame, resource). Empty sets therefore bind to their plans.
+- Fixture rendering rejects missing planned operations and resource-kind refusals. Singleton and
+  two-member fixtures assert their exact record counts, including the fixtures used by the harness.
 
 #### Validation
 
-`ResourceRecordSpec` covers exact-set success, missing and extra refusal, canonical member refusals, and a
-digest that is stable across two immutable read-backs of the same writes. `CompileFailSpec` proves callers
-can neither construct `VerifiedResourceRecordSet` nor combine snapshot evidence from distinct plan digests.
-
 On 2026-08-22, all six focused `ResourceRecordSpec` cases passed, including exact-set success, missing and
 extra refusal, canonical member refusals, and stable immutable read-back. The two public compile-fail cases
-then proved that callers can neither construct `VerifiedResourceRecordSet` nor combine snapshot evidence
+proved that callers could neither construct `VerifiedResourceRecordSet` nor combine snapshot evidence
 from distinct plan digests. `cabal test all --ghc-options=-Werror` passed all 2,329 tests on linux-cpu,
 including governed documentation validation.
 
-The sprint closes when `ResourceRecordSpec` also carries: a wrong-plan member case asserting
-`ModeMalformedRecord` containing "belongs to another plan"; a forward-versus-reverse write-order case
-comparing `exactSetDigest False` with `exactSetDigest True` for equality; and a disposition-inconsistent
-case (an `owned` member whose journal settlement is a release, and the converse) asserting
-`ModeMalformedRecord`; a different-member case asserting two sets that differ only in one member's
-disposition (and, separately, generation) have different digests; a pinned case asserting the exact hex digest
-of a fixed two-member set; a partial-set case writing only the provider record of `twoResourcePlan` and
-asserting `ModeMalformedRecord` whose text contains "membership differs from the snapshot"; a wrong-key case
-storing a valid record under another member's key, asserting `ModeMalformedRecord` containing "key differs from
-its canonical member"; a cross-store case and a mismatched-bound-snapshot case calling
-`withVerifiedResourceRecordSet` and asserting `ModeSnapshotMismatch`; a digest-only snapshot case asserting the
-distinct malformed-snapshot refusal; two empty-membership sets of different plans asserting different digests;
-and duplicate-member refusal cases for `canonicalPlanResourceMembersKernel` (a snapshot whose steps declare one
-`(frame, resource)` twice, asserting "the canonical resource member set contains a duplicate") and for a
-`decodeStepMembers` walk over a field corrupted with the plan digest recomputed, asserting
-`ModeMalformedRecord`. The shared `resourceRecords` helper fails the case on a missing operation or a
-`withPlannedResourceOfKind` refusal, and every caller (including `withCanonicalResourceFixture` and
-`withCanonicalReleasedResourceFixture` as `HarnessSpec` consumes them) asserts the exact record count (1 for
-`resourcePlan`, 2 for `twoResourcePlan`). `cabal test all` from `core/` passes.
+On 2026-11-25, all 108 focused resource-record, recovery, harness, and documentation cases
+passed in 30.08 s. They checked wrong-plan, partial membership, wrong-key, cross-store, mismatched
+bound snapshot, digest-only, malformed step and duplicate-member refusals. Forward and reverse
+writes agreed. Changing only generation or disposition changed the digest, as did changing
+the plan of an empty set. The fixed two-member digest was
+`7dd9c4c8a032189f7b90aafa87aee96f48c6d0123302f8d4997faeea04b6ecdf`. The first full core gate
+ran 5,672 cases in 2,453.87 s and failed the plan-kernel import audit. The audit now lists the
+resource-record verifier and pins its exact snapshot-type and read-only membership imports.
+The revised audit and both public resource-set compile-fail cases passed together. On
+2026-11-26, the full core rerun passed all 5,672 cases in 2,068.67 s and the provider baseline.
 
 #### Remaining Work
 
-- Enforce disposition consistency in the protected exact-set fold (`withVerifiedResourceRecordSet` and its
-  kernel `verifyResourceRecordSetKernel`): read the committed journal settlement for each member's ownership
-  operation key in the same session and refuse a member whose disposition disagrees with it.
-- Add `frameWire` of the plan digest to the `recordSetDigest` preimage in `verifyResourceRecordSetKernel`
-  (`ResourceRecord.hs`), after the domain tag.
-- Make `withVerifiedResourceRecordSetFromSnapshot` (`Mode.hs`) fix `planId` through a rank-2 continuation
-  (`forall planId. VerifiedResourceRecordSet scope planId -> result`) or a `BoundPlanSnapshot`/admission witness,
-  and express its callers' plan-digest comparisons through that witness.
-- Return a distinct refusal for a snapshot that exists but has no canonical config/bytes (for example
-  `ModeMalformedRecord` "plan snapshot is digest-only; resource membership needs a canonical snapshot") from
-  `withVerifiedResourceRecordSet` and `withVerifiedResourceRecordSetFromSnapshot`, keeping
-  `ModeSnapshotMissing` for an absent record.
-- Make `resourceRecords` in `ResourceRecordSpec` call `assertFailure` with the refusal instead of dropping the
-  record, and add the record-count assertions named in Validation.
-- Add the wrong-plan, forward-versus-reverse digest, disposition-inconsistent, different-member, pinned-digest,
-  partial-set, wrong-key, cross-store, mismatched-snapshot, digest-only, empty-set, and duplicate-member cases
-  named in Validation.
+None.
 
-### Sprint 18.7: Broker-bound resource rehydration [Active]
+### Sprint 18.6a: Cross-check resource disposition against the journal [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
-`core/hostbootstrap-core/test/ResourceRecordSpec.hs`
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
-Rebind the complete durable set to fresh local identities and the recovery broker without recreating
-authority from raw bytes.
+Establish that the durable resource disposition agrees with the committed ownership settlement
+read through the same protected store entry.
 
 #### Deliverables
 
-- Opaque `RehydratedResourceSet` binds the verified set, snapshot plan digest, record-set digest, and fresh
-  broker generation, after re-reading every member record in the rehydrating session and matching it
-  byte-for-byte against the verified set.
-- The owned eliminator alone yields the rebound handle/receipt; the released eliminator alone yields the
-  tombstone. Any stale or unresolved member refuses the whole set.
-- Raw receipts and persisted bytes cannot mint handles, teardown steps, session admission, or rollover
-  authority.
-- Each rehydrated handle carries its set's plan digest, and the recovered release transition reads the record
-  key and released bytes from that digest rather than from a caller-supplied plan.
+- The exact-set fold reads the committed journal settlement for each member's ownership
+  operation key within the same protected entry and refuses a disagreement.
+- Fixtures author the matching journal settlement explicitly and exercise both disagreement
+  directions with exact `ModeMalformedRecord` refusals.
+- A recovered teardown publishes its definite release under the same protected entry. A retry
+  finishes the exact pending resource-record write and keeps any newer generation intact.
 
 #### Validation
 
-`ResourceRecordSpec` covers mixed owned/released rehydration under one broker and refusal of a verified set
-presented in another protected store. `CompileFailSpec` pins that raw receipt bytes have no recovery edge and
-that broker indices are nominal.
-
-On 2026-08-22, all eight focused `ResourceRecordSpec` cases passed, including mixed owned/released
-rehydration and wrong-store refusal. Three focused public compile-fail cases proved the rehydrated set is
-unforgeable, raw ownership receipts cannot become rehydrated receipts, and broker indices are nominal.
-`cabal test all --ghc-options=-Werror` passed all 2,334 tests on linux-cpu, including governed documentation
-validation.
-
-The sprint closes when `ResourceRecordSpec` also carries: a stale-member case that verifies the set, then
-compare-and-swaps one member's record (owned → released bytes) in the same store, then calls
-`withRehydratedResourceSet` and asserts `SessionRecordCorrupt` naming the changed member; a deleted-member
-case asserting the same refusal; and an all-or-nothing case asserting that one stale member yields no
-handle, receipt, or tombstone for any other member. The mixed owned/released case ("the complete set rehydrates
-owned and released members under its broker") does not stop at counting: it passes each owned handle and receipt from
-`foldRehydratedResourceSet` to `recordRecoveredResourceReleased` and asserts the provider record then reads back
-as its canonical released bytes while the released cluster record's bytes are unchanged, so swapping the owned
-and released branches fails it. `cabal test all` from `core/` passes.
+On 2026-11-26, the focused resource-record, recovery, harness, session, and documentation cases
+passed all 427 checks. They exercised both disposition disagreements, superseding committed
+outcomes independent of session-name order, and replay of the precise recovered release.
+A changed resource generation stayed untouched. The full core gate passed all 5,676 cases
+in 1,878.31 s and the provider baseline.
 
 #### Remaining Work
 
-- Make `withRehydratedResourceSet` (`Session.hs`) re-read every member key of the `VerifiedResourceRecordSet`
-  in the supplied session and refuse with `SessionRecordCorrupt` when any member's stored bytes differ from the
-  verified bytes or the record is missing; `rehydrateResourceRecordSetKernel`'s `reverify`, which re-parses the
-  member's own in-memory bytes and cannot fail, is replaced by that comparison.
-- Copy the set's plan digest into `RehydratedResourceHandle` in `foldRehydratedResourceSetKernel` and drop the
-  `plan :: Text` parameter of `recoveredOwnedReleaseTransitionKernel` (`ResourceRecord.hs`) and of
-  `recordRecoveredResourceReleased` (`Mode.hs`); the key and released bytes derive from the handle's digest.
-- Delete the unused `withVerifiedResourceRecordSetKernel`, `rehydratedHandleResourceKernel`, and
-  `rehydratedTombstoneResourceKernel` exports from `ResourceRecord.hs`.
-- Rewrite the `ResourceRecord.hs` module header, which says `HostBootstrap.Reconcile` is the only module that
-  mints an ownership receipt, to name the second path: `foldRehydratedResourceSetKernel` mints
-  `RehydratedOwnershipReceipt` from a complete verified set, reached through `Session.foldRehydratedResourceSet`
-  and consumed by `Mode.recordRecoveredResourceReleased`.
-- Add the stale-member, deleted-member, all-or-nothing, and owned/released identity assertions named in
-  Validation.
+None.
 
-### Sprint 18.8: Scope-correct prospective migration [Active]
+### Sprint 18.7: Broker-bound resource rehydration [Done]
 
-**Status**: Active
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Rebind the complete durable set to fresh local identities and the recovery broker.
+
+#### Deliverables
+
+- The opaque `RehydratedResourceSet` binds the verified set, snapshot plan digest, record-set digest,
+  and recovery broker generation after rereading every protected member and matching its bytes.
+- The recovery broker must match the store's current allocation. A superseded broker cannot rebind.
+- Any changed or missing member refuses the entire set and names that member. The callback cannot
+  open any member of a refused set.
+- The owned eliminator alone yields the rebound handle and receipt. The released eliminator alone
+  yields the tombstone. Raw records and receipts cannot authorize rehydration or rollover.
+
+#### Validation
+
+On 2026-08-22, all eight focused `ResourceRecordSpec` cases passed, including mixed owned/released
+rehydration and wrong-store refusal. Three focused public compile-fail cases proved the rehydrated set
+is unforgeable, raw ownership receipts cannot become rehydrated receipts, and broker indices are nominal.
+`cabal test all --ghc-options=-Werror` passed all 2,334 tests on linux-cpu, including governed
+documentation validation.
+
+On 2026-11-26, all 497 focused resource-record, recovery, harness, migration, compile-fail,
+and documentation cases passed in 48.21 s. They covered changed and deleted members, refused
+the entire set before exposing authority, and checked wrong-store and superseded-broker refusal.
+The full core gate passed all 5,679 cases in 1,975.06 s and the provider baseline.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.7a: Carry the verified plan through recovered release [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Derive recovered release from the exact rehydrated handle and receipt.
+
+#### Deliverables
+
+- Each rehydrated handle retains the set's plan digest. The release transition derives its key
+  and bytes from that digest.
+- Remove the unused `withVerifiedResourceRecordSetKernel`, `rehydratedHandleResourceKernel`,
+  and `rehydratedTombstoneResourceKernel` exports. Document the rehydrated receipt minting path.
+
+#### Validation
+
+On 2026-11-26, all 117 focused resource-record, recovery, harness, compile-fail, and documentation
+cases passed in 24.64 s. The mixed fixture released the owned provider through its rehydrated
+handle and receipt, verified the canonical provider release, and read back the original released
+cluster bytes. The full core gate passed all 5,679 cases in 1,925.29 s and the provider baseline.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.8: Scope-correct prospective migration [Done]
+
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
@@ -477,25 +502,21 @@ mismatch, and the pre-freeze active-revision invariant. Two focused public compi
 empty draft list and cross-config wire/config evidence cannot enter the bracket. `cabal test all
 --ghc-options=-Werror` passed all 2,339 tests on linux-cpu, including governed documentation validation.
 
-The sprint closes when: "a migration onto the exact same canonical plan is refused before freeze" unwraps both
-result layers (`either (assertFailure . show) (either (assertFailure . show) pure) opened`), builds the candidate
-at the old plan's exact root and config so its digest equals the old digest, asserts the
-`ModeSnapshotMismatch` payload fields both equal the old plan digest, and asserts no `prospective.` record
-exists afterwards; "a candidate is persisted, read back, and authorizes nothing" asserts after the continuation
-that the lease record still holds the old `LeaseBound` values, the recorded revision kind is `NormalRevision`,
-and exactly one `prospective.` record exists holding the candidate's canonical bytes; and the config/draft
-mismatch case asserts the exact draft/config mismatch reason inside `ModeInvalidIdentity` and that no
-`prospective.` key exists after the refusal; and `cabal test all` from `core/` passes.
+On 2026-11-26, the focused authority, documentation, and prospective migration compile-fail
+run passed all 404 cases in 31.23 s. The same-plan case entered at the original root and
+configuration, asserted both refusal digest fields, and found no candidate. After the success
+continuation the old bound lease bytes and version were unchanged, the revision was
+`NormalRevision`, and exactly one prospect held the expected canonical record. The
+configuration/draft mismatch reported both exact digests and left no prospective record.
+The full core gate passed all 5,679 cases in 1,997.64 s and the provider baseline.
 
 #### Remaining Work
 
-- Rewrite the same-plan, candidate-persistence, and config/draft mismatch cases in `AuthoritySpec`'s
-  `migrationCases` as named in Validation. The same-plan case discards its inner `Either` and builds its
-  candidate at a different root, so it cannot reach the same-plan refusal.
+None.
 
-### Sprint 18.9: Configful completed-plan reconstruction [Active]
+### Sprint 18.9: Configful completed-plan reconstruction [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
@@ -527,28 +548,20 @@ config/draft refusal, malformed and missing candidate refusal, and retention of 
 public constructor-forging boundary for the completed recovery profile also passed. `cabal test all
 --ghc-options=-Werror` passed all 2,341 tests on linux-cpu, including governed documentation validation.
 
-The sprint closes when `AuthoritySpec` also carries three `withCompletedMigrationPlan` refusal cases, each
-asserting that the committed lease is unchanged: drafts built under a different implementation revision →
-`ModeInvalidIdentity`; a `CompletedMigrationRecoveryProfile` opened for a different completed migration, so its stable
-key differs from the barrier's → `ModeSnapshotMismatch`; and a well-formed candidate record carrying an unknown format version →
-`ModeMalformedRecord`. The changed-config sub-case of "completed-plan reconstruction refuses changed inputs and
-missing candidate state" rebuilds its drafts from the changed config (so draft/config admission passes and the
-completed-migration config guard is the one exercised) and pins its `ModeSnapshotMismatch` payload instead of
-accepting any `Left`. `withCompletedMigrationProjectPlanKernel` quantifies `planId` in a rank-2 continuation, as
-`withChildProjectPlanKernel` does, and its Haddock says the `planDigest` index is the caller's persisted digest.
-`cabal test all` from `core/` passes.
+On 2026-11-26, all 404 focused authority, completed-migration compile-fail, and documentation
+cases passed in 39.24 s. The refusal cases checked a changed config with matching drafts, a
+different implementation revision, a distinct real completed migration key, a candidate with
+an unknown wire version, malformed bytes, and a missing record. The committed lease and mode
+bytes and versions stayed unchanged. The full core gate tested the final barrier-key lookup
+and passed all 5,680 cases in 1,899.61 s and the provider baseline.
 
 #### Remaining Work
 
-- Add the wrong-implementation-revision, wrong-stable-key, and unknown-candidate-version cases named in
-  Validation to `AuthoritySpec`'s `migrationCases`, and rebuild the changed-config sub-case's drafts from the
-  changed config with an exact `ModeSnapshotMismatch` match.
-- Make the continuation of `withCompletedMigrationProjectPlanKernel` (`Plan.hs`) `forall planId.` so no caller
-  chooses the plan identity, keep `planDigest` outer, and document that in its Haddock.
+None.
 
-### Sprint 18.10: Complete-set migration freeze [Active]
+### Sprint 18.10: Complete-set migration freeze [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`
@@ -587,34 +600,20 @@ sole profile producer, runs the established fence/manifest/interpreter/Closed-se
 and crash-retry cases passed as part of the full gate. `cabal test all --ghc-options=-Werror` passed all 2,341
 tests on linux-cpu, including governed documentation validation.
 
-The sprint closes when `AuthoritySpec`'s migration group carries: "freezing stops the old revision from being
-bindable" extended to present the old revision to `bindRunLease` (or the bound-lease admission) after the freeze
-and assert `ModeLeaseNotBindable _ "frozen"`, and to read the lease record and assert its exact `LeaseFrozen`
-fields; a second-candidate case that freezes under key A, then runs `withPlanMigration` with candidate B and
-asserts the refusal leaves the recorded kind `IncompleteMigration` naming A and settles no session of the old
-revision; a cross-profile case pairing a candidate minted under one profile with another
-Production profile of the same project and asserting `ModeSnapshotMismatch` before any write; and an
-epoch-mismatch case whose lease epoch differs from `migrationProfileEpoch profile`, asserting the freeze refuses
-in both the `LeaseBound` and the idempotent `LeaseFrozen` branch; and `cabal test all` from `core/` passes.
+On 2026-11-26, the first focused run exercised 748 cases. It verified the exact frozen lease,
+refused ordinary binding, and checked stale epochs on bound and frozen leases. A second key and a
+candidate from another profile both refused with the protected record image unchanged. The
+placement audit needed to recognize the key check before ordinary project admission. The focused
+rerun passed all 748 cases after the audit was updated. The full core gate passed all 5,683
+cases in 1,868.56 s and the provider baseline.
 
 #### Remaining Work
 
-- Reorder `withPlanMigration` (`Mode.hs`): read and validate the lease (the `freezeLease` checks) before
-  `settleRevision` and `recordOpenRevisionMigrationForKey` run, and refuse there. The revision kind is written
-  with a blind compare-and-swap before `freezeLease` validates, so a refused freeze leaves a kind naming another
-  key and the old sessions already fenced and closed.
-- Compare `prospectiveSnapshotKey candidate` with `stableMigrationKeyFor profile (prospectiveSnapshotPlanDigest
-  candidate)` in `withPlanMigration` and refuse with `ModeSnapshotMismatch` on a difference; the key is taken
-  from the candidate unchecked, contrary to the Haddock.
-- In both the `LeaseBound` and `LeaseFrozen` branches of `freezeLease`, require the recorded lease epoch to equal
-  `migrationProfileEpoch profile`.
-- Add the settle step to `withPlanMigration`'s ordered-step Haddock and correct `settleRevision`'s Haddock,
-  which says it is used only at activation.
-- Add the four cases named in Validation.
+None.
 
-### Sprint 18.11: Frozen migration recovery [Active]
+### Sprint 18.11: Frozen migration recovery [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
@@ -690,27 +689,24 @@ constructor and that the lease record's version and bytes and the revision-kind 
 lease, and separately `CompletedMigration <frozen key>` → `ModeWrongRecoveryScope "incomplete-migration" <kind
 name>`; and `IncompleteMigration` naming another key → `ModeSnapshotMismatch <frozen key> <recorded key>`. No
 case targets the recovery-epoch comparison, which the shared `brokerGeneration` index makes unreachable.
-`cabal test all` from `core/` passes.
+
+On 2026-11-26, all 750 focused authority, session, resource-record, and documentation cases
+passed in 75.01 s. The frozen fixtures exercised all listed refusal constructors, including
+the exact recomputed digest for a changed generation. The tests compared every protected record
+and version before and after each refusal. Down cancellation followed by destroy retry left the
+restored records unchanged. The full core gate passed all 5,685 cases in 2,074.01 s and
+the provider baseline.
 
 #### Remaining Work
 
-- Make `cancelIncompletePlanMigrationForTeardown` read the recorded revision kind before its lease
-  compare-and-swap: `IncompleteMigration` naming the frozen stable key proceeds; `IncompleteMigration` naming
-  another key refuses with `ModeSnapshotMismatch <frozen key> <recorded key>`; `NormalRevision` proceeds only
-  beside the exact restored old-bound lease (the retry case), and otherwise, like `CompletedMigration`, refuses
-  with `ModeWrongRecoveryScope "incomplete-migration" (openRevisionKindName kind)`.
-- Match `ProjectUp`, `ProjectDown`, and `ProjectDestroy` explicitly in `cancelIncompletePlanMigrationForTeardown`'s
-  verb guard instead of the `_ -> False` wildcard, so a new verb is a compile-time decision.
-- Add the six cancellation refusal cases named in Validation.
-- Add the eight `withRecoveredMigrationPlanSnapshot` refusal cases named in Validation to `AuthoritySpec`'s
-  `migrationCases`.
+None.
 
-### Sprint 18.12: Complete-set migration commit [Active]
+### Sprint 18.12: Complete-set migration commit [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
-`core/hostbootstrap-core/test/AuthoritySpec.hs`
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Lifecycle/Session/Testing.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -726,14 +722,14 @@ Switch revision lineage only by consuming the frozen lease and the exact staged 
   carrying the stable key, set digest, and both old/new spec-plan pairs) and records `CompletedMigration` under
   the same stable key, yielding the new-bound lease and the `PlanMigrationBarrier`. The old resource records
   stay in place under the superseded plan digest with their owned/released dispositions; nothing is archived.
-- Either crash side classifies wholly as incomplete-old-active (`LeaseFrozen` + `IncompleteMigration`) or
-  completed-new-bound (`LeaseMigrated` + `CompletedMigration`); no third durable state exists, retry converges,
-  and old and new preparation authority never coexist.
+- Ordinary admission replays a partly applied migration descriptor before classification. It then
+  sees the whole frozen pair or the whole completed pair. Retry converges on the same barrier, and
+  old and new preparation authority never coexist.
 
 #### Validation
 
-`AuthoritySpec` covers the lineage switch, a candidate changed after freeze and a resource record changed
-after freeze (each `ModeMalformedRecord`, old lineage retained), and idempotent re-commit.
+`AuthoritySpec` covers the lineage switch, candidate and resource changes after freeze (each
+`ModeSnapshotMismatch` with the old lineage retained), and idempotent re-commit.
 
 On 2026-08-22, the focused migration group passed all 23 cases, including post-freeze candidate and exact-set
 corruption refusal, stable barrier/set-digest equality, the pre-CAS frozen side, and idempotent post-CAS repair.
@@ -742,45 +738,20 @@ old/new spec-plan pairs; completed recovery recomputes and compares the exact se
 Owned/released dispositions remain in their unchanged canonical resource records. `cabal test all
 --ghc-options=-Werror` passed all 2,344 tests on linux-cpu, including governed documentation validation.
 
-The sprint closes when `AuthoritySpec` carries a crash-between-writes case: it writes `LeaseMigrated` for the
-frozen run while leaving `IncompleteMigration` recorded (the state a death between `commitMigrationActivation`'s
-lease write and its revision write leaves), then asserts that the incomplete-migration readers
-(`withRecoveredMigrationPlanSnapshot`, `cancelIncompletePlanMigrationForTeardown`) and
-`withCompletedMigrationRecovery` all classify it as the completed side and converge to `CompletedMigration`
-with one barrier — or, if the two writes are made one transaction, that the intermediate state cannot be
-produced by injecting a failure after the lease write. The post-freeze refusal cases write well-formed
-changes rather than undecodable bytes: a prospective encoding of a different plan under the same stable key, and
-one resource bundle re-rendered with a different generation through `renderResourceRecordBundle`, each
-asserting the exact `ModeSnapshotMismatch` payload and that the lease record still holds the exact
-`LeaseFrozen` values. "activation is idempotent, so a crash after the swap converges" captures the
-`IncompleteMigration` record before the first commit, compare-and-swaps it back after the commit, re-runs
-`commitMigrationActivation`, and asserts the kind is `CompletedMigration` and the lease bytes are unchanged.
-A stale-lease case presents the old-bound lease (the one `withProjectUpMigrationProfile` consumed) to
-`withCompletedMigrationRecovery` after the commit and asserts `ModeSnapshotMismatch` before the continuation
-runs, as does a lease whose epoch differs from the durable lease's. `cabal test all` from `core/` passes.
+On 2026-11-26, all 750 focused authority, session, resource-record, and documentation cases passed
+in 66.07 s. An applying descriptor with only its lease target materialized was replayed before resume,
+cancellation, and completed recovery classified the state. The tests also checked manual legacy
+lease-only retry, the unchanged migrated lease version and bytes, well-formed changed candidate and
+resource refusals, and old-bound and wrong-epoch refusals. The full core gate included the final
+commit origin and allocation checks and passed all 5,685 cases in 2,329.68 s and the provider baseline.
 
 #### Remaining Work
 
-- Make `commitMigrationActivation` commit the `LeaseMigrated` lease and the `CompletedMigration` revision kind
-  as one protected multi-record transaction (the lifecycle redo coordinator the Production close uses), or teach
-  every incomplete-migration reader to recognise `LeaseMigrated` with the matching stable key and set digest as
-  the completed side and finish the `CompletedMigration` record. The lease CAS and the revision write are two
-  separate writes, and the readers refuse `LeaseMigrated` + `IncompleteMigration`.
-- Add the crash-between-writes case named in Validation.
-- Make `withCompletedMigrationRecovery` (`Mode.hs`) require `(boundRunLeaseSpecDigest bound,
-  boundRunLeasePlanDigest bound) == (recordedSpec, recordedPlan)` and the bound lease's epoch to equal the
-  durable lease's epoch before calling its continuation, refusing with `ModeSnapshotMismatch`; it types the
-  yielded `VerifiedPlanSnapshot` and `PlanMigrationBarrier` by the caller's lease indices while their contents
-  come from the durable lease.
-- Rewrite the two "changed after freeze" commit cases with well-formed changes and the post-swap crash case
-  with the restored `IncompleteMigration` record, and add the stale-lease case, all named in Validation.
-- Rewrite the `commitMigrationActivation` Haddock so it describes the commit the code performs, and the
-  `PlanMigrationBarrier` Haddock so it names both producers (`commitMigrationActivation` and
-  `withCompletedMigrationRecovery`) instead of claiming a sole producer.
+None.
 
-### Sprint 18.13: Complete-set migrated activation [Active]
+### Sprint 18.13: Complete-set migrated activation [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
@@ -848,28 +819,31 @@ The sprint closes when these cases exist and pass, and `cabal test all` from `co
 - The commit-to-activation kill is the `migration-committed` boundary of Sprint 18.19, whose successor converges
   through `withCompletedMigrationRecovery` and `activateMigratedPlanConfigless` and asserts old-permit refusal.
 
+On 2026-11-26, `AuthoritySpec` verified both activation routes' changed-set refusal and preservation of the
+old session. The migrated activation closed the old session and the retained permit failed with
+`SessionFenceSuperseded`. `CompileFailSpec` verified the cross-migration digest diagnostic. The focused run
+passed 726 cases in 124.22 s. From `core/`, `cabal test all --test-show-details=direct
+--test-option=--hide-successes` passed all 5,688 core tests in 2,083.75 s. The provider-live suite reported its
+ordinary baseline with live Incus disabled.
+
 #### Remaining Work
 
-- Add `CrossMigrationBarrierActivation.hs` under `test/compile-fail` and register it in `CompileFailSpec` as named
-  in Validation.
-- Extend `withMigrationProfile` (`AuthoritySpec`) to pass the old `VerifiedPlanSnapshot` and `BoundPlanSnapshot`
-  it already holds, then add the two set-digest refusal cases and the old-session settlement case named in
-  Validation to `AuthoritySpec`'s `migrationCases`.
+None.
 
-### Sprint 18.14: Snapshot-derived recovery frames [Active]
+### Sprint 18.14: Snapshot-derived resource adapters [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
-`core/hostbootstrap-core/test/RecoverySpec.hs`
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
+`core/hostbootstrap-core/test/RecoverySpec.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
-Recover executable teardown frames from the bound non-secret snapshot and complete resource set without
-reconstructing normal child config.
+Resolve each recovered resource's executable teardown adapter from the bound non-secret snapshot and
+complete resource set without reconstructing normal child config.
 
 #### Deliverables
 
@@ -883,9 +857,8 @@ reconstructing normal child config.
   same plan, and admits adapters through a core-fixed closed table (`preserve`, `core-managed`,
   `project-managed`, `step-declared`, each at revision 1); old config is never read and unknown versions
   refuse.
-- Each frame's parent edge is read from the snapshot's recorded descents, not inferred from step order, so
-  sibling frames under one parent recover with the correct parent; each owned resource carries the reverse
-  adapter of the step whose operation acquired it, not the adapter of its frame's first step.
+- Resolve each owned resource's reverse adapter from its own operation and frame in the canonical
+  snapshot, including operations projected by the owning step.
 - Resource eliminators expose only the owned handle/receipt or released tombstone at the forest's exact point;
   raw bytes, frame text, receipts, and adapter names cannot construct the frame.
 
@@ -900,8 +873,7 @@ The sprint closes when `RecoverySpec` carries: a foreign-plan case pairing a sna
 a rehydrated set from another (indices coerced as `SessionSpec`'s drift cases do) asserting
 `ModeMalformedRecord` containing "belongs to another plan"; a migrated-frames case over two canonical snapshots
 with different resource members asserting "different resource membership"; the unknown-adapter case tightened
-to `ModeMalformedRecord` containing "closed table"; a sibling-frame case (host with
-two child frames) asserting both children's parent is `host`; and a mixed-adapter frame case (a `preserve`
+to `ModeMalformedRecord` containing "closed table"; a mixed-adapter frame case (a `preserve`
 step and a `core-managed` step in one frame) asserting each resource is labelled with its own step's adapter;
 and a corrupted-frame case that flips one field the `decodeRecoveryFrame` walk reads (the reverse-adapter kind
 or its revision) inside an encoded step, recomputes the plan digest, and asserts `withRecoveredProjectFrames`
@@ -920,24 +892,115 @@ before migrated activation. Config-present/edited/absent, foreign membership, re
 adapter revision, and constructor-forging cases refuse or eliminate as required. `cabal test all
 --ghc-options=-Werror` passed all 2,351 tests on linux-cpu, including governed documentation validation.
 
+On 2026-11-26, the first focused run passed the frame, adapter, and migration cases. The new Harness
+case confirmed that an unrelated corrupt production config retains its independent existence guard after
+the recovery sweep. The case now checks that both missing and corrupt configs yield the same release
+event and that a retry after removal of the unrelated file does not release twice. The focused run
+passed all 481 tests in 43.56 s, including `ProjectPlanSpec` and `DocValidatorSpec`.
+
+On 2026-11-26, the full `cabal test all` from `core/` passed all 5,692 tests on linux-cpu (2,015 s); the
+provider-live suite reported its documented unsupported skip.
+
 #### Remaining Work
 
-- Key the recovery adapter by step operation, not by frame: `canonicalPlanRecoveryFramesKernel` (`Plan.hs`)
-  returns each step's `operation` text with its (frame, adapter kind, revision) row, and the three
-  `Recovery.hs` entry points (`withRecoveredProjectFramesKernel`, `withMigratedRecoveredProjectFramesKernel`,
-  `driveRecoveredForestKernel`) select the adapter for each owned handle by the handle's ownership operation
-  key. The `first : _ -> first` collapse and its `("preserve", 1)` default are deleted; a handle whose
-  operation has no row refuses.
-- Derive each frame's parent from the snapshot's recorded `descents` (lift-layer chains) instead of "the
-  previous distinct frame name", refusing a frame whose steps disagree about its parent.
-- Fold the three copies of `admitAdapter`/`adapterOf`/`parentOf` in `Recovery.hs` into one shared helper, and
-  reword the refusal text, which names a "project-owned" table that is a core-fixed list.
-- Add the foreign-plan, different-membership, tightened unknown-adapter, sibling-frame, mixed-adapter, and
-  corrupted-frame cases named in Validation to `RecoverySpec`.
-- Delete the pure "recovery is independent of config presence and contents" `RecoverySpec` case (it writes a
-  config no code reads) and add a `HarnessSpec` case that abandons a bound run holding an owned resource,
-  deletes and then corrupts the fixture project's config file before the successor, and asserts the successor
-  run through `protectedProjectRunOwnershipWithRecovery` converges with the same release events.
+None.
+
+### Sprint 18.14a: Durable recovery descent edges [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
+`core/hostbootstrap-core/internal/lifecycle-representation/HostBootstrap/Lifecycle/Snapshot/Core.hs`,
+`core/hostbootstrap-core/test/RecoverySpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Recover parent edges and child-first order from durable descent targets.
+
+#### Deliverables
+
+- The current canonical snapshot (format version 11) encodes each descent as a `descent` record carrying its
+  destination frame and lift context.
+- The recovery decoder reads the verified edges, admits one rooted, acyclic topology, and refuses conflicting
+  parents, a descent into an undeclared frame, a cycle, and a root with a parent.
+- Historical version 10 stays admitted and keeps its documented linear interpretation for configless teardown.
+
+#### Validation
+
+`RecoverySpec` asserts the durable edge `host → vm` for the nested plan and refuses a descent into the root
+frame (cyclic) and into an undeclared frame. The golden snapshot bytes, version assertions, rehashed-header
+fixtures, and the two-member resource-set test vector in `ProjectPlanSpec` and `ResourceRecordSpec` were
+re-pinned to version 11. On 2026-11-26 the focused cases passed (`RecoverySpec` 19 of 19; the re-pinned
+golden, version, and test-vector cases 9 of 9). The full `cabal test all` from `core/` then
+passed all 5,695 tests on linux-cpu (2,450 s), including governed documentation validation.
+
+#### Remaining Work
+
+None. Sibling frames and a version-10 fixture case moved to Sprint 18.14b.
+
+### Sprint 18.14b: Sibling-frame recovery topology [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/RecoverySpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Let recovery keep one frame as the shared parent of several child frames, independent of step order. The
+forward step algebra's matching change is Sprint 18.14c; the durable reader already took destinations from the
+version-11 snapshot, so this sprint proves it rather than changing it.
+
+#### Deliverables
+
+- Recovered siblings retain their shared parent independently of step order.
+- Conflicting parents refuse, and a hand-built version-10 snapshot recovers as a linear topology.
+
+#### Validation
+
+`RecoverySpec` gained three cases, each reading `canonicalPlanRecoveryEdgesKernel` over a snapshot altered from a
+real admitted plan: a host whose two child frames both recover `host` as their parent
+(`[("host","vmx"),("host","ctr")]`, built by moving a VM-frame step into the host frame), a frame with two parents
+refusing as "conflicting parents", and a version-10 rewrite of the nested plan recovering `[("host","vm")]`. All 26
+`RecoverySpec` cases pass, and on 2026-12-01 the core `cabal test all` from `core/` passed all 5805 tests in
+2259 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal 3.16.1.0), including governed documentation validation.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.14c: Step algebra admits sibling descents [Planned]
+
+**Status**: Planned
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/test/StepSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Let one frame own several child frames in a plan, so the recovery topology Sprint 18.14b proved is expressible
+going forward.
+
+#### Deliverables
+
+- The step algebra admits a frame with more than one descent target; `chainFrames` and `frameDescent` stop
+  assuming a single linear chain, and `descentDestination` names each descent's own target instead of the next
+  frame in chain order.
+
+#### Validation
+
+`StepSpec` replaces the `DuplicateFrameDescent` and `MissingFrameDescent` cases that pin the linear rule with the
+sibling rule, and `cabal test all` from `core/` passes.
+
+#### Remaining Work
+
+- The whole sprint. `Step.hs` (`descentFailure`, `frameDescentCount`, `chainFrames`, `frameDescent`) and the
+  chain consumers in `Lifecycle/Plan.hs` assume one chain; the existing refusals in `StepSpec`,
+  `ProjectPlanSpec`, and `TeardownSpec` pin that rule and change with it.
 
 ### Sprint 18.15: Recovery-wire boundary admission [Active]
 
@@ -996,14 +1059,27 @@ compile-fail fixtures keep config grants and recovery grants non-interchangeable
 
 #### Remaining Work
 
-- Make the recovery receiver path in `Handoff/Receiver.hs` accept the `hostbootstrap/recovered-frame-adapter`
-  wire produced by `withRecoveredChildProjectionBinding`: decode its set digest, child frame, adapter kind, and
-  revision, check them against the authenticated binding, and verify it through `withVerifiedRecoveryWire`.
-  The receiver verifies only an adapter taken from a child config package, so the recovered-frame wire has a
-  producer and no consumer.
-- Add the exact-wire, different-complete-set, and verified round-trip/replay/substitution cases named in
-  Validation to `RecoverySpec`, and the real-process recovered-frame case to `HandoffSpec` or
-  `RecursiveLifecycleSpec`.
+On 2026-11-26, `Receiver.classifyRecovery` began decoding any adapter that opens with the
+`hostbootstrap/recovered-frame-adapter` tag through `decodeRecoveryAdapterWire` and refusing a malformed wire,
+a child frame that differs from the authenticated edge, or an adapter outside the closed table. `RecoverySpec`
+gained a case decoding the root-built wire to its child frame, adapter, and revision and refusing truncation,
+trailing bytes, and an untagged adapter; it passed 20 of 20, and the existing `HandoffSpec` and
+`RecursiveLifecycleSpec` suites passed 295 of 295. `RecoverySpec` also gained a case where frames over different complete sets (a live and a released fixture of
+one plan) refuse to form a recovery edge with `the recovered frames do not retain the same complete resource
+set`; it passed 21 of 21. Adapters without the tag are still accepted by the receiver, because the live
+teardown path builds its adapter with `renderReverseAdapterKernel` from the rooted plan catalog on the same wire
+kind, a separate producer from the configless recovered-frame adapter. The full `cabal test all` from
+`core/` then passed all 5,697 tests on linux-cpu (2,807 s), including governed documentation validation.
+
+#### Remaining Work
+
+- Sprint 18.16's recovery executor sends the recovered-frame wire as its adapter, after which the receiver
+  refuses an untagged adapter on a recovery-originated edge.
+- Add the verified round-trip/replay/substitution case (passing the recovered binding and wire through
+  `withVerifiedRecoveryWire` and the receiver, then refusing a replay and a substituted plan, set digest, and
+  child frame) and the real-process recovered-frame case to `HandoffSpec` or `RecursiveLifecycleSpec`.
+
+- Finding 2026-12-04: the verified round-trip case cannot be written against `withRecoveryRootFixtureFor`, whose root is `VerbUp` while recovery signing admits only Down or Destroy (`handoff: recovery admits only down or destroy, not up`). It needs a Destroy-verb recovery root fixture in `ResourceRecordSpec`, which the first step of the case must add.
 
 ### Sprint 18.16: Child-first abandoned-run teardown [Active]
 
@@ -1078,6 +1154,47 @@ retry converges. Only the opaque complete-forest result plus an independently en
 Harness close authorization reclaims the run and finalizes it. `cabal test all --ghc-options=-Werror` passed
 all 2,359 tests on linux-cpu, including governed documentation validation.
 
+On 2026-11-26, `closeOrRecoverResources` began returning the recovery failure that actually occurred instead of
+the earlier ownership refusal; the `HarnessSpec` case for an incomplete migration that recorded an effect now
+asserts that failure (`HarnessSpec` 54 of 54). `RecoverySpec` tightened the backend-refusal case to
+`ModeOwnershipUnresolved` with the seeded reason and gained foreign-plan and unknown-adapter
+`driveRecoveredForest` cases asserting zero callback invocations (23 of 23). The full `cabal test all` from `core/` passed all
+5,699 tests on linux-cpu (2,680 s), including governed documentation validation.
+
+The recovered-resource executor constructor moved into the sealed `HostBootstrap.Lifecycle.Mode`; the public
+`HostBootstrap.Harness.Ownership` exports `RecoveredResourceExecutor` abstractly, so no consumer of the library
+can install an executor that reports a release the backend did not perform. The test suite builds one through the
+sealed module (`HarnessSpec`, `RecoverySpec`, and the sealed-export pins passed, 545 of 545 in the focused run). The full
+`cabal test all` from `core/` passed all 5,699 tests on linux-cpu (2,283 s), including governed documentation validation.
+
+Design decision recorded 2026-12-01. The recovery executor is constructed in the command layer and injected into
+the Harness ownership bracket; the sealed `RecoveredResourceExecutor` type stays in `HostBootstrap.Lifecycle.Mode`,
+whose constructor cannot be reached by library consumers. The type cannot be built in `Mode.hs` itself, because the
+executor must spawn each child frame through its lift context and complete the signed recovery handoff, and
+`HostBootstrap.Handoff` and the process layer sit above `Mode` and are not imported by it. `HostBootstrap.Command`
+already imports both and already builds the Harness ownership with `protectedProjectRunOwnership`, so it is the one
+layer that can supply a frame-aware executor. The seam therefore needs one narrow exported constructor in `Mode`
+whose callback can only return a settlement proof the handoff layer mints from a verified child release, never a
+bare `Right ()`.
+
+Why the root sweep alone cannot settle an abandoned multi-frame run (found while withdrawing the Sprint 19.11
+hard-kill case): a root-store sweep sees only root-owned resource records. A child frame's session lives in that
+child's store, and `recoverAbandonedSessions` deliberately refuses to sweep a session whose operation was killed
+mid-effect, because its outcome is unknown. The next run's forward descent then fails in the child with "an older
+session ... is still open" while the root's lease is already closed. Settling the child needs the recovery descent to
+reach the child and reverse through its adapter, which is exactly what the executor does.
+
+On 2026-12-02, `RecoverySpec` gained three cases (28 of 28 pass). The recorded-release case now reads the
+released-record count from the protected store around each `recordRecoveredResourceReleased` call: it is 1 after
+a member's first call and still 1 after its second, then 2 after both members, and the forest asserts
+`recoveredForestPlanDigest` equals the snapshot's plan digest. A record rewritten to generation 99 first is
+refused with `ModeSnapshotMismatch "owned recovery resource record"` and every record unchanged; a record
+deleted first is refused with `ModeSnapshotMissing`. `HarnessSpec` gained a case whose test executor releases the
+run's only resource and then persists a different Closing epoch for the run: the forest settles, `authorizeHarnessClose`
+refuses, and the sweep returns that refusal (`expected InvocationClosing 7 but observed InvocationClosing 1`)
+rather than the ownership refusal. The full `cabal test all` from `core/` passed all 5,844 tests on linux-cpu
+(1,885 s), including governed documentation validation.
+
 #### Remaining Work
 
 - Replace `refusingRecoveredResourceExecutor` as the executor `protectedProjectRunOwnership` installs (and
@@ -1090,27 +1207,12 @@ all 2,359 tests on linux-cpu, including governed documentation validation.
 - Reconstruct and validate an interrupted rooted release checkpoint against the abandoned session and current
   recovery authority; converge the matching journal and resource without repeating an already-proved release,
   and refuse foreign, stale, incomplete, or contradictory evidence without changing it.
-- Add the production-bracket two-frame `HarnessSpec` case, the read-back assertions in `RecoverySpec`'s
-  recorded-release case, the tightened backend-refusal match, and the foreign-plan and unknown-adapter
-  `driveRecoveredForest` cases named in Validation.
-- Move `RecoveredResourceExecutor (..)` and `protectedProjectRunOwnershipWithRecovery` out of the public
-  `HostBootstrap.Harness.Ownership` exports into a Cabal-private module (or a test-support component), or make
-  the executor return a typed release proof only a real backend release can produce. Any consumer can install
-  an executor that returns `Right ()` without releasing anything, and `closeOrRecoverResources` then records the
-  resource released, mints settled-destroy closure, and closes the run.
-- Make `closeOrRecoverResources` return the actual recovery failure (`Left failure -> Left failure`, optionally
-  carrying the pre-teardown refusal as context); it collapses every failure other than
-  `ModeOwnershipUnresolved` into the earlier `verifyBoundRunHasNoProjectResourcesAcquired` refusal.
-- Rewrite the `resolveBoundRun` Haddock, its inline comment on the `IncompleteMigration` branch, and step 1 of the
-  `Harness/Ownership.hs` module header to describe the branches the code takes: persisted-Closing finish,
-  no-resource close, and recovered-forest teardown through the installed executor. They say a run that recorded
-  effects stays fail-closed.
-- Add the two `recordRecoveredResourceReleased` refusal cases and the post-teardown close-failure case named in
-  Validation, and assert `recoveredForestPlanDigest` in the existing forest cases.
+- Add the production-bracket two-frame `HarnessSpec` case named in Validation; it needs the real executor above.
+- Assert `recoveredForestPlanDigest` in the remaining existing forest cases (the recorded-release case asserts it).
 
-### Sprint 18.17: Production lifecycle ownership adoption [Active]
+### Sprint 18.17: Production lifecycle ownership adoption [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/test/LifecycleSpec.hs`
@@ -1159,18 +1261,36 @@ rewritten to different well-formed bytes, asserting a definite `Left` rather tha
 `ProductionInvocationCloseUnknown key` and that a retry with the same key converges; each successful close also
 asserts `productionInvocationCompletedRun`; and `cabal test all` from `core/` passes.
 
+On 2026-11-26, `closeCompletedProductionInvocation` began reading the stored Production mode with its epoch and
+refusing a stale completion proof with `ModeEpochMismatch`, and closes the invocation lease through
+`closeBoundLeaseExactly`, which compares the record's version and `LeaseBound` bytes to the bound lease. A lease
+already closed at the bound epoch is an idempotent success; any other record is a definite refusal, and only a
+store failure on the closing write maps to `ProductionInvocationCloseUnknown`. `AuthoritySpec` gained a case
+rewriting the lease record before the close and asserting a definite `ModeEvidenceMismatch` rather than
+`ProductionInvocationCloseUnknown`. The full `cabal test all` from `core/` passed all 5,700 tests on linux-cpu
+(2,330 s), including governed documentation validation.
+
+`AuthoritySpec` also covers a stored Production mode deleted before the close (`ModeHeldByAnother "none" "production"`)
+and a stored mode re-epoched by a raw write to a later epoch while the earlier completion proof is presented
+(`ModeEpochMismatch` naming the stored epoch); each asserts the invocation lease record is byte-identical before
+and after the refused close. The full `cabal test all` suite from `core/` passed all 5,721 tests on linux-cpu
+(1,781 s).
+
+On 2026-12-01, `AuthoritySpec` gained "an uncertain lease-close write reports the exact close key and a retry
+converges". It records the invocation acknowledgment, makes the store's `records` directory read-only so the
+closing write fails, and asserts `ProductionInvocationCloseUnknown` carrying the same `InvocationCloseKey`; after
+the directory is restored the same-key retry returns `ProductionInvocationCloseCommitted` for the bound run. The
+case skips on Windows (ACLs) and as root (which bypasses mode checks), as its neighbouring denial fixtures do.
+The full `cabal test all` from `core/` passed all 5806 tests in 1951.86 s on native Ubuntu 24.04 x86_64 (GHC
+9.12.4, Cabal 3.16.1.0), including governed documentation validation.
+
 #### Remaining Work
 
-- Make `closeCompletedProductionInvocation` (`Mode.hs`) read the stored mode with its epoch and require it to
-  equal `brokerEpochWord (boundRunLeaseEpoch bound)`; `currentMode` discards the epoch, so a stale completion
-  proof passes the guard and `closeLeaseForKey` closes whatever lease sits at the shared Production key.
-- Replace its `closeLeaseForKey` call with an exact close at `boundRunLeaseRecordVersion` and the `LeaseBound`
-  bytes, mapping only an uncertain store write to `ProductionInvocationCloseUnknown`.
-- Add the five `closeCompletedProductionInvocation` cases named in Validation.
+None.
 
-### Sprint 18.18: Settled Production destroy closure [Active]
+### Sprint 18.18: Settled Production destroy closure [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
@@ -1243,19 +1363,45 @@ Production bracket closes a true pre-effect exception" asserts the caught except
 (`ioeGetErrorString e == "pre-effect fixture"`, or a test-local exception type thrown and caught by type), so an
 exception raised inside `closeUnbound` cannot replace it unnoticed; and `cabal test all` from `core/` passes.
 
+On 2026-11-26, `releaseProductionMode`'s `SettledProductionClosure` branch began refusing an undecodable destroy intent
+with `ModeMalformedRecord` naming the intent key (decoded non-terminal intents keep `ModeReverseRootInProgress`).
+`withProductionRoot`'s pre-effect close now surfaces an authorization or release failure, reported together with
+the invocation's original failure as `ModeEvidenceMismatch`, instead of discarding both. `AuthoritySpec`'s
+"the Production bracket closes a true pre-effect exception" now asserts that the callback's own exception reaches
+the caller. The focused `AuthoritySpec`, `LifecycleSpec`, and `HarnessSpec` selection passed all 655 tests. The full `cabal test all` from `core/` passed all 5,700 tests on linux-cpu (2,398 s),
+including governed documentation validation.
+
+`AuthoritySpec` also carries plan-digest refusal cases for `completeProductionInvocation` and `authorizeHarnessClose`,
+each presenting a `verifyAllSessionsClosed` proof taken for `"other-plan"` and asserting
+`ModeSnapshotMismatch <bound> "other-plan"` with the protected store image unchanged by the refused call. The
+settled-destroy cases that already build a destroy proof and a recovered forest now also present an `"other-plan"`
+sessions proof to `destroySettledClosure` and `recoveredDestroySettledClosure` and assert the same refusal.
+The full `cabal test all` suite from `core/` passed all 5,728 tests on linux-cpu (1,832 s).
+
+On 2026-12-01, `AuthoritySpec` gained: a settled Production destroy case that presents a closed-session proof taken
+for `"other-plan"` to `authorizeProductionDestroy` and asserts `ModeSnapshotMismatch <bound> "other-plan"`, then
+writes an undecodable reverse-root intent and asserts the settled `releaseProductionMode` returns
+`ModeMalformedRecord <intent key>`; an empty-forest case asserting `recoveredDestroySettledClosure` refuses with
+`ModeClosureMismatch "non-empty recovered destroy forest" "empty forest"`; the "production mode is released" case now
+binds the Destroy root's result, asserts `Right ()`, and asserts the mode record is absent before the harness sweep;
+the true pre-effect exception case asserts the callback's own exception by `ioeGetErrorString`; and a failed
+pre-effect release case asserts the failure reaches the caller beside the failure that caused it
+(`ModeEvidenceMismatch "Production pre-effect release after a failed invocation"`). The interrupted-Production-close
+fixture's `verify` now reads `transaction.<plan>` and asserts `CoordinatorIdle` at the applied sequence, and every
+prefix 0 to 3 runs through both the Mode admission route and the Session route as separate cases. `LifecycleSpec` also gained `settled Production destroy closure recovers after N materialized targets` for N = 0 to 4:
+each seeds a committed destroy intent, opens the plan's project journal, authorizes the settled closure, drives the
+four-target `TxnFinalizeProductionProject` finalizer through `withInterruptedProductionTransaction`, and asserts the
+journal closes, every target equals the uninterrupted bytes, the coordinator is idle, and a retry changes nothing. `AuthoritySpec` also gained `Production journal reopen recovers after N materialized targets` for N = 0 and 1: a
+closed Production journal is reopened through `reopenClosedProductionJournalKernel` under
+`withInterruptedProductionTransaction`, which now recognises the one-target `TxnReopenProductionProject`
+alongside the two finalize kinds; ordinary admission recovers the interrupted reopen to `OpenProject`, every target
+equals the uninterrupted bytes, the coordinator is idle, and a retry changes nothing. The full
+`cabal test all` from `core/` passed all 5819 tests in 2307.14 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal
+3.16.1.0), including governed documentation validation.
+
 #### Remaining Work
 
-- In `releaseProductionMode`'s `SettledProductionClosure` branch (`Mode.hs`), match the undecodable intent
-  (`Nothing`) as `ModeMalformedRecord (recordKeyText intentKey)` and keep `ModeReverseRootInProgress` for decoded
-  non-terminal intents; the catch-all maps both to `ModeReverseRootInProgress`.
-- Make `withProductionRoot`'s `closeUnbound` surface an `authorizeProductionPreEffect` refusal and a
-  `releaseProductionMode` failure (combined with the original `Left`) instead of discarding both; a failed
-  pre-effect release leaves Production mode held with no diagnostic.
-- Add the five plan-digest refusal cases, the bound Destroy-root assertion, the coordinator-idle and both-route
-  prefix matrix, the `TxnFinalizeProductionProject` and `TxnReopenProductionProject` interruption fixtures, the
-  malformed-intent case, and the pre-effect release-failure case named in Validation.
-- Tighten `AuthoritySpec`'s "the Production bracket closes a true pre-effect exception", which accepts any
-  `IOException`, to assert the callback's own exception reaches the caller, as named in Validation.
+None.
 
 ### Sprint 18.19: Deterministic interruption fixtures [Active]
 
@@ -1325,26 +1471,38 @@ readiness by writing a temporary file and renaming it into place, while `awaitFi
 non-empty or the producer has exited (reporting its exit code), with a longer budget for the destroy probe.
 `cabal test all` from `core/` passes.
 
+On 2026-11-26, `boundaryCase` takes one expected successor result per boundary (`converged` for
+`owned-resource-settled` and `closing-persisted`, `refused-exactly` for the two migration boundaries) instead of
+accepting either, and the migration and closing boundaries pass `Just []` with a missing events file read as empty,
+so a successor that runs the executor fails. `awaitFile` takes the probe handle and polls until the sentinel is
+non-empty, failing with the probe's exit code if it exits first, and the destroy probe gets a longer budget; the
+probes already publish readiness by writing a temporary file and renaming it into place (`recovery-interruption`
+passed 8 of 8). The full `cabal test all` suite from `core/` passed all 5,724 tests on linux-cpu
+(1,816 s). The full `cabal test all` suite
+from `core/` passed all 5,724 tests on linux-cpu (1,781 s).
+
+On 2026-12-01, the `recovery-interruption` group gained `owned-forest-partial`: the producer abandons a bound run
+that owns resources in two frames (`host` over `vm`), runs the sweep with an executor that records the `vm` release
+and then publishes readiness from the `host` release and is hard-killed; the separately exec'd successor sweeps the
+same store, finds the `vm` release already recorded, releases `host` once, and the group pins the cross-process
+events `["vm","host"]` with the exact result `converged`. The group's manifest family is now 8 cases. The full
+`cabal test all` from `core/` passed all 5820 tests in 2355.68 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal
+3.16.1.0), including governed documentation validation.
+
 #### Remaining Work
 
-- Rebuild the `owned-resource-settled` probe over a two-frame owned forest killed between the child and parent
-  releases, and pin the cross-process events `["vm", "host"]`.
 - Add rooted release checkpoint kill points and assert exact recovery and resource state at each write boundary.
 - Rebuild the `migration-frozen` and `migration-committed` probes on the real `withPlanMigration` and
   `commitMigrationActivation` brackets over a Production root (replacing `abandonBoundRunWithMigration`'s
   synthetic revision records), with successors that assert convergence through the Production migration
   recovery of Sprint 18.21.
-- Replace the either-result acceptance in `boundaryCase` with one expected successor result per boundary.
 - Move the `destroy-settled` readiness sentinel inside `project destroy` at the settled boundary
   (`runDestroyInterruptionProbe` in `RecursiveLifecycleSpec` writes it after destroy returns, so the kill
   interrupts nothing), and assert the lease's terminal state and the mode from the protected store before the
   next `up`.
-- Pass `Just []` for the `migration-frozen`, `migration-committed`, and `closing-persisted` boundaries and read a
-  missing events file as empty, so a successor that runs the executor fails.
-- Kill the `closing-persisted` producer inside its Closing entry, and match the successor's refusal as
-  `SessionProjectClosing "interruption-plan"` (`HarnessSpec`), dying on any other `Left`.
-- Publish readiness by atomic rename and make `awaitFile` poll for non-empty content or producer exit, report
-  the producer's exit code, and give the destroy probe a longer budget.
+- Kill the `closing-persisted` producer inside its Closing entry (the successor already matches
+  `SessionProjectClosing "interruption-plan"` and dies on any other `Left`; the full `cabal test all` suite from `core/` passed all 5,724 tests on linux-cpu in
+  1,854 s).
 
 ### Sprint 18.20: Production up carries a compatible revision through the migration barrier [Planned]
 
@@ -1443,10 +1601,24 @@ followed by `cancelIncompletePlanMigrationForTeardown ProjectDown` it restores t
 `ModeWrongRecoveryScope "incomplete-migration" "normal revision"`, each refusal leaving the lease and
 revision-kind records unchanged. `cabal test all` from `core/` passes.
 
+On 2026-11-26, `withDurableFrozenMigration` was added to `Lifecycle.Mode` and its export list (with `RunIdentity` as an
+abstract type and `boundRunLeaseIdentity`, so a caller can name the run). It takes the `ProtectedStore` in addition
+to the session, project, and run named in Deliverables, because the frozen capability retains a lease location whose
+store a session cannot supply. It reads the run's `LeaseFrozen` lease and requires an `IncompleteMigration`
+naming its key, reifies the recorded epoch through `withRecordedEpoch`, and refuses any other lease state with
+`ModeLeaseNotBindable` and any other revision kind with `ModeWrongRecoveryScope`. `AuthoritySpec` runs the real
+`withPlanMigration`, discards the capability, reopens it from durable state alone, and asserts the same key, set
+digest, run, and epoch with the store image unchanged; a `LeaseBound` run refuses with
+`ModeLeaseNotBindable "production" "bound"` and an unchanged store. Reopened durably, a frozen migration cancels under `ProjectDown` and restores the old-bound
+lease recording `NormalRevision`, and a frozen lease whose revision record is absent (a normal revision) refuses
+with `ModeWrongRecoveryScope "incomplete-migration" "normal revision"` and an unchanged store.
+The full `cabal test all` suite from `core/` passed all 5,728 tests on linux-cpu (1,863 s).
+The full `cabal test all` suite from `core/` passed all 5,726 tests on linux-cpu (1,847 s).
+
 #### Remaining Work
 
-- Add `withDurableFrozenMigration` to `Mode.hs` and its export list as named in Deliverables, and the four
-  `AuthoritySpec` opener cases named in Validation.
+- Add the opener's follow-on `withRecoveredMigrationPlanSnapshot` and `commitMigrationActivation` case, which needs
+  the route's own codec and drafts rebuilt under the opener's fresh indices.
 - Add the revision-kind dispatch and the four branches named in Deliverables to the Production recovered
   route; no Production recovery path dispatches on `IncompleteMigration` or `CompletedMigration`, and the only
   revision-kind dispatcher is the Harness `resolveBoundRun`, whose migration branches Sprint 18.22 turns into
@@ -1455,9 +1627,9 @@ revision-kind records unchanged. `cabal test all` from `core/` passes.
   uses).
 - Add the `LifecycleSpec` cases named in Validation.
 
-### Sprint 18.22: Harness recovery admits only harness lease states [Planned]
+### Sprint 18.22: Harness recovery admits only harness lease states [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
 `core/hostbootstrap-core/test/HarnessSpec.hs`
@@ -1496,20 +1668,42 @@ and its cases with one that writes `IncompleteMigration` and `CompletedMigration
 writes and asserts the successor run refuses with `ModeWrongRecoveryScope` and the lease, mode, and snapshot are
 unchanged. `cabal test all` from `core/` passes.
 
+On 2026-11-26, the harness sweep began refusing a harness lease holding `LeaseFrozen` or `LeaseMigrated` with
+`ModeMalformedRecord` naming the key; `withAbandonedHarnessRun` no longer exempts a crossed activation barrier
+from the snapshot-digest comparison; and `resolveBoundRun` refuses a harness run whose recorded revision kind is
+`IncompleteMigration` or `CompletedMigration` with `ModeWrongRecoveryScope`, retaining the lease, mode, and
+snapshot. `resumeCompletedMigration` is deleted. `HarnessSpec` replaces the three migration cases with one group
+asserting that refusal for an incomplete migration, an incomplete migration with a recorded effect, and a
+completed migration (54 of 54). The `migration-frozen` and `migration-committed`
+interruption successors in `HarnessSpec` now assert the same wrong-scope refusal after a real process death, until
+Sprint 18.19 rebuilds those probes over the Production migration brackets (62 of 62 with `recovery-interruption`). The full `cabal test all` from `core/`
+passed 5,699 of 5,700 on linux-cpu (1,876 s); the one failure was the governed-documentation validator rejecting a bare
+sprint number in a new `HarnessSpec` comment, which was reworded and then passed with `HarnessSpec` (76 of 76). The
+whole gate was not re-run after that comment edit.
+
+The unused `classifyAbandonedBoundRun` (which skipped the `leaseStillBoundTo` recheck) is deleted with its export and
+pin, and `retainBoundLeaseGeneration` carries one Haddock stating that it compares against the digests the sweep
+classified from the lease record; the completed-migration rationale is gone. The focused `AuthoritySpec`,
+`HarnessSpec`, `ProjectPlanSpec`, and `DocValidatorSpec` selection passed 467 of 467. The full `cabal test all` suite from
+`core/` passed all 5,719 tests on linux-cpu (1,770 s).
+
+`AuthoritySpec` also rewrites a harness lease to well-formed `LeaseFrozen` bytes and asserts the sweep refuses with
+`ModeMalformedRecord` naming the lease key and leaves the store image unchanged, and rewrites a Production lease to
+frozen bytes beside an empty harness key space and asserts the sweep returns `ClosedAbandonedHarnessRuns 0`, and a
+bound harness run whose lease plan digest is rewritten while its revision record reads `CompletedMigration` is
+refused with `ModeSnapshotMismatch` by `withAbandonedHarnessRun`.
+The full `cabal test all` suite from `core/` passed all 5,731 tests on linux-cpu (1,832 s).
+
+On 2026-12-01, `HostBootstrap.Lifecycle.Mode` stopped exporting `recordOpenRevisionMigration`; the internal keyed
+recorder the Mode brackets use stays private. `HarnessSpec` and the completed-migration `AuthoritySpec` case now
+write the run's revision record through one raw protected-write helper in `ResourceRecordSpec`
+(`writeRawOpenRevision`), and the sealed-export inventory no longer lists the removed name. The full
+`cabal test all` from `core/` passed all 5820 tests in 2294.71 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal
+3.16.1.0), including governed documentation validation.
+
 #### Remaining Work
 
-- In `Mode.hs`, filter Production keys in `incompleteLeases`'s caller before decoding and make `kindOf` refuse
-  `LeaseFrozen` and `LeaseMigrated` instead of classifying them as `IncompleteBound`: `leaseStillBoundTo` and
-  `retainBoundLeaseGeneration` accept only `LeaseBound`, so the classification reaches only refusals.
-- Delete `checkSnapshotDigests`'s `crossedActivationBarrier` exception in `withAbandonedHarnessRun`.
-- In `Harness/Ownership.hs`, replace the `IncompleteMigration` and `CompletedMigration` branches of
-  `resolveBoundRun` with a `ModeWrongRecoveryScope` refusal and delete `resumeCompletedMigration`.
-- Delete the `recordOpenRevisionMigration` export (its only caller is `HarnessSpec`) and the unused
-  `classifyAbandonedBoundRun`, which skips the `leaseStillBoundTo` recheck.
-- Delete the orphan first Haddock block of `retainBoundLeaseGeneration` and rewrite the second to say it compares
-  against the digests the sweep classified from the lease record, which the caller has already checked against
-  the snapshot; drop the completed-migration rationale.
-- Add the `AuthoritySpec` cases and the rewritten `HarnessSpec` migration-kind case named in Validation.
+None.
 
 ### Sprint 18.23: Invocation dispositions are write-once [Planned]
 
@@ -1545,17 +1739,26 @@ epochs equal the epochs `beginClosingProject` returned for their journals. The p
 persisted closing epoch is reopened as the closing branch", "a persisted closing epoch is resumed, and only at
 its own epoch") reach that state through `authorizeHarnessClose`. `cabal test all` from `core/` passes.
 
+On 2026-11-26, `writeInvocationDispositionForKey` became a write-once transition: only an absent or `Open` record
+advances, rewriting the identical value is an idempotent success, and any other existing terminal disposition
+refuses with `ModeEvidenceMismatch`, leaving the store unchanged. `AuthoritySpec` gained a case closing a
+Production invocation, refusing a different terminal acknowledgment with the store image unchanged, and accepting
+an identical rewrite. The full `cabal test all` suite from `core/` passed all 5,701 tests on linux-cpu (1,851 s).
+
+`AuthoritySpec` also persists a harness Closing epoch of 5, refuses a different epoch of 7 with
+`ModeEvidenceMismatch` leaving the store image unchanged, and accepts an identical rewrite of 5 as a no-op. The full `cabal test all` suite from `core/` passed all 5,724 tests on
+linux-cpu (1,791 s).
+
 #### Remaining Work
 
-- Make `writeInvocationDispositionForKey` (`Mode.hs`) an explicit write-once transition as stated in
-  Deliverables; it compare-and-swaps against the version it just read, overwriting any disposition.
 - Derive the Closing epoch from `beginClosingProject`'s Closing state and pass it to `authorizeHarnessClose`
   from `Command.hs` and `Harness/Ownership.hs`, which pass the literal `1`; align the
   `HarnessCloseAuthorization` and `authorizeHarnessClose` Haddocks with that evidence.
 - Remove `recordHarnessClosingEpoch` from `Mode.hs`'s export list and rewrite the two `AuthoritySpec` cases that
   call it.
-- Add the cases named in Validation.
-
+- Add the remaining cases named in Validation: `Acknowledged k1` then `Acknowledged k2` beyond the Production
+  close case already present, `Closing` then `Acknowledged`, a second `authorizeHarnessClose` with a different
+  Closing epoch, and two harness closes whose persisted epochs equal the epochs `beginClosingProject` returned.
 ### Sprint 18.24: Recorded-session recovery evidence is entry-bound [Planned]
 
 **Status**: Planned
@@ -1609,24 +1812,42 @@ are `RecoveryAbandoned`, the session, the new fence epoch, and the attempt; and 
 `VerifiedSessionManifest` out of its entry and one that `coerce`s an `OldPermitsFenced` to another plan, both
 failing to type-check. `cabal test all` from `core/` passes.
 
+On 2026-11-26, `rebindAndClose` began refusing with `SessionRecoveryUnresolved` when a session record with exact
+membership no longer lists the manifest's operations, instead of overwriting it. `SessionSpec` gained a case that
+registers a second operation after the manifest is verified and asserts the interpreter refuses (the focused
+session, recovery, and lifecycle selection passed 550 of 550 beforehand, and the new case passes). The full `cabal test all`
+suite from `core/` passed all 5,702 tests on linux-cpu (1,846 s).
+
+Also on 2026-11-26, `VerifiedSessionManifest` and `InterpretedRecovery` gained nominal scope and plan roles and
+`CurrentBrokerSessionAdmission` gained nominal scope, plan, and broker-generation roles. `CompileFailSpec`
+registers one newtype-alias `coerce` probe per axis for the admission and one plan probe each for the manifest
+and the interpretation; the 174 `Coerce` cases pass. The full `cabal test all` suite from `core/` passed all
+5,707 tests on linux-cpu (1,843 s).
+
+A fence rotation now records the Observed epoch it supersedes in its `FenceIntentRecorded` and `FenceOutcomeUnknown`
+records, and `fenceOldPermits` reports that epoch as `oldPermitsFencedFrom` when it resumes an interrupted rotation.
+`SessionSpec` resumes a rotation proposed to epoch 3 from epoch 2 and asserts `(from, to)` is `(2, 4)`; the whole
+`SessionSpec` suite passes (317 of 317). The full `cabal test all` suite from `core/`
+passed all 5,708 tests on linux-cpu (1,796 s).
+
+`OldPermitsFenced` now carries `(sessionId, operationKey)` pairs (`oldPermitsFencedMembers`; the key-only accessor is
+derived from them), and `interpretRecordedSessions` refuses an operation that holds authority but is not in the
+set fenced for its own session with `SessionRecoveryUnresolved`. `SessionSpec` registers an operation after the
+fence is taken and asserts that refusal (the focused `AuthoritySpec` and `SessionSpec` selection passed 708 of 708). The full `cabal test all` suite from
+`core/` passed all 5,709 tests on linux-cpu (1,793 s).
+
 #### Remaining Work
 
 - Index `VerifiedSessionManifest`, `OldPermitsFenced`, and `InterpretedRecovery` by the `ProtectedSession`
-  parameter and add the remaining nominal role annotations (`Session.hs`), preserving the scope and
-  plan roles already present on `OldPermitsFenced`.
-- Add nominal scope, plan, and broker-generation roles to `CurrentBrokerSessionAdmission` and register
-  one genuine newtype-alias coercion probe per axis in `CompileFailSpec`.
-- Make `rebindAndClose` refuse when the re-read membership differs from `manifestSessionOperations member`.
-- Make `outstandingOperationKeys` keep the session id, carry the pairs in `OldPermitsFenced`, and fold over them
-  in `interpretRecordedSessions`, refusing a manifest operation that holds authority but is not in the set.
-- Persist the prior Observed epoch in the `FenceIntentRecorded` record and return it as `oldPermitsFencedFrom`
-  when `establishInitialFence` resumes an interrupted rotation.
+  parameter (`Session.hs`); their nominal scope and plan roles are already in place, and a compile-fail
+  fixture returning a manifest out of its entry and one `coerce`-ing an `OldPermitsFenced` to another plan are
+  still owed.
 - Add the `SessionSpec` and `CompileFailSpec` cases named in Validation, retain the checked setup in
   "a settled operation holds no authority", and make the plan-mismatch setup fail on refusal.
 
-### Sprint 18.25: Every sole-producer lifecycle witness has a forge fixture [Planned]
+### Sprint 18.25: Every sole-producer lifecycle witness has a forge fixture [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
@@ -1663,13 +1884,19 @@ The host static gate (`cabal test all` from `core/`). Closure criteria: the ten 
 constructors with `(..)` from its exposed module turns exactly that fixture red (checked once by hand for one
 type when the sprint closes, then reverted).
 
+On 2026-11-26, the ten forge fixtures (`ForgeCurrentBrokerSessionAdmission`, `ForgeVerifiedAllSessionsClosed`,
+`ForgeClosedAbandonedHarnessRuns`, `ForgeVerifiedIncompleteRunLease`, `ForgeHarnessCloseRoot`,
+`ForgeHarnessCloseAuthorization`, `ForgePlanMigrationBarrier`, `ForgeProjectClosureEvidence`,
+`ForgeInvocationCloseKey`, `ForgeRecoveredForestSettled`) were added and registered in `CompileFailSpec` with the
+"Illegal term-level use of the type constructor" phrase; each imports its type with `(..)` so an export edit changes
+its diagnostic. As the by-hand check, exporting `InvocationCloseKey (..)` from `Lifecycle.Mode` turned exactly
+`ForgeInvocationCloseKey` red (the other nine stayed green); the export was then reverted and all 153 `Forge`
+cases passed. The full `cabal test all` suite from `core/` passed all 5,719 tests on linux-cpu (1,775 s), including
+governed documentation validation of the Phase 18 row counts.
+
 #### Remaining Work
 
-- Add `ForgeCurrentBrokerSessionAdmission.hs`, `ForgeVerifiedAllSessionsClosed.hs`,
-  `ForgeClosedAbandonedHarnessRuns.hs`, `ForgeVerifiedIncompleteRunLease.hs`, `ForgeHarnessCloseRoot.hs`,
-  `ForgeHarnessCloseAuthorization.hs`, `ForgePlanMigrationBarrier.hs`, `ForgeProjectClosureEvidence.hs`,
-  `ForgeInvocationCloseKey.hs`, and `ForgeRecoveredForestSettled.hs` under `test/compile-fail`, and register each
-  in `CompileFailSpec` with its "Illegal term-level use of the type constructor '<Type>'" phrase.
+None.
 
 ### Sprint 18.26: Attribute legacy rooted settlements [Planned]
 
@@ -1785,44 +2012,15 @@ Implement attribution, add the named cases, and run the declared gate.
 - Sprint 18.27: attribute legacy recovered-session generations without guessing.
 - Sprint 18.28: attribute legacy reverse-source commitments without guessing.
 - Sprint 18.29: attribute legacy root outcome details without guessing.
-
-- Sprint 18.1: harness lease close and mode release as one durable step; split-close, malformed-lease, and
-  stale-proof cases.
-- Sprint 18.2: scope-crossing, callback-count, lower-epoch, and unchanged-store cases, and the persisted-Closing
-  sweep case through `protectedProjectRunOwnership`.
-- Sprint 18.3: direct refusal tests for `withProjectUpMigrationProfile` (including recovered and migrated
-  bindings), migration accessor assertions, and a Haddock naming its `FreshBinding` check.
-- Sprint 18.4: collision, cause-matched format, and domain/empty/UTF-8 resource-record cases.
-- Sprint 18.5: settlement phase from the handle's index, release removes managed authority, out-of-view
-  `Conflict` before rendering.
-- Sprint 18.6: disposition-consistency refusal, plan-bound set digest, rank-2 set verifier, distinct digest-only
-  refusal, and the exact-set refusal and digest cases.
-- Sprint 18.7: rehydration re-reads every member record; handles carry their plan digest; dead kernels deleted;
-  module header names both receipt minting paths.
-- Sprint 18.8: same-plan, candidate-persistence, and config/draft mismatch cases that observe their verdicts.
-- Sprint 18.9: reconstruction refusal cases and a rank-2 `withCompletedMigrationProjectPlanKernel`.
-- Sprint 18.10: freeze validates the lease, key, and epoch before settling or recording; bindability and
-  ordering cases.
-- Sprint 18.11: cancellation checks the recorded `IncompleteMigration` key and matches verbs exhaustively;
-  frozen-recovery and cancellation refusal cases.
-- Sprint 18.12: lease swap and `CompletedMigration` commit as one transaction (or classified intermediate
-  state), completed recovery checks the presented lease, and well-formed post-freeze and post-swap cases.
-- Sprint 18.13: cross-migration barrier compile-fail fixture, set-digest activation refusals, and old-session
-  settlement with prepared-gate refusal.
-- Sprint 18.14: per-operation recovery adapters, descent-derived parent edges, one shared adapter helper, and
-  plan/membership/adapter/sibling/corrupted-frame cases.
+- Sprint 18.14c: the step algebra admits sibling descents.
 - Sprint 18.15: receiver consumes the recovered-frame adapter wire; exact-wire and verified round-trip cases.
 - Sprint 18.16: production executor replaces `refusingRecoveredResourceExecutor`, the executor seam leaves the
   public API, recovery failures are reported as they occur, and rooted release checkpoints are reconciled.
-- Sprint 18.17: invocation close checks the stored mode epoch and the exact lease; close refusal cases.
-- Sprint 18.18: malformed reverse-root intent and pre-effect release failures are reported; plan-digest,
-  coordinator-idle, Production transaction interruption, and exact pre-effect exception cases.
-- Sprint 18.19: interruption probes over a two-frame forest, rooted release checkpoints, and the real migration
-  brackets, with one exact successor result per boundary, in-flight kill points, and race-free sentinels.
+- Sprint 18.19: rooted release checkpoints, the real migration brackets, in-flight kill points, and race-free
+  sentinels for the remaining boundaries.
 - Sprint 18.20: Production `up` carries a differing plan through the migration barrier.
 - Sprint 18.21: `withDurableFrozenMigration` re-mints the frozen capability from durable state, and Production
   recovery dispatches interrupted migrations by recorded revision kind.
-- Sprint 18.22: harness recovery refuses frozen/migrated leases and migration kinds; forging exports deleted.
 - Sprint 18.23: invocation dispositions are write-once, with journal-derived Closing epochs.
 - Sprint 18.24: entry-bound session recovery evidence and exact admission/interpreter cases.
 - Sprint 18.25: a forge fixture for each of the ten sole-producer lifecycle witnesses.

@@ -25,7 +25,10 @@ import HostBootstrap.Cluster.Cordon.Foundation (ResourceBudget, budgetStorageByt
 import HostBootstrap.Ownership.Object (OwnerClaim, OwnershipFault (OwnershipMalformed), ownerClaimText)
 import HostBootstrap.Ownership.Tape (RecordSubject (RecordSubject), publishAbsentRawRecord, readRawRecordUnder, recordTape)
 import HostBootstrap.Protected (
-    ProtectedError, ProtectedRecord (protectedRecordBytes), ProtectedSession, mkRecordKey,
+    ProtectedError,
+    ProtectedRecord (protectedRecordBytes),
+    ProtectedSession,
+    mkRecordKey,
  )
 import HostBootstrap.Substrate.Provider.Ownership (ProviderOwnershipFault (..))
 import HostBootstrap.Substrate.Provider.Report (ProviderSizingObservation (RecordedWslStorage), providerSizingMatches)
@@ -41,7 +44,8 @@ diskMagic = "hostbootstrap/wsl-disk-cap/v1\0"
 -- | Fixed version, exact owner hash, then one canonical unsigned little-endian cap.
 encodeWslDiskCap :: OwnerClaim -> ResourceBudget -> ByteString
 encodeWslDiskCap owner budget =
-    diskMagic <> TextEncoding.encodeUtf8 (ownerClaimText owner)
+    diskMagic
+        <> TextEncoding.encodeUtf8 (ownerClaimText owner)
         <> LazyBytes.toStrict (Builder.toLazyByteString (Builder.word64LE (fromInteger (budgetStorageBytes budget))))
 
 -- | Admit complete, owner-bound, positive signed-range bytes; never native identity.
@@ -63,7 +67,10 @@ classifyWslDiskCap owner raw
 
 -- | Publish before origin/install, or require the exact retained cap without a write.
 reconcileWslDiskCap ::
-    ProtectedSession session -> WslDiskAdmission -> OwnerClaim -> ResourceBudget ->
+    ProtectedSession session ->
+    WslDiskAdmission ->
+    OwnerClaim ->
+    ResourceBudget ->
     IO (Either ProviderOwnershipFault ProviderSizingObservation)
 reconcileWslDiskCap session admission owner declared = runExceptT $ do
     key <- store (pure (mkRecordKey "wsl-installed-storage"))
@@ -72,15 +79,21 @@ reconcileWslDiskCap session admission owner declared = runExceptT $ do
     cap <- case current of
         Nothing -> case admission of
             RequireRecordedWslInstallation ->
-                throwE (ProviderOwnershipClause
-                    (OwnershipMalformed "the owned WSL installation has no recorded disk cap"))
+                throwE
+                    ( ProviderOwnershipClause
+                        (OwnershipMalformed "the owned WSL installation has no recorded disk cap")
+                    )
             BeginWslInstallation -> do
                 ExceptT (publishAbsentRawRecord tape key (encodeWslDiskCap owner declared))
                 pure (budgetStorageBytes declared)
-        Just record -> either (throwE . ProviderOwnershipClause) pure
-            (classifyWslDiskCap owner (protectedRecordBytes record))
+        Just record ->
+            either
+                (throwE . ProviderOwnershipClause)
+                pure
+                (classifyWslDiskCap owner (protectedRecordBytes record))
     let observed = RecordedWslStorage cap
-    unless (providerSizingMatches declared observed)
+    unless
+        (providerSizingMatches declared observed)
         (throwE (ProviderOwnershipSizing declared observed))
     pure observed
 

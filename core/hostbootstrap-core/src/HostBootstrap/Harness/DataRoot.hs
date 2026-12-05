@@ -99,10 +99,10 @@ import HostBootstrap.Ownership.Tape (
     forgetRecord,
     publishBoundRecord,
     publishFreshRecord,
-    readStoredRecordUnder,
-    storedOriginRecord,
     readRawRecordUnder,
+    readStoredRecordUnder,
     recordTape,
+    storedOriginRecord,
  )
 import HostBootstrap.Protected (
     ProtectedError,
@@ -355,8 +355,9 @@ pre-existing object alone.
 data RecoveredDataRoot
     = -- | The origin said absent and generated content was removed.
       DataRootAbsenceRestored
-    | -- | No record remained, or its directory was authoritatively absent.
-      -- The path is not inspected when no record exists.
+    | {- | No record remained, or its directory was authoritatively absent.
+      The path is not inspected when no record exists.
+      -}
       DataRootAlreadyAbsent
     | -- | The origin named a pre-existing object, which was left intact.
       DataRootFoundStatePreserved

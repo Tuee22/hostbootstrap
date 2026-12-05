@@ -33,7 +33,6 @@ import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
-import Data.Word (Word64)
 import HostBootstrap.Handoff (
     HandoffError,
     childConfigDigest,
@@ -42,10 +41,18 @@ import HostBootstrap.Handoff (
     maxWireBytes,
  )
 import HostBootstrap.Handoff.Rooted (
+    LifecycleOrdinal,
+    LifecycleSession,
+    PredecessorDigest,
+    lifecycleOrdinalWord64,
+    mkLifecycleOrdinal,
+    mkLifecycleSession,
+    mkPredecessorDigest,
+    predecessorDigestText,
     rootedLifecycleRequestFromWireKernel,
     rootedLifecycleResponseFromWireKernel,
-    withRootedLifecycleRequestKernel,
-    withRootedLifecycleResponseKernel,
+    withCheckedRootedLifecycleRequestKernel,
+    withCheckedRootedLifecycleResponseKernel,
  )
 import HostBootstrap.Handoff.Runtime (
     RecursiveHandoffRuntime,
@@ -153,12 +160,13 @@ withRootedReceiptConfirmationKernel runtime session request completion signedRec
                         Right () -> use (childConfigDigest signedReceipt)
   where
     admit path token ordinal predecessor = do
-        require "the completion differs from the session predecessor" (predecessor == Just completion)
+        require "the completion differs from the session predecessor" (fmap predecessorDigestText predecessor == Just completion)
         require "the confirmed completion digest is empty" (not (Text.null completion))
+        confirmed <- either (Left . receiptFailure) Right (mkPredecessorDigest completion)
         echoed <- terminalRequest False request
         require
             "the receipt confirmation names another terminal report"
-            (namedPredecessor echoed == Just completion)
+            (namedPredecessor echoed == Just confirmed)
         nonce <- echoedRequest "receipt" path token ordinal echoed
         answer <- terminalResponse False "ReceiptRecorded" signedReceipt
         recorded <- echoedResponse "ReceiptRecorded" path token ordinal nonce answer
@@ -178,28 +186,31 @@ withTerminalRootedSession ::
     Text ->
     RecursiveHandoffRuntime scope brokerGeneration verb ->
     RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    (Text -> [Text] -> Text -> Word64 -> Maybe Text -> IO (Either Text ())) ->
+    (Text -> [Text] -> LifecycleSession -> LifecycleOrdinal -> Maybe PredecessorDigest -> IO (Either Text ())) ->
     IO (Either Text ())
 withTerminalRootedSession action runtime session use =
     withRootedFrameSessionKernel session $
         \attached verbName _lineage _catalogIdentity _frame path token _stage ordinal predecessor ->
             withRecursiveHandoffRuntimeKernel runtime $
                 \atRoot _project _tag _store _generation _runtimeVerb _keyDigest current ->
-                    case admit attached atRoot current predecessor of
+                    case admit attached atRoot current token ordinal predecessor of
                         Left failure -> pure (Left failure)
-                        Right () -> use verbName path token ordinal predecessor
+                        Right (checkedSession, checkedOrdinal, checkedPrevious) ->
+                            use verbName path checkedSession checkedOrdinal checkedPrevious
   where
-    admit attached atRoot current predecessor = do
+    admit attached atRoot current token ordinal predecessor = do
         require ("an unattached rooted frame session cannot " <> action) attached
         require ("a keyless nested arm cannot " <> action) atRoot
         require "the runtime is not path-agnostic" (isNothing current)
         require "the session has no recorded predecessor" (isJust predecessor)
+        either (Left . receiptFailure) Right $
+            (,,) <$> mkLifecycleSession token <*> mkLifecycleOrdinal ordinal <*> traverse mkPredecessorDigest predecessor
 
 -- | Decode exactly one terminal request form and refuse every other family.
-terminalRequest :: Bool -> ByteString -> Either Text ([Text], Text, Word64, ByteString, Maybe Text)
+terminalRequest :: Bool -> ByteString -> Either Text ([Text], LifecycleSession, LifecycleOrdinal, ByteString, Maybe PredecessorDigest)
 terminalRequest close raw = do
     decoded <- either (Left . receiptFailure) Right (rootedLifecycleRequestFromWireKernel raw)
-    withRootedLifecycleRequestKernel
+    withCheckedRootedLifecycleRequestKernel
         decoded
         (const outside)
         (\_ _ _ _ _ _ -> outside)
@@ -218,14 +229,14 @@ terminalRequest close raw = do
             )
 
 -- | Decode exactly one terminal response form of its closed paired family.
-terminalResponse :: Bool -> Text -> ByteString -> Either Text ([Text], Text, Word64, ByteString, ByteString)
+terminalResponse :: Bool -> Text -> ByteString -> Either Text ([Text], LifecycleSession, LifecycleOrdinal, ByteString, ByteString)
 terminalResponse complete family raw = do
     require ("the signed " <> family <> " response is empty") (not (ByteString.null raw))
     require
         ("the signed " <> family <> " response exceeds the durable bound")
         (fromIntegral (ByteString.length raw) <= maxWireBytes)
     response <- either (Left . receiptFailure) Right (rootedLifecycleResponseFromWireKernel raw)
-    withRootedLifecycleResponseKernel
+    withCheckedRootedLifecycleResponseKernel
         response
         (\_ _ _ _ _ _ -> outside)
         (\_ _ _ _ _ _ _ _ _ _ _ -> outside)
@@ -233,7 +244,7 @@ terminalResponse complete family raw = do
         (\_ _ _ _ _ _ _ _ -> outside)
         (\_ p s _ o n body _ -> if complete then Right (p, s, o, n, body) else outside)
         ( \_ p s _ o n recorded _ ->
-            if complete then outside else Right (p, s, o, n, TextEncoding.encodeUtf8 recorded)
+            if complete then outside else Right (p, s, o, n, TextEncoding.encodeUtf8 (predecessorDigestText recorded))
         )
         ( \_ _ _ _ _ _ detail _ ->
             Left (receiptFailure ("the rooted terminal request was refused: " <> detail))
@@ -249,9 +260,9 @@ terminalResponse complete family raw = do
 echoedRequest ::
     Text ->
     [Text] ->
-    Text ->
-    Word64 ->
-    ([Text], Text, Word64, ByteString, Maybe Text) ->
+    LifecycleSession ->
+    LifecycleOrdinal ->
+    ([Text], LifecycleSession, LifecycleOrdinal, ByteString, Maybe PredecessorDigest) ->
     Either Text ByteString
 echoedRequest label path token ordinal (requestPath, requestSession, requestOrdinal, nonce, _) = do
     require ("the " <> label <> " request echoes another requester path") (requestPath == path)
@@ -264,22 +275,22 @@ echoedRequest label path token ordinal (requestPath, requestSession, requestOrdi
 echoedResponse ::
     Text ->
     [Text] ->
-    Text ->
-    Word64 ->
+    LifecycleSession ->
+    LifecycleOrdinal ->
     ByteString ->
-    ([Text], Text, Word64, ByteString, ByteString) ->
+    ([Text], LifecycleSession, LifecycleOrdinal, ByteString, ByteString) ->
     Either Text ByteString
 echoedResponse label path token ordinal nonce (responsePath, responseSession, responseOrdinal, responseNonce, body) = do
     require ("the signed " <> label <> " response echoes another requester path") (responsePath == path)
     require ("the signed " <> label <> " response echoes another session") (responseSession == token)
     require
         ("the signed " <> label <> " response does not select a successor ordinal")
-        (responseOrdinal > ordinal)
+        (lifecycleOrdinalWord64 responseOrdinal > lifecycleOrdinalWord64 ordinal)
     require ("the signed " <> label <> " response echoes another nonce") (responseNonce == nonce)
     require ("the signed " <> label <> " response carries an empty body") (not (ByteString.null body))
     pure body
 
-namedPredecessor :: ([Text], Text, Word64, ByteString, Maybe Text) -> Maybe Text
+namedPredecessor :: ([Text], LifecycleSession, LifecycleOrdinal, ByteString, Maybe PredecessorDigest) -> Maybe PredecessorDigest
 namedPredecessor (_, _, _, _, predecessor) = predecessor
 
 handoffFailure :: HandoffError -> Either Text result

@@ -1,11 +1,140 @@
 service variants:
   web
+
 -- full project schema (not a service-role wire)
+{ context :
+    { allowedCommandClasses :
+        List
+          < CheckCodeCommand
+          | ClusterLifecycleCommand
+          | ConfigGenerationCommand
+          | ConfigInspectionCommand
+          | ContextCreationCommand
+          | DaemonCommand
+          | EnsureCommand
+          | HostOrchestratorCommand
+          | ProjectCommand
+          | ServiceCommand
+          | TestWorkflowCommand
+          >
+    , binary : Text
+    , capabilities :
+        List
+          < ContainerRuntime
+          | DockerSocket
+          | DurableStore
+          | HostTools
+          | IncusProvider
+          | KindNetwork
+          | KubernetesAPI
+          | ServicePort
+          >
+    , childContextKinds :
+        List
+          < ClusterService
+          | Daemon
+          | HostOrchestrator
+          | ImageBuildContainer
+          | OneShotJob
+          | TestHarness
+          | VMOrchestrator
+          | VMProjectContainer
+          >
+    , contextKind :
+        < ClusterService
+        | Daemon
+        | HostOrchestrator
+        | ImageBuildContainer
+        | OneShotJob
+        | TestHarness
+        | VMOrchestrator
+        | VMProjectContainer
+        >
+    , currentFrame : Text
+    , parentChain :
+        List
+          { frameBinary : Text
+          , frameKind :
+              < ClusterService
+              | Daemon
+              | HostOrchestrator
+              | ImageBuildContainer
+              | OneShotJob
+              | TestHarness
+              | VMOrchestrator
+              | VMProjectContainer
+              >
+          }
+    , project : Text
+    , roleName : Text
+    , runtimeWitnesses :
+        List
+          { witnessKind :
+              < WitnessEnvEquals
+              | WitnessExecutable
+              | WitnessFileExists
+              | WitnessUnixSocket
+              >
+          , witnessName : Text
+          , witnessValue : Text
+          }
+    , sourceRoot : Text
+    , topologyFrames :
+        List
+          { topologyFrameId : Text
+          , topologyKind :
+              < ClusterService
+              | Daemon
+              | HostOrchestrator
+              | ImageBuildContainer
+              | OneShotJob
+              | TestHarness
+              | VMOrchestrator
+              | VMProjectContainer
+              >
+          , topologyParentId : Text
+          , topologyProvider :
+              < DockerContainerProvider
+              | ExternalProvider
+              | HostProvider
+              | IncusVMProvider
+              | KubernetesProvider
+              | LimaVMProvider
+              | Wsl2VMProvider
+              >
+          , topologyRoleName : Text
+          }
+    }
+, deploy : { haReplicas : Natural }
+, dockerfile : Text
+, resources : { cpu : Natural, memory : Text, storage : Text }
+}
+
 service schema family Production:
   - service: web
     wire: ServiceRoleWire
+    schema: { roleFrameworkValidation :
+          { frameworkLocalContext :
+              { localBinary : Text
+              , localContextKind :
+                  < ClusterService
+                  | Daemon
+                  | HostOrchestrator
+                  | ImageBuildContainer
+                  | OneShotJob
+                  | TestHarness
+                  | VMOrchestrator
+                  | VMProjectContainer
+                  >
+              , localCurrentFrame : Text
+              , localProject : Text
+              , localRoleName : Text
+              , localSourceRoot : Text
+              }
+          , frameworkScopeKind : < HarnessScope | ProductionScope >
+          , frameworkSpecDigest : Text
+          , frameworkWireKind : < FullProjectWire | ServiceRoleWire >
+          }
       , roleServiceFields : {}
-service schema family Harness:
-  - service: web
-    wire: ServiceRoleWire
-      , roleServiceFields : {}
+      }
+

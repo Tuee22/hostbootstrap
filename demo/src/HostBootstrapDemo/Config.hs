@@ -37,8 +37,10 @@ module HostBootstrapDemo.Config (
     haReplicasNat,
     mkHaReplicas,
     Port,
-    portNat,
-    mkPort,
+    portNumber,
+    portFromNatural,
+    PublicPort (..),
+    AcceleratorPort (..),
     TimeoutSeconds,
     timeoutSecondsNat,
     mkTimeoutSeconds,
@@ -47,6 +49,8 @@ module HostBootstrapDemo.Config (
     mkHarnessRunKey,
     clusterProfileOf,
     acceleratorPlacementForContext,
+    objectStoreNodePort,
+    registryNodePort,
     TestConfig (..),
     TestVariantConfig (..),
     demoDefaultTestVariants,
@@ -104,7 +108,7 @@ import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TextEncoding
-import Dhall (FromDhall (autoWith), ToDhall (injectWith))
+import Dhall (Encoder, FromDhall (autoWith), InputNormalizer, ToDhall (injectWith))
 import qualified Dhall
 import Dhall.Marshal.Decode (Decoder (Decoder, expected, extract), extractError, fromMonadic, toMonadic)
 import GHC.Generics (Generic)
@@ -134,6 +138,7 @@ import HostBootstrap.Dhall.Gen (
     requireCodecWitness,
  )
 import HostBootstrap.Handoff (childConfigDigest)
+import HostBootstrap.Network (Port, mkPort, portNumber)
 import HostBootstrap.Harness (
     CaseId,
     TestMatrix,
@@ -206,22 +211,44 @@ mkHaReplicas replicas
 instance FromDhall HaReplicas where
     autoWith n = refiningDecoder (autoWith n) mkHaReplicas
 
-{- | A service port bounded to @1..65535@ at every construction boundary. The
-constructor and numeric instances are intentionally unavailable. Cross-field
-distinctness stays a 'validateServiceType' check (a single newtype cannot
-express "these two differ").
+{- | Admit a decoded or literal 'Natural' as a core 'Port', the one definition of the TCP port range.
+The bound is checked before the narrowing so an enormous literal cannot wrap into range.
 -}
-newtype Port = Port {portNat :: Natural}
-    deriving stock (Eq)
-    deriving newtype (Show, Ord, ToDhall)
-
-mkPort :: Natural -> Either String Port
-mkPort port
-    | port >= 1 && port <= 65535 = Right (Port port)
+portFromNatural :: Natural -> Either String Port
+portFromNatural port
+    | port <= 65535, Just admitted <- mkPort (fromIntegral port) = Right admitted
     | otherwise = Left ("service port must be between 1 and 65535, got " ++ show port)
 
-instance FromDhall Port where
-    autoWith n = refiningDecoder (autoWith n) mkPort
+-- | Decode a port through 'portFromNatural', so 1..65535 is refused at decode.
+portDecoder :: InputNormalizer -> Decoder Port
+portDecoder n = refiningDecoder (autoWith n) portFromNatural
+
+-- | Encode a port as its 'Natural', leaving the Dhall schema unchanged.
+portEncoder :: InputNormalizer -> Encoder Port
+portEncoder n = contramap (fromIntegral . portNumber :: Port -> Natural) (injectWith n)
+
+{- | The port the public HTTP listener binds, a distinct role type over the bounded 'Port' so the
+two listeners cannot be swapped without a type error. Decoded through 'Port', so 1..65535 is
+enforced at decode.
+-}
+newtype PublicPort = PublicPort {publicPortValue :: Port}
+    deriving stock (Eq, Show)
+
+instance FromDhall PublicPort where
+    autoWith n = PublicPort <$> portDecoder n
+
+instance ToDhall PublicPort where
+    injectWith n = contramap publicPortValue (portEncoder n)
+
+-- | The port the private daemon-ingress listener binds; see 'PublicPort'.
+newtype AcceleratorPort = AcceleratorPort {acceleratorPortValue :: Port}
+    deriving stock (Eq, Show)
+
+instance FromDhall AcceleratorPort where
+    autoWith n = AcceleratorPort <$> portDecoder n
+
+instance ToDhall AcceleratorPort where
+    injectWith n = contramap acceleratorPortValue (portEncoder n)
 
 -- | The accelerator request timeout bounded to @1..30@ seconds.
 newtype TimeoutSeconds = TimeoutSeconds {timeoutSecondsNat :: Natural}
@@ -324,8 +351,8 @@ part of the Dhall ADT payload rather than hidden in the handler registry. The
 ports are bounded 'Port's (1..65535 at decode).
 -}
 data WebServiceConfig = WebServiceConfig
-    { publicPort :: Port
-    , acceleratorPort :: Port
+    { publicPort :: PublicPort
+    , acceleratorPort :: AcceleratorPort
     }
     deriving stock (Eq, Show, Generic)
     deriving anyclass (FromDhall, ToDhall)
@@ -367,6 +394,7 @@ re-deciding. The demo's digest-checked exact-plan projection joins this
 descriptive profile/root input to the retained plan slices before lifecycle
 consumer adoption.
 -}
+
 -- The retained profile makes projection total after construction or decoding.
 data HarnessRunKey = HarnessRunKey Text ClusterProfile
     deriving stock (Eq, Show)
@@ -411,6 +439,20 @@ clusterProfileOf cfg = case runProfile cfg of
     ProductionRun -> Production
     HarnessRun (HarnessRunKey _ profile) -> profile
 
+{- | The stable cluster-internal S3 NodePort. The runtime exposure operation
+maps this target to an independently assigned loopback endpoint before the
+container-frame client creates the registry bucket.
+-}
+objectStoreNodePort :: Int
+objectStoreNodePort = 30900
+
+{- | The registry's stable cluster-internal NodePort. The Service and the semantic
+exposure intent both read it from here; only the runtime-owned relay supplies the
+loopback endpoint.
+-}
+registryNodePort :: Int
+registryNodePort = 30500
+
 acceleratorPlacementForContext :: Context.BinaryContext -> AcceleratorDaemonPlacement
 acceleratorPlacementForContext ctx
     | Context.isExplicitLinuxGpuContainer ctx = InClusterDaemon
@@ -444,12 +486,9 @@ configuredServiceVariant cfg =
 
 validateServiceType :: ServiceType -> Either String String
 validateServiceType (Web (WebServiceConfig public accelerator))
-    | not (validPort public) = Left "Web publicPort must be between 1 and 65535"
-    | not (validPort accelerator) = Left "Web acceleratorPort must be between 1 and 65535"
-    | public == accelerator = Left "Web publicPort and acceleratorPort must be distinct"
+    -- The ranges are enforced where the ports are decoded; only the cross-field distinctness remains.
+    | publicPortValue public == acceleratorPortValue accelerator = Left "Web publicPort and acceleratorPort must be distinct"
     | otherwise = Right "web"
-  where
-    validPort port = portNat port >= 1 && portNat port <= 65535
 validateServiceType (Accelerator (AcceleratorServiceConfig timeoutSeconds))
     | timeoutSecondsNat timeoutSeconds < 1 = Left "Accelerator requestTimeoutSeconds must be positive"
     | timeoutSecondsNat timeoutSeconds > maxAcceleratorRequestTimeoutSeconds = Left "Accelerator requestTimeoutSeconds must not exceed 30"
@@ -482,9 +521,9 @@ canonicalDemoConfigProjection retainedDigest cfg
         Right
             ( resources cfg
             , haReplicasNat (haReplicas (deploy cfg))
-            , publicPort (webServiceConfig cfg)
-            , acceleratorPort (webServiceConfig cfg)
-            , [("registry", 30500), ("web", 30080), ("object-store", 30900), ("accelerator", 30081)]
+            , publicPortValue (publicPort (webServiceConfig cfg))
+            , acceleratorPortValue (acceleratorPort (webServiceConfig cfg))
+            , [("registry", registryNodePort), ("web", 30080), ("object-store", objectStoreNodePort), ("accelerator", 30081)]
             , foldl (Posix.</>) (T.unpack (Context.sourceRoot (context cfg))) (profileDataSegments (clusterProfileOf cfg))
             )
   where
@@ -718,8 +757,8 @@ demoDefaultMessage = "Hello, world!"
 demoDefaultWebServiceConfig :: WebServiceConfig
 demoDefaultWebServiceConfig =
     WebServiceConfig
-        (builtIn "default public port" (mkPort 8080))
-        (builtIn "default accelerator port" (mkPort 8081))
+        (builtIn "default public port" (PublicPort <$> portFromNatural 8080))
+        (builtIn "default accelerator port" (AcceleratorPort <$> portFromNatural 8081))
 
 demoDefaultAcceleratorServiceConfig :: AcceleratorServiceConfig
 demoDefaultAcceleratorServiceConfig =

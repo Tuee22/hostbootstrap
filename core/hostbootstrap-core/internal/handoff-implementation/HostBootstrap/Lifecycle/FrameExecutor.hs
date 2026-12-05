@@ -46,12 +46,15 @@ module HostBootstrap.Lifecycle.FrameExecutor (
     withFrameExecutorRequestKernel,
     withAdvancedFrameExecutorKernel,
     withExecutedFrameNodeKernel,
+    withVerifiedFramePreparedGateKernel,
+    withVerifiedFramePreparedGatesKernel,
 )
 where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import Data.List (find, nub)
+import Data.Maybe (isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -66,15 +69,23 @@ import HostBootstrap.Handoff (
     withVerifiedRootedLifecycleResponse,
  )
 import HostBootstrap.Handoff.Rooted (
+    RootedLifecycleRequest,
+    mkLifecycleOrdinal,
+    mkLifecycleSession,
+    mkLifecycleStage,
+    mkPredecessorDigest,
     readReversePreparedGateEnvelopeKernel,
+    readRootedEffectSuccessorBodyKernel,
     renderRootedLifecycleRequestKernel,
     rootedCloseFrameRequestKernel,
     rootedDescendResultRequestKernel,
-    rootedNextNodeRequestKernel,
     rootedLifecycleRequestFromWireKernel,
-    withRootedLifecycleRequestKernel,
+    rootedNextNodeEffectProposalKernel,
+    rootedNextNodeEffectRequestKernel,
+    rootedNextNodeRequestKernel,
     rootedReceiptConfirmRequestKernel,
     rootedSettleNodeRequestKernel,
+    withRootedLifecycleRequestKernel,
     withRootedLifecycleResponseKernel,
  )
 import HostBootstrap.Lifecycle.Execution.Internal (
@@ -88,14 +99,21 @@ import HostBootstrap.Lifecycle.Execution.Internal (
  )
 import HostBootstrap.Lifecycle.Prepared.Internal (
     GateAttempt (GateAttempt),
+    GateCallDigest,
     GateFence (GateFence),
     GateJournalVersion (GateJournalVersion),
     GateOperationKey (GateOperationKey),
     GatePlanDigest (GatePlanDigest),
     GateSession (GateSession),
     GateSupersessionGeneration (GateSupersessionGeneration),
+    GateUnknownPhase,
     PreparedGate,
+    bindPreparedGateEffect,
     mintRoutedPreparedGate,
+    preparedGateEffect,
+    preparedGateOperation,
+    readEffectPreparedGatePackageKernel,
+    readEffectProposalsKernel,
     readFencedPreparedGatePackageKernel,
     readPreparedGatePackagesKernel,
     renderPreparedGatePackagesKernel,
@@ -190,15 +208,28 @@ withOpenedFrameExecutorKernel key scope verb frameName planDigest nodes request 
     openFrameExecutor ForwardFrame key scope verb frameName planDigest nodes request signedOpened use
 
 withOpenedReverseFrameExecutorKernel ::
-    ProjectVerificationKey -> AuthenticatedRootScope scope -> ProjectVerb verb -> Text -> Text -> [ExecutionNode] ->
-    ByteString -> ByteString ->
+    ProjectVerificationKey ->
+    AuthenticatedRootScope scope ->
+    ProjectVerb verb ->
+    Text ->
+    Text ->
+    [ExecutionNode] ->
+    ByteString ->
+    ByteString ->
     (forall rootPlanId brokerGeneration catalogId frame sessionId. FrameExecutor scope rootPlanId brokerGeneration catalogId frame sessionId verb -> IO (Either Text ())) ->
     IO (Either Text ())
 withOpenedReverseFrameExecutorKernel = openFrameExecutor ReverseFrame
 
 openFrameExecutor ::
-    FrameDirection -> ProjectVerificationKey -> AuthenticatedRootScope scope -> ProjectVerb verb -> Text -> Text -> [ExecutionNode] ->
-    ByteString -> ByteString ->
+    FrameDirection ->
+    ProjectVerificationKey ->
+    AuthenticatedRootScope scope ->
+    ProjectVerb verb ->
+    Text ->
+    Text ->
+    [ExecutionNode] ->
+    ByteString ->
+    ByteString ->
     (forall rootPlanId brokerGeneration catalogId frame sessionId. FrameExecutor scope rootPlanId brokerGeneration catalogId frame sessionId verb -> IO (Either Text ())) ->
     IO (Either Text ())
 openFrameExecutor direction key scope verb frameName planDigest nodes request signedOpened use =
@@ -242,15 +273,16 @@ admitOpenedFrame allowEmpty key frameName planDigest nodes request signedOpened 
         "the frame plan carries one operation key twice"
         (length keys == length (nub keys))
     verified <- verifiedResponse key request signedOpened
-    (path, session, stage, ordinal) <- withRootedLifecycleResponseKernel
-        verified
-        (\_ answerPath answerSession answerStage answerOrdinal _ -> Right (answerPath, answerSession, answerStage, answerOrdinal))
-        (\_ _ _ _ _ _ _ _ _ _ _ -> beforeOpened)
-        (\_ _ _ _ _ _ _ _ -> beforeOpened)
-        (\_ _ _ _ _ _ _ _ -> beforeOpened)
-        (\_ _ _ _ _ _ _ _ -> beforeOpened)
-        (\_ _ _ _ _ _ _ _ -> beforeOpened)
-        (\_ _ _ _ _ _ _ _ -> beforeOpened)
+    (path, session, stage, ordinal) <-
+        withRootedLifecycleResponseKernel
+            verified
+            (\_ answerPath answerSession answerStage answerOrdinal _ -> Right (answerPath, answerSession, answerStage, answerOrdinal))
+            (\_ _ _ _ _ _ _ _ _ _ _ -> beforeOpened)
+            (\_ _ _ _ _ _ _ _ -> beforeOpened)
+            (\_ _ _ _ _ _ _ _ -> beforeOpened)
+            (\_ _ _ _ _ _ _ _ -> beforeOpened)
+            (\_ _ _ _ _ _ _ _ -> beforeOpened)
+            (\_ _ _ _ _ _ _ _ -> beforeOpened)
     require "the opened path does not end at the executing frame" (not (null path) && last path == frameName)
     pure (path, session, stage, ordinal)
   where
@@ -262,6 +294,7 @@ admitOpenedFrame allowEmpty key frameName planDigest nodes request signedOpened 
 -- | The closed post-open requests and their required observation bodies.
 data FrameRequest
     = FrameNextNode
+    | FrameNextNodeEffect ByteString
     | FrameCloseFrame
     | FrameReceiptConfirm
     | FrameSettleNode ByteString
@@ -275,7 +308,7 @@ request outside them and none at all that produces an @OpenFrame@ — an executo
 exists only because one was already answered.
 
 Every echoed coordinate is the executor's own retained one. The caller supplies
-the fresh nonce and, for either body-bearing family, the observation; it
+the fresh nonce and, where applicable, a proposal or observation body; it
 supplies no path, session, stage, ordinal, or predecessor, so holding an
 executor is not a way to move the exchange to a position the root has not yet
 selected.
@@ -288,27 +321,34 @@ withFrameExecutorRequestKernel ::
     FrameExecutor scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
     FrameRequest ->
     ByteString ->
-    (ByteString -> IO (Either Text ())) ->
-    IO (Either Text ())
+    (ByteString -> IO (Either Text result)) ->
+    IO (Either Text result)
 {-# OPAQUE withFrameExecutorRequestKernel #-}
 withFrameExecutorRequestKernel executor family nonce use =
     case built of
         Left failure -> pure (Left failure)
         Right request -> use (renderRootedLifecycleRequestKernel request)
   where
-    FrameExecutor _ _ _ _ _ _ _ _ path session stage ordinal predecessor = executor
-    built = case family of
-        FrameNextNode ->
-            wire (rootedNextNodeRequestKernel path session stage ordinal nonce predecessor)
-        FrameCloseFrame ->
-            wire (rootedCloseFrameRequestKernel path session stage ordinal nonce predecessor)
-        FrameReceiptConfirm ->
-            wire (rootedReceiptConfirmRequestKernel path session stage ordinal nonce predecessor)
-        FrameDescendResult observation ->
-            wire (rootedDescendResultRequestKernel path session stage ordinal nonce predecessor observation)
-        FrameSettleNode observation ->
-            wire (rootedSettleNodeRequestKernel path session stage ordinal nonce predecessor observation)
-    wire = either (Left . executorFailure) Right
+    FrameExecutor _ _ direction _ _ _ _ _ path session stage ordinal predecessor = executor
+    built = either (Left . executorFailure) Right $ do
+        checkedSession <- mkLifecycleSession session
+        checkedStage <- mkLifecycleStage stage
+        checkedOrdinal <- mkLifecycleOrdinal ordinal
+        checkedPredecessor <- mkPredecessorDigest predecessor
+        case family of
+            FrameNextNode ->
+                rootedNextNodeRequestKernel path checkedSession checkedStage checkedOrdinal nonce checkedPredecessor
+            FrameNextNodeEffect proposal -> case direction of
+                ForwardFrame -> rootedNextNodeEffectRequestKernel path checkedSession checkedStage checkedOrdinal nonce checkedPredecessor proposal
+                ReverseFrame -> Left "reverse execution cannot propose a forward effect"
+            FrameCloseFrame ->
+                rootedCloseFrameRequestKernel path checkedSession checkedStage checkedOrdinal nonce checkedPredecessor
+            FrameReceiptConfirm ->
+                rootedReceiptConfirmRequestKernel path checkedSession checkedStage checkedOrdinal nonce checkedPredecessor
+            FrameDescendResult observation ->
+                rootedDescendResultRequestKernel path checkedSession checkedStage checkedOrdinal nonce checkedPredecessor observation
+            FrameSettleNode observation ->
+                rootedSettleNodeRequestKernel path checkedSession checkedStage checkedOrdinal nonce checkedPredecessor observation
 
 {- | Advance to the successor the verified response selected.
 
@@ -330,9 +370,9 @@ withAdvancedFrameExecutorKernel ::
     ByteString ->
     ByteString ->
     ( FrameExecutor scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-      IO (Either Text ())
+      IO (Either Text result)
     ) ->
-    IO (Either Text ())
+    IO (Either Text result)
 {-# OPAQUE withAdvancedFrameExecutorKernel #-}
 withAdvancedFrameExecutorKernel executor key request signedResponse use =
     case advanced of
@@ -346,7 +386,7 @@ withAdvancedFrameExecutorKernel executor key request signedResponse use =
             withRootedLifecycleResponseKernel
                 verified
                 (\_ _ _ _ _ _ -> afterOpened)
-                (\_ p s st o _ _ _ operationGate _ _ -> Right (p, s, st, o, Just operationGate))
+                (\_ p s st o _ node _ operationGate projectedGates _ -> Right (p, s, st, o, Just (node, operationGate, projectedGates)))
                 (\_ p s st o _ _ _ -> Right (p, s, st, o, Nothing))
                 (\_ p s st o _ _ _ -> Right (p, s, st, o, Nothing))
                 (\_ p s st o _ _ _ -> Right (p, s, st, o, Nothing))
@@ -359,8 +399,22 @@ withAdvancedFrameExecutorKernel executor key request signedResponse use =
             (successorOrdinal > ordinal)
         nextCatalog <- case preparedPackage of
             Nothing -> Right catalog
-            Just package -> do
-                (_, packageCatalog, _, _, _, _, _, _, _) <- readFencedPreparedGatePackageKernel =<< frameOperationPackage direction package
+            Just (node, package, projectedGates) -> do
+                decoded <- either (Left . executorFailure) Right (rootedLifecycleRequestFromWireKernel request)
+                offered <- frameRequestEffectOffer decoded
+                let effects = fmap snd offered
+                case direction of
+                    ReverseFrame -> require "reverse execution cannot propose a forward effect" (isNothing effects)
+                    ForwardFrame -> Right ()
+                let expected = case effects of
+                        Just ((_, phase, digest) : _) -> Just (phase, digest)
+                        _ -> Nothing
+                selected <- case offered of
+                    Just (Just _, [(GateOperationKey target, _, _)])
+                        | TextEncoding.encodeUtf8 target /= node -> selectProjection node target projectedGates
+                    _ -> frameOperationPackage direction package
+                (fenced, _) <- framePreparedEffectPackage expected selected
+                (_, packageCatalog, _, _, _, _, _, _, _) <- readFencedPreparedGatePackageKernel fenced
                 require "a gate package names another catalog" (maybe True (== packageCatalog) catalog)
                 pure (Just packageCatalog)
         pure
@@ -382,6 +436,17 @@ withAdvancedFrameExecutorKernel executor key request signedResponse use =
 
     afterOpened =
         Left (executorFailure "an Opened response cannot advance an opened frame executor")
+
+    selectProjection node target wire = do
+        planned <- maybe missing Right (find ((== node) . TextEncoding.encodeUtf8 . executionNodeOperationKey) nodes)
+        packages <- readPreparedGatePackagesKernel wire
+        let keys = executionNodeProjectedKeys planned
+        require
+            "the projected gate list differs from the admitted node"
+            (length packages == length keys && renderPreparedGatePackagesKernel packages == wire)
+        maybe missing Right (lookup target (zip keys packages))
+      where
+        missing = Left (executorFailure "the successor names another projected operation")
 
 {- | Run one node's local effect behind the gate the root already recorded.
 
@@ -427,10 +492,10 @@ withExecutedFrameNodeKernel ::
     IO (Either Text ())
 {-# OPAQUE withExecutedFrameNodeKernel #-}
 withExecutedFrameNodeKernel executor key request signedPrepared run use =
-    case admit of
+    case admitFrameNodeGate executor key request signedPrepared of
         Left failure -> pure (Left failure)
-        Right (node, gate, projected, resourcePredecessor) -> do
-            observed <- run node gate projected carrier resourcePredecessor
+        Right (node, gate, projected, resourcePredecessor, _) -> do
+            observed <- run node gate (map fst projected) carrier resourcePredecessor
             case observed of
                 Left failure -> pure (Left failure)
                 Right observation
@@ -438,16 +503,67 @@ withExecutedFrameNodeKernel executor key request signedPrepared run use =
                         pure (Left (executorFailure "the local effect returned an empty observation"))
                     | otherwise -> use observation
   where
-    FrameExecutor _ _ direction frameName planDigest nodes carrier catalog path session stage ordinal predecessor = executor
+    FrameExecutor _ _ _ _ _ _ carrier _ _ _ _ _ _ = executor
+
+-- | Admit an own gate and retain the exact signed package for its successor request.
+withVerifiedFramePreparedGateKernel ::
+    FrameExecutor scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
+    ProjectVerificationKey ->
+    ByteString ->
+    ByteString ->
+    (PreparedGate -> ByteString -> IO (Either Text result)) ->
+    IO (Either Text result)
+withVerifiedFramePreparedGateKernel executor key request response use =
+    case admitFrameNodeGate executor key request response of
+        Left failure -> pure (Left failure)
+        Right (_, gate, _, _, package) -> use gate package
+
+-- | Retain each signed package and check that a successor only replaces its requested gate.
+withVerifiedFramePreparedGatesKernel ::
+    FrameExecutor scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
+    ProjectVerificationKey ->
+    ByteString ->
+    ByteString ->
+    Maybe [(PreparedGate, ByteString)] ->
+    ([(PreparedGate, ByteString)] -> IO (Either Text result)) ->
+    IO (Either Text result)
+withVerifiedFramePreparedGatesKernel executor key request response retained use =
+    case admitFrameNodeGateWithPrior executor key request response retained of
+        Left failure -> pure (Left failure)
+        Right (_, gate, projected, _, package) -> use ((gate, package) : projected)
+
+admitFrameNodeGate ::
+    FrameExecutor scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
+    ProjectVerificationKey ->
+    ByteString ->
+    ByteString ->
+    Either Text (ExecutionNode, PreparedGate, [(PreparedGate, ByteString)], Maybe ByteString, ByteString)
+admitFrameNodeGate executor key request response =
+    admitFrameNodeGateWithPrior executor key request response Nothing
+
+admitFrameNodeGateWithPrior ::
+    FrameExecutor scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
+    ProjectVerificationKey ->
+    ByteString ->
+    ByteString ->
+    Maybe [(PreparedGate, ByteString)] ->
+    Either Text (ExecutionNode, PreparedGate, [(PreparedGate, ByteString)], Maybe ByteString, ByteString)
+admitFrameNodeGateWithPrior executor key request signedPrepared retained = admit
+  where
+    FrameExecutor _ _ direction frameName planDigest nodes _ catalog path session stage ordinal predecessor = executor
 
     admit = do
         verified <- verifiedResponse key request signedPrepared
         decodedRequest <- either (Left . executorFailure) Right (rootedLifecycleRequestFromWireKernel request)
         (requestPath, requestSession, requestStage, requestOrdinal, requestPredecessor) <-
-            withRootedLifecycleRequestKernel decodedRequest
+            withRootedLifecycleRequestKernel
+                decodedRequest
                 (const outsidePrepared)
                 (\p sessionName requestStageName requestOrdinalNumber _ prior -> Right (p, sessionName, requestStageName, requestOrdinalNumber, prior))
-                (\_ _ _ _ _ _ _ -> outsidePrepared)
+                ( \p s t o _ prior body -> do
+                    successor <- readRootedEffectSuccessorBodyKernel body
+                    maybe outsidePrepared (const (Right (p, s, t, o, prior))) successor
+                )
                 (\_ _ _ _ _ _ _ -> outsidePrepared)
                 (\_ _ _ _ _ _ -> outsidePrepared)
                 (\_ _ _ _ _ _ -> outsidePrepared)
@@ -487,21 +603,60 @@ withExecutedFrameNodeKernel executor key request signedPrepared run use =
         require
             "the projected gates are not this node's own projections"
             (length packages == length (executionNodeProjectedKeys node))
+        offered <- frameRequestEffectOffer decodedRequest
+        let requested = fmap snd offered
+        case direction of
+            ReverseFrame -> require "reverse execution cannot propose a forward effect" (isNothing requested)
+            ForwardFrame -> Right ()
+        let operation = executionNodeOperationKey node
+            projectionKeys = executionNodeProjectedKeys node
+            effects = [(operationKey, (phase, digest)) | (GateOperationKey operationKey, phase, digest) <- maybe [] id requested]
+            nodeKeys = operation : projectionKeys
+            retainedPackages = [(preparedGateOperation old, (old, bytes)) | (old, bytes) <- maybe [] id retained]
+            expectedEffect key' = case lookup key' effects of
+                Just exact -> Just exact
+                Nothing -> lookup key' retainedPackages >>= preparedGateEffect . fst
         (operationPackage, resourcePredecessor) <- case direction of
             ForwardFrame -> Right (operationGate, Nothing)
             ReverseFrame -> readReversePreparedGateEnvelopeKernel operationGate
-        (_, operationCatalog, _, _, _, operationGeneration, operationFence, _, _) <- readFencedPreparedGatePackageKernel operationPackage
+        case retained of
+            Nothing ->
+                require
+                    "the proposed operations are not this node's own"
+                    (maybe True (const (map fst effects == nodeKeys)) requested)
+            Just _ -> do
+                require "the retained gates are not this node's own" (map fst retainedPackages == nodeKeys)
+                case effects of
+                    [(target, _)] -> do
+                        (_, prior) <- maybe outsidePrepared Right (lookup target retainedPackages)
+                        commitment <- maybe outsidePrepared Right (offered >>= fst)
+                        require "the requested successor names another retained package" (commitment == childConfigDigest prior)
+                        require
+                            "the Prepared response changed an unrelated gate"
+                            ( and
+                                [ name == target || bytes == old
+                                | ((name, (_, old)), bytes) <- zip retainedPackages (operationPackage : packages)
+                                ]
+                            )
+                    _ -> Left (executorFailure "the successor must name one retained operation")
+        (fenced, _) <- framePreparedEffectPackage (expectedEffect operation) operationPackage
+        (_, operationCatalog, _, _, _, operationGeneration, operationFence, _, _) <- readFencedPreparedGatePackageKernel fenced
         require "a gate package names another catalog" (maybe True (== operationCatalog) catalog)
-        gate <- gateFor operationCatalog operationGeneration operationFence (executionNodeOperationKey node) operationPackage
-        projected <- traverse (uncurry (gateFor operationCatalog operationGeneration operationFence)) (zip (executionNodeProjectedKeys node) packages)
-        pure (node, gate, projected, resourcePredecessor)
+        let decodeGate operationKey = gateFor operationCatalog operationGeneration operationFence operationKey (expectedEffect operationKey)
+            decodeProjection (key', bytes) = do
+                decoded <- decodeGate key' bytes
+                pure (decoded, bytes)
+        gate <- decodeGate operation operationPackage
+        projected <- traverse decodeProjection (zip projectionKeys packages)
+        pure (node, gate, projected, resourcePredecessor, operationPackage)
 
     outsidePrepared =
         Left (executorFailure "only a verified Prepared response authorizes a local effect")
 
-    gateFor expectedCatalog expectedGeneration expectedFence operation package = do
+    gateFor expectedCatalog expectedGeneration expectedFence operation expectedEffect package = do
+        (fenced, effect) <- framePreparedEffectPackage expectedEffect package
         (packagePlan, packageCatalog, packageFrame, packageSession, packageOperation, generation, fence, attempt, journalVersion) <-
-            readFencedPreparedGatePackageKernel package
+            readFencedPreparedGatePackageKernel fenced
         require "a gate package names another catalog" (packageCatalog == expectedCatalog)
         require "a gate package names another operation" (packageOperation == operation)
         require "a gate package names another plan" (packagePlan == planDigest)
@@ -509,16 +664,49 @@ withExecutedFrameNodeKernel executor key request signedPrepared run use =
         require "a gate package names another session" (packageSession == session)
         require "a gate package carries another supersession generation" (generation == expectedGeneration)
         require "a gate package carries another operation fence" (fence == expectedFence)
-        pure
-            ( mintRoutedPreparedGate
-                (GatePlanDigest packagePlan)
-                (GateOperationKey operation)
-                (GateSession packageSession)
-                (GateSupersessionGeneration generation)
-                (GateFence fence)
-                (GateAttempt attempt)
-                (GateJournalVersion journalVersion)
-            )
+        let gate =
+                mintRoutedPreparedGate
+                    (GatePlanDigest packagePlan)
+                    (GateOperationKey operation)
+                    (GateSession packageSession)
+                    (GateSupersessionGeneration generation)
+                    (GateFence fence)
+                    (GateAttempt attempt)
+                    (GateJournalVersion journalVersion)
+        pure $ case effect of
+            Just (phase, digest) -> bindPreparedGateEffect phase digest gate
+            Nothing -> gate
+
+frameRequestEffectOffer ::
+    RootedLifecycleRequest ->
+    Either Text (Maybe (Maybe Text, [(GateOperationKey, GateUnknownPhase, GateCallDigest)]))
+frameRequestEffectOffer request =
+    withRootedLifecycleRequestKernel
+        request
+        (const noEffects)
+        (\_ _ _ _ _ _ -> traverse (offer Nothing) (rootedNextNodeEffectProposalKernel request))
+        ( \_ _ _ _ _ _ body -> do
+            successor <- readRootedEffectSuccessorBodyKernel body
+            traverse (\(commitment, _, proposal) -> offer (Just commitment) proposal) successor
+        )
+        (\_ _ _ _ _ _ _ -> noEffects)
+        (\_ _ _ _ _ _ -> noEffects)
+        (\_ _ _ _ _ _ -> noEffects)
+  where
+    noEffects = Right Nothing
+    offer commitment proposal = (,) commitment <$> readEffectProposalsKernel proposal
+
+framePreparedEffectPackage ::
+    Maybe (GateUnknownPhase, GateCallDigest) ->
+    ByteString ->
+    Either Text (ByteString, Maybe (GateUnknownPhase, GateCallDigest))
+framePreparedEffectPackage Nothing package = Right (package, Nothing)
+framePreparedEffectPackage (Just expected) package = do
+    (fenced, phase, digest) <- readEffectPreparedGatePackageKernel package
+    let effect = (phase, digest)
+    if effect == expected
+        then Right (fenced, Just effect)
+        else Left (executorFailure "a gate package names another effect")
 
 {- | Turn signed bytes into a response only through the installed key.
 

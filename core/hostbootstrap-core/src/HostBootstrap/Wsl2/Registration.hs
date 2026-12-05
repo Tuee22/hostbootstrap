@@ -49,13 +49,15 @@ data RawWslRegistration = RawWslRegistration
     , rawWslName :: String
     , rawWslInstallPath :: FilePath
     , rawWslVersion :: Word32
-    } deriving (Eq, Show)
+    }
+    deriving (Eq, Show)
 
 -- | A complete registration admitted by the pure classifier.
 data WslRegistration = WslRegistration
     { wslRegistrationIdentity :: ObjectIdentity
     , wslRegistrationInstallPath :: FilePath
-    } deriving (Eq, Show)
+    }
+    deriving (Eq, Show)
 
 classifyWslRegistration :: String -> [RawWslRegistration] -> Either OwnershipFault (Maybe WslRegistration)
 classifyWslRegistration wanted entries
@@ -67,7 +69,8 @@ classifyWslRegistration wanted entries
         [entry]
             | rawWslName entry /= wanted -> malformed "a WSL registration differs in case from the requested name"
             | rawWslVersion entry /= 2 -> malformed "the named registration is not a WSL2 distribution"
-            | not (registryText 2047 path) || not (WindowsPath.isAbsolute path)
+            | not (registryText 2047 path)
+                || not (WindowsPath.isAbsolute path)
                 || any (`elem` [".", ".."]) (WindowsPath.splitDirectories path) ->
                 malformed "the WSL install location is not a bounded absolute Windows path"
             | otherwise -> do
@@ -81,20 +84,23 @@ classifyWslRegistration wanted entries
 
 canonicalIdentity :: String -> Either OwnershipFault ObjectIdentity
 canonicalIdentity raw = case raw of
-    '{' : body | length body == 37, last body == '}' ->
-        let identifier = init body
-            expectedHyphens = [8, 13, 18, 23]
-            valid (index, character)
-                | index `elem` expectedHyphens = character == '-'
-                | otherwise = isHexDigit character && fromEnum character < 128
-         in if all valid (zip [0 :: Int ..] identifier)
-                then mkObjectIdentity (ByteString.pack (map toLower identifier))
-                else malformed "the WSL registration key is not a canonical GUID"
+    '{' : body
+        | length body == 37
+        , last body == '}' ->
+            let identifier = init body
+                expectedHyphens = [8, 13, 18, 23]
+                valid (index, character)
+                    | index `elem` expectedHyphens = character == '-'
+                    | otherwise = isHexDigit character && fromEnum character < 128
+             in if all valid (zip [0 :: Int ..] identifier)
+                    then mkObjectIdentity (ByteString.pack (map toLower identifier))
+                    else malformed "the WSL registration key is not a canonical GUID"
     _ -> malformed "the WSL registration key is not a canonical GUID"
 
 registryText :: Int -> String -> Bool
 registryText bound value =
-    not (null value) && sum (map units value) <= bound
+    not (null value)
+        && sum (map units value) <= bound
         && all (\c -> not (isControl c) && generalCategory c `notElem` [Format, Surrogate]) value
   where
     units character = if fromEnum character > 0xffff then 2 else 1

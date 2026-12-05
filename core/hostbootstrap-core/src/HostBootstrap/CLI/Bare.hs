@@ -29,9 +29,11 @@ where
 import Control.Exception (throwIO)
 import Control.Monad (filterM, foldM, forM, unless, when)
 import qualified Data.Aeson as Aeson
+import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.List (intercalate, sort)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -90,7 +92,7 @@ import HostBootstrap.Effect.Vocabulary (hostCommand)
 import HostBootstrap.Lifecycle.Prepared (preparedGateFence, preparedGateJournalVersion)
 import HostBootstrap.ProjectPlan (PlannedResourceKind (ProviderResourceKind, ClusterResourceKind))
 import HostBootstrap.Readiness (ProbeResult (..), ProbeFailure (..), ProbeConflict (ProbeConflict), nodePoll, pollUntilReady, renderPollError)
-import HostBootstrap.Reconcile (ReconcileError (Conflict), ConflictDetail (..), withNodeResourceOfKind, withNodeObservedResource)
+import HostBootstrap.Reconcile (ReconcileError (Conflict), ConflictDetail (..), pendingReconcileEffects, withNodeResourceOfKind, withNodeObservedResource)
 import qualified HostBootstrap.Substrate.Provider.Backend as PB
 import qualified HostBootstrap.Substrate.Provider.Reconcile as PR
 import HostBootstrap.Harness (
@@ -98,7 +100,7 @@ import HostBootstrap.Harness (
     CaseId,
     CaseLifecycle (AssertOnce),
     LifecycleFailure (LifecycleFailure),
-    CaseResult (..),
+    AssertionVerdict (..),
     TestMatrixError (..),
     TestSuite (..),
     VariantId,
@@ -113,6 +115,7 @@ import HostBootstrap.HostTool (HostTool (Docker, Kind, Kubectl, Helm), toolComma
 import HostBootstrap.Lifecycle.Execution (stepExecutionHostConfig, stepExecutionPreparedGate, stepExecutionOperationKey)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot, canonicalProjectRootPath)
 import HostBootstrap.Step (
+    EffectPreflight,
     Step,
     StepAction,
     StepFrame (..),
@@ -125,6 +128,7 @@ import HostBootstrap.Step (
     deployVMStep,
     declaresProviderResource,
     declaresProviderProbe,
+    declaresEffectPreflight,
     providerResourceAtCurrentFrame,
     mkStepPlan,
     reversedBy,
@@ -245,6 +249,7 @@ bareStepPlan progName canonicalRoot cfg = case bareHarnessRun cfg of
         Right profile -> mkStepPlan
             [ declaresProviderResource providerResourceAtCurrentFrame $
                 declaresProviderProbe providerDescription $
+                declaresEffectPreflight (bareProviderPreflight providerDescription) $
                 reversedBy (\_ _ -> pure TeardownReleased) $
                     deployVMStep "reserve the live gate's Direct host provider" frame (bareProviderAction providerDescription runName)
             , bareClusterStep progName cfg root runName profile
@@ -254,15 +259,24 @@ bareStepPlan progName canonicalRoot cfg = case bareHarnessRun cfg of
     providerDescription = DirectProviderProbe root (bareNodeImage cfg)
     frame = StepFrame (T.unpack (Context.currentFrame (bareContext cfg))) "metal"
 
+bareProviderBackend :: ProviderProbeDescription -> HostConfig -> Either Text PB.ProviderBackendSpec
+bareProviderBackend description host = case description of
+    DirectProviderProbe root image -> first (T.pack . show) (PB.mkDirectHostBackendSpec host root (T.unpack image))
+    _ -> Left "cluster-live: provider description is not Direct"
+
+bareProviderPreflight :: ProviderProbeDescription -> EffectPreflight
+bareProviderPreflight description host (operation :| projected) = do
+    unless (null projected) (Left "cluster-live: the provider node has unexpected projected operations")
+    spec <- bareProviderBackend description host
+    first (T.pack . show) $
+        PB.withResolvedProviderBinding host spec $ \binding ->
+            [(operation, "ReservationOutcomeUnknown", PR.providerProvisionCallDigest binding)]
+
 bareProviderAction :: ProviderProbeDescription -> Text -> StepAction
 bareProviderAction description runName execution = do
-    (root, image) <- case description of
-        DirectProviderProbe target image -> pure (target, image)
-        _ -> failBare "cluster-live: provider description is not Direct"
     let host = stepExecutionHostConfig execution
     gate <- stepExecutionPreparedGate execution >>= maybe (failBare "cluster-live: provider gate is absent") pure
-    when (preparedGateJournalVersion gate > maxBound - 1024) (failBare "cluster-live: dependency lifetime overflows")
-    spec <- either (failBare . show) pure (PB.mkDirectHostBackendSpec host root (T.unpack image))
+    spec <- either (failBare . T.unpack) pure (bareProviderBackend description host)
     discovered <- PB.discoverStrongProviderBackend host spec $ \backend -> do
         action <- either (failBare . show) pure $ withNodeResourceOfKind execution ProviderResourceKind (stepExecutionOperationKey execution) $ \planned -> do
             observing <- either (failBare . show) pure $ withNodeObservedResource execution planned (preparedGateFence gate) (preparedGateJournalVersion gate) $ \observed -> do
@@ -271,13 +285,14 @@ bareProviderAction description runName execution = do
                     settlement <- either (failBare . show) pure (PR.settleProviderProvision Nothing prepared result)
                     PR.withProviderProvisionSettlement settlement
                         (\managed _ -> do
-                            checking <- either (failBare . show) pure $ PR.withPreparedProviderReady execution planned managed (PR.providerStartableAfterProvision managed) gate $ \ready -> do
-                                readyCall <- PB.runProviderReadyCall backend ready
-                                advance <- either (failBare . show) pure (PR.settleProviderReady ready readyCall)
-                                PR.carryCreatedRunningProviderSettlement execution advance "bare-direct-provider-v1" >>= either (failBare . show) pure
-                                PB.registerRunningProviderDependencyPackage backend execution ("harness:" <> runName) gate ready advance
-                                    "runtime://provider/bare-direct-readiness" (preparedGateJournalVersion gate + 1024) >>= either (failBare . show) (const (pure ()))
-                            checking)
+                            ready <- PR.withPreparedProviderReadinessSuccessor execution planned managed "bare-direct-provider-v1" $ \readyGate preparedReady -> do
+                                when (preparedGateJournalVersion readyGate > maxBound - 1024) (failBare "cluster-live: dependency lifetime overflows")
+                                readyCall <- PB.runProviderReadyCall backend preparedReady
+                                advance <- either (failBare . show) pure (PR.settleProviderReady preparedReady readyCall)
+                                PR.carryRunningProviderSettlement execution advance "bare-direct-provider-v1" >>= either (failBare . show) pure
+                                PB.registerRunningProviderDependencyPackage backend execution ("harness:" <> runName) readyGate preparedReady advance
+                                    "runtime://provider/bare-direct-readiness" (preparedGateJournalVersion readyGate + 1024)
+                            either (failBare . show) (const (pure ())) ready)
                         (\_ _ _ _ -> failBare "cluster-live: Direct reservation remains foreign")
                 provisioning
             observing
@@ -289,7 +304,7 @@ bareClusterStep :: String -> BareConfig configScope -> FilePath -> Text -> Clust
 bareClusterStep progName cfg root runName profile =
     reversedBy
         (\host _ -> bareClusterReverse host plan)
-        (deployKindStep "create and cordon the harness-owned live Kind cluster"
+        (declaresEffectPreflight pendingReconcileEffects $ deployKindStep "create and cordon the harness-owned live Kind cluster"
             (StepFrame (T.unpack (Context.currentFrame (bareContext cfg))) "metal")
             (bareClusterAction cfg plan runName))
   where
@@ -355,7 +370,7 @@ bareClusterAction config plan runName execution = do
 bareClusterReverse :: HostConfig -> ClusterPlan -> IO TeardownOutcome
 bareClusterReverse host plan = do
     _ <- observeBareStatus host plan
-    CB.releaseRetainedCluster host plan >>= either (failBare . show) pure
+    CB.releaseRetainedCluster host (retainedClusterProjection plan) >>= either (failBare . show) pure
     afterRelease <- observeBareStatus host plan
     unless (afterRelease == CB.ClusterStatusAbsent) (failBare "cluster-live: released cluster remains in status")
     pure TeardownReleased
@@ -418,7 +433,7 @@ bareClusterLiveSuite progName =
                 (assertLive codec expectedConfig (harnessRunName authority))
                 (assertReversed codec expectedConfig (harnessRunName authority))
   where
-    assertLive :: ProjectCodec scope specDigest BareConfig -> BS.ByteString -> Text -> ClusterPlan -> Case -> IO CaseResult
+    assertLive :: ProjectCodec scope specDigest BareConfig -> BS.ByteString -> Text -> ClusterPlan -> Case -> IO AssertionVerdict
     assertLive codec expectedConfig runName _ _ = do
         host <- resolveBareHostConfig
         plan <- readBarePlan codec expectedConfig runName progName
@@ -427,11 +442,11 @@ bareClusterLiveSuite progName =
             Left reason -> pure (Left reason)
             Right () -> assertBareRetirementPreflight host plan
         case retirement of
-            Left reason -> pure (Fail reason)
+            Left reason -> pure (AssertionFail reason)
             Right () -> do
                 exposure <- runtimeExposureAssertion host plan
                 case exposure of
-                    Left reason -> pure (Fail reason)
+                    Left reason -> pure (AssertionFail reason)
                     Right () -> do
                         version <- runBareCommand host Kubectl (bareKubectlArguments plan ["version", "-o", "json"])
                         case version of
@@ -440,12 +455,12 @@ bareClusterLiveSuite progName =
                                 observed <- runBareCommand host Kubectl (bareKubectlArguments plan ["get", "nodes", "-o", "name"])
                                 pure $ case observed of
                                     Right (ExitSuccess, nodes, _)
-                                        | not (null (lines nodes)) -> Pass
-                                        | otherwise -> Fail "cluster-live: kubectl returned no nodes"
-                                    Right (ExitFailure code, _, err) -> Fail ("cluster-live: kubectl node observation failed (exit " ++ show code ++ "): " ++ err)
-                                    Left err -> Fail ("cluster-live: kubectl node observation failed: " ++ err)
-                            Right (ExitFailure code, _, err) -> pure (Fail ("cluster-live: kubectl version observation failed (exit " ++ show code ++ "): " ++ err))
-                            Left err -> pure (Fail ("cluster-live: kubectl version observation failed: " ++ err))
+                                        | not (null (lines nodes)) -> AssertionPass
+                                        | otherwise -> AssertionFail "cluster-live: kubectl returned no nodes"
+                                    Right (ExitFailure code, _, err) -> AssertionFail ("cluster-live: kubectl node observation failed (exit " ++ show code ++ "): " ++ err)
+                                    Left err -> AssertionFail ("cluster-live: kubectl node observation failed: " ++ err)
+                            Right (ExitFailure code, _, err) -> pure (AssertionFail ("cluster-live: kubectl version observation failed (exit " ++ show code ++ "): " ++ err))
+                            Left err -> pure (AssertionFail ("cluster-live: kubectl version observation failed: " ++ err))
     assertReversed :: ProjectCodec scope specDigest BareConfig -> BS.ByteString -> Text -> IO ()
     assertReversed codec expectedConfig runName = do
         plan <- readBarePlan codec expectedConfig runName progName

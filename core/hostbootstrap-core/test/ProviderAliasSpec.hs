@@ -13,12 +13,12 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import FakeProvider (localGuestAliasSupported)
 import HostBootstrap.Ownership.Object (
+    ConflictReport (ConflictReport, conflictExpected, conflictObserved, conflictSubject),
     ObjectIdentity,
-    OriginRecord,
     ObjectKind (ReportedObject),
     Origin (OriginAbsent, OriginPresent),
-    ConflictReport (ConflictReport, conflictSubject, conflictExpected, conflictObserved),
-    OwnershipFault (OwnershipOccupied, OwnershipUnsupported, OwnershipProbeFailed, OwnershipMalformed, OwnershipConflict),
+    OriginRecord,
+    OwnershipFault (OwnershipConflict, OwnershipMalformed, OwnershipOccupied, OwnershipProbeFailed, OwnershipUnsupported),
     mkObjectIdentity,
     mkOwnerClaim,
     originRecord,
@@ -31,8 +31,8 @@ import HostBootstrap.Ownership.Row (ownershipRowForHost)
 import HostBootstrap.Ownership.Shipped
 import HostBootstrap.Protected (
     Expectation (ExpectAbsent),
-    RecordKey,
     ProtectedRecord (protectedRecordBytes),
+    RecordKey,
     compareAndSwapProtectedRecord,
     mkRecordKey,
     openProtectedStore,
@@ -327,12 +327,15 @@ expectOccupiedAlias other = assertFailure ("expected an occupied refusal, got " 
 
 expectAliasConflict :: FilePath -> Origin -> Origin -> ShippedOutcome -> IO ()
 expectAliasConflict path expected observed outcome =
-    outcome @?= ShippedRefused (OwnershipConflict
-        ConflictReport
-            { conflictSubject = Text.pack path
-            , conflictExpected = expected
-            , conflictObserved = observed
-            })
+    outcome
+        @?= ShippedRefused
+            ( OwnershipConflict
+                ConflictReport
+                    { conflictSubject = Text.pack path
+                    , conflictExpected = expected
+                    , conflictObserved = observed
+                    }
+            )
 
 unboundAliasOccupantCase :: Bool -> AliasFrame -> IO ()
 unboundAliasOccupantCase isLink frame = do
@@ -463,7 +466,8 @@ aliasRecordKey = either (error . show) id (mkRecordKey "guest-alias.spec.record"
 
 publishUnboundRecord :: AliasFrame -> IO ()
 publishUnboundRecord frame =
-    publishAliasRecord frame
+    publishAliasRecord
+        frame
         (originRecord (ReportedObject (mkOwnerClaim (TextEncoding.encodeUtf8 (Text.pack (frameLinkTarget frame))))) OriginAbsent)
 
 publishAliasRecord :: AliasFrame -> OriginRecord -> IO ()
@@ -503,8 +507,9 @@ publishBoundStaging frame = do
     either (assertFailure . show) (const (pure identity)) bound
 #endif
 
--- | Construct the platform publisher's state with its already-bound inode.
--- Linux retains the staging hard link; Darwin moves it into the alias name.
+{- | Construct the platform publisher's state with its already-bound inode.
+Linux retains the staging hard link; Darwin moves it into the alias name.
+-}
 publishBoundAlias :: AliasFrame -> IO (ObjectIdentity, Bool)
 #ifdef mingw32_HOST_OS
 publishBoundAlias _frame = assertFailure "the Windows row cannot publish a POSIX symbolic link"

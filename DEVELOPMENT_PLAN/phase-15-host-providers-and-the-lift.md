@@ -14,7 +14,7 @@ and
 Incus — the suite is built by the ordinary gate on every host and decides at runtime whether its
 subject is present
 **Gate kind**: deferred
-**Gate evidence**: 2026-11-20 ; hostbootstrap-linux, Ubuntu 24.04.5 x86_64 on dedicated Hyper-V, nested KVM, Incus 6.0.0, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j2 --test-show-details=direct --test-option=--hide-successes` and `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all -j2 --test-show-details=direct --test-option=--hide-successes` from `core/` ; pass ; covers 4b5e01c64299f4ce25e37038395db60fce8276f579d8978af851816285e5b77c
+**Gate evidence**: 2026-11-25 ; native Ubuntu 24.04.5 x86_64, KVM, Incus 6.0.0, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=failures --test-option=--hide-successes` and `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct --test-option=--hide-successes` from `core/` ; pass ; covers 681cd8c6c1f5b75f0a0f2df0cad665b76afec0c47b1b8e82fe0d2538f87b036e
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Incus.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider`
@@ -110,7 +110,7 @@ Represent each provider operation once as pure, total planning data.
   attached for a different source reads as missing rather than as already reconciled. The name is
   `"hb-share-"` followed by the first 12 lowercase hex digits of the SHA-256 of the UTF-8 bytes of
   `sized source <> sized guestPath`, where `sized v` is the decimal character length of `v`, `":"`, then `v`
-  (the framing `preparedShareBinding` in `Provider/Backend.hs` uses). For source and guest path
+  (the framing `preparedShareBinding` in `Backend.hs` uses). For source and guest path
   `/srv/demo/.data` the name is `hb-share-82a329e0f07a`; for `/srv/other/.data` it is `hb-share-a017dbabc79b`.
 
 #### Validation
@@ -3236,7 +3236,7 @@ are now total functions that need no stand-in.
 - The strong backend carries the typed host configuration rather than a runner, and every provider process
   it starts goes through `interpretHostCommand` (§ KK).
 - The Incus driver's report parsing is an application of the total classifier: every Incus outcome reaches
-  a decision through `Provider/Ownership.hs` and `classifyProviderReport`. The guest-VM row (Lima and WSL2)
+  a decision through `Ownership.hs` and `classifyProviderReport`. The guest-VM row (Lima and WSL2)
   and the Direct egress probe still decide from the exit code and their own first diagnostic line, so a
   noisy success there is a success. Bringing the guest-VM row onto the classifier is Sprint 15.42's.
 - The suite's cases move from feeding a stand-in runner to applying the classifier to the streams a
@@ -3333,7 +3333,7 @@ Provision and readiness holding their clauses through the reported face.
   only an instance that is not answering yet: a failure or a conflict ends the poll after one probe.
 - A provider replaced or reclaimed under a guest command crosses back as an `HB_PROVIDER_CONFLICT` marker
   whose fields are space-free tokens carrying the bound and observed identities, under one token grammar the
-  emitter in `Provider/Backend.hs` and the parser in `Substrate/Provider.hs` share.
+  emitter in `Backend.hs` and the parser in `Provider.hs` share.
 - The driver runs no interpreter program and parses no report vocabulary of its own; the prepared provision
   and ready calls consume it.
 
@@ -3764,7 +3764,7 @@ classification and prevents the second probe. Provisioning egress sends
 `getent hosts archive.ubuntu.com` directly. Neither route resolves an interpreter.
 
 The three-case provider command boundary group in `ProviderBackendSpec` reads both
-`Provider/Backend.hs` and `Provider/Ownership.hs`. It refuses the literal arguments
+`Backend.hs` and `Ownership.hs`. It refuses the literal arguments
 `bash`, `sh`, `-c` and `-lc` and the constructors `Python3`, `Flock` and `Lockf`.
 Its Haskell token scan decodes string escapes, ignores comments, and has recognition controls.
 The positive guard requires both modules to import `Provider.Command` and reach
@@ -3847,7 +3847,7 @@ second statement of the contract itself.
 - The provider ownership driver's module documentation states that every durable byte it publishes is the
   store's compare-and-swap, so the partial-write, partial-fsync, and partial-unlink windows are the
   store's contract rather than a second one stated here.
-- A source guard holds the inheritance over the whole provider boundary — `Substrate/Provider.hs` and every
+- A source guard holds the inheritance over the whole provider boundary — `Provider.hs` and every
   module under `Substrate/Provider/`: none of them imports a mutating `System.Directory` or `System.IO`
   name, so no instruction point exists at which a second durability window could be reintroduced (§ NN),
   and the driver's durable publications are applications of the record tape's `publishFreshRecord`,
@@ -3856,7 +3856,7 @@ second statement of the contract itself.
 
 #### Validation
 
-`ProviderSpec`'s inherited durability group reads `Substrate/Provider.hs` and enumerates
+`ProviderSpec`'s inherited durability group reads `Provider.hs` and enumerates
 every Haskell module under `Substrate/Provider/` with `SourceGuard.readHaskellSources`.
 Each import of `System.Directory` or `System.IO` requires one explicit list, checked with
 `SourceGuard.moduleImportTokens`, containing only the named read-only observation vocabulary.
@@ -4843,7 +4843,7 @@ continuation that rebinds the handle.
 
 Closure requires these cases, under `cabal test all` from `core/`:
 
-- a compile-fail fixture `test/compile-fail/ReboundHandleChoosesPhase.hs`, registered in `CompileFailSpec`
+- a compile-fail fixture `ReboundHandleChoosesPhase.hs`, registered in `CompileFailSpec`
   with `rejectsWith`, that passes a `Managed Provisioned` handle to
   `withPlannedReboundManagedResourceEvidence` with a continuation typed at `Managed Running` and is rejected
   with a `Couldn't match type` phrase naming the phase index;
@@ -5297,17 +5297,17 @@ None.
 
 #### Objective
 
-Every Incus outer-host command is rendered once, by `Provider/Command.hs` (§ W). `HostBootstrap.Incus` also
+Every Incus outer-host command is rendered once, by `Command.hs` (§ W). `HostBootstrap.Incus` also
 renders `createVMArgs` (sized by `incusSizingArgs`), `startVMArgs`, `stopVMArgs`, `deviceListArgs`,
 `addDiskDeviceArgs`, and `destroyVMArgs`, which only the Incus row of `selectProviderKind` in
-`Substrate/Provider.hs` consumes; no production route runs that row's launch, share, stop, or delete
+`Provider.hs` consumes; no production route runs that row's launch, share, stop, or delete
 effects, because Incus mutation goes through the prepared calls. The same Incus operation therefore has
 two renderers, and only one is exercised against a provider.
 
 #### Deliverables
 
 - The Incus row of `selectProviderKind` renders start, stop, device listing, share attachment, and the
-  guarded delete from `Provider/Command.hs` (`startInstanceCommand`, `stopInstanceCommand`,
+  guarded delete from `Command.hs` (`startInstanceCommand`, `stopInstanceCommand`,
   `listShareDevicesCommand`, `attachShareDeviceCommand`, `deleteInstanceCommand`) as `RunHostCommand`
   effects.
 - The Incus row's launch answers a structured refusal naming the prepared provision call, because the
@@ -5320,7 +5320,7 @@ two renderers, and only one is exercised against a provider.
 #### Validation
 
 Closure requires, under `cabal test all` from `core/`: `ProviderSpec`'s Incus provider-row cases assert the
-row's effects equal the `Provider/Command.hs` commands for the same instance, and its launch refusal;
+row's effects equal the `Command.hs` commands for the same instance, and its launch refusal;
 `ProviderSpec`'s guarded-delete group takes the Incus row from `deleteInstanceCommand`; and `IncusSpec`'s
 import-token guard and the export-list guard above name the reduced set.
 
@@ -5375,7 +5375,7 @@ repository today, and only `RegistrySpec` checks that one module derives its cro
 - A `ProviderSpec` source guard over every module under `core/hostbootstrap-core/src/` and
   `core/hostbootstrap-core/internal/` asserts that the set of modules naming `execVMArgs`, `shellVMArgs`,
   or `wslExecArgs` is exactly `Lift/Context.hs` (their definition), `Lift.hs` (the fold), the three
-  realization re-exports `Incus.hs`, `Lima.hs`, and `Wsl2.hs`, and `Substrate/Provider.hs`
+  realization re-exports `Incus.hs`, `Lima.hs`, and `Wsl2.hs`, and `Provider.hs`
   (the readiness probe rows). Include their placement-aware At variants. The backend no longer
   names these primitives after Sprint 15.42e; GuestVm uses the fold rather than a parallel renderer.
 - The same guard asserts that no module outside `Lift.hs` and `Lift/Context.hs` carries an `"exec"` or a
@@ -6975,6 +6975,10 @@ None.
 **Docs to update**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
+
+Sprints 15.64 to 15.70 recorded later evidence refreshes; their text was lost on 2026-12-03 in a plan-file
+editing error and is not reconstructed here. The repository-wide `fourmolu` pass of 2026-12-03 expired the
+evidence again, and this sprint owes the rerun on the reformatted tree.
 
 Restore the deferred evidence expired by Sprint 17.71h's pure provider-binding projection in a covered path.
 This is evidence expiry, not a design-error reopening.

@@ -34,6 +34,7 @@ import qualified Crypto.PubKey.Ed25519 as Ed25519
 import qualified Data.ByteString.Char8 as ByteStringChar8
 import Data.Char (toUpper)
 import Data.List (isInfixOf, sortOn)
+import qualified Data.List.NonEmpty as NonEmpty
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -58,12 +59,12 @@ import HostBootstrap.Handoff (
 import qualified HostBootstrap.Handoff as Handoff
 import qualified HostBootstrap.Handoff.Protocol as Protocol
 import qualified HostBootstrap.Handoff.Rooted as RootedWire
-import HostBootstrap.Harness (Case (Case), CaseLifecycle (AssertOnce), CaseResult (Pass), LifecycleFailure (LifecycleFailure), SafetyRefusal (SafetyRefusal), TestSuite (TestSuite), mkCaseId)
+import HostBootstrap.Harness (Case (Case), AssertionVerdict (AssertionPass), CaseLifecycle (AssertOnce), LifecycleFailure (LifecycleFailure), SafetyRefusal (SafetyRefusal), TestSuite (TestSuite), mkCaseId)
 import HostBootstrap.Digest (sha256Hex)
 import HostBootstrap.HostConfig (buildHostConfig, resolveInstalled)
 import HostBootstrap.HostTool (HostTool (Kind), absExePath)
 import HostBootstrap.Identity.Install (provisionInstalledIdentity)
-import HostBootstrap.Lifecycle.Execution (StepExecution, stepExecutionPlanDigest, stepExecutionSignActivationManifest)
+import HostBootstrap.Lifecycle.Execution (StepExecution, stepExecutionOperationKey, stepExecutionPlanDigest, stepExecutionPreparedGate, stepExecutionSignActivationManifest, stepExecutionTakeProjectedGate, withStepExecutionEffectSuccessor)
 import HostBootstrap.Lift.Context (
     ConfigDelivery (ConfigDelivery),
     ContainerLift (ContainerLift),
@@ -78,7 +79,7 @@ import HostBootstrap.Lift.Context (
 import HostBootstrap.Ownership.Object (OwnershipFault (OwnershipUnsupported))
 import HostBootstrap.Ownership.Posix (posixOwnershipRow, posixOwnershipSupported)
 import HostBootstrap.Ownership.Primitive (OwnershipPrimitive (rowObserveIdentity), withOwnershipRow)
-import HostBootstrap.Protected (Expectation (ExpectAbsent, ExpectVersion), ProtectedStore, RecordKey, compareAndDeleteProtectedRecord, compareAndSwapProtectedRecord, listProtectedRecords, mkRecordKey, openProtectedStore, protectedRecordBytes, protectedRecordVersion, readProtectedRecord, recordKeyText, recordNameIdentity, withProtectedEntry)
+import HostBootstrap.Protected (Expectation (ExpectAbsent, ExpectVersion), ProtectedStore, RecordKey, compareAndDeleteProtectedRecord, compareAndSwapProtectedRecord, listProtectedRecords, mkRecordKey, mkRecordName, openProtectedStore, protectedRecordBytes, protectedRecordVersion, readProtectedRecord, recordKeyText, recordNameIdentity, withProtectedEntry)
 import qualified HostBootstrap.Reconcile as Reconcile
 import HostBootstrap.Step (DelayedEffectGuarantee (NoDelayedEffect), RecoveryObservation (RecoveryEffectAbsent, RecoveryInconclusive), RecoveryObserver, mkRecoveryObserver, observesRecoveryWith)
 import HostBootstrap.Step (
@@ -93,16 +94,21 @@ import HostBootstrap.Step (
     deployKindStep,
     declaresServiceActivation,
     declaresEmptyChildFrame,
+    declaresEffectPreflight,
     descendsVia,
     mkStepPlan,
     postHandoffStep,
     projectStep,
     projectStepId,
+    projectsOperation,
     reversedBy,
  )
 import HostBootstrap.Substrate (detect)
 import PlatformPath (hostPathAsPosixDescriptor)
-import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesFileExist, renameFile)
+import TestExecutionInternal (requestStepPendingEffectKernel)
+import qualified TestPreparedGate as Prepared
+import System.IO.Unsafe (unsafePerformIO)
+import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesFileExist, removeFile, renameFile, withCurrentDirectory)
 #if defined(linux_HOST_OS)
 import System.Directory (findExecutable)
 #endif
@@ -130,7 +136,7 @@ tests =
         "RecursiveLifecycleSpec (root/VM/container process-transport fixture)"
         [ testCase "public up crosses two real authenticated process boundaries" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
-                withFixtureEnvironment False $ \root _ -> do
+                withFixtureEnvironmentNamed "hostbootstrap-recursive-effect-request" False False $ \root _ -> do
                     runPublicProcess root False "up" >>= (@?= ExitSuccess)
                     readFile (root </> "stdio-probe") >>= (@?= "stdout redirected; stdin EOF\n")
                     lines <$> readFile (root </> "forward-frames") >>= (@?= ["vm-orchestrator-1", "vm-project-container-2"])
@@ -143,10 +149,11 @@ tests =
                             record <- expectRight =<< readProtectedRecord entry key
                             pure (recordKeyText key, record)) keys
                         pure (Right records))
+                    projectionSuffix <- expectRight (mkRecordName pendingProjectionKey)
                     mapM_ (\suffix -> assertBool ("missing committed child operation " <> Text.unpack suffix)
                         (any (\(key, record) -> "op." `Text.isPrefixOf` key && suffix `Text.isSuffixOf` key
                             && maybe False (ByteStringChar8.isInfixOf "Committed" . protectedRecordBytes) record) rows))
-                        ["project.vm", "project.vm-extra", "project.container"]
+                        ["project.vm", "project.vm-extra", "project.vm-pending", projectionSuffix, "project.container"]
                     let guestBinary = "/usr/local/bin/" <> Text.unpack (normalizeExecutableIdentity executable)
                     readCrossingEvents root
                         >>= ( @?= [ ( "incus"
@@ -161,6 +168,21 @@ tests =
                                     )
                                   ]
                             )
+        , testCase "a Harness test run crosses two real authenticated process boundaries and reverses them child-first" $
+            withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+                withFixtureEnvironmentNamed "hostbootstrap-recursive-harness" False False $ \root _ -> do
+                    -- The fixture seeds a Production config; a Harness run refuses to overwrite it.
+                    seeded <- normalizeExecutableIdentity <$> fixtureExecutable root
+                    removeFile (root </> Text.unpack seeded <> ".dhall")
+                    runPublicProcess root False "harness" >>= (@?= ExitSuccess)
+                    Text.lines <$> TextIO.readFile (root </> "reverse-attempts")
+                        >>= -- The matrix has two variants; each unwinds child-first.
+                        (@?= concat (replicate 2 ["container", "vm-extra", "vm", "root"]))
+                    executable <- fixtureExecutable root
+                    let projectName = normalizeExecutableIdentity executable
+                    store <- expectRight =<< openProtectedStore (root </> ".hostbootstrap" </> "authority" </> Text.unpack projectName)
+                    names <- expectRight =<< withProtectedEntry store (\entry -> fmap (fmap (map recordKeyText)) (listProtectedRecords entry))
+                    assertBool ("a mode record survived: " <> show names) (not (any ("mode." `Text.isPrefixOf`) names))
         , testCase "an admitted empty container frame settles from the root and completes" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironmentNamed "hostbootstrap-recursive-empty-container" False False $ \root _ -> do
@@ -743,8 +765,17 @@ runLifecycleRoot verb = do
     root <- getEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_ROOT"
     failContainer <- (== Just "1") <$> lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_FAIL"
     failCleanup <- (== Just "1") <$> lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_CLEANUP_FAIL"
-    withArgs ["project", verb] $
-        CLI.runHostBootstrapCLI (Text.unpack project) (fixtureSpec root failContainer failCleanup)
+    let spec = fixtureSpec root failContainer failCleanup
+    case verb of
+        -- The Harness route: generate the test config, then run every case against the same
+        -- root/VM/container plan, so each child frame admits the Harness root-scope capsule.
+        "harness" -> do
+            withCurrentDirectory root $ do
+                withArgs ["test", "init", "--replace"] $ CLI.runHostBootstrapCLI (Text.unpack project) spec
+                withArgs ["test", "run", "all"] $ CLI.runHostBootstrapCLI (Text.unpack project) spec
+        _ ->
+            withArgs ["project", verb] $
+                CLI.runHostBootstrapCLI (Text.unpack project) spec
 
 runCancellationProbe :: IO ()
 runCancellationProbe = do
@@ -1437,13 +1468,13 @@ mutateObservation mode original = case Protocol.protocolMessageFields original o
                         RootedWire.renderRootedNodeObservationKernel (RootedWire.RootedNodeObservation "project:foreign" succeeded detail projections)
                     _ -> Right (frameWire "hostbootstrap/forward-descent-result/v1" <> frameWire "succeeded")
                 if mode == "unsolicited"
-                    then RootedWire.rootedDescendResultRequestKernel path session stage ordinal nonce predecessor replacement
-                    else RootedWire.rootedSettleNodeRequestKernel path session stage ordinal nonce predecessor replacement)
+                    then (Fixture.checkedRootedBodyRequest RootedWire.rootedDescendResultRequestKernel) path session stage ordinal nonce predecessor replacement
+                    else (Fixture.checkedRootedBodyRequest RootedWire.rootedSettleNodeRequestKernel) path session stage ordinal nonce predecessor replacement)
             (\path session stage ordinal nonce predecessor _ ->
                 if mode == "descent-domain"
                     then do
                         wrong <- RootedWire.renderRootedNodeObservationKernel (RootedWire.RootedNodeObservation "project:foreign" True "unchanged" [])
-                        RootedWire.rootedDescendResultRequestKernel path session stage ordinal nonce predecessor wrong
+                        (Fixture.checkedRootedBodyRequest RootedWire.rootedDescendResultRequestKernel) path session stage ordinal nonce predecessor wrong
                     else Left "expected a settle request")
             (\_ _ _ _ _ _ -> Left "expected a settle request")
             (\_ _ _ _ _ _ -> Left "expected a settle request")
@@ -1515,7 +1546,7 @@ fixtureSpec fixtureRoot failContainer failCleanup =
         CLI.finalizeProjectSpec $
             CLI.addSteps (\_ config -> fixtureSteps fixtureRoot failContainer failCleanup config) $
                 CLI.addForwardChildPlan (projectChild fixtureRoot failContainer failCleanup) $
-                    CLI.projectSpec passingSuite (pure ()) [] Fixture.testConfigCodec fixtureTestInit fixtureAssemble
+                    CLI.projectSpec passingSuite (pure ()) [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble fixtureRoot)
 
 projectChild :: FilePath -> Bool -> Bool -> Fixture.ProjectConfig scope -> CLI.ParentFrameId -> CLI.ChildFrameId -> LiftContext -> Either String (FilePath, Fixture.ProjectConfig scope, StepPlan)
 projectChild fixtureRoot failContainer failCleanup parent _parent (CLI.ChildFrameId child) _route = do
@@ -1565,8 +1596,9 @@ fixtureSteps :: FilePath -> Bool -> Bool -> Fixture.ProjectConfig scope -> [Step
 fixtureSteps fixtureRoot failContainer failCleanup config =
     [ reversible "root" $ descendsVia (vmContext (inVM (IncusVM "fixture-vm" "fixture:image") emptyVMStack)) (node "root" "host-orchestrator-0" StepChanged)
     , reversible "vm" $ emptyContainer $ descendsVia (inContainer _container emptyVMStack) (node "vm" "vm-orchestrator-1" StepChanged)
-    , reversible "vm-extra" $ node "vm-extra" "vm-orchestrator-1" StepChanged
-    ] ++ [containerNode | not emptyContainerFrame] ++ [deployKindStep "fixture cluster" (StepFrame "vm-project-container-2" "vm-project-container-2") (\_ -> pure StepChanged) | "recursive-managed-kind" `isInfixOf` fixtureRoot]
+    , reversible "vm-extra" $ effectPreflight $ node "vm-extra" "vm-orchestrator-1" StepChanged
+    ] ++ [pendingNode | "recursive-effect-request" `isInfixOf` fixtureRoot]
+      ++ [containerNode | not emptyContainerFrame] ++ [deployKindStep "fixture cluster" (StepFrame "vm-project-container-2" "vm-project-container-2") (\_ -> pure StepChanged) | "recursive-managed-kind" `isInfixOf` fixtureRoot]
       ++ [staleClusterNode | "recursive-managed-kind-stale" `isInfixOf` fixtureRoot]
       ++ [deployChartStep "fixture chart" (StepFrame "vm-project-container-2" "vm-project-container-2") (\_ -> pure StepChanged) | "recursive-managed" `isInfixOf` fixtureRoot]
       ++ [reversible "root-failure" $ postHandoffStep "root-failure" "root-failure" (StepFrame "host-orchestrator-0" "host-orchestrator-0") (\_ -> pure (StepConflict "ready" "failed" "fixture root failure")) | "recursive-root-failure" `isInfixOf` fixtureRoot]
@@ -1576,6 +1608,16 @@ fixtureSteps fixtureRoot failContainer failCleanup config =
     emptyContainer
         | emptyContainerFrame = declaresEmptyChildFrame (StepFrame "vm-project-container-2" "vm-project-container-2")
         | otherwise = id
+    effectPreflight
+        | "recursive-effect-request" `isInfixOf` fixtureRoot =
+            declaresEffectPreflight $ \_ keys ->
+                Right [(key, "ReservationOutcomeUnknown", "fixture-vm-effect") | key <- NonEmpty.toList keys]
+        | otherwise = id
+    pendingNode =
+        reversible "vm-pending" $
+            declaresEffectPreflight Reconcile.pendingReconcileEffects $
+                projectsOperation (Text.unpack pendingProjectionKey) $
+                    node "vm-pending" "vm-orchestrator-1" StepChanged
     containerNode =
         let action = activationPlacement $ node "container" "vm-project-container-2" (if failContainer then StepConflict "ready" "failed" "fixture failure" else StepChanged)
          in observesRecoveryWith fixtureContainerObserver (if failContainer && not failCleanup then action else reversible "container" action)
@@ -1662,10 +1704,45 @@ fixtureContainerObserver =
                     then RecoveryEffectAbsent
                     else RecoveryInconclusive "the fixture has not verified the container effect's absence"
 
+pendingProjectionKey :: Text.Text
+pendingProjectionKey = "project:vm-pending/alias"
+
 node :: String -> String -> StepObservation -> Step
 node name frame observation =
     projectStep (stepId name) ProjectManagedReverse name (StepFrame frame frame) $ \execution -> do
         markerRoot <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_ROOT"
+        when (name == "vm-extra" && maybe False (isInfixOf "recursive-effect-request") markerRoot) $ do
+            gate <- stepExecutionPreparedGate execution >>= maybe (assertFailure "the fixture effect gate is absent") pure
+            Prepared.preparedGateEffect gate @?= Just
+                (Prepared.GateUnknownPhase "ReservationOutcomeUnknown", Prepared.GateCallDigest "fixture-vm-effect")
+            phase@(Prepared.GateUnknownPhase coordinate) <-
+                expectRight (Prepared.managedPhaseUnknown "provisioned" "running")
+            advanced <- withStepExecutionEffectSuccessor execution coordinate "fixture-vm-ready" $ \successor -> do
+                Prepared.preparedGateEffect successor @?= Just
+                    (phase, Prepared.GateCallDigest "fixture-vm-ready")
+                assertBool "readiness advances the provision gate"
+                    (Prepared.preparedGateJournalVersion successor > Prepared.preparedGateJournalVersion gate)
+                observed <- stepExecutionPreparedGate execution
+                observed @?= Just successor
+            advanced @?= Right ()
+        when (name == "vm-pending") $ do
+            initial <- stepExecutionPreparedGate execution >>= maybe (assertFailure "missing pending own gate") pure
+            let phase = "ReservationOutcomeUnknown"
+                bind operation = requestStepPendingEffectKernel execution operation phase
+                exact gate digest = Prepared.preparedGateEffect gate @?=
+                    Just (Prepared.GateUnknownPhase phase, Prepared.GateCallDigest digest)
+            untaken <- bind pendingProjectionKey "fixture-alias"
+            untaken @?= Left "the step has no live effect gate"
+            previousProjection <- stepExecutionTakeProjectedGate execution pendingProjectionKey
+                >>= maybe (assertFailure "missing pending projection") pure
+            alias <- expectRight =<< bind pendingProjectionKey "fixture-alias"
+            exact alias "fixture-alias"
+            Prepared.preparedGateAttempt alias @?= Prepared.preparedGateAttempt previousProjection + 1
+            stepExecutionPreparedGate execution >>= (@?= Just initial)
+            own <- expectRight =<< bind (stepExecutionOperationKey execution) "fixture-own"
+            exact own "fixture-own"
+            Prepared.preparedGateAttempt own @?= Prepared.preparedGateAttempt initial + 1
+            stepExecutionPreparedGate execution >>= (@?= Just own)
         when (name `elem` ["vm", "container"]) $
             mapM_ (\root -> appendFile (root </> "forward-frames") (frame <> "\n")) markerRoot
         blockContainer <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_BLOCK_CONTAINER"
@@ -1792,12 +1869,19 @@ stepId :: String -> ProjectStepId
 stepId = either error id . projectStepId
 
 passingSuite :: TestSuite
-passingSuite = TestSuite (pure (Right ())) (\_ _ -> pure ()) [Case (either (error . show) id (mkCaseId "ok")) AssertOnce] (\_ _ -> pure Pass) (pure ())
+passingSuite = TestSuite (pure (Right ())) (\_ _ -> pure ()) [Case (either (error . show) id (mkCaseId "ok")) AssertOnce] (\_ _ -> pure AssertionPass) (pure ())
 
 fixtureTestInit :: a -> Fixture.TestConfig
 fixtureTestInit _ = Fixture.defaultTestConfig (Fixture.Resources 1 "1GiB" "1GiB")
 
-fixtureAssemble :: forall projectId scope. AssemblyRequest projectId Fixture.TestConfig Text.Text scope -> ConfigAssembly scope (Fixture.ProjectConfig scope)
-fixtureAssemble request = case request of
+{- | The executable's own project identity, which a Harness context must name; the fixture's
+Production assembly keeps its fixed name.
+-}
+{-# NOINLINE harnessProjectIdentity #-}
+harnessProjectIdentity :: Text.Text
+harnessProjectIdentity = unsafePerformIO (normalizeExecutableIdentity <$> getExecutablePath)
+
+fixtureAssemble :: forall projectId scope. FilePath -> AssemblyRequest projectId Fixture.TestConfig Text.Text scope -> ConfigAssembly scope (Fixture.ProjectConfig scope)
+fixtureAssemble root request = case request of
     ProductionAssembly args -> Fixture.projectInit "recursive" args
-    HarnessAssembly _ _ _ _ -> pureConfigAssembly (Fixture.defaultProjectConfig "recursive" "/workspace" HostOrchestrator)
+    HarnessAssembly _ _ _ _ -> pureConfigAssembly (Fixture.defaultProjectConfig harnessProjectIdentity (Text.pack root) HostOrchestrator)

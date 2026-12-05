@@ -28,12 +28,12 @@ import Data.Bits (xor)
 import qualified Data.ByteString.Char8 as ByteString
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.List (nub)
-import Data.Word (Word64)
 import qualified Data.Text as Text
-import HostBootstrap.Ensure.Colima.Backend.Resolver (TrustedAppleToolchain, TrustedAppleBrew, TrustedResolverResult (..))
-import HostBootstrap.Reconcile.Error (ReconcileError (Failure, Unsupported), FailureDetail (FailureDetail), UnsupportedDetail (UnsupportedDetail), RecoveryDisposition (ReprobeBeforeRetry))
+import Data.Word (Word64)
 import HostBootstrap.Effect.Run (CapturedRun (..))
+import HostBootstrap.Ensure.Colima.Backend.Resolver (TrustedAppleBrew, TrustedAppleToolchain, TrustedResolverResult (..))
 import HostBootstrap.Ownership.Object (ObjectIdentity, objectIdentityBytes)
+import HostBootstrap.Reconcile.Error (FailureDetail (FailureDetail), ReconcileError (Failure, Unsupported), RecoveryDisposition (ReprobeBeforeRetry), UnsupportedDetail (UnsupportedDetail))
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (isAbsolute, normalise, splitDirectories)
 import qualified System.FilePath.Posix as Posix
@@ -60,8 +60,9 @@ colimaCleanupCompletion released checked = case released of
     Left fault -> Left fault
     Right () -> Right (either Just (const Nothing) checked)
 
--- | A command that ran retains its complete capture even if standing changes.
--- The optional refusal describes post-call ownership/toolchain revalidation.
+{- | A command that ran retains its complete capture even if standing changes.
+The optional refusal describes post-call ownership/toolchain revalidation.
+-}
 data ColimaDockerRun = ColimaDockerRun
     { colimaDockerCapturedRun :: CapturedRun
     , colimaDockerPostFailure :: Maybe String
@@ -191,9 +192,10 @@ classifyDockerContextListing run = do
     let names = map dockerContextName values
     if not (all validListingName names)
         then Left ColimaReportShape
-        else if length (nub names) /= length names
-            then Left ColimaReportDuplicate
-            else Right names
+        else
+            if length (nub names) /= length names
+                then Left ColimaReportDuplicate
+                else Right names
 
 classifyDockerContextInspect :: CapturedRun -> Either ColimaReportFault Aeson.Value
 classifyDockerContextInspect run

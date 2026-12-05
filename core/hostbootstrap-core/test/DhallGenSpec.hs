@@ -447,7 +447,9 @@ budgetCases =
         testCase label $ withRoot $ \root -> do
             cp <- corePath root
             let expression =
-                    "let C = " <> cp <> " in C.fitsWithin ("
+                    "let C = "
+                        <> cp
+                        <> " in C.fitsWithin ("
                         <> renderValue (codec @V.Budget) budget
                         <> ") ("
                         <> renderValue (codec @[V.PodResources]) pods

@@ -44,12 +44,13 @@ of authenticated resolved exposures. The worked demo carries those values lexica
 registry deployment and image push, web readiness, and host-resident accelerator ingress; none reconstructs
 an endpoint from a number.
 
-**Three bindings are weaker than this page's target contract.**
+**Two bindings are weaker than this page's target contract.**
 
-- The demo's blob-route observation carries runtime information only in its status and in whether a
-  `Location` was issued. `parseBlobRouteAnswer` copies the service, port, runtime identity, and revision
-  from the plan, so the identity comparisons in settlement always pass, and nothing in the registry's
-  answer identifies the registry, store, plan, or revision (see [Runtime admission](#runtime-admission)).
+- The blob-route observation is built by `blobRouteObservation` from a relay inspection run for the probe and
+  from the probe's answer, so the identity comparisons in settlement compare the plan with a fresh
+  inspection. An in-cluster plan, which has no relay to inspect, uses `clusterBlobRouteObservation`, which
+  takes the plan's own service and port and carries no runtime identity (see
+  [Runtime admission](#runtime-admission)).
 - The demo renders the registry's S3 `regionendpoint` from `objectStoreClusterEndpoint`, a second mint of
   the same literal the plan's store endpoint is minted from, not from `registryPlanStore`. The plan and the
   rendered registry configuration therefore agree by convention only.
@@ -57,10 +58,8 @@ an endpoint from a number.
   revision `1`. A replacement plan at the same revision is not distinguished from its predecessor.
 
 The [composition-and-network-algebra phase](../../DEVELOPMENT_PLAN/phase-21-composition-and-network-algebra.md)
-owns the core side of all three gaps: an observation producer that takes the dialled exposure from a fresh
-relay inspection and the status and `Location` from the probe's answer, a store-address renderer that reads
-`registryPlanStore`, and the revision rule. The
-[worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns the demo's adoption of the first two.
+owns the remaining core gap, the revision rule. The
+[worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns the demo's adoption of the store-address renderer.
 
 The [composition-and-network-algebra phase](../../DEVELOPMENT_PLAN/phase-21-composition-and-network-algebra.md)
 owns the generic reachability/delivery algebra, the finalized registry plan, and the blob-route observation
@@ -162,7 +161,8 @@ scope. `Exposure` is opaque and carries five indices — its network scope, then
 scope, plan, cluster, and service — so a value minted for one plan or cluster
 generation cannot be spent against another. `exposureEndpoint`, `exposurePort`, `exposureService`,
 and `exposureRuntimeIdentity` are its readers; a `localhost` authority supplied as text cannot become
-one, because the only mints are the two below.
+one, because the only mints are the three below: the two local mints `resolvedHostExposure` and
+`resolvedVmExposure`, and the cluster mint `clusterServiceExposure`.
 
 | Mint | Produces | Retains |
 |---|---|---|
@@ -255,30 +255,32 @@ before image push. The target contract is that, before image push, the interpret
 
 The demo meets the first three and not the fourth. Its probe dials the resolved exposure, uploads a canary
 blob through the registry (which succeeds only if the registry can write to its store), and then issues a
-non-following blob `HEAD`. It reads two facts from the answer: the HTTP status, and whether a `Location`
-was issued. `parseBlobRouteAnswer` builds the `BlobRouteObservation` from those two facts and from fields
-copied from the plan: the service, `Port`, and runtime identity triple from `registryPlanExposure`, the
-revision from `registryPlanRevision`, and, for any `Location`, the scope of `registryPlanStore`, by
-assumption rather than by resolving the authority.
+non-following blob `HEAD`. It reads two facts from the answer: the HTTP status, and the `Location` authority
+when one was issued. `blobRouteObservation` builds the `BlobRouteObservation` from those two facts, from a relay
+inspection run for the probe (the service, dialled `Port`, and `RuntimeIdentity` of relay, generation, and
+operation), and from the plan's revision. An unreadable answer is `BlobRouteUnreadable`.
 
 `settleBlobRoute` mints a `ReadyBlobRoute` from an observation and refuses, in order: an
 `ApiVersionProbe` rather than a `BlobHeadProbe` is `BlobRouteNotABlobProbe`, because a bare `GET /v2/`
 proves only that the registry HTTP process is serving; a revision other than the plan's is
 `BlobRouteStaleRevision`; and a different service, runtime identity, port, or delivery outcome is a
 `BlobRouteMismatch`. A redirect is acceptable only for a plan whose delivery is `RedirectBlobs`, and only
-to the planned authority in the planned scope; a proxying plan needs a `2xx` status and no `Location`.
-Against the demo's observation the service, identity, port, and revision comparisons always pass, because
-both sides come from the plan; the comparisons that carry runtime information are the status and the
-presence of a `Location`.
+to the planned authority, whose scope follows from the plan's `Reachability` witness; a proxying plan needs a
+`2xx` status and no `Location`. The service, identity, and port comparisons carry runtime information because
+the observation's side comes from an inspection run for the probe.
 
-`readyBlobRouteRevision` reads the settled revision back. The witness holds only that revision; its type
-indices name the client and store scopes, the lifecycle scope, plan, cluster, and service, not the store
-endpoint. The revision is compared once, at settlement, and the consumer does not re-check it.
+`readyBlobRouteRevision` reads the settled revision back. The witness names the plan it was settled for: the
+revision, store authority, delivery, service, published port, and the exposure's runtime identity (relay,
+cluster generation, ownership operation). `readyBlobRouteFor plan route` accepts the witness only against
+that plan and refuses any other with `BlobRouteStalePlan` naming the first differing field, so a
+replacement plan that keeps the revision but changes the store or the runtime identity does not accept it.
+The revision itself is only required to be strictly positive; telling replacements apart is the witness
+identity's job.
 
-The demo's `pushImageBlob` takes the `ReadyBlobRoute` as an argument, so a push cannot be written without a
-settled witness carrying the same type indices; it does not read the witness's value. The pushed image
-reference is a plain string the push step builds from `registryEndpoint` of the same plan, so the binding
-between the proved route and the pushed endpoint is held by that step's code, not by a type.
+The demo's `pushImageBlob` takes the plan and the `ReadyBlobRoute`, calls `readyBlobRouteFor` before it
+pushes, and refuses on a stale plan. The pushed image reference is a plain string the push step builds from
+`registryEndpoint` of the same plan, so the binding between the proved route and the pushed endpoint is held
+by that step's code and the `readyBlobRouteFor` check.
 
 The probe sequence is rendered by four additive Lift leaves with fixed argv: upload-session `POST`,
 octet-stream `PATCH`, digest-completing `PUT`, and non-following blob `HEAD`. Tests pin every argument,

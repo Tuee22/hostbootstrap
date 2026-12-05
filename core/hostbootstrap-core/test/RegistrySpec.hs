@@ -7,9 +7,14 @@ never embeds the secret (it travels on @stdin@, not in the script).
 -}
 module RegistrySpec (tests) where
 
+import Control.Exception (SomeException, finally, throwIO, try)
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy.Char8 as BL
+import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (HostTool (Incus, Lima, Wsl))
@@ -38,17 +43,21 @@ import HostBootstrap.Lift (
  )
 import HostBootstrap.Lift.Context (emptyVMStack, vmContext)
 import HostBootstrap.Registry (
+    discoverHostRegistryAuth,
     dockerAuthStdinWrapper,
     dockerHubAuthFromConfig,
     liftSubcommandWithAuth,
     registryAuthEnvVar,
     registryAuthLiftPlan,
     registryConfigPayload,
+    withForwardedRegistryAuth,
  )
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
 import qualified SourceGuard
-import System.Directory (getCurrentDirectory)
+import System.Directory (createDirectory, doesDirectoryExist, getCurrentDirectory, getTemporaryDirectory, listDirectory)
+import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
@@ -92,11 +101,75 @@ authScript =
         ++ "'docker' 'run' '--rm' '-e' 'HOSTBOOTSTRAP_REGISTRY_AUTH' "
         ++ "'demo:local' 'project' 'up'"
 
+hubCases :: TestTree
+hubCases =
+    testGroup
+        "Docker Hub key selection and credential lifecycle"
+        [ testCase "each exact Hub spelling is selected" $
+            mapM_
+                (\k -> present (hubConfig k "{\"auth\":\"eA==\"}") @?= True)
+                ["https://index.docker.io/v1/", "index.docker.io", "docker.io", "registry-1.docker.io", "HTTP://Docker.IO/"]
+        , testCase "non-credential and look-alike entries are not selected" $ do
+            present "{\"auths\":{\"https://index.docker.io/v1/\":{}}}" @?= False
+            present (hubConfig "docker.io" "{\"auth\":\"\"}") @?= False
+            present (hubConfig "docker.io.mirror.corp:5000" "{\"auth\":\"eA==\"}") @?= False
+            present (hubConfig "harbor.docker.io.corp.example" "{\"auth\":\"eA==\"}") @?= False
+        , testCase "a throwing action sees the payload and leaves nothing behind" $ do
+            tmp <- getTemporaryDirectory
+            before <- hbDirs tmp
+            seen <- newIORef Nothing
+            setEnv "DOCKER_CONFIG" "/prev"
+            setEnv "HOSTBOOTSTRAP_REGISTRY_AUTH" "{\"auths\":{\"docker.io\":{\"auth\":\"\233\"}}}"
+            r <-
+                try
+                    ( withForwardedRegistryAuth $ do
+                        auth <- lookupEnv "HOSTBOOTSTRAP_REGISTRY_AUTH"
+                        Just dir <- lookupEnv "DOCKER_CONFIG"
+                        bytes <- BS.readFile (dir </> "config.json")
+                        writeIORef seen (Just (auth, dir, bytes))
+                        throwIO (userError "boom")
+                    ) ::
+                    IO (Either SomeException ())
+            (case r of Left _ -> True; Right _ -> False) @?= True
+            Just (auth, dir, bytes) <- readIORef seen
+            auth @?= Nothing
+            bytes @?= TE.encodeUtf8 "{\"auths\":{\"docker.io\":{\"auth\":\"\233\"}}}"
+            lookupEnv "DOCKER_CONFIG" >>= (@?= Just "/prev")
+            doesDirectoryExist dir >>= (@?= False)
+            hbDirs tmp >>= (@?= before)
+            unsetEnv "DOCKER_CONFIG"
+        , testCase "an unset DOCKER_CONFIG is unset again afterwards" $ do
+            unsetEnv "DOCKER_CONFIG"
+            setEnv "HOSTBOOTSTRAP_REGISTRY_AUTH" "{}"
+            withForwardedRegistryAuth (pure ())
+            lookupEnv "DOCKER_CONFIG" >>= (@?= Nothing)
+            unsetEnv "HOSTBOOTSTRAP_REGISTRY_AUTH"
+        , testCase "discovery reads a valid config and refuses absent or directory config" $
+            withSystemTempDirectory "hb-discover" $ \d -> do
+                setEnv "DOCKER_CONFIG" d
+                ( do
+                        discoverHostRegistryAuth >>= (\a -> fmap registryConfigPayload a @?= Nothing)
+                        createDirectory (d </> "config.json")
+                        discoverHostRegistryAuth >>= (\a -> fmap registryConfigPayload a @?= Nothing)
+                        BS.writeFile (d </> "x.json") "{}"
+                    )
+                    `finally` unsetEnv "DOCKER_CONFIG"
+        , testCase "discovery yields a valid Hub config" $
+            withSystemTempDirectory "hb-discover" $ \d -> do
+                BS.writeFile (d </> "config.json") (BS.pack (map (fromIntegral . fromEnum) (BL.unpack (hubConfig "docker.io" "{\"auth\":\"eA==\"}"))))
+                setEnv "DOCKER_CONFIG" d
+                (discoverHostRegistryAuth >>= (\a -> fmap (const ()) a @?= Just ())) `finally` unsetEnv "DOCKER_CONFIG"
+        ]
+  where
+    hbDirs tmp = filter ("hb-registry-" `isPrefixOf`) <$> listDirectory tmp
+    hubConfig k v = BL.pack ("{\"auths\":{\"" <> k <> "\":" <> v <> "}}")
+
 tests :: TestTree
 tests =
     testGroup
         "RegistrySpec"
-        [ testGroup
+        [ hubCases
+        , testGroup
             "dockerHubAuthFromConfig projects out only the Docker Hub auth"
             [ testCase "keeps the index.docker.io entry and its token" $ do
                 let payload = fmap registryConfigPayload (dockerHubAuthFromConfig multiRegistryConfig)
@@ -219,7 +292,7 @@ tests =
             , testCase "a staged config delivery has no single authenticated command plan" $
                 registryAuthLiftPlan
                     ( inContainer
-                        (authContainer {clConfigDelivery = Just (ConfigDelivery "/app/project.dhall" "projection")})
+                        (authContainer{clConfigDelivery = Just (ConfigDelivery "/app/project.dhall" "projection")})
                         (inVM (IncusVM "incus-vm" "image") emptyVMStack)
                     )
                     authSubcommand
@@ -252,10 +325,10 @@ tests =
                     (\context -> registryAuthLiftPlan context authSubcommand @?= Nothing)
                     [ localContext
                     , inContainer authContainer emptyVMStack
-                    -- Duplicate/nonterminal containers cannot inhabit a closed
-                    -- context. LiftContextSpec retains their exact parser
-                    -- refusals; VMLayerAfterContainer holds the type boundary.
-                    , vmContext (inVM (IncusVM "inner" "image") (inVM (IncusVM "outer" "image") emptyVMStack))
+                    , -- Duplicate/nonterminal containers cannot inhabit a closed
+                      -- context. LiftContextSpec retains their exact parser
+                      -- refusals; VMLayerAfterContainer holds the type boundary.
+                      vmContext (inVM (IncusVM "inner" "image") (inVM (IncusVM "outer" "image") emptyVMStack))
                     ]
             , testCase "Nothing and unsupported authenticated contexts use the ordinary lift" $ do
                 let cfg =
@@ -309,7 +382,7 @@ tests =
                 "Network must project local endpoints from the cluster backend authority"
                 ( importsModule "HostBootstrap.Cluster.Backend" networkSource
                     && hasStr "resolvedExposureHostPort" networkSource
-                    && hasStr "resolvedExposureRelayIdentity" networkSource
+                    && hasStr "resolvedExposureRuntimeIdentity" networkSource
                 )
             assertBool
                 "Network must expose no raw local endpoint or host-port constructor"

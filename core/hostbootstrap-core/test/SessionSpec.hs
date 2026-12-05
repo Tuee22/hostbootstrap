@@ -92,7 +92,6 @@ import HostBootstrap.Lifecycle.Mode (
     withTeardownLifecycleCursor,
  )
 import HostBootstrap.Lifecycle.Prepared (decodeFields, encodeFields)
-import qualified TestPreparedGate as PreparedEffect
 import qualified HostBootstrap.Lifecycle.Prepared as Prepared
 import HostBootstrap.Lifecycle.Session hiding (
     AcquisitionJournal,
@@ -194,15 +193,15 @@ import HostBootstrap.Substrate (
 import qualified PrepareFixture
 import qualified SourceGuard
 import System.Directory (
+    Permissions (writable),
     copyFile,
     createDirectoryIfMissing,
     doesDirectoryExist,
     doesFileExist,
-    listDirectory,
     getPermissions,
-    setPermissions,
-    Permissions (writable),
+    listDirectory,
     removePathForcibly,
+    setPermissions,
  )
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitSuccess, exitWith)
@@ -213,6 +212,8 @@ import System.Info (os)
 import System.Process (readProcessWithExitCode)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase, (@?=))
+import qualified TestPreparedFixture
+import qualified TestPreparedGate as PreparedEffect
 import Unsafe.Coerce (unsafeCoerce)
 
 plan :: Text
@@ -400,24 +401,30 @@ tests =
         , testCase "the transaction testing unit exposes only descriptor data" $ do
             description <- SourceGuard.readPackageDescription
             let requiredStanza name =
-                    maybe (assertFailure ("missing stanza: " <> name)) pure
+                    maybe
+                        (assertFailure ("missing stanza: " <> name))
+                        pure
                         (SourceGuard.namedStanza name description)
                 transactionModule = "HostBootstrap.Lifecycle.Transaction"
             testingUnit <- requiredStanza "library lifecycle-transaction-internal"
             SourceGuard.fieldValues "visibility" testingUnit @?= ["private"]
             SourceGuard.fieldModules "exposed-modules" testingUnit
                 @?= ["HostBootstrap.Lifecycle.Session.Testing"]
-            assertBool "the testing unit retains its hidden Transaction implementation"
+            assertBool
+                "the testing unit retains its hidden Transaction implementation"
                 (transactionModule `elem` SourceGuard.fieldModules "other-modules" testingUnit)
             implementation <- requiredStanza "library handoff-implementation-internal"
             owners <- either assertFailure pure (SourceGuard.mainImplementationOwners description)
             lookup transactionModule owners @?= Just "library handoff-implementation-internal"
-            assertBool "the production unit retains its own hidden Transaction implementation"
+            assertBool
+                "the production unit retains its own hidden Transaction implementation"
                 (transactionModule `elem` SourceGuard.fieldModules "other-modules" implementation)
-            assertBool "the production unit does not expose Transaction"
+            assertBool
+                "the production unit does not expose Transaction"
                 (transactionModule `notElem` SourceGuard.fieldModules "exposed-modules" implementation)
             publicModules <- either assertFailure pure (SourceGuard.effectiveMainExposedModules description)
-            assertBool "the main library does not expose Transaction"
+            assertBool
+                "the main library does not expose Transaction"
                 (transactionModule `notElem` publicModules)
         , testGroup "encoded record identities" encodedRecordIdentityTests
         ]
@@ -501,7 +508,9 @@ acquisitionJournalTests =
             recordKeyText key
                 @?= "acquisition."
                     <> installedProjectName project
-                    <> recordTupleSeparator <> "production" <> recordTupleSeparator
+                    <> recordTupleSeparator
+                    <> "production"
+                    <> recordTupleSeparator
                     <> Text.pack (show (brokerEpochWord (rootAuthorityEpoch root)))
             evidence
                 @?= AcquisitionEvidence
@@ -1034,8 +1043,9 @@ lifecycleCursorTests :: [TestTree]
 lifecycleCursorTests =
     [ testCase "the reservation bridge refuses a foreign journal against the independently verified executable identity" foreignProjectReservationCase
     , testCase "actual command and cursor origins match their own reservations and refuse a foreign cursor" $
-        let graph _store frame = either (error . show) id $
-                mkStepPlan [contextInitStep "origin predicate" frame (const (pure StepChanged))]
+        let graph _store frame =
+                either (error . show) id $
+                    mkStepPlan [contextInitStep "origin predicate" frame (const (pure StepChanged))]
          in Fixture.withFixtureRootChainEvidence graph $ \_store _plan authority cursor ->
                 Fixture.withFixtureRootChainEvidence graph $ \_foreignStore _foreignPlan foreignAuthority foreignCursor ->
                     ( lifecycleCursorMatchesCommandAuthority authority cursor
@@ -1529,8 +1539,8 @@ lifecycleCursorTests =
                     assertLifecycleRefusalNoMutation
                         store
                         replayCallbacks
-                        (== SessionStaleCursorVersion (lifecycleCursorRecordVersion prepareCursor) (cursorEvidenceVersion resumedExecute)) $
-                        withExecuteLifecycleCursor prepareCursor (countingCallback replayCallbacks)
+                        (== SessionStaleCursorVersion (lifecycleCursorRecordVersion prepareCursor) (cursorEvidenceVersion resumedExecute))
+                        $ withExecuteLifecycleCursor prepareCursor (countingCallback replayCallbacks)
                     withLifecycleCursor
                         journal
                         frame
@@ -1543,8 +1553,8 @@ lifecycleCursorTests =
                             assertLifecycleRefusalNoMutation
                                 store
                                 replayCallbacks
-                                (== SessionStaleCursorVersion (lifecycleCursorRecordVersion executeCursor) (cursorEvidenceVersion teardownEvidence)) $
-                                withTeardownLifecycleCursor executeCursor (countingCallback replayCallbacks)
+                                (== SessionStaleCursorVersion (lifecycleCursorRecordVersion executeCursor) (cursorEvidenceVersion teardownEvidence))
+                                $ withTeardownLifecycleCursor executeCursor (countingCallback replayCallbacks)
                         )
                         >>= expect
                 >>= expect
@@ -1575,8 +1585,8 @@ lifecycleCursorTests =
                             assertLifecycleRefusalNoMutation
                                 store
                                 callbacks
-                                (== SessionCursorBindingMismatch "durable binding" "exact acquisition and frame binding" "different binding") $
-                                withCurrentLifecycleCursor
+                                (== SessionCursorBindingMismatch "durable binding" "exact acquisition and frame binding" "different binding")
+                                $ withCurrentLifecycleCursor
                                     freshJournal
                                     frame
                                     Authority.ProjectUp
@@ -2380,7 +2390,8 @@ encodedRecordIdentityTests =
             manifest <- expect =<< inEntry reopened (\session -> verifySessionManifest session plan)
             [ (sessionIdText (manifestSessionId member), manifestSessionOperations member)
               | member <- manifestSessions manifest
-              ] @?= sortOn fst [(sid, [operation]) | (sid, operation) <- identities]
+              ]
+                @?= sortOn fst [(sid, [operation]) | (sid, operation) <- identities]
             manifestOperationCount manifest @?= length identities
             image <- protectedImage reopened
             let operations = Map.keys (Map.filterWithKey (\key _ -> "op." `Text.isPrefixOf` key) image)
@@ -2444,30 +2455,35 @@ journalTests :: [TestTree]
 journalTests =
     [ testCase "rooted durable coordinates remain bounded and distinct at maximum input size" $ do
         let long suffix = Text.replicate 4096 suffix
-            p = long "p"; c = long "c"; f = long "f"; n = long "n"
-        keys <- mapM expect
-            [ rootedFrameSessionKeyKernel p c f
-            , rootedFrameSessionKeyKernel (p <> "x") c f
-            , rootedFrameSessionKeyKernel p (c <> "x") f
-            , rootedFrameSessionKeyKernel p c (f <> "x")
-            , rootedDirectFrameSessionKeyKernel p c f
-            , rootedDirectFrameSessionKeyKernel (p <> "x") c f
-            , rootedDirectFrameSessionKeyKernel p (c <> "x") f
-            , rootedDirectFrameSessionKeyKernel p c (f <> "x")
-            , rootedSettlementKeyKernel p c f "session" n maxBound
-            , rootedSettlementKeyKernel (p <> "x") c f "session" n maxBound
-            , rootedSettlementKeyKernel p (c <> "x") f "session" n maxBound
-            , rootedSettlementKeyKernel p c (f <> "x") "session" n maxBound
-            , rootedSettlementKeyKernel p c f "session" (n <> "x") maxBound
-            , rootedSettlementKeyKernel p c f "other-session" n maxBound
-            , rootedSettlementKeyKernel p c f "session" n (maxBound - 1)
-            , rootedFrameSessionKeyKernel "ab" "c" "f"
-            , rootedFrameSessionKeyKernel "a" "bc" "f"
-            , rootedSettlementKeyKernel "ab" "c" "f" "session" "n" 1
-            , rootedSettlementKeyKernel "a" "bc" "f" "session" "n" 1
-            , rootedFrameSessionKeyKernel "p" "c" "f"
-            , rootedSettlementKeyKernel "p" "c" "f" "session" "n" 1
-            ]
+            p = long "p"
+            c = long "c"
+            f = long "f"
+            n = long "n"
+        keys <-
+            mapM
+                expect
+                [ rootedFrameSessionKeyKernel p c f
+                , rootedFrameSessionKeyKernel (p <> "x") c f
+                , rootedFrameSessionKeyKernel p (c <> "x") f
+                , rootedFrameSessionKeyKernel p c (f <> "x")
+                , rootedDirectFrameSessionKeyKernel p c f
+                , rootedDirectFrameSessionKeyKernel (p <> "x") c f
+                , rootedDirectFrameSessionKeyKernel p (c <> "x") f
+                , rootedDirectFrameSessionKeyKernel p c (f <> "x")
+                , rootedSettlementKeyKernel p c f "session" n maxBound
+                , rootedSettlementKeyKernel (p <> "x") c f "session" n maxBound
+                , rootedSettlementKeyKernel p (c <> "x") f "session" n maxBound
+                , rootedSettlementKeyKernel p c (f <> "x") "session" n maxBound
+                , rootedSettlementKeyKernel p c f "session" (n <> "x") maxBound
+                , rootedSettlementKeyKernel p c f "other-session" n maxBound
+                , rootedSettlementKeyKernel p c f "session" n (maxBound - 1)
+                , rootedFrameSessionKeyKernel "ab" "c" "f"
+                , rootedFrameSessionKeyKernel "a" "bc" "f"
+                , rootedSettlementKeyKernel "ab" "c" "f" "session" "n" 1
+                , rootedSettlementKeyKernel "a" "bc" "f" "session" "n" 1
+                , rootedFrameSessionKeyKernel "p" "c" "f"
+                , rootedSettlementKeyKernel "p" "c" "f" "session" "n" 1
+                ]
         mapM_ (\key -> assertBool "a rooted record key exceeded the protected-store bound" (Text.length (recordKeyText key) <= 200)) keys
         length (nub (map recordKeyText keys)) @?= length keys
     , testCase "rooted session rows retain exact opening and attachment" $
@@ -2490,8 +2506,11 @@ journalTests =
             cancelOpenedRootedFrameSessionRecordKernel session missing version "opened"
                 >>= (@?= Left (SessionRecordCorrupt "the rooted frame session row is absent"))
             pure (Right ())
-    , conditionalCase ["SessionSpec", "read-only rooted session"] (os /= "mingw32") "rooted session publication retains the store error"
-        (withStore $ \store -> do
+    , conditionalCase
+        ["SessionSpec", "read-only rooted session"]
+        (os /= "mingw32")
+        "rooted session publication retains the store error"
+        ( withStore $ \store -> do
             key <- expect (rootedFrameSessionKeyKernel "lineage" "catalog" "denied")
             attachKey <- expect (rootedFrameSessionKeyKernel "lineage" "catalog" "attach-denied")
             (openedVersion, _) <- expect =<< inEntry store (\session -> openRootedFrameSessionRecordKernel session attachKey "opened")
@@ -2532,12 +2551,17 @@ journalTests =
                 pure (Right ())
     , testCase "a retained older permit cannot advance the journal a second time" $
         withStore $ \store -> do
-            (old, live) <- expect =<< inEntry store (\s -> do
-                permit <- expect' =<< openProjectJournal s plan
-                withEpoch s $ \epoch -> do
-                    (sess, afterOpen) <- expect' =<< openOperationSession s epoch plan "session-a" permit
-                    afterClose <- expect' =<< closeOperationSession s sess afterOpen
-                    pure (Right (permit, afterClose)))
+            (old, live) <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \s -> do
+                            permit <- expect' =<< openProjectJournal s plan
+                            withEpoch s $ \epoch -> do
+                                (sess, afterOpen) <- expect' =<< openOperationSession s epoch plan "session-a" permit
+                                afterClose <- expect' =<< closeOperationSession s sess afterOpen
+                                pure (Right (permit, afterClose))
+                        )
             manifest <- expect =<< inEntry store (\s -> verifySessionManifest s plan)
             [(sessionIdText (manifestSessionId member), manifestSessionIsOpen member) | member <- manifestSessions manifest]
                 @?= [("session-a", False)]
@@ -2551,11 +2575,16 @@ journalTests =
                 (() <$) <$> openOperationSession s epoch plan "session-b" live
     , testCase "a session open wins against a close presented the same permit" $
         withStore $ \store -> do
-            (old, successor) <- expect =<< inEntry store (\s -> do
-                permit <- expect' =<< openProjectJournal s plan
-                withEpoch s $ \epoch -> do
-                    (_, next) <- expect' =<< openOperationSession s epoch plan "session-a" permit
-                    pure (Right (permit, next)))
+            (old, successor) <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \s -> do
+                            permit <- expect' =<< openProjectJournal s plan
+                            withEpoch s $ \epoch -> do
+                                (_, next) <- expect' =<< openOperationSession s epoch plan "session-a" permit
+                                pure (Right (permit, next))
+                        )
             assertBool "session opening advances the shared version" (projectPermitVersion successor > projectPermitVersion old)
             before <- protectedImage store
             refused <- inEntry store $ \s -> (() <$) <$> beginClosingProject s plan 7 old
@@ -2569,10 +2598,15 @@ journalTests =
             protectedImage store >>= (@?= before)
     , testCase "a close wins against a session open presented the same permit" $
         withStore $ \store -> do
-            old <- expect =<< inEntry store (\s -> do
-                permit <- expect' =<< openProjectJournal s plan
-                _ <- expect' =<< beginClosingProject s plan 7 permit
-                pure (Right permit))
+            old <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \s -> do
+                            permit <- expect' =<< openProjectJournal s plan
+                            _ <- expect' =<< beginClosingProject s plan 7 permit
+                            pure (Right permit)
+                        )
             before <- protectedImage store
             refused <- inEntry store $ \s -> withEpoch s $ \epoch ->
                 (() <$) <$> openOperationSession s epoch plan "session-a" old
@@ -2610,9 +2644,14 @@ journalTests =
         withStore $ \store -> do
             runEntry store $ \s -> (() <$) <$> openProjectJournal s plan
             let otherPlan = "another-project-plan"
-            closing <- expect =<< inEntry store (\s -> do
-                permit <- expect' =<< openProjectJournal s otherPlan
-                beginClosingProject s otherPlan 7 permit)
+            closing <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \s -> do
+                            permit <- expect' =<< openProjectJournal s otherPlan
+                            beginClosingProject s otherPlan 7 permit
+                        )
             before <- protectedImage store
             refused <- inEntry store $ \s -> (() <$) <$> recordClosedProject s plan 7 closing
             refused @?= Left (SessionRecordCorrupt "project is not closing")
@@ -2671,7 +2710,8 @@ releasedIntentOriginTests =
             manifest <- expect =<< inEntry store (\s -> verifySessionManifest s plan)
             [ (sessionIdText (manifestSessionId member), manifestSessionIsOpen member, manifestSessionOperations member)
               | member <- manifestSessions manifest
-              ] @?= [("session-a", True, ["op-1"])]
+              ]
+                @?= [("session-a", True, ["op-1"])]
             manifestOperationCount manifest @?= 1
             live <- expect =<< inEntry store (\s -> openProjectJournal s plan)
             projectPermitVersion live @?= projectPermitVersion successor
@@ -2721,13 +2761,18 @@ releasedIntentOriginTests =
             assertIntentOriginRefusal store sess "op-1" origin permit "absent"
     , testCase "a Released origin cannot name another Released operation" $
         withStore $ \store -> do
-            (SomeOpenSession sess permit, origin) <- expect =<< inEntry store (\s ->
-                withOpenSession s $ \epoch opened afterOpen -> do
-                    fence <- expect =<< establishInitialFence s afterOpen 1
-                    afterOne <- expect =<< recordTerminalOperation s epoch opened fence "op-1" "TeardownOutcomeUnknown" "Released" afterOpen
-                    observed <- expect =<< readReleasedIntentOrigin s opened "op-1"
-                    afterTwo <- expect =<< recordTerminalOperation s epoch opened fence "op-2" "TeardownOutcomeUnknown" "Released" afterOne
-                    pure (Right (SomeOpenSession opened afterTwo, observed)))
+            (SomeOpenSession sess permit, origin) <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \s ->
+                            withOpenSession s $ \epoch opened afterOpen -> do
+                                fence <- expect =<< establishInitialFence s afterOpen 1
+                                afterOne <- expect =<< recordTerminalOperation s epoch opened fence "op-1" "TeardownOutcomeUnknown" "Released" afterOpen
+                                observed <- expect =<< readReleasedIntentOrigin s opened "op-1"
+                                afterTwo <- expect =<< recordTerminalOperation s epoch opened fence "op-2" "TeardownOutcomeUnknown" "Released" afterOne
+                                pure (Right (SomeOpenSession opened afterTwo, observed))
+                        )
             (firstKey, first, firstTarget) <- sessionOperationRecord store sess "op-1"
             (secondKey, second, secondTarget) <- sessionOperationRecord store sess "op-2"
             assertBool "the actual operation keys differ" (firstKey /= secondKey)
@@ -2771,11 +2816,15 @@ releasedIntentOriginTests =
 -- These are genuine journal transitions; no provider/backend release is claimed.
 terminalSessionFixture :: ProtectedStore -> Text -> Text -> IO SomeOpenSession
 terminalSessionFixture store unknownPhase observedPhase =
-    expect =<< inEntry store (\session ->
-        withOpenSession session $ \epoch sess permit -> do
-            fence <- expect =<< establishInitialFence session permit 1
-            next <- expect =<< recordTerminalOperation session epoch sess fence "op-1" unknownPhase observedPhase permit
-            pure (Right (SomeOpenSession sess next)))
+    expect
+        =<< inEntry
+            store
+            ( \session ->
+                withOpenSession session $ \epoch sess permit -> do
+                    fence <- expect =<< establishInitialFence session permit 1
+                    next <- expect =<< recordTerminalOperation session epoch sess fence "op-1" unknownPhase observedPhase permit
+                    pure (Right (SomeOpenSession sess next))
+            )
 
 recordTerminalOperation ::
     ProtectedSession session ->
@@ -2891,12 +2940,17 @@ closedSessionRefusalCase ::
 closedSessionRefusalCase name action =
     testCase name $
         withStore $ \store -> do
-            (sess, live) <- expect =<< inEntry store (\s -> do
-                permit <- expect' =<< openProjectJournal s plan
-                withEpoch s $ \epoch -> do
-                    (opened, afterOpen) <- expect' =<< openOperationSession s epoch plan "session-a" permit
-                    afterClose <- expect' =<< closeOperationSession s opened afterOpen
-                    pure (Right (opened, afterClose)))
+            (sess, live) <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \s -> do
+                            permit <- expect' =<< openProjectJournal s plan
+                            withEpoch s $ \epoch -> do
+                                (opened, afterOpen) <- expect' =<< openOperationSession s epoch plan "session-a" permit
+                                afterClose <- expect' =<< closeOperationSession s opened afterOpen
+                                pure (Right (opened, afterClose))
+                        )
             before <- protectedImage store
             refused <- inEntry store $ \s -> action s sess live
             refused @?= Left (SessionNotOpen (operationSessionId sess))
@@ -2924,12 +2978,14 @@ fenceTests =
                 , "rotateFence :: ProtectedSession session -> ProjectPermit scope planId -> FenceEpoch scope planId -> IO (Either SessionError (FenceEpoch scope planId))"
                 , "currentFence :: ProtectedSession session -> ProjectPermit scope planId -> IO (Either SessionError (FenceEpoch scope planId))"
                 , "fenceOldPermits :: ProtectedSession session -> ProjectPermit scope planId -> IO (Either SessionError (OldPermitsFenced scope planId))"
-                ] $ \declaration ->
+                ]
+                $ \declaration ->
                     SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens declaration) source @?= 1
             definitions <- expect (SourceGuard.haskellDefinitionNames source)
             assertBool "the private held-plan projection is missing" ("projectPermitPlanDigest" `elem` definitions)
-            exports <- maybe (assertFailure "Session has no explicit exports") pure $
-                SourceGuard.moduleExportTokens moduleName source
+            exports <-
+                maybe (assertFailure "Session has no explicit exports") pure $
+                    SourceGuard.moduleExportTokens moduleName source
             assertBool "Session exports the private plan-coordinate getter" ("projectPermitPlanDigest" `notElem` exports)
             SourceGuard.countHaskellTokenSequence ["ProjectPermit", "("] (unwords exports) @?= 0
     , testCase "establishing a fence settles it at the proposed epoch" $
@@ -3142,6 +3198,7 @@ recordedPhaseRows =
     , ("ReservationRetryFenced", Continuable)
     , ("Reserved", Continuable)
     , ("EffectOutcomeUnknown", UnknownDisposition)
+    , ("EffectBindingPending", UnknownDisposition)
     , ("EffectAbsent", FencedRetryable)
     , ("EffectRetryFenced", FencedRetryable)
     , ("ObservedManaged", Settled)
@@ -3196,24 +3253,26 @@ phaseVocabularyParity =
         produced <- expect (SourceGuard.nullaryDataConstructorNames "PersistedJournalPhase" reconcileSource)
         recorded <- expect (SourceGuard.nullaryDataConstructorNames "RecordedPhase" sessionSource)
         let allNames = map (Text.unpack . fst) recordedPhaseRows
-            producerNames = filter (`notElem` ["StepObservedTerminal", "RecoveryAbandoned"]) allNames
-        length allNames @?= 45
-        length (nub allNames) @?= 45
+            sessionOnly = ["EffectBindingPending", "StepObservedTerminal", "RecoveryAbandoned"]
+            producerNames = filter (`notElem` sessionOnly) allNames
+        length allNames @?= 46
+        length (nub allNames) @?= 46
         sort produced @?= sort producerNames
         sort recorded @?= sort allNames
 
 nullaryPhaseReaderTests :: [TestTree]
 nullaryPhaseReaderTests =
     [ testCase "comments, strings and another datatype do not enter the ordered sum" $ do
-        let source = unlines
-                [ "-- data Phase = CommentPretender"
-                , "description = \"data Phase = StringPretender\""
-                , "data Other = OtherFirst | OtherSecond"
-                , "data Phase"
-                , "    = First {- | FalseAlternative -}"
-                , "    | Second"
-                , "    deriving (Eq, Show, Enum, Bounded)"
-                ]
+        let source =
+                unlines
+                    [ "-- data Phase = CommentPretender"
+                    , "description = \"data Phase = StringPretender\""
+                    , "data Other = OtherFirst | OtherSecond"
+                    , "data Phase"
+                    , "    = First {- | FalseAlternative -}"
+                    , "    | Second"
+                    , "    deriving (Eq, Show, Enum, Bounded)"
+                    ]
         SourceGuard.nullaryDataConstructorNames "Phase" source @?= Right ["First", "Second"]
         SourceGuard.nullaryDataConstructorNames "Phase" "data Phase = Only deriving Eq" @?= Right ["Only"]
     , testCase "a missing datatype refuses" $
@@ -3221,7 +3280,8 @@ nullaryPhaseReaderTests =
     , testCase "ambiguous datatype declarations refuse" $
         assertRefused "ambiguous" "data Phase = First\ndata Phase = Second\n"
     , testCase "non-nullary and unfamiliar declaration shapes refuse" $
-        mapM_ (uncurry assertRefused)
+        mapM_
+            (uncurry assertRefused)
             [ ("payload", "data Phase = First Int | Second")
             , ("record", "data Phase = First { field :: Int }")
             , ("GADT", "data Phase where\n    First :: Phase\n")
@@ -3233,7 +3293,8 @@ nullaryPhaseReaderTests =
     , testCase "duplicate constructors refuse" $
         assertRefused "duplicate constructor" "data Phase = First | First deriving (Eq, Show)"
     , testCase "malformed delimiters and trailing alternatives refuse" $
-        mapM_ (uncurry assertRefused)
+        mapM_
+            (uncurry assertRefused)
             [ ("unbalanced deriving", "data Phase = First | Second deriving (Eq, Show")
             , ("trailing alternative", "data Phase = First | Second |")
             , ("extra deriving tokens", "data Phase = First deriving (Eq) Other")
@@ -3306,9 +3367,14 @@ preparedFixtureAddressTests =
                     record <- readRequiredRecord store key
                     protectedRecordBytes record @?= "EffectOutcomeUnknown\t" <> TextEncoding.encodeUtf8 requestedSession <> "\t3\t4"
                     recordVersionWord (protectedRecordVersion record) @?= 1
-                    ( Prepared.preparedGatePlan gate, Prepared.preparedGateOperation gate, Prepared.preparedGateSession gate
-                        , Prepared.preparedGateFence gate, Prepared.preparedGateAttempt gate, Prepared.preparedGateJournalVersion gate
-                        ) @?= (requestedPlan, requestedOperation, requestedSession, 3, 4, recordVersionWord (protectedRecordVersion record))
+                    ( Prepared.preparedGatePlan gate
+                        , Prepared.preparedGateOperation gate
+                        , Prepared.preparedGateSession gate
+                        , Prepared.preparedGateFence gate
+                        , Prepared.preparedGateAttempt gate
+                        , Prepared.preparedGateJournalVersion gate
+                        )
+                        @?= (requestedPlan, requestedOperation, requestedSession, 3, 4, recordVersionWord (protectedRecordVersion record))
                     modifyIORef' observedKeys (<> map recordKeyText keys)
             )
             coordinates
@@ -3330,9 +3396,14 @@ preparedFixtureAddressTests =
                     protectedRecordBytes record
                         @?= "EffectOutcomeUnknown\t" <> TextEncoding.encodeUtf8 requestedSession <> "\t3\t" <> ByteStringChar8.pack (show attempt)
                     recordVersionWord (protectedRecordVersion record) @?= version
-                    ( Prepared.preparedGatePlan gate, Prepared.preparedGateOperation gate, Prepared.preparedGateSession gate
-                        , Prepared.preparedGateFence gate, Prepared.preparedGateAttempt gate, Prepared.preparedGateJournalVersion gate
-                        ) @?= (requestedPlan, requestedOperation, requestedSession, 3, attempt, recordVersionWord (protectedRecordVersion record))
+                    ( Prepared.preparedGatePlan gate
+                        , Prepared.preparedGateOperation gate
+                        , Prepared.preparedGateSession gate
+                        , Prepared.preparedGateFence gate
+                        , Prepared.preparedGateAttempt gate
+                        , Prepared.preparedGateJournalVersion gate
+                        )
+                        @?= (requestedPlan, requestedOperation, requestedSession, 3, attempt, recordVersionWord (protectedRecordVersion record))
                     pure record
             initialRecord <- inspect initial 4 1
             successor <- nextGate
@@ -3355,20 +3426,183 @@ prepareTests =
                     recorded <- expect =<< readTransactionRecord session key
                     target <- maybe (assertFailure "the effect record is missing") pure recorded
                     transactionRecordPayload target @?= encodeFields ["ReservationOutcomeUnknown", sessionIdText (operationSessionId sess), "1", "1", "call-digest"]
-                    PreparedEffect.preparedGateEffect gate @?= Just
-                        (PreparedEffect.GateUnknownPhase "ReservationOutcomeUnknown", PreparedEffect.GateCallDigest "call-digest")
-                    pure (Right next)
+                    PreparedEffect.preparedGateEffect gate
+                        @?= Just
+                            (PreparedEffect.GateUnknownPhase "ReservationOutcomeUnknown", PreparedEffect.GateCallDigest "call-digest")
+                    let unexpected _ _ =
+                            assertFailure "an invalid predecessor prepared a successor" >> pure (Right ())
+                        changedDigest =
+                            PreparedEffect.bindPreparedGateEffect
+                                (PreparedEffect.GateUnknownPhase "ReservationOutcomeUnknown")
+                                (PreparedEffect.GateCallDigest "forged-digest")
+                                gate
+                    samePhase <-
+                        withPreparedGateSuccessorForEffect
+                            session
+                            sess
+                            epoch
+                            fence
+                            gate
+                            "ReservationOutcomeUnknown"
+                            "another-call"
+                            next
+                            unexpected
+                    samePhase @?= Left (SessionPreparedGateMismatch "successor effect must differ from the prepared effect")
+                    otherEffect <-
+                        withPreparedGateSuccessorForEffect
+                            session
+                            sess
+                            epoch
+                            fence
+                            changedDigest
+                            "PhaseEffectOutcomeUnknown"
+                            "ready-call"
+                            next
+                            unexpected
+                    otherEffect @?= Left (SessionPreparedGateMismatch "successor predecessor")
+                    withPreparedGateSuccessorForEffect session sess epoch fence gate "PhaseEffectOutcomeUnknown" "ready-call" next $
+                        \successor afterSuccessor -> do
+                            preparedGateAttemptIs successor 2
+                            preparedGateFenceIs successor (fenceEpochWord fence)
+                            updated <- expect =<< readTransactionRecord session key
+                            actual <- maybe (assertFailure "the successor record is missing") pure updated
+                            transactionRecordPayload actual
+                                @?= encodeFields ["PhaseEffectOutcomeUnknown", sessionIdText (operationSessionId sess), "1", "2", "ready-call"]
+                            let oldVersion = Prepared.preparedGateJournalVersion gate
+                                newVersion = Prepared.preparedGateJournalVersion successor
+                            newVersion @?= oldVersion + 1
+                            replayed <-
+                                withPreparedGateSuccessorForEffect
+                                    session
+                                    sess
+                                    epoch
+                                    fence
+                                    gate
+                                    "PhaseEffectOutcomeUnknown"
+                                    "ready-call"
+                                    afterSuccessor
+                                    unexpected
+                            replayed @?= Left (SessionStaleJournalVersion oldVersion newVersion)
+                            stale <- acknowledgeOutcome session sess gate "Committed" () afterSuccessor
+                            case stale of
+                                Left failure -> failure @?= SessionStaleJournalVersion oldVersion newVersion
+                                Right _ -> assertFailure "the previous gate settled the successor"
+                            acknowledged <- acknowledgeOutcome session sess successor "Committed" () afterSuccessor
+                            pure (fmap (\advance -> withOperationAdvance advance (\() permit' -> permit')) acknowledged)
             _ <- expect result
             pure ()
+    , testCase "the journal binds and settles the exact managed phase pair" $
+        withStore $ \store -> do
+            SomePrepareInput epoch sess fence permit <- prepareInputFixture store
+            managed@(PreparedEffect.GateUnknownPhase exactPhase) <- expect (PreparedEffect.managedPhaseUnknown "provisioned" "running")
+            another <- expect (PreparedEffect.managedPhaseUnknown "stopped" "running")
+            let call = "same-backend-digest"
+            before <- protectedImage store
+            unchecked <- inEntry store $ \session ->
+                withPreparedGate session sess epoch fence "op-1" exactPhase permit (\_ _ -> pure (Right ()))
+            unchecked @?= Left (SessionPreparedGateMismatch "managed phase coordinates require a call digest")
+            protectedImage store >>= (@?= before)
+            malformed <- inEntry store $ \session ->
+                withPreparedGateForEffect
+                    session
+                    sess
+                    epoch
+                    fence
+                    "op-1"
+                    "PhaseEffectOutcomeUnknown/011/provisionedrunning"
+                    call
+                    permit
+                    (\_ _ -> pure (Right ()))
+            case malformed of
+                Left (SessionPreparedGateMismatch _) -> pure ()
+                _ -> assertFailure "a noncanonical managed phase reached preparation"
+            protectedImage store >>= (@?= before)
+            settled <- inEntry store $ \session ->
+                withPreparedGateForEffect session sess epoch fence "op-1" exactPhase call permit $ \gate next -> do
+                    key <- expect (testOperationKey (sessionIdText (operationSessionId sess)) "op-1")
+                    recorded <- expect =<< readTransactionRecord session key
+                    target <- maybe (assertFailure "the managed phase record is missing") pure recorded
+                    transactionRecordPayload target
+                        @?= encodeFields
+                            ["PhaseEffectOutcomeUnknown", sessionIdText (operationSessionId sess), "1", "1", call, "provisioned", "running"]
+                    PreparedEffect.preparedGateEffect gate @?= Just (managed, PreparedEffect.GateCallDigest call)
+                    let forged = PreparedEffect.bindPreparedGateEffect another (PreparedEffect.GateCallDigest call) gate
+                    wrong <- acknowledgeOutcome session sess forged "Committed" () next
+                    case wrong of
+                        Left failure -> failure @?= SessionPreparedGateMismatch "durable operation"
+                        Right _ -> assertFailure "another phase pair settled the operation"
+                    unchanged <- expect =<< readTransactionRecord session key
+                    fmap transactionRecordPayload unchanged @?= Just (transactionRecordPayload target)
+                    acknowledged <- acknowledgeOutcome session sess gate "Committed" () next
+                    pure (fmap (const ()) acknowledged)
+            expect settled
+    , testCase "a pending effect can only advance to a concrete journaled call" $
+        withStore $ \store -> do
+            SomePrepareInput epoch sess fence permit <- prepareInputFixture store
+            let pendingPhase = PreparedEffect.effectBindingPendingPhase
+                binding = "declared-provider-operation"
+                operation = "op-1"
+                unused _ _ = assertFailure "a pending or unqualified effect released a gate"
+            before <- protectedImage store
+            unbound <- inEntry store $ \session ->
+                withPreparedGate session sess epoch fence operation pendingPhase permit unused
+            unbound @?= (Left (SessionPreparedGateMismatch "a pending effect requires a declared binding") :: Either SessionError ())
+            protectedImage store >>= (@?= before)
+            effect@(PreparedEffect.GateUnknownPhase phase) <-
+                expect (PreparedEffect.managedPhaseUnknown "provisioned" "running")
+            result <- inEntry store $ \session ->
+                withPreparedGateForEffect session sess epoch fence operation pendingPhase binding permit $ \pending next -> do
+                    key <- expect (testOperationKey (sessionIdText (operationSessionId sess)) operation)
+                    recorded <- expect =<< readTransactionRecord session key
+                    PreparedEffect.preparedGateEffect pending
+                        @?= Just
+                            (PreparedEffect.GateUnknownPhase pendingPhase, PreparedEffect.GateCallDigest binding)
+                    validatePreparedGateForSettlementKernel session sess pending next
+                        >>= (@?= Left (SessionOutcomePhaseRefused operation pendingPhase "settlement"))
+                    committed <- acknowledgeOutcome session sess pending "Committed" () next
+                    case committed of
+                        Left failure -> failure @?= SessionOutcomePhaseRefused operation pendingPhase "Committed"
+                        Right _ -> assertFailure "the pending effect recorded a commit"
+                    pendingAgain <- withPreparedGateSuccessorForEffect session sess epoch fence pending pendingPhase "another" next unused
+                    pendingAgain @?= (Left (SessionPreparedGateMismatch "a successor requires a concrete effect") :: Either SessionError ())
+                    unqualified <- withPreparedGateSuccessorForEffect session sess epoch fence pending "PhaseEffectOutcomeUnknown" "boot-call" next unused
+                    unqualified @?= (Left (SessionPreparedGateMismatch "a pending effect requires exact call coordinates") :: Either SessionError ())
+                    unchanged <- expect =<< readTransactionRecord session key
+                    fmap transactionRecordPayload unchanged @?= fmap transactionRecordPayload recorded
+                    fmap transactionRecordVersion unchanged @?= fmap transactionRecordVersion recorded
+                    withPreparedGateSuccessorForEffect session sess epoch fence pending phase "boot-call" next $ \successor latest -> do
+                        preparedGateAttemptIs successor 2
+                        PreparedEffect.preparedGateFence successor @?= PreparedEffect.preparedGateFence pending
+                        assertBool
+                            "the successor has a new journal version"
+                            (PreparedEffect.preparedGateJournalVersion successor > PreparedEffect.preparedGateJournalVersion pending)
+                        PreparedEffect.preparedGateEffect successor
+                            @?= Just
+                                (effect, PreparedEffect.GateCallDigest "boot-call")
+                        acknowledged <- acknowledgeOutcome session sess successor "Committed" () latest
+                        pure (fmap (const ()) acknowledged)
+            expect result
+    , testCase "a pending effect can settle a definite step failure" $
+        withStore $ \store -> do
+            SomePrepareInput epoch sess fence permit <- prepareInputFixture store
+            let pendingPhase = PreparedEffect.effectBindingPendingPhase
+            terminal <- inEntry store $ \session ->
+                withPreparedGateForEffect session sess epoch fence "op-1" pendingPhase "declared-op" permit $ \gate next -> do
+                    acknowledged <- acknowledgeOutcome session sess gate "StepObservedTerminal" () next
+                    pure (fmap (const ()) acknowledged)
+            expect terminal
     , testCase "an effect-aware gate rejects invalid call digests before writing" $
         withStore $ \store -> do
             SomePrepareInput epoch sess fence permit <- prepareInputFixture store
             before <- protectedImage store
-            mapM_ (\digest -> do
-                result <- inEntry store $ \session ->
-                    withPreparedGateForEffect session sess epoch fence "op-1" "ReservationOutcomeUnknown" digest permit $ \_ _ -> pure (Right ())
-                result @?= Left (SessionPreparedGateMismatch "invalid call digest")
-                protectedImage store >>= (@?= before)) ["", "bad\tdigest"]
+            mapM_
+                ( \digest -> do
+                    result <- inEntry store $ \session ->
+                        withPreparedGateForEffect session sess epoch fence "op-1" "ReservationOutcomeUnknown" digest permit $ \_ _ -> pure (Right ())
+                    result @?= Left (SessionPreparedGateMismatch "invalid call digest")
+                    protectedImage store >>= (@?= before)
+                )
+                ["", "bad\tdigest"]
     , testCase "a prepare records the unknown phase before the adapter runs" $
         withStore $ \store -> runEntry store $ \s ->
             withPrepared s $ \_ sess fence gate permit -> do
@@ -3382,9 +3616,12 @@ prepareTests =
                     version = recordVersionWord (transactionRecordVersion target)
                     expectedFields = [plan, "op-1", sid, "1", "1", Text.pack (show version)]
                     expectedShow =
-                        "PreparedGate {preparedGatePlan = " <> show plan
-                            <> ", preparedGateOperation = " <> show ("op-1" :: Text)
-                            <> ", preparedGateSession = " <> show sid
+                        "PreparedGate {preparedGatePlan = "
+                            <> show plan
+                            <> ", preparedGateOperation = "
+                            <> show ("op-1" :: Text)
+                            <> ", preparedGateSession = "
+                            <> show sid
                             <> ", preparedGateFence = 1, preparedGateAttempt = 1, preparedGateJournalVersion = "
                             <> show version
                             <> "}"
@@ -3871,7 +4108,8 @@ recordlessMemberCase label action =
             manifest <- expect =<< inEntry store (\session -> verifySessionManifest session plan)
             [ (sessionIdText (manifestSessionId member), manifestSessionIsOpen member, manifestSessionOperations member)
               | member <- manifestSessions manifest
-              ] @?= [("session-a", True, ["op-1"])]
+              ]
+                @?= [("session-a", True, ["op-1"])]
             manifestOperationCount manifest @?= 1
             (operationKey, operation, target) <- sessionOperationRecord store sess "op-1"
             transactionRecordPayload target @?= encodeFields ["IntentRecorded", sessionIdText (operationSessionId sess), "0"]
@@ -3879,8 +4117,13 @@ recordlessMemberCase label action =
             sessionTarget <- readLiveTarget store sessionKey
             let openMembers = encodeFields ["open", "1", "members", "op-1"]
             transactionRecordPayload sessionTarget @?= openMembers
-            _ <- expect =<< withProtectedEntry store (\session ->
-                compareAndDeleteProtectedRecord session operationKey (ExpectVersion (protectedRecordVersion operation)))
+            _ <-
+                expect
+                    =<< withProtectedEntry
+                        store
+                        ( \session ->
+                            compareAndDeleteProtectedRecord session operationKey (ExpectVersion (protectedRecordVersion operation))
+                        )
             absent <- expect =<< withProtectedEntry store (\session -> readProtectedRecord session operationKey)
             fmap protectedRecordBytes absent @?= Nothing
             live <- expect =<< inEntry store (\session -> openProjectJournal session plan)
@@ -4124,6 +4367,48 @@ admissionTests =
                     declared @?= "op-1"
                     enumerated @?= "op-1,op-2"
                 other -> assertFailure ("expected a membership mismatch, got " <> show other)
+    , testCase "a session whose membership changed after its manifest was verified is not rebound" $
+        withStore $ \store -> do
+            outcome <- inEntry store $ \s ->
+                withOpenSession s $ \_ sess permit -> do
+                    afterFirst <- expect' =<< registerOperationIntent s sess "op-1" NoHistory permit
+                    manifest <- expect' =<< verifySessionManifest s plan
+                    afterSecond <- expect' =<< registerOperationIntent s sess "op-2" NoHistory afterFirst
+                    fenced <- expect' =<< fenceOldPermits s afterSecond
+                    withEpoch s $ \epoch ->
+                        (() <$) <$> interpretRecordedSessions s epoch manifest fenced afterSecond
+            case outcome of
+                Left (SessionRecoveryUnresolved detail) ->
+                    assertBool (Text.unpack detail) ("changed membership" `Text.isInfixOf` detail)
+                other -> assertFailure ("expected a membership-changed refusal, got " <> show other)
+    , testCase "resuming an interrupted fence rotation reports the last Observed epoch" $
+        withStore $ \store -> do
+            first <- inEntry store $ \s -> do
+                permit <- expect' =<< openProjectJournal s plan
+                fenced <- expect' =<< fenceOldPermits s permit
+                pure (Right (oldPermitsFencedFrom fenced, oldPermitsFencedTo fenced))
+            first @?= Right (1, 2)
+            (fenceRecordKey, _) <- soleRecordWithPrefix store "fence."
+            -- The rotation to 3 was proposed from the Observed epoch 2 and never settled.
+            _ <- rewriteRecordBytes store fenceRecordKey (const (encodeFields ["FenceIntentRecorded", "3", "2"]))
+            resumed <- inEntry store $ \s -> do
+                permit <- expect' =<< openProjectJournal s plan
+                fenced <- expect' =<< fenceOldPermits s permit
+                pure (Right (oldPermitsFencedFrom fenced, oldPermitsFencedTo fenced))
+            resumed @?= Right (2, 4)
+    , testCase "an operation holding authority that was not fenced under its session refuses the interpretation" $
+        withStore $ \store -> do
+            outcome <- inEntry store $ \s ->
+                withOpenSession s $ \_ sess permit -> do
+                    fenced <- expect' =<< fenceOldPermits s permit
+                    afterIntent <- expect' =<< registerOperationIntent s sess "op-late" NoHistory permit
+                    manifest <- expect' =<< verifySessionManifest s plan
+                    withEpoch s $ \epoch ->
+                        (() <$) <$> interpretRecordedSessions s epoch manifest fenced afterIntent
+            case outcome of
+                Left (SessionRecoveryUnresolved detail) ->
+                    assertBool (Text.unpack detail) ("not in the fenced set" `Text.isInfixOf` detail)
+                other -> assertFailure ("expected an unfenced-operation refusal, got " <> show other)
     , testCase "the interpreter settles pre-call work, closes the session, and admits the broker" $
         withStore $ \store -> do
             _ <- inEntry store $ \s ->
@@ -4167,10 +4452,15 @@ admissionTests =
             assertBool "a fresh session opens after interpretation" (isRight fresh)
     , testCase "committed work is left alone rather than rewritten" $
         withStore $ \store -> do
-            _ <- expect =<< inEntry store (\s ->
-                withPrepared s $ \_ sess _ gate permit -> do
-                    _ <- expect' =<< acknowledgeOutcome s sess gate "Committed" () permit
-                    pure (Right ()))
+            _ <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \s ->
+                            withPrepared s $ \_ sess _ gate permit -> do
+                                _ <- expect' =<< acknowledgeOutcome s sess gate "Committed" () permit
+                                pure (Right ())
+                        )
             reopened <- reopenStore store
             before <- Map.filterWithKey (\key _ -> "op." `Text.isPrefixOf` key) <$> protectedImage reopened
             Map.size before @?= 1
@@ -4192,14 +4482,26 @@ admissionTests =
             protectedImage store >>= (@?= before)
     , testCase "unresolved manifest observations retain exact protected operation coordinates" $
         withStore $ \store -> do
-            (sid, expectedVersion) <- expect =<< inEntry store (\session ->
-                withPrepared session $ \_ opened _ gate _ ->
-                    pure (Right (operationSessionId opened, preparedGateJournalVersion gate)))
+            (sid, expectedVersion) <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \session ->
+                            withPrepared session $ \_ opened _ gate _ ->
+                                pure (Right (operationSessionId opened, preparedGateJournalVersion gate))
+                        )
             before <- protectedImage store
             found <- expect =<< inEntry store (\session -> findUnresolvedSessionOperations session plan)
-            map unresolvedOperationFields found @?=
-                [(plan, sid, "op-1", "EffectOutcomeUnknown", expectedVersion,
-                    encodeFields ["EffectOutcomeUnknown", sessionIdText sid, "1", "1"])]
+            map unresolvedOperationFields found
+                @?= [
+                        ( plan
+                        , sid
+                        , "op-1"
+                        , "EffectOutcomeUnknown"
+                        , expectedVersion
+                        , encodeFields ["EffectOutcomeUnknown", sessionIdText sid, "1", "1"]
+                        )
+                    ]
             protectedImage store >>= (@?= before)
             refusal <- inEntry store (\session -> verifyNoUnknownSessionOperations session plan)
             refusal @?= Left (SessionUnclassifiedPhase "op-1" "EffectOutcomeUnknown")
@@ -4273,9 +4575,14 @@ admissionTests =
         withStore $ \store -> do
             _ <- expect =<< inEntry store (\session -> withPrepared session $ \_ _ _ _ _ -> pure (Right ()))
             [row] <- expect =<< inEntry store (\session -> findUnresolvedSessionOperations session plan)
-            _ <- expect =<< inEntry store (\session -> do
-                permit <- expect' =<< openProjectJournal session plan
-                fenceOldPermits session permit)
+            _ <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \session -> do
+                            permit <- expect' =<< openProjectJournal session plan
+                            fenceOldPermits session permit
+                        )
             before <- protectedImage store
             refused <- inEntry store (\session -> recordRecoveryObservation session row 1 RecoveryVerdictAbsent)
             case refused of
@@ -4375,18 +4682,27 @@ liveOperationAdmissionTests =
         withStore $ \store -> do
             SomePrepareInput epoch sess fence permit <- prepareInputFixture store
             callbacks <- newIORef (0 :: Int)
-            _ <- expect =<< inEntry store (\session ->
-                withPreparedGate session sess epoch fence "op-1" phase permit $ \_ next -> do
-                    key <- expect (testOperationKey (sessionIdText (operationSessionId sess)) "op-1")
-                    recorded <- expect =<< readTransactionRecord session key
-                    target <- maybe (assertFailure "the admitted unknown target is absent") pure recorded
-                    transactionRecordPayload target @?= encodeFields [phase, sessionIdText (operationSessionId sess), "1", "1"]
-                    modifyIORef' callbacks (+ 1)
-                    pure (Right (projectPermitVersion next)))
+            _ <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \session ->
+                            withPreparedGate session sess epoch fence "op-1" phase permit $ \_ next -> do
+                                key <- expect (testOperationKey (sessionIdText (operationSessionId sess)) "op-1")
+                                recorded <- expect =<< readTransactionRecord session key
+                                target <- maybe (assertFailure "the admitted unknown target is absent") pure recorded
+                                transactionRecordPayload target @?= encodeFields [phase, sessionIdText (operationSessionId sess), "1", "1"]
+                                modifyIORef' callbacks (+ 1)
+                                pure (Right (projectPermitVersion next))
+                        )
             readIORef callbacks >>= (@?= 1)
     | phase <-
-        [ "ReservationOutcomeUnknown", "EffectOutcomeUnknown", "AdoptionOutcomeUnknown"
-        , "RepairEffectOutcomeUnknown", "PhaseEffectOutcomeUnknown", "TeardownOutcomeUnknown"
+        [ "ReservationOutcomeUnknown"
+        , "EffectOutcomeUnknown"
+        , "AdoptionOutcomeUnknown"
+        , "RepairEffectOutcomeUnknown"
+        , "PhaseEffectOutcomeUnknown"
+        , "TeardownOutcomeUnknown"
         , "AdoptionTeardownOutcomeUnknown"
         ]
     ]
@@ -4429,9 +4745,22 @@ liveOperationAdmissionTests =
                     SomePrepareInput _ sess fence permit <- prepareInputFixture store
                     (key, original, _) <- sessionOperationRecord store sess "op-1"
                     -- Adversarial use of the existing public producer; its legacy gap is owned by 17.72.
-                    gate <- expect =<< withProtectedEntry store (\session ->
-                        Prepared.recordDurableUnknown session key (ExpectVersion (protectedRecordVersion original))
-                            "Committed" plan "op-1" (sessionIdText (operationSessionId sess)) (fenceEpochWord fence) 1)
+                    gate <-
+                        expect
+                            =<< withProtectedEntry
+                                store
+                                ( \session ->
+                                    TestPreparedFixture.recordDurableUnknown
+                                        session
+                                        key
+                                        (ExpectVersion (protectedRecordVersion original))
+                                        "Committed"
+                                        plan
+                                        "op-1"
+                                        (sessionIdText (operationSessionId sess))
+                                        (fenceEpochWord fence)
+                                        1
+                                )
                     actual <- readRequiredRecord store key
                     preparedGateJournalVersion gate @?= recordVersionWord (protectedRecordVersion actual)
                     target <- readLiveTarget store key
@@ -4497,8 +4826,8 @@ assertOutcomePhaseRefusal :: Text -> Text -> Either SessionError () -> IO ()
 assertOutcomePhaseRefusal recorded presented outcome = case outcome of
     Left failure -> do
         failure @?= SessionOutcomePhaseRefused "op-1" recorded presented
-        sessionErrorMessage failure @?=
-            "session: operation op-1 refuses outcome phase " <> Text.unpack presented <> " from " <> Text.unpack recorded
+        sessionErrorMessage failure
+            @?= "session: operation op-1 refuses outcome phase " <> Text.unpack presented <> " from " <> Text.unpack recorded
     Right () -> assertFailure ("admitted outcome phase " <> Text.unpack presented <> " from " <> Text.unpack recorded)
 
 durableBrokerMarkerCase :: String -> Text -> SessionError -> TestTree
@@ -4552,34 +4881,52 @@ foreignGateCase label foreignPlan foreignSession mismatch =
 
 gateForSessionFixture :: ProtectedStore -> Text -> Text -> IO (SomePrepareInput, PreparedGate)
 gateForSessionFixture store digest sid =
-    expect =<< inEntry store (\session -> do
-        permit <- expect =<< openProjectJournal session digest
-        withEpoch session $ \epoch -> do
-            (sess, opened) <- expect =<< openOperationSession session epoch digest sid permit
-            fence <- expect =<< establishInitialFence session opened 1
-            registered <- expect =<< registerOperationIntent session sess "op-1" NoHistory opened
-            withPreparedGate session sess epoch fence "op-1" "EffectOutcomeUnknown" registered $ \gate next ->
-                pure (Right (SomePrepareInput epoch sess fence next, gate)))
+    expect
+        =<< inEntry
+            store
+            ( \session -> do
+                permit <- expect =<< openProjectJournal session digest
+                withEpoch session $ \epoch -> do
+                    (sess, opened) <- expect =<< openOperationSession session epoch digest sid permit
+                    fence <- expect =<< establishInitialFence session opened 1
+                    registered <- expect =<< registerOperationIntent session sess "op-1" NoHistory opened
+                    withPreparedGate session sess epoch fence "op-1" "EffectOutcomeUnknown" registered $ \gate next ->
+                        pure (Right (SomePrepareInput epoch sess fence next, gate))
+            )
 
 data SomeSettledSession where
     SomeSettledSession ::
-        BrokerEpoch brokerGeneration -> OperationSession scope planId -> FenceEpoch scope planId -> PreparedGate ->
-        ProjectPermit scope planId -> ProjectPermit scope planId -> SomeSettledSession
+        BrokerEpoch brokerGeneration ->
+        OperationSession scope planId ->
+        FenceEpoch scope planId ->
+        PreparedGate ->
+        ProjectPermit scope planId ->
+        ProjectPermit scope planId ->
+        SomeSettledSession
 
 settledSessionFixture :: ProtectedStore -> IO SomeSettledSession
 settledSessionFixture store = do
     SomePrepareInput epoch sess fence beforePrepare <- prepareInputFixture store
-    expect =<< inEntry store (\session ->
-        withPreparedGate session sess epoch fence "op-1" "EffectOutcomeUnknown" beforePrepare $ \gate prepared -> do
-            assertBool "prepare consumes the registered permit" (projectPermitVersion prepared > projectPermitVersion beforePrepare)
-            advance <- expect =<< acknowledgeOutcome session sess gate "Committed" () prepared
-            withOperationAdvance advance $ \() next ->
-                pure (Right (SomeSettledSession epoch sess fence gate beforePrepare next)))
+    expect
+        =<< inEntry
+            store
+            ( \session ->
+                withPreparedGate session sess epoch fence "op-1" "EffectOutcomeUnknown" beforePrepare $ \gate prepared -> do
+                    assertBool "prepare consumes the registered permit" (projectPermitVersion prepared > projectPermitVersion beforePrepare)
+                    advance <- expect =<< acknowledgeOutcome session sess gate "Committed" () prepared
+                    withOperationAdvance advance $ \() next ->
+                        pure (Right (SomeSettledSession epoch sess fence gate beforePrepare next))
+            )
 
 readLiveTarget :: ProtectedStore -> RecordKey -> IO TransactionRecord
 readLiveTarget store key = do
-    observed <- expect =<< inEntry store (\session ->
-        either (Left . SessionRecordCorrupt . transactionErrorMessage) Right <$> readTransactionRecord session key)
+    observed <-
+        expect
+            =<< inEntry
+                store
+                ( \session ->
+                    either (Left . SessionRecordCorrupt . transactionErrorMessage) Right <$> readTransactionRecord session key
+                )
     maybe (assertFailure "the live target is missing") pure observed
 
 rewriteStampedPayload :: ProtectedStore -> RecordKey -> [Text] -> IO ProtectedRecord
@@ -4600,9 +4947,14 @@ rewriteStampedPayload store key fields = do
 
 unknownOperationFixture :: ProtectedStore -> IO SomePrepareInput
 unknownOperationFixture store = do
-    input@(SomePrepareInput _ sess _ _) <- expect =<< inEntry store (\session ->
-        withPrepared session $ \epoch opened fence _ permit ->
-            pure (Right (SomePrepareInput epoch opened fence permit)))
+    input@(SomePrepareInput _ sess _ _) <-
+        expect
+            =<< inEntry
+                store
+                ( \session ->
+                    withPrepared session $ \epoch opened fence _ permit ->
+                        pure (Right (SomePrepareInput epoch opened fence permit))
+                )
     (key, _, _) <- sessionOperationRecord store sess "op-1"
     _ <- rewriteStampedPayload store key ["SomeFuturePhase", sessionIdText (operationSessionId sess), "1", "1"]
     pure input
@@ -4618,11 +4970,16 @@ numericOperationTests =
             (_, _, initial) <- sessionOperationRecord store sess "op-1"
             transactionRecordPayload initial @?= encodeFields ["IntentRecorded", sessionIdText (operationSessionId sess), "0"]
             callbacks <- newIORef (0 :: Int)
-            advanced <- expect =<< inEntry store (\session ->
-                withPreparedGate session sess epoch fence "op-1" "EffectOutcomeUnknown" permit $ \gate next -> do
-                    modifyIORef' callbacks (+ 1)
-                    preparedGateAttempt gate @?= 1
-                    pure (Right (projectPermitVersion next)))
+            advanced <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \session ->
+                            withPreparedGate session sess epoch fence "op-1" "EffectOutcomeUnknown" permit $ \gate next -> do
+                                modifyIORef' callbacks (+ 1)
+                                preparedGateAttempt gate @?= 1
+                                pure (Right (projectPermitVersion next))
+                        )
             readIORef callbacks >>= (@?= 1)
             assertBool "the initial prepare advances its journal permit" (advanced > projectPermitVersion permit)
             (_, _, prepared) <- sessionOperationRecord store sess "op-1"
@@ -4635,8 +4992,13 @@ numericOperationTests =
             fenced <- expect =<< inEntry store (\session -> fenceOldPermits session permit)
             oldPermitsFencedTo fenced @?= 2
             manifest <- expect =<< inEntry store (\session -> verifySessionManifest session plan)
-            interpreted <- expect =<< inEntry store (\session -> withEpoch session $ \epoch ->
-                fmap (fmap fst) (interpretRecordedSessions session epoch manifest fenced permit))
+            interpreted <-
+                expect
+                    =<< inEntry
+                        store
+                        ( \session -> withEpoch session $ \epoch ->
+                            fmap (fmap fst) (interpretRecordedSessions session epoch manifest fenced permit)
+                        )
             interpretedRecoveryOperations interpreted @?= [OperationAbandonedPreCall "op-1" "IntentRecorded"]
             (_, _, abandoned) <- sessionOperationRecord store sess "op-1"
             transactionRecordPayload abandoned @?= encodeFields ["RecoveryAbandoned", sessionIdText (operationSessionId sess), "2", "0"]
@@ -4675,11 +5037,16 @@ numericOperationTests =
                     SomePrepareInput epoch sess fence permit <- numericRetryFixture store True
                     (key, original) <- seedNumericOperation store sess ["EffectAbsent", sessionIdText (operationSessionId sess), "1", "18446744073709551614"]
                     callbacks <- newIORef (0 :: Int)
-                    advanced <- expect =<< inEntry store (\session ->
-                        withPreparedGate session sess epoch fence "op-1" "EffectOutcomeUnknown" permit $ \gate next -> do
-                            modifyIORef' callbacks (+ 1)
-                            preparedGateAttempt gate @?= 18446744073709551615
-                            pure (Right (projectPermitVersion next)))
+                    advanced <-
+                        expect
+                            =<< inEntry
+                                store
+                                ( \session ->
+                                    withPreparedGate session sess epoch fence "op-1" "EffectOutcomeUnknown" permit $ \gate next -> do
+                                        modifyIORef' callbacks (+ 1)
+                                        preparedGateAttempt gate @?= 18446744073709551615
+                                        pure (Right (projectPermitVersion next))
+                                )
                     readIORef callbacks >>= (@?= 1)
                     assertBool "the maximum successor advances its journal permit" (advanced > projectPermitVersion permit)
                     after <- readRequiredRecord store key
@@ -4702,8 +5069,13 @@ numericOperationTests =
            , testCase "recovery preserves a maximum attempt without incrementing it" $
                 withStore $ \store -> withNumericRecoveryInput store $ \sess fenced manifest permit -> do
                     _ <- seedNumericOperation store sess ["EffectAbsent", sessionIdText (operationSessionId sess), "1", "18446744073709551615"]
-                    interpreted <- expect =<< inEntry store (\session -> withEpoch session $ \epoch ->
-                        fmap (fmap fst) (interpretRecordedSessions session epoch manifest fenced permit))
+                    interpreted <-
+                        expect
+                            =<< inEntry
+                                store
+                                ( \session -> withEpoch session $ \epoch ->
+                                    fmap (fmap fst) (interpretRecordedSessions session epoch manifest fenced permit)
+                                )
                     interpretedRecoveryOperations interpreted @?= [OperationAbandonedRetryable "op-1" "EffectAbsent"]
                     (_, _, abandoned) <- sessionOperationRecord store sess "op-1"
                     transactionRecordPayload abandoned @?= encodeFields ["RecoveryAbandoned", sessionIdText (operationSessionId sess), "2", "18446744073709551615"]
@@ -4751,13 +5123,17 @@ numericRecoveryRefusal fields =
 -- Each fixture starts with a real EffectAbsent acknowledgement and its successor.
 numericRetryFixture :: ProtectedStore -> Bool -> IO SomePrepareInput
 numericRetryFixture store fresh =
-    expect =<< inEntry store (\session ->
-        withPrepared session $ \epoch sess fence gate prepared -> do
-            advance <- expect =<< acknowledgeOutcome session sess gate "EffectAbsent" () prepared
-            withOperationAdvance advance $ \() permit -> do
-                liveFence <- if fresh then expect =<< rotateFence session permit fence else pure fence
-                fenceEpochWord liveFence @?= if fresh then 2 else 1
-                pure (Right (SomePrepareInput epoch sess liveFence permit)))
+    expect
+        =<< inEntry
+            store
+            ( \session ->
+                withPrepared session $ \epoch sess fence gate prepared -> do
+                    advance <- expect =<< acknowledgeOutcome session sess gate "EffectAbsent" () prepared
+                    withOperationAdvance advance $ \() permit -> do
+                        liveFence <- if fresh then expect =<< rotateFence session permit fence else pure fence
+                        fenceEpochWord liveFence @?= if fresh then 2 else 1
+                        pure (Right (SomePrepareInput epoch sess liveFence permit))
+            )
 
 -- Fence/manifest production precedes corruption; the refusal baseline excludes
 -- those legitimate setup writes and covers one session with one operation.
@@ -5091,9 +5467,10 @@ transactionRecoveryTests =
            , testCase "a historical session plan separator refuses before materialization" historicalSessionTargetCase
            ]
 
--- | The package-private seam supplies only an interrupted durable descriptor.
--- Recovery runs through the public journal reader; the fixture creates no
--- transaction permit or installed-project authority.
+{- | The package-private seam supplies only an interrupted durable descriptor.
+Recovery runs through the public journal reader; the fixture creates no
+transaction permit or installed-project authority.
+-}
 transactionRedoRefusalTests :: [TestTree]
 transactionRedoRefusalTests =
     [ testCase "an Applying descriptor cannot name another coordinator" foreignCoordinatorDescriptorCase
@@ -5140,7 +5517,10 @@ foreignCoordinatorDescriptorCase :: IO ()
 foreignCoordinatorDescriptorCase =
     withOtherProjectTarget $ \store key target -> do
         let descriptor =
-                TransactionDescriptor 17 "other-plan" TxnBeginProjectClose
+                TransactionDescriptor
+                    17
+                    "other-plan"
+                    TxnBeginProjectClose
                     [projectTransactionTarget key (Just target) (encodeFields ["closing", "7"])]
         assertRedoRefusal store descriptor (SessionRecordCorrupt "a descriptor names another coordinator")
 
@@ -5148,9 +5528,14 @@ outOfPlanRedoTargetCase :: IO ()
 outOfPlanRedoTargetCase =
     withOtherProjectTarget $ \store key target -> do
         let descriptor =
-                TransactionDescriptor 17 plan TxnOpenProject
+                TransactionDescriptor
+                    17
+                    plan
+                    TxnOpenProject
                     [projectTransactionTarget key (Just target) (encodeFields ["open"])]
-        assertRedoRefusal store descriptor
+        assertRedoRefusal
+            store
+            descriptor
             (SessionTransactionFailure "transaction: invalid open-project descriptor: a target key is outside the transaction plan")
 
 reversedRegisterTargetsCase :: IO ()
@@ -5159,13 +5544,16 @@ reversedRegisterTargetsCase =
         SomeOpenSession sess permit <- openSessionFixture store
         reopened <-
             withInterruptedTransaction AfterApplying TxnRegisterIntent store $
-                runEntry store $ \session -> (() <$) <$> registerOperationIntent session sess "op-1" NoHistory permit
+                runEntry store $
+                    \session -> (() <$) <$> registerOperationIntent session sess "op-1" NoHistory permit
         (descriptor, _) <- readApplyingDescriptor reopened
         descriptorKind descriptor @?= TxnRegisterIntent
         reversed <- case descriptorTargets descriptor of
             [operation, member] -> pure [member, operation]
             _ -> assertFailure "the real RegisterIntent descriptor does not have two targets"
-        assertRedoRefusal reopened descriptor{descriptorTargets = reversed}
+        assertRedoRefusal
+            reopened
+            descriptor{descriptorTargets = reversed}
             (SessionTransactionFailure "transaction: invalid register-intent descriptor: the target roles do not match the closed transaction kind")
 
 thirdStateSessionTargetCase :: IO ()
@@ -5174,13 +5562,16 @@ thirdStateSessionTargetCase =
         SomeProjectPermit permit <- openProjectFixture store
         reopened <-
             withInterruptedTransaction AfterApplying TxnBeginProjectClose store $
-                runEntry store $ \session -> (() <$) <$> beginClosingProject session plan 7 permit
+                runEntry store $
+                    \session -> (() <$) <$> beginClosingProject session plan 7 permit
         (descriptor, _) <- readApplyingDescriptor reopened
         descriptorKind descriptor @?= TxnBeginProjectClose
         descriptorSequence descriptor @?= 2
         (key, _) <- soleRecordWithPrefix reopened "project."
         _ <- rewriteStampedPayload reopened key ["closed"]
-        assertRedoRefusal reopened descriptor
+        assertRedoRefusal
+            reopened
+            descriptor
             (SessionTransactionFailure ("transaction: target " <> recordKeyText key <> " conflicts while redoing transaction 2"))
 
 productionConflictSequenceCase :: IO ()
@@ -5205,7 +5596,10 @@ productionConflictSequenceCase =
         project <- readLiveTarget store projectKey
         let payload = transactionRecordPayload project
             descriptor =
-                TransactionDescriptor 41 plan TxnFinalizeProductionPreEffect
+                TransactionDescriptor
+                    41
+                    plan
+                    TxnFinalizeProductionPreEffect
                     [ projectTransactionTarget projectKey (Just project) payload
                     , productionLeaseTransactionTarget leaseKey lease closedLease
                     , productionModeTransactionTarget modeKey mode
@@ -5222,7 +5616,9 @@ productionConflictSequenceCase =
         changedVersion @?= recordVersionWord (protectedRecordVersion lease) + 1
         -- The earlier valid project prefix precedes the preservation baseline
         -- inside assertRedoRefusal; this does not assert batch rollback.
-        assertRedoRefusal store descriptor
+        assertRedoRefusal
+            store
+            descriptor
             (SessionTransactionFailure ("transaction: target " <> recordKeyText leaseKey <> " conflicts while redoing transaction 41"))
 
 productionTargetIdentityCase :: TxnKind -> Text -> Text -> Text -> Text -> Bool -> IO ()
@@ -5632,7 +6028,8 @@ faithfulDescriptorCase =
         withStore $ \emptyStore -> do
             emptyPrefix <-
                 withInterruptedTransaction (AfterTarget 0) TxnOpenProject emptyStore $
-                    runEntry emptyStore $ \session -> (() <$) <$> openProjectJournal session plan
+                    runEntry emptyStore $
+                        \session -> (() <$) <$> openProjectJournal session plan
             image <- protectedImage emptyPrefix
             Map.lookup (recordKeyText expectedKey) image @?= Nothing
             (emptyDescriptor, _) <- readApplyingDescriptor emptyPrefix
@@ -5853,8 +6250,11 @@ withInterruptedProductionTransaction prefix store transition = do
             sortOn
                 roleOrder
                 ([key | key <- Map.keys changed, roleOrder key < 3] ++ [key | key <- Map.keys before, Map.notMember key after, roleOrder key == 3])
-        kind = if any (("reverse-root." `Text.isPrefixOf`) . recordKeyText) keys then TxnFinalizeProductionProject else TxnFinalizeProductionPreEffect
-    length keys @?= (if kind == TxnFinalizeProductionProject then 4 else 3)
+        kind
+            | any (("reverse-root." `Text.isPrefixOf`) . recordKeyText) keys = TxnFinalizeProductionProject
+            | length keys == 1 = TxnReopenProductionProject
+            | otherwise = TxnFinalizeProductionPreEffect
+    length keys @?= (case kind of TxnFinalizeProductionProject -> 4; TxnReopenProductionProject -> 1; _ -> 3)
     removePathForcibly root
     copyTree snapshot root
     restored <- reopenStore store
@@ -5871,11 +6271,15 @@ withInterruptedProductionTransaction prefix store transition = do
         current <- readProtectedRecord session coord >>= either (assertFailure . show) pure
         _ <- compareAndSwapProtectedRecord session coord (maybe ExpectAbsent (ExpectVersion . protectedRecordVersion) current) (encodeCoordinator (CoordinatorApplying descriptor)) >>= either (assertFailure . show) pure
         mapM_ (materialize session before after) (take prefix keys)
-        pure (Right ())
-    either (assertFailure . show) pure outcome
+        pure (Right sequenceNumber)
+    appliedSequence <- either (assertFailure . show) pure outcome
+    coordinator <- either (assertFailure . show) pure (coordinatorKey exactPlan)
     let verify = do
             recovered <- records restored
             mapM_ (\key -> Map.lookup key recovered @?= Map.lookup key after) keys
+            -- A converged transaction leaves the coordinator idle at the descriptor's own sequence.
+            fmap (decodeCoordinator . protectedRecordBytes) (Map.lookup coordinator recovered)
+                @?= Just (Right (CoordinatorIdle appliedSequence))
     pure (restored, exactPlan, verify)
   where
     roleOrder key

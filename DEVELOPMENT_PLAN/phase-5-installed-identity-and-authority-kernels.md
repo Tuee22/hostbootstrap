@@ -548,7 +548,7 @@ Closure criteria, run by the host static gate (`cabal test all` from `core/`):
 - An `AuthoritySpec` case authorizes a root `CommandAuthority` in store A through this sprint's minimal reservation
   fixture and asserts `commandAuthorityMatchesStore authority storeA == True` and
   `commandAuthorityMatchesStore authority storeB == False` for a second opened fixture store B.
-- A source guard asserts every `AuthorityError` constructor named in `Authority/Kernel.hs` is constructed at
+- A source guard asserts every `AuthorityError` constructor named in `core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs` is constructed at
   least once across every library source root outside `authorityErrorMessage`, excluding declarations,
   imports, strings, comments, and pattern-only occurrences. Closed construction witnesses fail on
   unsupported forms; positive and negative source fixtures prove the distinction.

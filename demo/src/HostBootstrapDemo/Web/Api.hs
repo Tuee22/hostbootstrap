@@ -8,8 +8,9 @@
 
 'BudgetView' is the single response type the SPA renders and the e2e suite
 asserts: the project's resource budget, the concurrent pod footprint, and
-whether the pods fit — computed by the same canonical 'fitsBudget' the cluster
-bring-up uses, so the served value cannot disagree with the cordon. The type is
+whether the pods fit. The budget is a fixed illustrative mirror (@demoBudget@) judged by
+the compatibility 'fitsBudget'; it is not the bring-up cordon's admission verdict, which
+the plan-indexed budget partition decides. The type is
 the source the build-image bridge step reflects into PureScript (so the SPA's
 types match the API by construction) and the JSON the @web@ service handler
 (config-selected @service run@) returns.
@@ -121,8 +122,9 @@ demoPods :: [V.PodResources]
 demoPods = [demoWebPod]
 
 {- | The canonical budget view, parameterized by the config-driven served
-@message@ (the worked-demo phase): the fits verdict is the real 'fitsBudget' result, so
-@GET /api/budget@ agrees with the bring-up cordon.
+@message@ (the worked-demo phase): the fits verdict is the compatibility 'fitsBudget'
+result over the fixed illustrative @demoBudget@, so @GET /api/budget@ mirrors, and does not
+decide, the bring-up cordon's admission.
 -}
 budgetView :: Text -> BudgetView
 budgetView msg =

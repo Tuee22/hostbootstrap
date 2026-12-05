@@ -13,6 +13,11 @@ module PrepareFixture (
     withSuccessorGate,
     gateFor,
     gateForValues,
+    gateForEffect,
+    reservationGateFor,
+    managedPhaseGateFor,
+    describedGateFor,
+    bindFixtureGate,
     assertPackageGateCommitment,
 ) where
 
@@ -20,8 +25,11 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
+import qualified Fixture
+import qualified HostBootstrap.Authority as Authority
 import HostBootstrap.Digest (sha256Hex)
-import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateCommitment, recordDurableUnknown)
+import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateCommitment)
+import qualified HostBootstrap.Lifecycle.Session as Session
 import HostBootstrap.Protected (
     Expectation (ExpectAbsent, ExpectVersion),
     ProtectedError,
@@ -36,9 +44,13 @@ import HostBootstrap.Protected (
     recordTupleSeparator,
     withProtectedEntry,
  )
+import HostBootstrap.Reconcile (ReconcileError)
+import HostBootstrap.Step (StepObservation (StepChanged), contextInitStep, mkStepPlan)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty.HUnit (assertFailure, (@?=))
+import TestPreparedFixture (recordDurableUnknown)
+import qualified TestPreparedGate as Gate
 
 {- | Record @operation@'s unknown phase in a throwaway protected store and run
 the action with the resulting gate.
@@ -105,6 +117,51 @@ gateForValues :: Text -> Text -> Text -> Word64 -> Word64 -> IO PreparedGate
 gateForValues planDigest operation sessionId fence attempt =
     withGateForValuesStore planDigest operation sessionId fence attempt (\_ gate -> pure gate)
 
+-- | Open, register, and prepare an effect through the production session journal.
+gateForEffect :: Text -> Text -> Text -> Text -> IO PreparedGate
+gateForEffect planDigest operation phase digest =
+    Fixture.withFixtureRootChainEvidence graph $ \store _plan authority _cursor -> do
+        prepared <- withProtectedEntry store $ \protected -> do
+            let epoch = Authority.commandAuthorityEpoch authority
+            initial <- expectSession =<< Session.openProjectJournal protected planDigest
+            (operationSession, opened) <- expectSession =<< Session.openOperationSession protected epoch planDigest "effect-fixture" initial
+            fence <- expectSession =<< Session.establishInitialFence protected opened 1
+            registered <- expectSession =<< Session.registerOperationIntent protected operationSession operation Session.NoHistory opened
+            Right
+                <$> Session.withPreparedGateForEffect
+                    protected
+                    operationSession
+                    epoch
+                    fence
+                    operation
+                    phase
+                    digest
+                    registered
+                    (\gate _ -> pure (Right gate))
+        either (assertFailure . Text.unpack . protectedErrorMessage) expectSession prepared
+  where
+    graph _ frame = either (error . show) id (mkStepPlan [contextInitStep "prepared effect fixture" frame (const (pure StepChanged))])
+    expectSession result = either (assertFailure . Session.sessionErrorMessage) pure result
+
+reservationGateFor :: Text -> Text -> Text -> IO PreparedGate
+reservationGateFor planDigest operation =
+    gateForEffect planDigest operation "ReservationOutcomeUnknown"
+
+managedPhaseGateFor :: Text -> Text -> Text -> Text -> Text -> IO PreparedGate
+managedPhaseGateFor planDigest operation fromPhase toPhase callDigest = do
+    Gate.GateUnknownPhase phase <- either (assertFailure . Text.unpack) pure (Gate.managedPhaseUnknown fromPhase toPhase)
+    gateForEffect planDigest operation phase callDigest
+
+describedGateFor :: Text -> Either ReconcileError (Text, Text, Text) -> IO PreparedGate
+describedGateFor planDigest described = do
+    (operation, phase, digest) <- either (assertFailure . show) pure described
+    gateForEffect planDigest operation phase digest
+
+-- | Preserve the caller-selected physical coordinates of a fixture gate.
+bindFixtureGate :: Text -> Text -> PreparedGate -> PreparedGate
+bindFixtureGate phase digest =
+    Gate.bindPreparedGateEffect (Gate.GateUnknownPhase phase) (Gate.GateCallDigest digest)
+
 {- | Keep the real store and its first-write gate alive during the callback.
 
 This uses the unchecked lower-level writer with the caller's coordinates; it
@@ -153,7 +210,7 @@ expectKey (Left _) = assertFailure "the fixture record key is malformed"
 
 -- Inspect the returned opaque package through its derived structural representation.
 -- The journal is its seventh coordinate, after the constructor name.
-assertPackageGateCommitment :: Show package => PreparedGate -> package -> IO ()
+assertPackageGateCommitment :: (Show package) => PreparedGate -> package -> IO ()
 assertPackageGateCommitment gate package = do
     tokens <- either assertFailure pure (lexFields (show package))
     case tokens of

@@ -24,4 +24,9 @@ wrongScope ::
     ()
 wrongScope codec services builder projector =
     withFinalizedProjectSpec @(Production projectId) @specDigest @cfg @()
-        HarnessScope codec services builder projector (const ())
+        HarnessScope
+        codec
+        services
+        builder
+        projector
+        (const ())

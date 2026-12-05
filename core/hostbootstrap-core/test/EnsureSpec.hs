@@ -263,11 +263,15 @@ stepOutcomeCases =
         classifyStepOutcome Winget ["upgrade", "demo"] (Right (ExitFailure 4, "", "No available upgrade found"))
             @?= StepFailed "install step `winget upgrade demo` failed (exit 4) No available upgrade found"
     , testCase "successful WSL output recognizes a UTF-16-padded reboot request" $
-        classifyStepOutcome Wsl ["--install", "--no-distribution"]
+        classifyStepOutcome
+            Wsl
+            ["--install", "--no-distribution"]
             (Right (ExitSuccess, utf16ish "Changes will not be effective until the system is rebooted", ""))
             @?= StepRebootRequired
     , testCase "failed WSL stderr recognizes a UTF-16-padded reboot request" $
-        classifyStepOutcome Wsl ["--install", "--no-distribution"]
+        classifyStepOutcome
+            Wsl
+            ["--install", "--no-distribution"]
             (Right (ExitFailure 5, "", utf16ish "Changes will not be effective until the system is rebooted"))
             @?= StepRebootRequired
     , testCase "WSL restart text is case-insensitive after UTF-16 normalization" $
@@ -280,7 +284,9 @@ stepOutcomeCases =
         classifyStepOutcome Wsl ["--status"] (Right (ExitFailure (-1), "", ""))
             @?= StepFailed "install step `wsl --status` failed (exit -1) "
     , testCase "successful Brew reboot text continues without a WSL reboot outcome" $
-        classifyStepOutcome Brew ["install", "demo"]
+        classifyStepOutcome
+            Brew
+            ["install", "demo"]
             (Right (ExitSuccess, "Changes will not be effective until the system is rebooted", ""))
             @?= StepContinue
     , testCase "failed Brew reboot text retains the ordinary failure" $
@@ -421,22 +427,24 @@ groupMemberCases =
                         , RanPrivileged aclArguments
                         ]
             )
-            [ ( "ensure docker"
-              , "docker"
-              , "/var/run/docker.sock"
-              , "matt"
-              , "ensure docker: ensuring matt belongs to docker\n"
-              , ["usermod", "-aG", "docker", "matt"]
-              , ["setfacl", "-m", "u:matt:rw", "/var/run/docker.sock"]
-              )
-            , ( "ensure incus"
-              , "incus-admin"
-              , "/var/lib/incus/unix.socket"
-              , "alex"
-              , "ensure incus: ensuring alex belongs to incus-admin\n"
-              , ["usermod", "-aG", "incus-admin", "alex"]
-              , ["setfacl", "-m", "u:alex:rw", "/var/lib/incus/unix.socket"]
-              )
+            [
+                ( "ensure docker"
+                , "docker"
+                , "/var/run/docker.sock"
+                , "matt"
+                , "ensure docker: ensuring matt belongs to docker\n"
+                , ["usermod", "-aG", "docker", "matt"]
+                , ["setfacl", "-m", "u:matt:rw", "/var/run/docker.sock"]
+                )
+            ,
+                ( "ensure incus"
+                , "incus-admin"
+                , "/var/lib/incus/unix.socket"
+                , "alex"
+                , "ensure incus: ensuring alex belongs to incus-admin\n"
+                , ["usermod", "-aG", "incus-admin", "alex"]
+                , ["setfacl", "-m", "u:alex:rw", "/var/lib/incus/unix.socket"]
+                )
             ]
     , testCase "a root-only environment invokes the euid fallback before granting membership" $ do
         (captured, events) <- recordGroupWorkflow [("USER", "root")] (Just "matt") (const (Right (ExitSuccess, "", "")))
@@ -890,30 +898,36 @@ incusProbeCases =
         <> [ testCase ("the descriptive eliminator refuses " ++ label) $
                 EIncus.incusProviderStatusResult status @?= Left reason
            | (label, status, reason) <-
-                [ ( "a missing client"
-                  , EIncus.classifyIncusProviderStatus False ok ok ok
-                  , "Incus provider is not usable: IncusClientMissing"
-                  )
-                , ( "an absent daemon"
-                  , EIncus.classifyIncusProviderStatus True (failed "connect: no such file") ok ok
-                  , "Incus provider is not usable: IncusDaemonAbsent \"exit 1: connect: no such file\""
-                  )
-                , ( "denied daemon access"
-                  , EIncus.classifyIncusProviderStatus True (failed "permission denied") ok ok
-                  , "Incus provider is not usable: IncusPermissionDenied \"exit 1: permission denied\""
-                  )
-                , ( "an unreachable daemon"
-                  , EIncus.classifyIncusProviderStatus True (Left "transport closed") ok ok
-                  , "Incus provider is not usable: IncusDaemonUnreachable \"transport closed\""
-                  )
-                , ( "missing VM capability"
-                  , EIncus.classifyIncusProviderStatus True ok (failed "qemu missing") ok
-                  , "Incus provider is not usable: IncusVMIncapable \"exit 1: qemu missing\""
-                  )
-                , ( "missing image-source egress"
-                  , EIncus.classifyIncusProviderStatus True ok ok (failed "remote unreachable")
-                  , "Incus provider is not usable: IncusNoEgress \"exit 1: remote unreachable\""
-                  )
+                [
+                    ( "a missing client"
+                    , EIncus.classifyIncusProviderStatus False ok ok ok
+                    , "Incus provider is not usable: IncusClientMissing"
+                    )
+                ,
+                    ( "an absent daemon"
+                    , EIncus.classifyIncusProviderStatus True (failed "connect: no such file") ok ok
+                    , "Incus provider is not usable: IncusDaemonAbsent \"exit 1: connect: no such file\""
+                    )
+                ,
+                    ( "denied daemon access"
+                    , EIncus.classifyIncusProviderStatus True (failed "permission denied") ok ok
+                    , "Incus provider is not usable: IncusPermissionDenied \"exit 1: permission denied\""
+                    )
+                ,
+                    ( "an unreachable daemon"
+                    , EIncus.classifyIncusProviderStatus True (Left "transport closed") ok ok
+                    , "Incus provider is not usable: IncusDaemonUnreachable \"transport closed\""
+                    )
+                ,
+                    ( "missing VM capability"
+                    , EIncus.classifyIncusProviderStatus True ok (failed "qemu missing") ok
+                    , "Incus provider is not usable: IncusVMIncapable \"exit 1: qemu missing\""
+                    )
+                ,
+                    ( "missing image-source egress"
+                    , EIncus.classifyIncusProviderStatus True ok ok (failed "remote unreachable")
+                    , "Incus provider is not usable: IncusNoEgress \"exit 1: remote unreachable\""
+                    )
                 ]
            ]
   where
@@ -927,24 +941,28 @@ incusConvergenceCases =
         EIncus.linuxVmCapabilityProbes arch Nothing
             @?= ( qemu
                 , firmware
-                , [ ["test", "-x", "/usr/libexec/virtiofsd"]
-                  , ["test", "-x", "/usr/lib/qemu/virtiofsd"]
-                  , ["test", "-x", "/usr/lib/virtiofsd"]
-                  ]
+                ,
+                    [ ["test", "-x", "/usr/libexec/virtiofsd"]
+                    , ["test", "-x", "/usr/lib/qemu/virtiofsd"]
+                    , ["test", "-x", "/usr/lib/virtiofsd"]
+                    ]
                 )
     | (arch, packages, qemu, firmware) <-
-        [ ( Amd64
-          , ["qemu-system-x86", "ovmf", "virtiofsd", "acl"]
-          , ["test", "-x", "/usr/bin/qemu-system-x86_64"]
-          , [ ["test", "-f", "/usr/share/OVMF/OVMF_CODE.fd"]
-            , ["test", "-f", "/usr/share/OVMF/OVMF_CODE_4M.fd"]
-            ]
-          )
-        , ( Arm64
-          , ["qemu-system-arm", "qemu-efi-aarch64", "virtiofsd", "acl"]
-          , ["test", "-x", "/usr/bin/qemu-system-aarch64"]
-          , [["test", "-f", "/usr/share/AAVMF/AAVMF_CODE.fd"]]
-          )
+        [
+            ( Amd64
+            , ["qemu-system-x86", "ovmf", "virtiofsd", "acl"]
+            , ["test", "-x", "/usr/bin/qemu-system-x86_64"]
+            ,
+                [ ["test", "-f", "/usr/share/OVMF/OVMF_CODE.fd"]
+                , ["test", "-f", "/usr/share/OVMF/OVMF_CODE_4M.fd"]
+                ]
+            )
+        ,
+            ( Arm64
+            , ["qemu-system-arm", "qemu-efi-aarch64", "virtiofsd", "acl"]
+            , ["test", "-x", "/usr/bin/qemu-system-aarch64"]
+            , [["test", "-f", "/usr/share/AAVMF/AAVMF_CODE.fd"]]
+            )
         ]
     ]
         <> [ testCase ("convergence on " ++ show arch ++ " with " ++ label) $ do
@@ -956,28 +974,34 @@ incusConvergenceCases =
                 ]
            , (label, vmReady, daemonReady, expected) <-
                 [ ("a fully usable provider", True, True, [])
-                , ( "only a VM-capability gap"
-                  , False
-                  , True
-                  , [ InstallStep Sudo (["apt-get", "install", "-y"] ++ vmPackages)
-                    , InstallStep Sudo ["systemctl", "restart", "incus"]
-                    ]
-                  )
-                , ( "only a root-daemon gap"
-                  , True
-                  , False
-                  , [ InstallStep Sudo [incusFixturePath, "admin", "init", "--minimal"]
-                    , InstallStep Sudo ["systemctl", "restart", "incus"]
-                    ]
-                  )
-                , ( "both gaps and one final restart"
-                  , False
-                  , False
-                  , [ InstallStep Sudo (["apt-get", "install", "-y"] ++ vmPackages)
-                    , InstallStep Sudo [incusFixturePath, "admin", "init", "--minimal"]
-                    , InstallStep Sudo ["systemctl", "restart", "incus"]
-                    ]
-                  )
+                ,
+                    ( "only a VM-capability gap"
+                    , False
+                    , True
+                    ,
+                        [ InstallStep Sudo (["apt-get", "install", "-y"] ++ vmPackages)
+                        , InstallStep Sudo ["systemctl", "restart", "incus"]
+                        ]
+                    )
+                ,
+                    ( "only a root-daemon gap"
+                    , True
+                    , False
+                    ,
+                        [ InstallStep Sudo [incusFixturePath, "admin", "init", "--minimal"]
+                        , InstallStep Sudo ["systemctl", "restart", "incus"]
+                        ]
+                    )
+                ,
+                    ( "both gaps and one final restart"
+                    , False
+                    , False
+                    ,
+                        [ InstallStep Sudo (["apt-get", "install", "-y"] ++ vmPackages)
+                        , InstallStep Sudo [incusFixturePath, "admin", "init", "--minimal"]
+                        , InstallStep Sudo ["systemctl", "restart", "incus"]
+                        ]
+                    )
                 ]
            ]
         <> [ testCase "the root-daemon probe preserves the resolved absolute executable" $ do
@@ -1003,13 +1027,16 @@ incusConvergenceCases =
            , testCase "forwarding vectors check the chain and each direction before insertion" $
                 EIncus.incusBridgeForwardingArgs
                     @?= ( ["iptables", "-nL", "DOCKER-USER"]
-                        , [ ( ["iptables", "-C", "DOCKER-USER", "-i", "incusbr0", "-j", "ACCEPT"]
-                            , ["iptables", "-I", "DOCKER-USER", "-i", "incusbr0", "-j", "ACCEPT"]
-                            )
-                          , ( ["iptables", "-C", "DOCKER-USER", "-o", "incusbr0", "-j", "ACCEPT"]
-                            , ["iptables", "-I", "DOCKER-USER", "-o", "incusbr0", "-j", "ACCEPT"]
-                            )
-                          ]
+                        ,
+                            [
+                                ( ["iptables", "-C", "DOCKER-USER", "-i", "incusbr0", "-j", "ACCEPT"]
+                                , ["iptables", "-I", "DOCKER-USER", "-i", "incusbr0", "-j", "ACCEPT"]
+                                )
+                            ,
+                                ( ["iptables", "-C", "DOCKER-USER", "-o", "incusbr0", "-j", "ACCEPT"]
+                                , ["iptables", "-I", "DOCKER-USER", "-o", "incusbr0", "-j", "ACCEPT"]
+                                )
+                            ]
                         )
            , testCase "KVM module attempts retain Intel then AMD then generic order" $
                 EIncus.kvmModuleLoadArgs
@@ -1193,14 +1220,16 @@ repositoryCases =
     [ testCase ("signed repository list " ++ label) $
         fmap Text.unpack (Cuda.signedByListText (Text.pack input)) @?= expected
     | (label, input, expected) <-
-        [ ( "rewrites NVIDIA's active line and preserves its experimental comment"
-          , nvidiaActiveLine ++ "\n" ++ nvidiaCommentLine ++ "\n"
-          , Right (nvidiaSignedLine ++ "\n" ++ nvidiaCommentLine ++ "\n")
-          )
-        , ( "rewrites every active entry while preserving indentation, comments, and blanks"
-          , "# café\n\n  " ++ nvidiaActiveLine ++ "\n\tdeb https://nvidia.github.io/libnvidia-container/experimental/deb/$(ARCH) /\n\n"
-          , Right ("# café\n\n  " ++ nvidiaSignedLine ++ "\n\tdeb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://nvidia.github.io/libnvidia-container/experimental/deb/$(ARCH) /\n\n")
-          )
+        [
+            ( "rewrites NVIDIA's active line and preserves its experimental comment"
+            , nvidiaActiveLine ++ "\n" ++ nvidiaCommentLine ++ "\n"
+            , Right (nvidiaSignedLine ++ "\n" ++ nvidiaCommentLine ++ "\n")
+            )
+        ,
+            ( "rewrites every active entry while preserving indentation, comments, and blanks"
+            , "# café\n\n  " ++ nvidiaActiveLine ++ "\n\tdeb https://nvidia.github.io/libnvidia-container/experimental/deb/$(ARCH) /\n\n"
+            , Right ("# café\n\n  " ++ nvidiaSignedLine ++ "\n\tdeb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://nvidia.github.io/libnvidia-container/experimental/deb/$(ARCH) /\n\n")
+            )
         , ("preserves the absence of a final newline", nvidiaActiveLine, Right nvidiaSignedLine)
         , ("refuses empty content", "", Left "NVIDIA repository list has no supported deb https:// entry")
         , ("refuses HTML", "<!doctype html><html>error</html>\n", Left "NVIDIA repository list has an unsupported active line")
@@ -1290,7 +1319,6 @@ repositoryCases =
                 , ("unsupported active list syntax", Downloaded repositoryKeyBytes, Downloaded (utf8Bytes "deb http://nvidia.github.io/libnvidia-container/stable/deb/$(ARCH) /\n"), 2, RefusesExactly "NVIDIA repository list has an unsupported active line")
                 ]
            ]
-
         <> repositoryFlowCases
 
 repositoryFlowCases :: [TestTree]
@@ -1507,66 +1535,76 @@ dockerGroupCases =
         readIORef events
             >>= (@?= [RequestedDockerGroups ["id", "-nG", "matt"]] ++ [ObservedDockerSocketGroup | inspectSocket])
     | (label, groups, socket, expected, inspectSocket) <-
-        [ ( "exact group tokens separated by whitespace grant observed socket access"
-          , Right (ExitSuccess, "matt\tdocker\nwheel ", "")
-          , Right ("docker", True)
-          , Right ()
-          , True
-          )
-        , ( "membership in a custom actual socket group is accepted"
-          , Right (ExitSuccess, "matt container-runtime\n", "")
-          , Right ("container-runtime", True)
-          , Right ()
-          , True
-          )
-        , ( "docker membership alone cannot grant access to a different owning group"
-          , Right (ExitSuccess, "matt docker\n", "")
-          , Right ("container-runtime", True)
-          , Left "matt is not a member of Docker socket group container-runtime"
-          , True
-          )
-        , ( "group-name prefixes and substrings do not establish membership"
-          , Right (ExitSuccess, "matt docker-root dockerish\n", "")
-          , Right ("docker", True)
-          , Left "matt is not a member of Docker socket group docker"
-          , True
-          )
-        , ( "group membership preserves case"
-          , Right (ExitSuccess, "matt Docker\n", "")
-          , Right ("docker", True)
-          , Left "matt is not a member of Docker socket group docker"
-          , True
-          )
-        , ( "empty successful id output cannot establish membership"
-          , Right (ExitSuccess, "", "")
-          , Right ("docker", True)
-          , Left "matt is not a member of Docker socket group docker"
-          , True
-          )
-        , ( "membership does not replace the socket group-write bit"
-          , Right (ExitSuccess, "matt container-runtime\n", "")
-          , Right ("container-runtime", False)
-          , Left "Docker socket is not writable by owning group container-runtime"
-          , True
-          )
-        , ( "a group runner refusal skips socket observation"
-          , Left "id runner unavailable"
-          , Right ("docker", True)
-          , Left "could not read groups for matt: id runner unavailable"
-          , False
-          )
-        , ( "a nonzero id exit skips metadata despite convincing stdout"
-          , Right (ExitFailure 7, "matt docker\n", "id denied")
-          , Right ("docker", True)
-          , Left "could not read groups for matt (exit 7) id denied"
-          , False
-          )
-        , ( "a socket metadata refusal is retained after group observation"
-          , Right (ExitSuccess, "matt docker\n", "")
-          , Left "socket metadata unavailable"
-          , Left "socket metadata unavailable"
-          , True
-          )
+        [
+            ( "exact group tokens separated by whitespace grant observed socket access"
+            , Right (ExitSuccess, "matt\tdocker\nwheel ", "")
+            , Right ("docker", True)
+            , Right ()
+            , True
+            )
+        ,
+            ( "membership in a custom actual socket group is accepted"
+            , Right (ExitSuccess, "matt container-runtime\n", "")
+            , Right ("container-runtime", True)
+            , Right ()
+            , True
+            )
+        ,
+            ( "docker membership alone cannot grant access to a different owning group"
+            , Right (ExitSuccess, "matt docker\n", "")
+            , Right ("container-runtime", True)
+            , Left "matt is not a member of Docker socket group container-runtime"
+            , True
+            )
+        ,
+            ( "group-name prefixes and substrings do not establish membership"
+            , Right (ExitSuccess, "matt docker-root dockerish\n", "")
+            , Right ("docker", True)
+            , Left "matt is not a member of Docker socket group docker"
+            , True
+            )
+        ,
+            ( "group membership preserves case"
+            , Right (ExitSuccess, "matt Docker\n", "")
+            , Right ("docker", True)
+            , Left "matt is not a member of Docker socket group docker"
+            , True
+            )
+        ,
+            ( "empty successful id output cannot establish membership"
+            , Right (ExitSuccess, "", "")
+            , Right ("docker", True)
+            , Left "matt is not a member of Docker socket group docker"
+            , True
+            )
+        ,
+            ( "membership does not replace the socket group-write bit"
+            , Right (ExitSuccess, "matt container-runtime\n", "")
+            , Right ("container-runtime", False)
+            , Left "Docker socket is not writable by owning group container-runtime"
+            , True
+            )
+        ,
+            ( "a group runner refusal skips socket observation"
+            , Left "id runner unavailable"
+            , Right ("docker", True)
+            , Left "could not read groups for matt: id runner unavailable"
+            , False
+            )
+        ,
+            ( "a nonzero id exit skips metadata despite convincing stdout"
+            , Right (ExitFailure 7, "matt docker\n", "id denied")
+            , Right ("docker", True)
+            , Left "could not read groups for matt (exit 7) id denied"
+            , False
+            )
+        ,
+            ( "a socket metadata refusal is retained after group observation"
+            , Right (ExitSuccess, "matt docker\n", "")
+            , Left "socket metadata unavailable"
+            , Left "socket metadata unavailable"
+            , True
+            )
         ]
     ]
         <> [ testCase "a socket observation IOException becomes an explicit refusal" $ do
@@ -1697,62 +1735,76 @@ wslStatusCases :: [TestTree]
 wslStatusCases =
     [ testCase label $ Wsl2.classifyWslStatus result @?= expected
     | (label, result, expected) <-
-        [ ( "ordinary status success establishes platform readiness"
-          , Right (ExitSuccess, "Default Distribution: Ubuntu-24.04\nDefault Version: 2", "")
-          , Wsl2.WslPlatformReady
-          )
-        , ( "virtualization-disabled text overrides status success"
-          , Right (ExitSuccess, "Virtualization is not enabled", "")
-          , Wsl2.WslVirtualizationUnavailable
-          )
-        , ( "a nonzero NUL-padded no-distribution report establishes platform readiness"
-          , Right (ExitFailure 1, utf16ish "Windows Subsystem for Linux has no installed distributions.", "")
-          , Wsl2.WslPlatformReady
-          )
-        , ( "a nonzero virtualization-disabled report requires virtualization"
-          , Right (ExitFailure 1, "Virtualization is not enabled", "")
-          , Wsl2.WslVirtualizationUnavailable
-          )
-        , ( "an unrelated status failure means the platform is absent"
-          , Right (ExitFailure 5, "The requested operation failed", "Access is denied")
-          , Wsl2.WslPlatformAbsent
-          )
-        , ( "a status runner refusal means the platform is absent"
-          , Left "wsl.exe could not be launched"
-          , Wsl2.WslPlatformAbsent
-          )
-        , ( "virtualization diagnostics override a no-distribution report on success"
-          , Right (ExitSuccess, "Windows Subsystem for Linux has no installed distributions.", "Virtualization is not enabled")
-          , Wsl2.WslVirtualizationUnavailable
-          )
-        , ( "virtualization diagnostics override a no-distribution report on failure"
-          , Right (ExitFailure 1, "WSL2 is unable to start", "Windows Subsystem for Linux has no installed distributions.")
-          , Wsl2.WslVirtualizationUnavailable
-          )
-        , ( "uppercase NUL-padded virtualization diagnostics on stderr override success"
-          , Right (ExitSuccess, "Default Version: 2", utf16ish "VIRTUALIZATION IS NOT ENABLED")
-          , Wsl2.WslVirtualizationUnavailable
-          )
-        , ( "uppercase NUL-padded unable-to-start diagnostics on stderr override success"
-          , Right (ExitSuccess, "", utf16ish "WSL2 IS UNABLE TO START")
-          , Wsl2.WslVirtualizationUnavailable
-          )
-        , ( "uppercase NUL-padded no-distribution stderr establishes readiness after failure"
-          , Right (ExitFailure 42, "", utf16ish "WINDOWS SUBSYSTEM FOR LINUX HAS NO INSTALLED DISTRIBUTIONS.")
-          , Wsl2.WslPlatformReady
-          )
-        , ( "a no-distribution report is also ready on status success"
-          , Right (ExitSuccess, "Windows Subsystem for Linux has no installed distributions.", "")
-          , Wsl2.WslPlatformReady
-          )
-        , ( "default version one does not make the installed platform absent"
-          , Right (ExitSuccess, "Default Version: 1", "")
-          , Wsl2.WslPlatformReady
-          )
-        , ( "empty successful status output still establishes platform readiness"
-          , Right (ExitSuccess, "", "")
-          , Wsl2.WslPlatformReady
-          )
+        [
+            ( "ordinary status success establishes platform readiness"
+            , Right (ExitSuccess, "Default Distribution: Ubuntu-24.04\nDefault Version: 2", "")
+            , Wsl2.WslPlatformReady
+            )
+        ,
+            ( "virtualization-disabled text overrides status success"
+            , Right (ExitSuccess, "Virtualization is not enabled", "")
+            , Wsl2.WslVirtualizationUnavailable
+            )
+        ,
+            ( "a nonzero NUL-padded no-distribution report establishes platform readiness"
+            , Right (ExitFailure 1, utf16ish "Windows Subsystem for Linux has no installed distributions.", "")
+            , Wsl2.WslPlatformReady
+            )
+        ,
+            ( "a nonzero virtualization-disabled report requires virtualization"
+            , Right (ExitFailure 1, "Virtualization is not enabled", "")
+            , Wsl2.WslVirtualizationUnavailable
+            )
+        ,
+            ( "an unrelated status failure means the platform is absent"
+            , Right (ExitFailure 5, "The requested operation failed", "Access is denied")
+            , Wsl2.WslPlatformAbsent
+            )
+        ,
+            ( "a status runner refusal means the platform is absent"
+            , Left "wsl.exe could not be launched"
+            , Wsl2.WslPlatformAbsent
+            )
+        ,
+            ( "virtualization diagnostics override a no-distribution report on success"
+            , Right (ExitSuccess, "Windows Subsystem for Linux has no installed distributions.", "Virtualization is not enabled")
+            , Wsl2.WslVirtualizationUnavailable
+            )
+        ,
+            ( "virtualization diagnostics override a no-distribution report on failure"
+            , Right (ExitFailure 1, "WSL2 is unable to start", "Windows Subsystem for Linux has no installed distributions.")
+            , Wsl2.WslVirtualizationUnavailable
+            )
+        ,
+            ( "uppercase NUL-padded virtualization diagnostics on stderr override success"
+            , Right (ExitSuccess, "Default Version: 2", utf16ish "VIRTUALIZATION IS NOT ENABLED")
+            , Wsl2.WslVirtualizationUnavailable
+            )
+        ,
+            ( "uppercase NUL-padded unable-to-start diagnostics on stderr override success"
+            , Right (ExitSuccess, "", utf16ish "WSL2 IS UNABLE TO START")
+            , Wsl2.WslVirtualizationUnavailable
+            )
+        ,
+            ( "uppercase NUL-padded no-distribution stderr establishes readiness after failure"
+            , Right (ExitFailure 42, "", utf16ish "WINDOWS SUBSYSTEM FOR LINUX HAS NO INSTALLED DISTRIBUTIONS.")
+            , Wsl2.WslPlatformReady
+            )
+        ,
+            ( "a no-distribution report is also ready on status success"
+            , Right (ExitSuccess, "Windows Subsystem for Linux has no installed distributions.", "")
+            , Wsl2.WslPlatformReady
+            )
+        ,
+            ( "default version one does not make the installed platform absent"
+            , Right (ExitSuccess, "Default Version: 1", "")
+            , Wsl2.WslPlatformReady
+            )
+        ,
+            ( "empty successful status output still establishes platform readiness"
+            , Right (ExitSuccess, "", "")
+            , Wsl2.WslPlatformReady
+            )
         ]
     ]
         <> [ testCase "readiness observes one status result and has no online fallback" $
@@ -1782,78 +1834,90 @@ wslActionCases :: [TestTree]
 wslActionCases =
     [ testCase label $ Wsl2.wslNextAction status hypervisor firmware @?= expected
     | (label, status, hypervisor, firmware, expected) <-
-        [ ( "ready without hypervisor or firmware support sets default version two"
-          , Wsl2.WslPlatformReady
-          , False
-          , False
-          , Wsl2.WslSetDefaultVersion (InstallStep Wsl ["--set-default-version", "2"])
-          )
-        , ( "ready with firmware support alone sets default version two"
-          , Wsl2.WslPlatformReady
-          , False
-          , True
-          , Wsl2.WslSetDefaultVersion (InstallStep Wsl ["--set-default-version", "2"])
-          )
-        , ( "ready with a hypervisor alone sets default version two"
-          , Wsl2.WslPlatformReady
-          , True
-          , False
-          , Wsl2.WslSetDefaultVersion (InstallStep Wsl ["--set-default-version", "2"])
-          )
-        , ( "ready with both machine facts sets default version two"
-          , Wsl2.WslPlatformReady
-          , True
-          , True
-          , Wsl2.WslSetDefaultVersion (InstallStep Wsl ["--set-default-version", "2"])
-          )
-        , ( "an absent platform without either machine fact requires firmware attention"
-          , Wsl2.WslPlatformAbsent
-          , False
-          , False
-          , Wsl2.WslFirmwareUnavailable
-          )
-        , ( "an absent platform with firmware support alone installs"
-          , Wsl2.WslPlatformAbsent
-          , False
-          , True
-          , Wsl2.WslInstallPlatform
-          )
-        , ( "an absent platform with a hypervisor installs despite unavailable firmware"
-          , Wsl2.WslPlatformAbsent
-          , True
-          , False
-          , Wsl2.WslInstallPlatform
-          )
-        , ( "an absent platform with both machine facts installs"
-          , Wsl2.WslPlatformAbsent
-          , True
-          , True
-          , Wsl2.WslInstallPlatform
-          )
-        , ( "unavailable virtualization without either machine fact requires firmware attention"
-          , Wsl2.WslVirtualizationUnavailable
-          , False
-          , False
-          , Wsl2.WslFirmwareUnavailable
-          )
-        , ( "unavailable virtualization with firmware support alone enables hypervisor launch"
-          , Wsl2.WslVirtualizationUnavailable
-          , False
-          , True
-          , Wsl2.WslEnableHypervisorLaunch
-          )
-        , ( "unavailable virtualization with a hypervisor installs despite unavailable firmware"
-          , Wsl2.WslVirtualizationUnavailable
-          , True
-          , False
-          , Wsl2.WslInstallPlatform
-          )
-        , ( "unavailable virtualization with both machine facts installs"
-          , Wsl2.WslVirtualizationUnavailable
-          , True
-          , True
-          , Wsl2.WslInstallPlatform
-          )
+        [
+            ( "ready without hypervisor or firmware support sets default version two"
+            , Wsl2.WslPlatformReady
+            , False
+            , False
+            , Wsl2.WslSetDefaultVersion (InstallStep Wsl ["--set-default-version", "2"])
+            )
+        ,
+            ( "ready with firmware support alone sets default version two"
+            , Wsl2.WslPlatformReady
+            , False
+            , True
+            , Wsl2.WslSetDefaultVersion (InstallStep Wsl ["--set-default-version", "2"])
+            )
+        ,
+            ( "ready with a hypervisor alone sets default version two"
+            , Wsl2.WslPlatformReady
+            , True
+            , False
+            , Wsl2.WslSetDefaultVersion (InstallStep Wsl ["--set-default-version", "2"])
+            )
+        ,
+            ( "ready with both machine facts sets default version two"
+            , Wsl2.WslPlatformReady
+            , True
+            , True
+            , Wsl2.WslSetDefaultVersion (InstallStep Wsl ["--set-default-version", "2"])
+            )
+        ,
+            ( "an absent platform without either machine fact requires firmware attention"
+            , Wsl2.WslPlatformAbsent
+            , False
+            , False
+            , Wsl2.WslFirmwareUnavailable
+            )
+        ,
+            ( "an absent platform with firmware support alone installs"
+            , Wsl2.WslPlatformAbsent
+            , False
+            , True
+            , Wsl2.WslInstallPlatform
+            )
+        ,
+            ( "an absent platform with a hypervisor installs despite unavailable firmware"
+            , Wsl2.WslPlatformAbsent
+            , True
+            , False
+            , Wsl2.WslInstallPlatform
+            )
+        ,
+            ( "an absent platform with both machine facts installs"
+            , Wsl2.WslPlatformAbsent
+            , True
+            , True
+            , Wsl2.WslInstallPlatform
+            )
+        ,
+            ( "unavailable virtualization without either machine fact requires firmware attention"
+            , Wsl2.WslVirtualizationUnavailable
+            , False
+            , False
+            , Wsl2.WslFirmwareUnavailable
+            )
+        ,
+            ( "unavailable virtualization with firmware support alone enables hypervisor launch"
+            , Wsl2.WslVirtualizationUnavailable
+            , False
+            , True
+            , Wsl2.WslEnableHypervisorLaunch
+            )
+        ,
+            ( "unavailable virtualization with a hypervisor installs despite unavailable firmware"
+            , Wsl2.WslVirtualizationUnavailable
+            , True
+            , False
+            , Wsl2.WslInstallPlatform
+            )
+        ,
+            ( "unavailable virtualization with both machine facts installs"
+            , Wsl2.WslVirtualizationUnavailable
+            , True
+            , True
+            , Wsl2.WslInstallPlatform
+            )
         ]
     ]
         <> [ testCase "default-version convergence consumes the action payload after ready or completed installation" $
@@ -1909,7 +1973,8 @@ wslPrerequisiteCases =
         Wsl2.bcdeditHypervisorLaunchArgs
             @?= ["/set", "hypervisorlaunchtype", "auto"]
     , testCase "virtualization-disabled classification ignores ordinary and unrelated WSL text" $
-        map Wsl2.wslReportsVirtualizationDisabled
+        map
+            Wsl2.wslReportsVirtualizationDisabled
             [ (ExitSuccess, ordinaryStatus, "")
             , (ExitSuccess, utf16ish ordinaryStatus, "")
             , (ExitSuccess, "", "")
@@ -1917,7 +1982,8 @@ wslPrerequisiteCases =
             ]
             @?= [False, False, False, False]
     , testCase "no-distribution classification ignores ordinary and unrelated WSL text" $
-        map Wsl2.wslReportsNoInstalledDistributions
+        map
+            Wsl2.wslReportsNoInstalledDistributions
             [ (ExitSuccess, ordinaryStatus, "")
             , (ExitSuccess, utf16ish ordinaryStatus, "")
             , (ExitSuccess, "", "")

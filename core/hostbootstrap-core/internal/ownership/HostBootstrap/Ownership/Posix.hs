@@ -57,7 +57,6 @@ module HostBootstrap.Ownership.Posix (
 )
 where
 
-import System.Posix.Types (Fd (..))
 import HostBootstrap.Ownership.Object (ObjectIdentity, OwnershipFault (OwnershipUnsupported))
 import HostBootstrap.Ownership.Primitive (
     OwnershipCapabilities (..),
@@ -66,6 +65,7 @@ import HostBootstrap.Ownership.Primitive (
     ownershipRow,
     withOwnershipRow,
  )
+import System.Posix.Types (Fd (..))
 
 #if !defined(mingw32_HOST_OS)
 import Control.Exception (bracket, mask, onException)

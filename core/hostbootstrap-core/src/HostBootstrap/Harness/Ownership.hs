@@ -28,11 +28,12 @@ In order, a run now:
    snapshot, the retained lease and mode, a @destroy@-only root, and a recovered
    close authority on a fresh broker generation. The reopened run is resolved
    by whichever branch its records prove: a pre-effect close, finalization of a
-   persisted @Closing@ epoch, discard of an incomplete migration, activation of
-   a completed migration, or teardown of its recovered forest through the
-   'RecoveredResourceExecutor'. Only the executor's refusal or an unresolved
-   ownership error names the exact run that needs operator recovery and stops a
-   new run from starting;
+   persisted @Closing@ epoch, or teardown of its recovered forest through the
+   'RecoveredResourceExecutor'. A run whose records name a migration is refused
+   by recovery scope, because migration belongs to Production, and its lease, mode,
+   and snapshot are left as found. Only the executor's refusal, an unresolved
+   ownership error, or that scope refusal names the exact run that needs operator
+   recovery and stops a new run from starting;
 2. takes the project-wide Harness mode and this run's lease in one protected
    compare-and-swap, so a Production opener cannot interleave between the
    safety recheck and ownership;
@@ -72,18 +73,25 @@ module HostBootstrap.Harness.Ownership (
     ownedHarnessConfigPath,
     acquireOwnedRunConfig,
     releaseOwnedRunConfig,
+    SiblingDirectory (..),
+    DataParent (..),
+    testDataGeneration,
     protectedProjectRunOwnership,
     protectedProjectRunOwnershipWithRecovery,
-    RecoveredResourceExecutor (..),
+    RecoveredResourceExecutor,
     protectedRunOwnership,
     harnessAuthorityStoreDirectory,
 ) where
 
-import Control.Exception.Safe (generalBracket, throwIO)
+import Control.Exception.Safe (catch, fromException, generalBracket, onException, throwIO)
+import Control.Monad (void)
 import Data.ByteString (ByteString)
+import qualified Data.ByteString as BS
 import Data.Either (isLeft)
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
 import HostBootstrap.Authority (
     InstalledProjectIdentity,
@@ -92,10 +100,10 @@ import HostBootstrap.Authority (
     installedProjectName,
  )
 import HostBootstrap.Harness (
+    HarnessRunAborted (..),
     HarnessRunCleanupFailure (..),
     HarnessRunOwnership (..),
     SafetyRefusal (SafetyRefusal),
-    testDataGeneration,
  )
 import HostBootstrap.Harness.DataRoot (
     DataRootError (DataRootStoreFailure),
@@ -106,7 +114,7 @@ import HostBootstrap.Harness.DataRoot (
     releaseDataRoot,
  )
 import HostBootstrap.Harness.GeneratedConfig (
-    GeneratedConfigError (GeneratedConfigStoreFailure),
+    GeneratedConfigError (GeneratedConfigFailure, GeneratedConfigStoreFailure),
     GeneratedConfigOwnership,
     acquireGeneratedConfig,
     generatedConfigErrorMessage,
@@ -126,11 +134,12 @@ import HostBootstrap.Lifecycle.Mode (
     HarnessMode,
     HarnessRoot,
     IncompleteLeaseKind (IncompleteBound, IncompleteUnbound),
-    ModeError (ModeOwnershipUnresolved, ModeSessionFailure, ModeStoreFailure),
+    ModeError (ModeOwnershipUnresolved, ModeSessionFailure, ModeStoreFailure, ModeWrongRecoveryScope),
     OpenRevisionKind (CompletedMigration, IncompleteMigration, NormalRevision),
     ProjectClosureEvidence,
     ProjectModeLease,
     RecoveredForestSettled,
+    RecoveredResourceExecutor (..),
     RunId,
     VerifiedIncompleteRunLease,
     abandonedHarnessAdmission,
@@ -140,7 +149,6 @@ import HostBootstrap.Lifecycle.Mode (
     abandonedHarnessModeLease,
     abandonedHarnessRecovery,
     abandonedHarnessSnapshot,
-    activateMigratedPlanConfigless,
     authorizeHarnessClose,
     closeHarnessRun,
     currentHarnessCloseRoot,
@@ -163,14 +171,10 @@ import HostBootstrap.Lifecycle.Mode (
     verifyBoundRunHasNoProjectResourcesAcquired,
     verifyNoProjectResourcesAcquired,
     withAbandonedHarnessRun,
-    withCompletedMigrationRecovery,
     withHarnessRoot,
-    withMigratedRecoveredProjectFrames,
     withRehydratedSnapshotResourceSet,
  )
 import HostBootstrap.Lifecycle.Session (
-    RehydratedOwnershipReceipt,
-    RehydratedResourceHandle,
     verifyAllSessionsClosed,
  )
 import HostBootstrap.Ownership.Primitive (OwnershipRow)
@@ -182,6 +186,7 @@ import HostBootstrap.ProjectRoot (
 import HostBootstrap.ProjectScope (Harness)
 import HostBootstrap.Protected (
     ProtectedError,
+    ProtectedRecord (..),
     ProtectedSession,
     ProtectedStore,
     RecordKey,
@@ -189,6 +194,7 @@ import HostBootstrap.Protected (
     mkRecordName,
     openProtectedStore,
     protectedErrorMessage,
+    readProtectedRecord,
     recordTupleSeparator,
     withProtectedEntry,
     withRunLiveness,
@@ -249,11 +255,36 @@ acquireOwnedRunConfig ::
     ByteString ->
     IO (Either String GeneratedConfigOwnership)
 acquireOwnedRunConfig (OwnedHarnessRoot store project path root _) payload = do
+    let run = runIdText (harnessRootRunId root)
     outcome <-
         inConfigEntry store $ \session ->
-            case generatedConfigKey project (runIdText (harnessRootRunId root)) of
-                Left failure -> pure (Left failure)
-                Right key -> acquireGeneratedConfig ownershipRow session key path payload
+            case ( generatedConfigKey project run
+                 , harnessOriginKey "lease." project run
+                 , mkRecordName (installedProjectName project) >>= \name -> mkRecordKey ("mode." <> name)
+                 ) of
+                (Right key, Right leaseKey, Right modeKey) -> do
+                    -- The root can outlive its bracket (a body may return it), and a
+                    -- record installed for a closed run is one no release or sweep
+                    -- reaches again. Admit only while this run's lease is open and the
+                    -- project's mode record still names this run.
+                    lease <- readProtectedRecord session leaseKey
+                    mode <- readProtectedRecord session modeKey
+                    case (lease, mode) of
+                        (Right (Just leaseRecord), Right (Just modeRecord))
+                            | not ("closed\t" `BS.isPrefixOf` protectedRecordBytes leaseRecord)
+                            , TextEncoding.encodeUtf8 run `BS.isInfixOf` protectedRecordBytes modeRecord ->
+                                acquireGeneratedConfig ownershipRow session key path payload
+                        _ ->
+                            pure
+                                ( Left
+                                    ( GeneratedConfigFailure
+                                        "acquire the generated config"
+                                        ("run " <> run <> " is no longer the open Harness run")
+                                    )
+                                )
+                (Left failure, _, _) -> pure (Left failure)
+                (_, Left failure, _) -> pure (Left (GeneratedConfigStoreFailure failure))
+                (_, _, Left failure) -> pure (Left (GeneratedConfigStoreFailure failure))
     pure (either (Left . Text.unpack . generatedConfigErrorMessage) Right outcome)
 
 {- | Give the generated config back. It is unlinked only after its exact kernel
@@ -275,17 +306,6 @@ releaseOwnedRunConfig (OwnedHarnessRoot store project _ root _) owned = do
                         (releaseGeneratedConfig ownershipRow session key owned)
     pure (either (Left . Text.unpack . generatedConfigErrorMessage) Right outcome)
 
-newtype RecoveredResourceExecutor = RecoveredResourceExecutor
-    { executeRecoveredResource ::
-        forall scope planId id brokerGeneration.
-        Text ->
-        Text ->
-        Word64 ->
-        RehydratedResourceHandle scope planId id brokerGeneration ->
-        RehydratedOwnershipReceipt scope planId id brokerGeneration ->
-        IO (Either Text ())
-    }
-
 refusingRecoveredResourceExecutor :: RecoveredResourceExecutor
 refusingRecoveredResourceExecutor =
     RecoveredResourceExecutor $ \frame adapter revision _ _ ->
@@ -301,13 +321,25 @@ refusingRecoveredResourceExecutor =
                 )
             )
 
+{- | The durable generation one harness run owns: @.test_data\/\<runId\>@
+(development_plan_standards § Z). The run identity is generative, so no two runs
+— concurrent or sequential — can name the same generation, and the terminal
+close projection releases exactly the generation its own @runId@ names.
+-}
+testDataGeneration :: FilePath -> RunId runId -> FilePath
+testDataGeneration parent run = parent </> Text.unpack (runIdText run)
+
+-- | The directory a sibling production config would occupy.
+newtype SiblingDirectory = SiblingDirectory FilePath
+
+-- | The shared @.test_data@ parent a run's generation sits under.
+newtype DataParent = DataParent FilePath
+
 protectedProjectRunOwnership ::
     InstalledProjectIdentity projectId ->
     CanonicalProjectRoot rootScope rootId ->
-    -- | the directory a sibling production config would occupy
-    FilePath ->
-    -- | the shared @.test_data@ parent the run's generation sits under
-    FilePath ->
+    SiblingDirectory ->
+    DataParent ->
     HarnessRunOwnership (OwnedHarnessRoot projectId)
 protectedProjectRunOwnership project stateRoot siblingDirectory dataParent =
     protectedProjectRunOwnershipWithRecovery
@@ -321,10 +353,10 @@ protectedProjectRunOwnershipWithRecovery ::
     RecoveredResourceExecutor ->
     InstalledProjectIdentity projectId ->
     CanonicalProjectRoot rootScope rootId ->
-    FilePath ->
-    FilePath ->
+    SiblingDirectory ->
+    DataParent ->
     HarnessRunOwnership (OwnedHarnessRoot projectId)
-protectedProjectRunOwnershipWithRecovery executor project stateRoot siblingDirectory dataParent =
+protectedProjectRunOwnershipWithRecovery executor project stateRoot (SiblingDirectory siblingDirectory) (DataParent dataParent) =
     HarnessRunOwnership
         ( ownProjectRun
             executor
@@ -439,14 +471,24 @@ ownProjectRun recoveryExecutor project storeRoot siblingDirectory dataParent saf
         IO (Either ModeError (result, Maybe HarnessRunCleanupFailure))
     runOwned store root = do
         -- § Z: the run owns @.test_data/<runId>@, not the shared parent.
-        let generation = testDataGeneration dataParent (runIdText run)
+        let generation = testDataGeneration dataParent run
         terminalClose <- newOwnedHarnessCloseControl
+        verdict <- newIORef Nothing
+        let recorded settle = do
+                settled <- settle
+                writeIORef verdict settled
+                pure settled
         (outcome, cleanupFailure) <-
-            generalBracket
-                (takeDataRoot store project run generation)
+            ( generalBracket
+                -- A throw out of the acquisition leaves the fresh unbound lease and
+                -- Harness mode open exactly as a refusal does, so it settles them
+                -- too before the exception continues.
+                ( takeDataRoot store project run generation
+                    `onException` void (releaseRefused terminalClose generation)
+                )
                 ( \started _ -> case started of
-                    Left _ -> pure Nothing
-                    Right receipt -> releaseRun terminalClose receipt
+                    Left _ -> recorded (releaseRefused terminalClose generation)
+                    Right receipt -> recorded (releaseRun terminalClose receipt)
                 )
                 ( \started -> case started of
                     Left failure ->
@@ -468,6 +510,15 @@ ownProjectRun recoveryExecutor project storeRoot siblingDirectory dataParent saf
                                     terminalClose
                                 )
                 )
+            )
+                `catch` \raised -> do
+                    -- Only synchronous exceptions reach here ('catch' from
+                    -- safe-exceptions never intercepts an asynchronous one), so
+                    -- the finalizer's verdict is kept instead of discarded.
+                    settled <- readIORef verdict
+                    case fromException raised of
+                        Just aborted -> throwIO (aborted :: HarnessRunAborted)
+                        Nothing -> throwIO (HarnessRunAborted raised settled)
         pure (fmap (\result -> (result, cleanupFailure)) outcome)
       where
         -- These two close over the exact live root, so the terminal close is
@@ -475,6 +526,22 @@ ownProjectRun recoveryExecutor project storeRoot siblingDirectory dataParent saf
         -- identity: 'currentHarnessCloseRoot' is one of the two producers of
         -- 'HarnessCloseRoot', and recovery's opener is the other.
         run = harnessRootRunId root
+        -- A refused acquisition owns no data root, but it did record the run's
+        -- origin record and opened the lease and mode: settle the record, then
+        -- close, and report a failure of either instead of dropping it.
+        releaseRefused terminalClose generation = do
+            reclaimed <- reclaimAbandonedDataRoot store project (runIdText run) generation
+            case reclaimed of
+                Left failure ->
+                    pure
+                        ( Just
+                            (HarnessDataRootCleanupFailed (Text.unpack (dataRootErrorMessage failure)))
+                        )
+                Right () -> do
+                    closed <- runTerminalClose terminalClose
+                    pure $ case closed of
+                        Left reason -> Just (HarnessModeCloseFailed reason)
+                        Right () -> Nothing
         releaseRun terminalClose receipt = do
             released <- giveUpDataRoot store project run receipt
             case released of
@@ -596,7 +663,7 @@ reclaimAbandonedRun store project dataParent configPath lease = do
             store
             project
             run
-            (testDataGeneration dataParent run)
+            (dataParent </> Text.unpack run)
     case reclaimedData of
         Left failure -> pure (Left (unresolved (dataRootErrorMessage failure)))
         Right () -> do
@@ -643,19 +710,12 @@ resumes the authorization for that exact persisted epoch through
 'resumeHarnessClose', and runs the same 'finalizeHarnessClose' the live run would
 have.
 
-An __incomplete__ migration is resolved the same way, and for the same reason.
-Its recorded kind is a durable observation that the activation barrier was never
-crossed, so there is no new revision to follow through: the staging is discarded
-rather than resumed. What makes that safe is
-'verifyNoProjectResourcesAcquired', not the classification — a staging that
-acquired anything wrote an effect record and the proof refuses.
-
-A __completed__ migration stays fail-closed and names why. Its activation
-compare-and-swap committed, so the project's live revision is the new one and the
-only correct continuation is to follow that activation through — a resumption
-that needs the recovery boundary's own teardown, which this phase still owes. A
-run that /did/ record effects likewise needs the recursive teardown forest, not a
-lease close.
+A run whose recorded revision kind is an __incomplete__ or a __completed__
+migration is refused with a recovery-scope error and left exactly as found: the
+migration brackets consume a Production root, so a Harness run can never
+legitimately carry one, and the Production recovery route owns resuming or
+cancelling it. A run that /did/ record effects needs the recursive teardown
+forest, not a lease close.
 -}
 resolveBoundRun ::
     forall projectId.
@@ -675,21 +735,14 @@ resolveBoundRun recoveryExecutor store project dataParent configPath lease =
                     HarnessPersistedClosing epoch -> finishPersistedClose reopened epoch
                     HarnessOpenRevisionRecovery revision ->
                         case openRevisionKind revision of
-                            -- The barrier was not crossed: no activation
-                            -- committed, so there is no new revision to follow
-                            -- through and the staging is discarded rather than
-                            -- resumed. What makes discarding it safe is the same
-                            -- proof the normal branch takes, not the
-                            -- classification: a staging that acquired anything
-                            -- wrote an effect record, and the proof refuses.
-                            IncompleteMigration _ -> closeOrRecoverResources reopened
-                            -- The barrier *was* crossed. The activation
-                            -- compare-and-swap committed, so the project's live
-                            -- revision is the new one and following it through
-                            -- is a resumption, not a close: the activation is
-                            -- driven to completion first, and only then is the
-                            -- run settled the ordinary way.
-                            CompletedMigration _ -> resumeCompletedMigration reopened
+                            -- Migration is Production-only, so a harness run
+                            -- recording either migration kind is foreign
+                            -- evidence: the lease, mode, snapshot, and records
+                            -- stay exactly as they are.
+                            IncompleteMigration _ ->
+                                pure (Left (ModeWrongRecoveryScope "harness recovery" "incomplete-migration"))
+                            CompletedMigration _ ->
+                                pure (Left (ModeWrongRecoveryScope "harness recovery" "completed-migration"))
                             NormalRevision -> closeOrRecoverResources reopened
   where
     {- Finish a close the abandoned run had already authorized. Ordinary project
@@ -722,49 +775,6 @@ resolveBoundRun recoveryExecutor store project dataParent configPath lease =
                         runInEntry store $ \session ->
                             fmap (fmap (const ())) (finalizeHarnessClose session project authorization)
 
-    {- Follow a committed activation through, then settle the run.
-
-    The activation compare-and-swap already switched the lineage, so what is
-    owed is the half that had not run when the invocation died: settle the
-    superseded revision's sessions and admit the new revision's broker. That is
-    'activateMigratedPlan', reached through the only opener that can name the
-    candidate without a config — 'withCompletedMigrationRecovery' loads it back
-    under the durable stable migration key, so an operator who edited or deleted
-    the config in between cannot change which revision is activated.
-
-    Only after the activation completes is the ordinary settlement attempted. A
-    run that acquired resources still refuses there, by name: releasing them
-    needs the recursive teardown forest at a recovery boundary, which is a
-    different capability from closing a lease. -}
-    resumeCompletedMigration ::
-        forall oldRunId specDigest planDigest planId brokerGeneration.
-        AbandonedHarnessRun projectId oldRunId specDigest planDigest planId brokerGeneration ->
-        IO (Either ModeError ())
-    resumeCompletedMigration reopened = do
-        activated <-
-            runInEntry store $ \session ->
-                withCompletedMigrationRecovery
-                    session
-                    project
-                    (abandonedHarnessBoundLease reopened)
-                    $ \_profile barrier candidateSnapshot oldSnapshot rehydrated ->
-                        case withMigratedRecoveredProjectFrames candidateSnapshot oldSnapshot rehydrated (\_ count -> count + (1 :: Int)) 0 of
-                            Left failure -> pure (Left failure)
-                            Right 0 -> pure (Left (ModeOwnershipUnresolved "completed-migration" "recovered no frames"))
-                            Right _ ->
-                                fmap
-                                    (fmap (const ()))
-                                    ( activateMigratedPlanConfigless
-                                        session
-                                        barrier
-                                        (abandonedHarnessBoundLease reopened)
-                                        (abandonedHarnessBroker reopened)
-                                        rehydrated
-                                    )
-        case activated of
-            Left failure -> pure (Left failure)
-            Right () -> closeOrRecoverResources reopened
-
     closeOrRecoverResources ::
         forall oldRunId specDigest planDigest planId brokerGeneration.
         AbandonedHarnessRun projectId oldRunId specDigest planDigest planId brokerGeneration ->
@@ -773,7 +783,7 @@ resolveBoundRun recoveryExecutor store project dataParent configPath lease =
         proved <- verifyBoundRunHasNoProjectResourcesAcquired (abandonedHarnessBoundLease reopened)
         case proved of
             Right evidence -> closeWithNoResources reopened evidence
-            Left ownershipFailure -> do
+            Left _ownershipFailure -> do
                 recovered <- withRehydratedSnapshotResourceSet
                     store
                     (abandonedHarnessSnapshot reopened)
@@ -792,7 +802,6 @@ resolveBoundRun recoveryExecutor store project dataParent configPath lease =
                                             recorded <-
                                                 recordRecoveredResourceReleased
                                                     store
-                                                    (planSnapshotPlanDigest (abandonedHarnessSnapshot reopened))
                                                     handle
                                                     receipt
                                             pure (either (Left . modeErrorMessage) Right recorded)
@@ -801,14 +810,13 @@ resolveBoundRun recoveryExecutor store project dataParent configPath lease =
                             Left failure -> pure (Left failure)
                             Right forest -> finishRecoveredClose reopened forest
                 pure $ case recovered of
-                    Left failure@(ModeOwnershipUnresolved _ _) -> Left failure
-                    Left _ -> Left ownershipFailure
+                    Left failure -> Left failure
                     Right () -> Right ()
 
     finishRecoveredClose ::
-        forall oldRunId specDigest planDigest planId brokerGeneration.
+        forall oldRunId specDigest planDigest planId recoveredPlanId brokerGeneration.
         AbandonedHarnessRun projectId oldRunId specDigest planDigest planId brokerGeneration ->
-        RecoveredForestSettled (Harness projectId oldRunId) planId brokerGeneration ->
+        RecoveredForestSettled (Harness projectId oldRunId) recoveredPlanId brokerGeneration ->
         IO (Either ModeError ())
     finishRecoveredClose reopened forest = do
         closed <-
@@ -1012,8 +1020,8 @@ project. It is a *stated* exclusion, not a sweep that quietly takes ownership.
 -}
 liveRunHoldsProject :: Text
 liveRunHoldsProject =
-    "another test run is already in progress for this project (its liveness lock is held); \
-    \refusing to start a second one"
+    "another hostbootstrap invocation (a test run or a production lifecycle command) is running for this \
+    \project (its liveness lock is held); refusing to start a second one"
 
 refused :: Text -> String
 refused reason = "test run refused: " <> Text.unpack reason

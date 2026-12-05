@@ -18,17 +18,17 @@ import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, nub)
 import qualified Data.Map.Strict as Map
 import HostBootstrap.Ensure.GuestBootstrap (
-    GuestBootstrapperExe,
     GuestBootstrapStep,
     GuestBootstrapTarget,
+    GuestBootstrapperExe,
     GuestBuiltBinary,
     GuestInstalledBinary,
     GuestPackage (Pipx),
     GuestProjectDir,
     GuestSourceRoot,
-    GuestToolchainHome,
     GuestStepKind (..),
     GuestStepOutcome (GuestStepInstalled, GuestStepSatisfied),
+    GuestToolchainHome,
     PinnedToolchain (PinnedToolchain),
     allGuestPackages,
     floorPackagesSatisfied,
@@ -185,7 +185,8 @@ targetCases =
         mapM_
             ( \home -> do
                 admitted <- either assertFailure pure (mkGuestPath home)
-                fmap (const ())
+                fmap
+                    (const ())
                     ( mkGuestBootstrapTarget
                         sourceRoot
                         projectDir
@@ -203,7 +204,8 @@ targetCases =
             @?= Left "guest bootstrap: not a POSIX-absolute guest path (§ MM): bad-installed"
     , testCase "the empty pin is refused before an absolute but incompatible toolchain home" $ do
         home <- either assertFailure pure (mkGuestPath "/opt/ghcup")
-        fmap (const ())
+        fmap
+            (const ())
             ( mkGuestBootstrapTarget
                 sourceRoot
                 projectDir
@@ -231,7 +233,8 @@ targetCases =
                     (mkGuestBuiltBinary built)
                     (mkGuestInstalledBinary installed)
                     pinned
-        map guestPathValue
+        map
+            guestPathValue
             [ guestSourceRootPath (guestSourceRoot admitted)
             , guestProjectDirPath (guestProjectDir admitted)
             , guestToolchainHomePath (guestToolchainHome admitted)
@@ -299,11 +302,16 @@ targetCases =
                 ++ drop 4 originalLabels
         map (map argvOf . stepActions) changed
             @?= take 3 originalActions
-                ++ [ [ [ "env", "-C", "/alternate/project"
-                       , "PATH=/root/.ghcup/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-                       , "/root/.local/bin/hostbootstrap", "build"
+                ++ [
+                       [
+                           [ "env"
+                           , "-C"
+                           , "/alternate/project"
+                           , "PATH=/root/.ghcup/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                           , "/root/.local/bin/hostbootstrap"
+                           , "build"
+                           ]
                        ]
-                     ]
                    ]
                 ++ drop 4 originalActions
     , testCase "an alternate toolchain home changes only its probe, installer paths, and build PATH" $ do
@@ -325,23 +333,41 @@ targetCases =
             originalActions = map (map argvOf . stepActions) original
             toolchainActions =
                 [ ["curl", "--proto", "=https", "--tlsv1.2", "-sSf", "-o", "/alternate/.ghcup-install.sh", "https://get-ghcup.haskell.org"]
-                , [ "env", "BOOTSTRAP_HASKELL_NONINTERACTIVE=1", "BOOTSTRAP_HASKELL_INSTALL_NO_STACK=1"
-                  , "BOOTSTRAP_HASKELL_GHC_VERSION=9.12.4", "GHCUP_INSTALL_BASE_PREFIX=/alternate", "sh", "/alternate/.ghcup-install.sh"
-                  ]
+                ,
+                    [ "env"
+                    , "BOOTSTRAP_HASKELL_NONINTERACTIVE=1"
+                    , "BOOTSTRAP_HASKELL_INSTALL_NO_STACK=1"
+                    , "BOOTSTRAP_HASKELL_GHC_VERSION=9.12.4"
+                    , "GHCUP_INSTALL_BASE_PREFIX=/alternate"
+                    , "sh"
+                    , "/alternate/.ghcup-install.sh"
+                    ]
                 ]
             buildActions =
-                [ [ "env", "-C", "/root/hostbootstrap/demo"
-                  , "PATH=/alternate/.ghcup/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-                  , "/root/.local/bin/hostbootstrap", "build"
-                  ]
+                [
+                    [ "env"
+                    , "-C"
+                    , "/root/hostbootstrap/demo"
+                    , "PATH=/alternate/.ghcup/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                    , "/root/.local/bin/hostbootstrap"
+                    , "build"
+                    ]
                 ]
         map stepKind changed @?= map stepKind original
         map stepLabel changed @?= map stepLabel original
         map (argvOf . stepProbe) changed
             @?= take 1 originalProbes
-                ++ [ [ "test", "-x", "/alternate/.ghcup/bin/ghcup", "-a", "-x"
-                     , "/alternate/.ghcup/ghc/9.12.4/bin/ghc", "-a", "-x", "/alternate/.ghcup/bin/cabal"
-                     ]
+                ++ [
+                       [ "test"
+                       , "-x"
+                       , "/alternate/.ghcup/bin/ghcup"
+                       , "-a"
+                       , "-x"
+                       , "/alternate/.ghcup/ghc/9.12.4/bin/ghc"
+                       , "-a"
+                       , "-x"
+                       , "/alternate/.ghcup/bin/cabal"
+                       ]
                    ]
                 ++ drop 2 originalProbes
         case originalActions of
@@ -374,11 +400,16 @@ targetCases =
                 ++ drop 3 originalProbes
         map (map argvOf . stepActions) changed
             @?= take 3 originalActions
-                ++ [ [ [ "env", "-C", "/root/hostbootstrap/demo"
-                       , "PATH=/root/.ghcup/bin:/alternate/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-                       , "/alternate/tools/hostbootstrap", "build"
+                ++ [
+                       [
+                           [ "env"
+                           , "-C"
+                           , "/root/hostbootstrap/demo"
+                           , "PATH=/root/.ghcup/bin:/alternate/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                           , "/alternate/tools/hostbootstrap"
+                           , "build"
+                           ]
                        ]
-                     ]
                    ]
                 ++ drop 4 originalActions
     , testCase "an alternate built binary changes only its executable probe, comparison source, and install source" $ do
@@ -457,13 +488,23 @@ targetCases =
             source <- readFile path
             SourceGuard.recordFieldNames "GuestBootstrapTarget" source
                 @?= Right
-                    [ "targetSourceRoot", "targetProjectDir", "targetToolchainHome"
-                    , "targetBootstrapperExe", "targetBuiltBinary", "targetInstalledBinary", "targetToolchain"
+                    [ "targetSourceRoot"
+                    , "targetProjectDir"
+                    , "targetToolchainHome"
+                    , "targetBootstrapperExe"
+                    , "targetBuiltBinary"
+                    , "targetInstalledBinary"
+                    , "targetToolchain"
                     ]
             mapM_
                 (\name -> either assertFailure (const (pure ())) (SourceGuard.haskellDefinitionTokens name source))
-                [ "guestSourceRoot", "guestProjectDir", "guestToolchainHome"
-                , "guestBootstrapperExe", "guestBuiltBinary", "guestInstalledBinary", "guestToolchain"
+                [ "guestSourceRoot"
+                , "guestProjectDir"
+                , "guestToolchainHome"
+                , "guestBootstrapperExe"
+                , "guestBuiltBinary"
+                , "guestInstalledBinary"
+                , "guestToolchain"
                 ]
     ]
 
@@ -497,8 +538,17 @@ planCases =
 
 expectedFloorNames :: [String]
 expectedFloorNames =
-    [ "pipx", "python3-venv", "build-essential", "curl", "git", "pkg-config"
-    , "ca-certificates", "libgmp-dev", "libtinfo-dev", "libncurses-dev", "zlib1g-dev"
+    [ "pipx"
+    , "python3-venv"
+    , "build-essential"
+    , "curl"
+    , "git"
+    , "pkg-config"
+    , "ca-certificates"
+    , "libgmp-dev"
+    , "libtinfo-dev"
+    , "libncurses-dev"
+    , "zlib1g-dev"
     ]
 
 dpkgFormat :: String
@@ -550,8 +600,13 @@ renderingCases =
                 fetchExe : fetchArgs
                     @?= ["curl", "--proto", "=https", "--tlsv1.2", "-sSf", "-o", "/root/.ghcup-install.sh", "https://get-ghcup.haskell.org"]
                 run
-                    @?= [ "env", "BOOTSTRAP_HASKELL_NONINTERACTIVE=1", "BOOTSTRAP_HASKELL_INSTALL_NO_STACK=1"
-                        , "BOOTSTRAP_HASKELL_GHC_VERSION=9.12.4", "GHCUP_INSTALL_BASE_PREFIX=/root", "sh", "/root/.ghcup-install.sh"
+                    @?= [ "env"
+                        , "BOOTSTRAP_HASKELL_NONINTERACTIVE=1"
+                        , "BOOTSTRAP_HASKELL_INSTALL_NO_STACK=1"
+                        , "BOOTSTRAP_HASKELL_GHC_VERSION=9.12.4"
+                        , "GHCUP_INSTALL_BASE_PREFIX=/root"
+                        , "sh"
+                        , "/root/.ghcup-install.sh"
                         ]
                 case (break (== "-o") fetchArgs, break (== "sh") run) of
                     ((_, "-o" : fetched : _), (_, ["sh", installed])) -> fetched @?= installed
@@ -589,8 +644,9 @@ renderingCases =
     plan = guestBootstrapPlan target
 
     withoutDpkgFormat leaf = case argvOf leaf of
-        "dpkg-query" : "-W" : "-f" : format : packages | format == dpkgFormat ->
-            ["dpkg-query", "-W", "-f"] ++ packages
+        "dpkg-query" : "-W" : "-f" : format : packages
+            | format == dpkgFormat ->
+                ["dpkg-query", "-W", "-f"] ++ packages
         arguments -> arguments
 
     assertNoInterpreter leaf = do
@@ -792,14 +848,25 @@ driverCases =
                 run install >> run update >> run probe >>= (@?= missing)
                 run update >> run install >> run probe >>= (@?= installed)
             other -> assertFailure ("expected two floor actions, got " ++ show other)
-    , runnerErrorCase "a first-probe runner error retains the prefix and owning step" FloorStep 1
-        (argvOf (stepProbe (stepOf FloorStep))) [argvOf (stepProbe (stepOf FloorStep))]
-    , runnerErrorCase "a re-probe runner error retains the prefix and owning step" ToolchainStep 2
+    , runnerErrorCase
+        "a first-probe runner error retains the prefix and owning step"
+        FloorStep
+        1
+        (argvOf (stepProbe (stepOf FloorStep)))
+        [argvOf (stepProbe (stepOf FloorStep))]
+    , runnerErrorCase
+        "a re-probe runner error retains the prefix and owning step"
+        ToolchainStep
+        2
         (argvOf (stepProbe (stepOf ToolchainStep)))
         (installedJournal (stepOf FloorStep) ++ installedJournal (stepOf ToolchainStep))
-    , runnerErrorCase "an action runner error retains the prefix and owning step" BootstrapperStep 1
+    , runnerErrorCase
+        "an action runner error retains the prefix and owning step"
+        BootstrapperStep
+        1
         ["pipx", "install", "--force", "/root/hostbootstrap"]
-        ( installedJournal (stepOf FloorStep) ++ installedJournal (stepOf ToolchainStep)
+        ( installedJournal (stepOf FloorStep)
+            ++ installedJournal (stepOf ToolchainStep)
             ++ [["pipx", "install", "--force", "/root/hostbootstrap"]]
         )
     ]

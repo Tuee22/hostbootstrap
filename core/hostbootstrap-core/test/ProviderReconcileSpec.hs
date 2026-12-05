@@ -5,10 +5,8 @@
 
 module ProviderReconcileSpec (tests, shareDescriptorRefusalCaseWith) where
 
-import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
-import qualified TestDependency
-import Data.List (sort)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (sort)
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
@@ -26,6 +24,7 @@ import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (newRes
 import HostBootstrap.Lifecycle.Prepared (PreparedGate)
 import HostBootstrap.Ownership.Object (ObjectIdentity, mkObjectIdentity)
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
+import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import HostBootstrap.Reconcile
 import HostBootstrap.Step
 import HostBootstrap.Substrate (Arch (Arm64), Substrate (..), SubstrateName (LinuxCpu))
@@ -42,17 +41,18 @@ import HostBootstrap.Substrate.Provider.Reconcile
 import HostBootstrap.Substrate.Provider.Resume (
     ProviderStandingConflict (InstanceReplaced, InstanceUnderNoRecord),
  )
-import qualified SourceGuard
 import PlatformPath (hostFixturePath)
-import PrepareFixture (gateFor, gateForValues)
+import PrepareFixture (bindFixtureGate, describedGateFor, gateFor, gateForValues, reservationGateFor)
+import qualified SourceGuard
 import System.Directory (canonicalizePath, createDirectory, listDirectory)
-import System.FilePath (takeFileName, (</>))
-import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.IO (readFile')
 import System.Environment (getExecutablePath)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath (takeFileName, (</>))
+import System.IO (readFile')
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import qualified TestDependency
 
 literalToolCases :: [TestTree]
 literalToolCases =
@@ -98,9 +98,17 @@ literalToolCases =
         SourceGuard.withPackageSourceIn ["test"] $ \_ testRoot -> do
             sources <- SourceGuard.readHaskellSources testRoot
             let forbiddenNames = ["newRefusing" <> "FakeTool", "refusing" <> "ToolProgram"]
-            mapM_ (\(path, source) -> mapM_ (\name ->
-                assertBool (path <> " still names the deleted fixture helper")
-                    (not (Text.isInfixOf (Text.pack name) (Text.pack source)))) forbiddenNames) sources
+            mapM_
+                ( \(path, source) ->
+                    mapM_
+                        ( \name ->
+                            assertBool
+                                (path <> " still names the deleted fixture helper")
+                                (not (Text.isInfixOf (Text.pack name) (Text.pack source)))
+                        )
+                        forbiddenNames
+                )
+                sources
     ]
 
 literalToolBase :: String
@@ -126,194 +134,194 @@ tests = testGroup "ProviderReconcileSpec" (literalToolCases <> providerCases)
 
 providerCases :: [TestTree]
 providerCases =
-        [ testCase "a prepared provider creation returns its exact backend-indexed wrapper" $
-            withIncusProviderFixture 17 createdBackendReport (settledProvision NoPrior)
-                >>= \case
-                    Right (Changed Created, "core:deploy-vm", 17, 7, owner) ->
-                        assertBool
-                            "the prepared binding retains the provider origin"
-                            ("hostbootstrap/provider-origin/v2" `Text.isInfixOf` owner)
-                    other -> assertFailure ("expected a managed provider creation, got " ++ show other)
-        , testCase "an explicitly recovered provider settles Repaired" $
-            withIncusProviderFixture 17 repairedProvisionBackendReport (settledProvision NoPrior)
-                >>= \case
-                    Right (Changed Repaired, "core:deploy-vm", 17, 7, _) -> pure ()
-                    other -> assertFailure ("expected a repaired provider wrapper, got " ++ show other)
-        , testCase "a backend-proved same-origin provider without prior proof settles Repaired" $
-            withIncusProviderFixture 17 ownedProvisionBackendReport (settledProvision NoPrior)
-                >>= \case
-                    Right (Changed Repaired, "core:deploy-vm", 17, 7, _) -> pure ()
-                    other -> assertFailure ("expected recovered managed provider authority, got " ++ show other)
-        , testCase "a backend-proved same-origin provider with matching proof settles Unchanged" $
-            withIncusProviderFixture 17 ownedProvisionBackendReport (settledProvision MatchingPrior)
-                >>= \case
-                    Right (Unchanged, "core:deploy-vm", 17, 7, _) -> pure ()
-                    other -> assertFailure ("expected unchanged provider authority, got " ++ show other)
-        , testCase "a foreign provider remains descriptive and grants no wrapper" $
-            withIncusProviderFixture 17 foreignProvisionBackendReport foreignProvision >>= \case
-                Right (resourceKey, generation, observation) -> do
-                    resourceKey @?= "core:deploy-vm"
-                    foreignIdentity observation @?= resourceKey
-                    foreignDetail observation @?= "provider stable identity=666f726569676e2d70726f7669646572"
-                    generation @?= 9743538103680144570
-                other -> assertFailure ("expected the settled foreign identity and generation, got " ++ show other)
-        , testCase "Direct admission owns only its plan-local journal reservation" $
-            withDirectProviderFixture 17 (directAdmission NoPrior) >>= \case
-                Right (Changed Created, owner, resourceKey) -> do
-                    assertBool "the prepared owner is a framed provider-origin binding" ("hostbootstrap/provider-origin/v2" `Text.isInfixOf` owner)
-                    resourceKey @?= "core:deploy-vm"
-                other -> assertFailure ("expected a Direct local admission, got " ++ show other)
-        , testCase "Direct admission with matching proof settles Unchanged" $
-            withDirectProviderFixture 17 (directAdmission MatchingPrior)
-                >>= \case
-                    Right (Unchanged, _, "core:deploy-vm") -> pure ()
-                    other -> assertFailure ("expected an unchanged Direct reservation, got " ++ show other)
-        , testCase "stop, restart-to-ready, stop, and delete preserve one managed generation" $
-            ( withIncusBackend createdBackendReport $ \backend ->
-                withManagedProviderFixture backend lifecycleSequence
+    [ testCase "a prepared provider creation returns its exact backend-indexed wrapper" $
+        withIncusProviderFixture 17 createdBackendReport (settledProvision NoPrior)
+            >>= \case
+                Right (Changed Created, "core:deploy-vm", 17, 7, owner) ->
+                    assertBool
+                        "the prepared binding retains the provider origin"
+                        ("hostbootstrap/provider-origin/v2" `Text.isInfixOf` owner)
+                other -> assertFailure ("expected a managed provider creation, got " ++ show other)
+    , testCase "an explicitly recovered provider settles Repaired" $
+        withIncusProviderFixture 17 repairedProvisionBackendReport (settledProvision NoPrior)
+            >>= \case
+                Right (Changed Repaired, "core:deploy-vm", 17, 7, _) -> pure ()
+                other -> assertFailure ("expected a repaired provider wrapper, got " ++ show other)
+    , testCase "a backend-proved same-origin provider without prior proof settles Repaired" $
+        withIncusProviderFixture 17 ownedProvisionBackendReport (settledProvision NoPrior)
+            >>= \case
+                Right (Changed Repaired, "core:deploy-vm", 17, 7, _) -> pure ()
+                other -> assertFailure ("expected recovered managed provider authority, got " ++ show other)
+    , testCase "a backend-proved same-origin provider with matching proof settles Unchanged" $
+        withIncusProviderFixture 17 ownedProvisionBackendReport (settledProvision MatchingPrior)
+            >>= \case
+                Right (Unchanged, "core:deploy-vm", 17, 7, _) -> pure ()
+                other -> assertFailure ("expected unchanged provider authority, got " ++ show other)
+    , testCase "a foreign provider remains descriptive and grants no wrapper" $
+        withIncusProviderFixture 17 foreignProvisionBackendReport foreignProvision >>= \case
+            Right (resourceKey, generation, observation) -> do
+                resourceKey @?= "core:deploy-vm"
+                foreignIdentity observation @?= resourceKey
+                foreignDetail observation @?= "provider stable identity=666f726569676e2d70726f7669646572"
+                generation @?= 9743538103680144570
+            other -> assertFailure ("expected the settled foreign identity and generation, got " ++ show other)
+    , testCase "Direct admission owns only its plan-local journal reservation" $
+        withDirectProviderFixture 17 (directAdmission NoPrior) >>= \case
+            Right (Changed Created, owner, resourceKey) -> do
+                assertBool "the prepared owner is a framed provider-origin binding" ("hostbootstrap/provider-origin/v2" `Text.isInfixOf` owner)
+                resourceKey @?= "core:deploy-vm"
+            other -> assertFailure ("expected a Direct local admission, got " ++ show other)
+    , testCase "Direct admission with matching proof settles Unchanged" $
+        withDirectProviderFixture 17 (directAdmission MatchingPrior)
+            >>= \case
+                Right (Unchanged, _, "core:deploy-vm") -> pure ()
+                other -> assertFailure ("expected an unchanged Direct reservation, got " ++ show other)
+    , testCase "stop, restart-to-ready, stop, and delete preserve one managed generation" $
+        ( withIncusBackend createdBackendReport $ \backend ->
+            withManagedProviderFixture backend lifecycleSequence
+        )
+            >>= (@?= Right (17, 12))
+    , testCase "already-ready/stopped/deleted reports traverse the same wrapper phase path" $
+        ( withIncusBackend alreadyPhaseBackendReport $ \backend ->
+            withManagedProviderFixture backend lifecycleSequence
+        )
+            >>= (@?= Right (17, 12))
+    , testCase "a replacement cannot settle a prepared stop" $
+        ( withIncusBackend replacementStopBackendReport $ \backend ->
+            withManagedProviderFixture backend replacedStop
+        )
+            >>= \case
+                Left (Conflict detail) ->
+                    detail
+                        @?= ConflictDetail
+                            "core:deploy-vm"
+                            "owned generation=17"
+                            "replacement generation=17435237075782472532; provider stable identity=7265706c6163656d656e742d766d"
+                            "stop provider must leave the replacement untouched and require operator resolution"
+                other -> assertFailure ("expected a replacement conflict, got " ++ show other)
+    , testCase "a Direct stop refusal mints no successor phase" $
+        ( withDirectBackend $ \backend _root ->
+            withManagedProviderFixture backend unsupportedStop
+        )
+            >>= (@?= Right True)
+    , testCase "the host-side share seals its managed provider and exact path declaration" $
+        withDirectBackend
+            ( \backend root ->
+                (fmap . fmap) ((,) root) (withShareFixture backend root (Right 31) (settledShare NoPrior backend))
             )
-                >>= (@?= Right (17, 12))
-        , testCase "already-ready/stopped/deleted reports traverse the same wrapper phase path" $
-            ( withIncusBackend alreadyPhaseBackendReport $ \backend ->
-                withManagedProviderFixture backend lifecycleSequence
+            >>= \case
+                Right (root, (Changed Created, "core:copy-source", 29, 11, hostPath, guestPath, providerGeneration)) -> do
+                    hostPath @?= root
+                    guestPath @?= shareGuestPath
+                    providerGeneration @?= 17
+                other -> assertFailure ("expected a prepared Direct share admission, got " ++ show other)
+    , testCase "a Direct share refuses a sibling of its admitted root" $ do
+        result <- withDirectBackend $ \backend root -> do
+            let sibling = root <> "-sibling"
+            createDirectory sibling
+            withShareFixture backend sibling (Right 31) (settledShare NoPrior backend)
+        case result of
+            Left (Conflict detail) -> conflictResource detail @?= "direct-host-share"
+            other -> assertFailure ("expected sibling-root Direct share conflict, got " <> show other)
+    , testCase "a Direct share with matching prior proof settles Unchanged" $
+        withDirectBackend (\backend root -> withShareFixture backend root (Right 31) (settledShare MatchingPrior backend))
+            >>= \case
+                Right (Unchanged, "core:copy-source", 29, 11, _, _, 17) -> pure ()
+                other -> assertFailure ("expected an unchanged Direct share, got " ++ show other)
+    , testCase "an attached provider share settles Created" $
+        ( withIncusBackend createdBackendReport $ \backend ->
+            withShareFixture backend shareHostPath (Right 31) (settledShare NoPrior backend)
+        )
+            >>= \case
+                Right (Changed Created, "core:copy-source", 29, 11, _, _, 17) -> pure ()
+                other -> assertFailure ("expected a created provider share, got " ++ show other)
+    , testCase "an explicitly repaired provider share settles Repaired" $
+        ( withIncusBackend repairedShareBackendReport $ \backend ->
+            withShareFixture backend shareHostPath (Right 31) (settledShare NoPrior backend)
+        )
+            >>= \case
+                Right (Changed Repaired, "core:copy-source", 29, 11, _, _, 17) -> pure ()
+                other -> assertFailure ("expected a repaired provider share, got " ++ show other)
+    , testCase "a backend-proved ready share without prior proof settles Repaired" $
+        ( withIncusBackend readyShareBackendReport $ \backend ->
+            withShareFixture backend shareHostPath (Right 31) (settledShare NoPrior backend)
+        )
+            >>= \case
+                Right (Changed Repaired, "core:copy-source", 29, 11, _, _, 17) -> pure ()
+                other -> assertFailure ("expected recovered share authority, got " ++ show other)
+    , testCase "a backend-proved ready share with matching proof settles Unchanged" $
+        ( withIncusBackend readyShareBackendReport $ \backend ->
+            withShareFixture backend shareHostPath (Right 31) (settledShare MatchingPrior backend)
+        )
+            >>= \case
+                Right (Unchanged, "core:copy-source", 29, 11, _, _, 17) -> pure ()
+                other -> assertFailure ("expected unchanged share authority, got " ++ show other)
+    , testCase "a failed fresh provider probe refuses share preparation" $
+        withDirectBackend
+            ( \backend root ->
+                withShareFixture
+                    backend
+                    root
+                    (Left (Failure (FailureDetail "probe provider" "provider stopped answering" ReprobeBeforeRetry)))
+                    (\_ _ _ _ -> pure (Right ()))
             )
-                >>= (@?= Right (17, 12))
-        , testCase "a replacement cannot settle a prepared stop" $
-            ( withIncusBackend replacementStopBackendReport $ \backend ->
-                withManagedProviderFixture backend replacedStop
-            )
-                >>= \case
-                    Left (Conflict detail) ->
-                        detail
-                            @?= ConflictDetail
-                                "core:deploy-vm"
-                                "owned generation=17"
-                                "replacement generation=17435237075782472532; provider stable identity=7265706c6163656d656e742d766d"
-                                "stop provider must leave the replacement untouched and require operator resolution"
-                    other -> assertFailure ("expected a replacement conflict, got " ++ show other)
-        , testCase "a Direct stop refusal mints no successor phase" $
-            ( withDirectBackend $ \backend _root ->
-                withManagedProviderFixture backend unsupportedStop
-            )
-                >>= (@?= Right True)
-        , testCase "the host-side share seals its managed provider and exact path declaration" $
-            withDirectBackend
-                ( \backend root ->
-                    (fmap . fmap) ((,) root) (withShareFixture backend root (Right 31) (settledShare NoPrior backend))
-                )
-                >>= \case
-                    Right (root, (Changed Created, "core:copy-source", 29, 11, hostPath, guestPath, providerGeneration)) -> do
-                        hostPath @?= root
-                        guestPath @?= shareGuestPath
-                        providerGeneration @?= 17
-                    other -> assertFailure ("expected a prepared Direct share admission, got " ++ show other)
-        , testCase "a Direct share refuses a sibling of its admitted root" $ do
-            result <- withDirectBackend $ \backend root -> do
-                let sibling = root <> "-sibling"
-                createDirectory sibling
-                withShareFixture backend sibling (Right 31) (settledShare NoPrior backend)
-            case result of
-                Left (Conflict detail) -> conflictResource detail @?= "direct-host-share"
-                other -> assertFailure ("expected sibling-root Direct share conflict, got " <> show other)
-        , testCase "a Direct share with matching prior proof settles Unchanged" $
-            withDirectBackend (\backend root -> withShareFixture backend root (Right 31) (settledShare MatchingPrior backend))
-                >>= \case
-                    Right (Unchanged, "core:copy-source", 29, 11, _, _, 17) -> pure ()
-                    other -> assertFailure ("expected an unchanged Direct share, got " ++ show other)
-        , testCase "an attached provider share settles Created" $
-            ( withIncusBackend createdBackendReport $ \backend ->
-                withShareFixture backend shareHostPath (Right 31) (settledShare NoPrior backend)
-            )
-                >>= \case
-                    Right (Changed Created, "core:copy-source", 29, 11, _, _, 17) -> pure ()
-                    other -> assertFailure ("expected a created provider share, got " ++ show other)
-        , testCase "an explicitly repaired provider share settles Repaired" $
-            ( withIncusBackend repairedShareBackendReport $ \backend ->
-                withShareFixture backend shareHostPath (Right 31) (settledShare NoPrior backend)
-            )
-                >>= \case
-                    Right (Changed Repaired, "core:copy-source", 29, 11, _, _, 17) -> pure ()
-                    other -> assertFailure ("expected a repaired provider share, got " ++ show other)
-        , testCase "a backend-proved ready share without prior proof settles Repaired" $
-            ( withIncusBackend readyShareBackendReport $ \backend ->
-                withShareFixture backend shareHostPath (Right 31) (settledShare NoPrior backend)
-            )
-                >>= \case
-                    Right (Changed Repaired, "core:copy-source", 29, 11, _, _, 17) -> pure ()
-                    other -> assertFailure ("expected recovered share authority, got " ++ show other)
-        , testCase "a backend-proved ready share with matching proof settles Unchanged" $
-            ( withIncusBackend readyShareBackendReport $ \backend ->
-                withShareFixture backend shareHostPath (Right 31) (settledShare MatchingPrior backend)
-            )
-                >>= \case
-                    Right (Unchanged, "core:copy-source", 29, 11, _, _, 17) -> pure ()
-                    other -> assertFailure ("expected unchanged share authority, got " ++ show other)
-        , testCase "a failed fresh provider probe refuses share preparation" $
-            withDirectBackend
-                ( \backend root ->
-                    withShareFixture
-                        backend
-                        root
-                        (Left (Failure (FailureDetail "probe provider" "provider stopped answering" ReprobeBeforeRetry)))
-                        (\_ _ _ _ -> pure (Right ()))
-                )
-                >>= \case
-                    Left (Failure detail) -> failedOperation detail @?= "probe provider"
-                    other -> assertFailure ("expected the dependency probe failure, got " ++ show other)
-        , testGroup
-            "fresh provider-share preparation"
-            [ testCase "the actual share preparation probes its ready provider exactly once" $ do
-                probes <- newIORef (0 :: Int)
-                callbacks <- newIORef (0 :: Int)
-                result <- withDirectBackend $ \backend root ->
-                    (fmap . fmap) ((,) root) $
-                        withShareFixtureProbe
-                            backend
-                            root
-                            (countedProviderProbe probes (Right 31))
-                            providerGate
-                            (readIORef probes >>= (@?= 0))
-                            ( \plan planned observed prepared -> do
-                                readIORef probes >>= (@?= 1)
-                                modifyIORef' callbacks (+ 1)
-                                settledShare NoPrior backend plan planned observed prepared
-                            )
-                case result of
-                    Right (root, summary) ->
-                        summary @?= (Changed Created, "core:copy-source", 29, 11, root, shareGuestPath, 17)
-                    other -> assertFailure ("expected the counted prepared share, got " ++ show other)
-                readIORef probes >>= (@?= 1)
-                readIORef callbacks >>= (@?= 1)
-            , testCase "a first-run not-ready provider probe yields no prepared-share continuation" $ do
-                probes <- newIORef (0 :: Int)
-                callbacks <- newIORef (0 :: Int)
-                let refusal = Failure (FailureDetail "probe provider" "provider is not ready" ReprobeBeforeRetry)
-                result <- withDirectBackend $ \backend root ->
+            >>= \case
+                Left (Failure detail) -> failedOperation detail @?= "probe provider"
+                other -> assertFailure ("expected the dependency probe failure, got " ++ show other)
+    , testGroup
+        "fresh provider-share preparation"
+        [ testCase "the actual share preparation probes its ready provider exactly once" $ do
+            probes <- newIORef (0 :: Int)
+            callbacks <- newIORef (0 :: Int)
+            result <- withDirectBackend $ \backend root ->
+                (fmap . fmap) ((,) root) $
                     withShareFixtureProbe
                         backend
                         root
-                        (countedProviderProbe probes (Left refusal))
+                        (countedProviderProbe probes (Right 31))
                         providerGate
                         (readIORef probes >>= (@?= 0))
-                        ( \_ _ _ _ -> do
+                        ( \plan planned observed prepared -> do
+                            readIORef probes >>= (@?= 1)
                             modifyIORef' callbacks (+ 1)
-                            pure (Right ())
+                            settledShare NoPrior backend plan planned observed prepared
                         )
-                result @?= Left refusal
-                readIORef probes >>= (@?= 1)
-                readIORef callbacks >>= (@?= 0)
-            , testCase "a wrong-plan share gate refuses before its provider probe" $
-                shareGateRefusalCase ShareGatePlanMismatch
-            , testCase "a wrong-operation share gate refuses before its provider probe" $
-                shareGateRefusalCase ShareGateOperationMismatch
-            , testCase "a zero-attempt share gate refuses before its provider probe" $
-                shareGateRefusalCase ShareGateZeroAttempt
-            ]
-        , testCase "provider share declarations reject relative paths before preparation" $
-            case mkProviderShareSpec "relative/source" "/guest/target" of
-                Left (Failure detail) -> failedOperation detail @?= "validate provider share"
-                other -> assertFailure ("expected absolute-path validation, got " ++ show other)
+            case result of
+                Right (root, summary) ->
+                    summary @?= (Changed Created, "core:copy-source", 29, 11, root, shareGuestPath, 17)
+                other -> assertFailure ("expected the counted prepared share, got " ++ show other)
+            readIORef probes >>= (@?= 1)
+            readIORef callbacks >>= (@?= 1)
+        , testCase "a first-run not-ready provider probe yields no prepared-share continuation" $ do
+            probes <- newIORef (0 :: Int)
+            callbacks <- newIORef (0 :: Int)
+            let refusal = Failure (FailureDetail "probe provider" "provider is not ready" ReprobeBeforeRetry)
+            result <- withDirectBackend $ \backend root ->
+                withShareFixtureProbe
+                    backend
+                    root
+                    (countedProviderProbe probes (Left refusal))
+                    providerGate
+                    (readIORef probes >>= (@?= 0))
+                    ( \_ _ _ _ -> do
+                        modifyIORef' callbacks (+ 1)
+                        pure (Right ())
+                    )
+            result @?= Left refusal
+            readIORef probes >>= (@?= 1)
+            readIORef callbacks >>= (@?= 0)
+        , testCase "a wrong-plan share gate refuses before its provider probe" $
+            shareGateRefusalCase ShareGatePlanMismatch
+        , testCase "a wrong-operation share gate refuses before its provider probe" $
+            shareGateRefusalCase ShareGateOperationMismatch
+        , testCase "a zero-attempt share gate refuses before its provider probe" $
+            shareGateRefusalCase ShareGateZeroAttempt
         ]
+    , testCase "provider share declarations reject relative paths before preparation" $
+        case mkProviderShareSpec "relative/source" "/guest/target" of
+            Left (Failure detail) -> failedOperation detail @?= "validate provider share"
+            other -> assertFailure ("expected absolute-path validation, got " ++ show other)
+    ]
 
 countedProviderProbe :: IORef Int -> Either ReconcileError Word64 -> IO (Either ReconcileError Word64)
 countedProviderProbe probes result = do
@@ -478,7 +486,7 @@ lifecycleSequence backend _ execution planned provisioned =
         Left failure -> pure (Left failure)
         Right bootedAdvance ->
             withProviderPhaseAdvance bootedAdvance $ \running -> do
-                stopGate <- providerGate execution
+                stopGate <- phaseGate execution (describeProviderStopEffect execution planned running)
                 stoppedResult <-
                     joinIO $
                         withPreparedProviderStop execution planned running stopGate $ \prepared -> do
@@ -488,7 +496,7 @@ lifecycleSequence backend _ execution planned provisioned =
                     Left failure -> pure (Left failure)
                     Right stoppedAdvance ->
                         withProviderPhaseAdvance stoppedAdvance $ \stopped -> do
-                            readyGate <- providerGate execution
+                            readyGate <- phaseGate execution (describeProviderReadyEffect execution planned stopped (providerStartableAfterStop stopped))
                             runningResult <-
                                 joinIO $
                                     withPreparedProviderReady
@@ -505,7 +513,7 @@ lifecycleSequence backend _ execution planned provisioned =
                                 Left failure -> pure (Left failure)
                                 Right runningAdvance ->
                                     withProviderPhaseAdvance runningAdvance $ \runningAgain -> do
-                                        secondStopGate <- providerGate execution
+                                        secondStopGate <- phaseGate execution (describeProviderStopEffect execution planned runningAgain)
                                         secondStopResult <-
                                             joinIO $
                                                 withPreparedProviderStop
@@ -521,7 +529,7 @@ lifecycleSequence backend _ execution planned provisioned =
                                             Left failure -> pure (Left failure)
                                             Right secondStoppedAdvance ->
                                                 withProviderPhaseAdvance secondStoppedAdvance $ \stoppedAgain -> do
-                                                    deleteGate <- providerGate execution
+                                                    deleteGate <- phaseGate execution (describeProviderDeleteEffect execution planned stoppedAgain)
                                                     joinIO $
                                                         withPreparedProviderDelete
                                                             execution
@@ -551,7 +559,7 @@ replacedStop backend _ execution planned provisioned =
         Left failure -> pure (Left failure)
         Right bootedAdvance ->
             withProviderPhaseAdvance bootedAdvance $ \running -> do
-                gate <- providerGate execution
+                gate <- phaseGate execution (describeProviderStopEffect execution planned running)
                 joinIO $
                     withPreparedProviderStop
                         execution
@@ -575,7 +583,7 @@ unsupportedStop backend _ execution planned provisioned =
         Left failure -> pure (Left failure)
         Right bootedAdvance ->
             withProviderPhaseAdvance bootedAdvance $ \running -> do
-                stopGate <- providerGate execution
+                stopGate <- phaseGate execution (describeProviderStopEffect execution planned running)
                 stopRefusal <-
                     joinIO $
                         withPreparedProviderStop
@@ -599,7 +607,7 @@ bootProvider ::
     ManagedProviderHandle scope planId backendId providerId Provisioned ->
     IO (Either ReconcileError (ProviderPhaseAdvance scope planId backendId providerId Provisioned Running))
 bootProvider backend execution planned provisioned = do
-    gate <- providerGate execution
+    gate <- phaseGate execution (describeProviderReadyEffect execution planned provisioned (providerStartableAfterProvision provisioned))
     joinIO $
         withPreparedProviderReady
             execution
@@ -759,7 +767,7 @@ withProviderFixture backend generation consume =
                 runtime <- ExecutionCore.newStepRuntimeCore carrier
                 let execution = stepExecutionFor projectPlan testHostConfig runtime providerNode
                     operationKey = Execution.stepExecutionOperationKey execution
-                gate <- providerGate execution
+                gate <- provisionGate backend execution
                 joinIO $
                     joinReconcile $
                         withNodeResourceOfKind execution ProviderResourceKind operationKey $ \planned ->
@@ -875,9 +883,10 @@ withShareFixtureProbeWithExecution changeExecution backend hostPath providerProb
                     shareExecution = changeExecution (stepExecutionFor projectPlan testHostConfig shareRuntime shareNode)
                     providerKey = Execution.stepExecutionOperationKey providerExecution
                     shareKey = Execution.stepExecutionOperationKey shareExecution
-                providerPrepareGate <- providerGate providerExecution
+                providerPrepareGate <- provisionGate backend providerExecution
                 sharePrepareGate <- shareGate shareExecution
                 spec <- either (fail . show) pure (mkProviderShareSpec hostPath shareGuestPath)
+                let exactShareGate = bindFixtureGate "ReservationOutcomeUnknown" (providerShareCallDigest (providerBackendBinding (underTestBackend backend)) spec) sharePrepareGate
                 joinIO $
                     joinReconcile $
                         withNodeResourceOfKind providerExecution ProviderResourceKind providerKey $ \plannedProvider ->
@@ -908,7 +917,7 @@ withShareFixtureProbeWithExecution changeExecution backend hostPath providerProb
                                                                                             runningProvider
                                                                                             (TestDependency.dependencyProbeWithKind ProbeKernel.ProviderRespondingKind providerProbe)
                                                                                             spec
-                                                                                            sharePrepareGate
+                                                                                            exactShareGate
                                                                                             (consume projectPlan plannedShare observedShare)
                                                     )
                                                     (\_ _ _ _ -> pure (Left (Failure (FailureDetail "share fixture" "unexpected foreign provider" DoNotRetry))))
@@ -962,6 +971,16 @@ shareDescriptorRefusalCaseWith changeExecution = do
             )
     readIORef probes >>= (@?= 0)
     readIORef callbacks >>= (@?= 0)
+
+provisionGate :: ProviderUnderTest backendId -> Execution.StepExecution scope planId -> IO PreparedGate
+provisionGate backend execution =
+    reservationGateFor
+        (Execution.stepExecutionPlanDigest execution)
+        (Execution.stepExecutionOperationKey execution)
+        (providerProvisionCallDigest (providerBackendBinding (underTestBackend backend)))
+
+phaseGate :: Execution.StepExecution scope planId -> Either ReconcileError (Text.Text, Text.Text, Text.Text) -> IO PreparedGate
+phaseGate execution = describedGateFor (Execution.stepExecutionPlanDigest execution)
 
 providerGate :: Execution.StepExecution scope planId -> IO PreparedGate
 providerGate execution =

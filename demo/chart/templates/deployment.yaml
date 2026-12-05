@@ -63,6 +63,8 @@ spec:
               value: /usr/local/bin/hostbootstrap-demo.activation.pub
             - name: HOSTBOOTSTRAP_AUTHORITY_STORE
               value: /run/hostbootstrap/authority
+            - name: HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT
+              value: /var/lib/hostbootstrap-demo-data
             - name: HOSTBOOTSTRAP_POD_UID
               valueFrom:
                 fieldRef:

@@ -103,14 +103,14 @@ import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, try)
 import Control.Monad (unless, when)
 import Control.Monad.Trans.Class (lift)
-import qualified Data.List.NonEmpty as NonEmpty
 import Control.Monad.Trans.Except (ExceptT (ExceptT), runExceptT, throwE)
-import qualified Data.Bifunctor as Bifunctor
 import Crypto.Hash (Digest, SHA256, hash)
+import qualified Data.Bifunctor as Bifunctor
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import qualified Data.ByteString.Char8 as ByteString
 import Data.IORef (atomicModifyIORef', newIORef)
 import Data.List (isPrefixOf, isSuffixOf)
+import qualified Data.List.NonEmpty as NonEmpty
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -126,8 +126,8 @@ import HostBootstrap.Lifecycle.Dependency.Internal (
     RuntimeDependencyPackage,
     mkProviderRuntimeDependencyPackage,
     mkProviderShareRuntimeDependencyPackage,
-    renderRuntimeDependencyProbeResponse,
     renderRuntimeDependencyProbeRefusal,
+    renderRuntimeDependencyProbeResponse,
     withRuntimeDependencyProbeRequest,
  )
 import HostBootstrap.Lifecycle.Execution.Internal (
@@ -138,14 +138,13 @@ import HostBootstrap.Lifecycle.Execution.Internal (
     stepExecutionPlanDigest,
     stepExecutionRuntime,
  )
+import HostBootstrap.Lifecycle.Plan (ProjectPlan, RootProbeFamily (RootDockerProbe, RootDurableShareProbe), RootProbeIdentity, plannedRootProbeIdentitiesKernel, rootAliasShareProbeIdentityKernel, rootProbeIdentityCoordinatesKernel, rootProbeIdentityFamilyKernel, rootShareProviderProbeIdentityKernel, withRootAliasProbeDescriptionKernel, withRootProviderProbeDescriptionKernel, withRootShareProbeDescriptionKernel)
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,
     preparedGateCommitment,
     preparedGateOperation,
     preparedGatePlan,
  )
-import HostBootstrap.ProjectPlan (forward, operationKeyText, plannedStepFrameId, plannedStepOperationKey, renderSnapshot, stablePlanSnapshotDigest)
-import HostBootstrap.Lifecycle.Plan (ProjectPlan, RootProbeFamily (RootDockerProbe, RootDurableShareProbe), RootProbeIdentity, plannedRootProbeIdentitiesKernel, rootAliasShareProbeIdentityKernel, rootProbeIdentityCoordinatesKernel, rootProbeIdentityFamilyKernel, rootShareProviderProbeIdentityKernel, withRootAliasProbeDescriptionKernel, withRootProviderProbeDescriptionKernel, withRootShareProbeDescriptionKernel)
 import HostBootstrap.Lifecycle.Rooted (RootedResourceObservation, observeRootedProviderGenerationInEntryKernel, observeRootedResourceInEntryKernel, observeRootedShareGenerationInEntryKernel, selectRootedProbeObservationsKernel, validateRootedProbePrerequisiteInEntryKernel)
 import HostBootstrap.Lift.Context (IncusVM (IncusVM), LiftContext, LimaVM (LimaVM), Wsl2VM (Wsl2VM))
 import HostBootstrap.Ownership.Object (
@@ -157,6 +156,7 @@ import HostBootstrap.Ownership.Object (
 import qualified HostBootstrap.Ownership.Object as OwnedObject
 import HostBootstrap.Ownership.Primitive (rowObserveIdentity, withOwnershipRow)
 import HostBootstrap.Ownership.Row (ownershipRowForHost)
+import HostBootstrap.ProjectPlan (forward, operationKeyText, plannedStepFrameId, plannedStepOperationKey, renderSnapshot, stablePlanSnapshotDigest)
 import HostBootstrap.Protected (
     ProtectedSession,
     ProtectedStore,
@@ -180,6 +180,7 @@ import HostBootstrap.Reconcile (
     resourceHandleKey,
     validateOwnershipReceipt,
  )
+import HostBootstrap.Step (AliasProbeDescription (AliasProbeDescription), ProviderProbeDescription (..), ShareProbeDescription (..))
 import HostBootstrap.Substrate (HostFrame (WindowsFrame), SubstrateName (AppleSilicon, LinuxCpu), substrateFrame, substrateName)
 import HostBootstrap.Substrate.Provider (
     HostPathShare (HostPathShare),
@@ -197,15 +198,14 @@ import HostBootstrap.Substrate.Provider (
     validConflictToken,
  )
 import HostBootstrap.Substrate.Provider.Command (ProviderSizing (ProviderSizing))
-import HostBootstrap.Step (AliasProbeDescription (AliasProbeDescription), ProviderProbeDescription (..), ShareProbeDescription (..))
-import qualified HostBootstrap.Substrate.Provider.GuestVm as GuestVm
 import HostBootstrap.Substrate.Provider.Dependency.Internal (
-    RunningProviderDependency (..),
     ProviderShareDependency (..),
-    runningProviderDependencyProbe,
+    RunningProviderDependency (..),
     providerShareDependencyProbe,
     providerShareDependencyReprobe,
+    runningProviderDependencyProbe,
  )
+import qualified HostBootstrap.Substrate.Provider.GuestVm as GuestVm
 import HostBootstrap.Substrate.Provider.Internal (
     DirectProbe (..),
     ProviderBoundExec,
@@ -240,9 +240,9 @@ import HostBootstrap.Substrate.Provider.Ownership (
     ProviderOwnershipFault (
         ProviderOwnershipClause,
         ProviderOwnershipReport,
+        ProviderOwnershipSizing,
         ProviderOwnershipStanding,
-        ProviderOwnershipStore,
-        ProviderOwnershipSizing
+        ProviderOwnershipStore
     ),
     ProviderProvisionOutcome (ProvisionAlreadyOwned, ProvisionCreated, ProvisionRecovered),
     ProviderReadyOutcome (ReadyAlready, ReadyNotAnswering, ReadyStarted),
@@ -252,12 +252,12 @@ import HostBootstrap.Substrate.Provider.Ownership (
     deleteOwnedInstance,
     deleteRetainedOwnedInstance,
     execInOwnedInstance,
+    observeOwnedShare,
     ownedInstanceRecordKey,
     ownedShareRecordKey,
-    observeOwnedShare,
+    probeRunningOwnedInstance,
     provisionOwnedInstance,
     readyOwnedInstance,
-    probeRunningOwnedInstance,
     stopOwnedInstance,
  )
 import HostBootstrap.Substrate.Provider.Reconcile (
@@ -273,6 +273,7 @@ import HostBootstrap.Substrate.Provider.Reconcile (
     managedProviderObservationVersion,
     managedProviderShareGeneration,
     managedProviderShareObservationVersion,
+    mkProviderShareSpec,
     preparedProviderBindingCallDigest,
     preparedProviderBindingGeneration,
     preparedProviderBindingOperationKey,
@@ -286,22 +287,21 @@ import HostBootstrap.Substrate.Provider.Reconcile (
     preparedProviderShareHandle,
     preparedProviderShareSpec,
     preparedProviderStopBinding,
+    providerShareCallDigest,
     providerShareGuestPath,
     providerShareHostPath,
-    providerShareCallDigest,
-    mkProviderShareSpec,
     withProviderPhaseAdvance,
  )
 import HostBootstrap.Substrate.Provider.Report (
-    identityObservationVersion,
+    ProviderReportFault (ProviderCommandExited, ProviderCommandUnrun),
+    declaredSizingText,
     encodeProviderNativeObservation,
     encodeProviderNativeRefusal,
+    identityObservationVersion,
     incusQuantityBytes,
-    declaredSizingText,
     observedSizingText,
-    sizingConflictRemedy,
-    ProviderReportFault (ProviderCommandExited, ProviderCommandUnrun),
     providerReportFaultMessage,
+    sizingConflictRemedy,
  )
 import HostBootstrap.Substrate.Provider.Resume (
     ProviderStandingConflict (
@@ -634,10 +634,13 @@ discoverStrongProviderBackend cfg spec consume =
     admitted binding IncusBackendSpec{} = StrongIncusBackend binding cfg spec
     admitted binding LimaBackendSpec{} = StrongLimaBackend binding cfg spec
 
--- | Project descriptive binding coordinates after the same pure admission used
--- by strong discovery. This executes no command and grants no prepared effect.
+{- | Project descriptive binding coordinates after the same pure admission used
+by strong discovery. This executes no command and grants no prepared effect.
+-}
 withResolvedProviderBinding ::
-    HostConfig -> ProviderBackendSpec -> (forall backendId. ProviderBackendBinding backendId -> result) ->
+    HostConfig ->
+    ProviderBackendSpec ->
+    (forall backendId. ProviderBackendBinding backendId -> result) ->
     Either ReconcileError result
 withResolvedProviderBinding cfg spec use = do
     (label, tool, executable) <- retainedBackendClient spec
@@ -661,18 +664,27 @@ providerBackendBinding backend = case backend of
     StrongLimaBackend binding _ _ -> binding
     StrongDirectHostBackend binding _ _ -> binding
 
--- | A root-observed native identity, bound to its selected protected row.
--- It is descriptive evidence and does not itself authorize a grant.
+{- | A root-observed native identity, bound to its selected protected row.
+It is descriptive evidence and does not itself authorize a grant.
+-}
 data RootedProviderObservation = RootedProviderObservation RootProbeIdentity RootedResourceObservation ObjectIdentity
 
--- | Reconstruct the backend from the admitted plan, then independently probe
--- the exact owned provider named by the still-current root record.
+{- | Reconstruct the backend from the admitted plan, then independently probe
+the exact owned provider named by the still-current root record.
+-}
 observeRootedProvider ::
-    HostConfig -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg ->
-    RootProbeIdentity -> RootedResourceObservation -> IO (Either ReconcileError RootedProviderObservation)
+    HostConfig ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    RootProbeIdentity ->
+    RootedResourceObservation ->
+    IO (Either ReconcileError RootedProviderObservation)
 observeRootedProvider cfg store plan identity retained = runExceptT $ do
-    description <- either (throwE . refuse . Text.pack . show) pure
-        (withRootProviderProbeDescriptionKernel plan identity id)
+    description <-
+        either
+            (throwE . refuse . Text.pack . show)
+            pure
+            (withRootProviderProbeDescriptionKernel plan identity id)
     generation <- ExceptT (readGeneration store identity retained)
     spec <- either throwE pure (rootedProviderBackendSpec cfg description)
     let (planDigest, _, resourceKey, _) = rootProbeIdentityCoordinatesKernel identity
@@ -688,8 +700,11 @@ observeRootedProvider cfg store plan identity retained = runExceptT $ do
 
 -- | Repeat the independent observation and require the exact native identity.
 recheckRootedProvider ::
-    HostConfig -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg ->
-    RootedProviderObservation -> IO (Either ReconcileError ())
+    HostConfig ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    RootedProviderObservation ->
+    IO (Either ReconcileError ())
 recheckRootedProvider cfg store plan (RootedProviderObservation identity retained expected) = do
     observed <- observeRootedProvider cfg store plan identity retained
     pure $ do
@@ -698,24 +713,42 @@ recheckRootedProvider cfg store plan (RootedProviderObservation identity retaine
   where
     (_, _, key, _) = rootProbeIdentityCoordinatesKernel identity
 
--- | The plan-selected share, its current protected prerequisites, and the
--- independently observed provider and share identities. It grants no mutation.
+{- | The plan-selected share, its current protected prerequisites, and the
+independently observed provider and share identities. It grants no mutation.
+-}
 data RootedShareObservation = RootedShareObservation RootProbeIdentity [RootedResourceObservation] ObjectIdentity ObjectIdentity
 
--- | Recover the provider and share binding from the admitted plan, never from
--- a child-supplied prepared operation or an arbitrary caller-selected path.
+{- | Recover the provider and share binding from the admitted plan, never from
+a child-supplied prepared operation or an arbitrary caller-selected path.
+-}
 observeRootedShare ::
-    HostConfig -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg ->
-    RootProbeIdentity -> [RootedResourceObservation] -> IO (Either ReconcileError RootedShareObservation)
+    HostConfig ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    RootProbeIdentity ->
+    [RootedResourceObservation] ->
+    IO (Either ReconcileError RootedShareObservation)
 observeRootedShare cfg store plan identity retained = runExceptT $ do
-    ShareProbeDescription source target <- either (throwE . refuse . Text.pack . show) pure
-        (withRootShareProbeDescriptionKernel plan identity id)
-    providerIdentity <- either (throwE . refuse . Text.pack . show) pure
-        (rootShareProviderProbeIdentityKernel plan identity)
-    description <- either (throwE . refuse . Text.pack . show) pure
-        (withRootProviderProbeDescriptionKernel plan providerIdentity id)
-    selected <- either (throwE . refuse) pure
-        (selectRootedProbeObservationsKernel store [providerIdentity, identity] retained)
+    ShareProbeDescription source target <-
+        either
+            (throwE . refuse . Text.pack . show)
+            pure
+            (withRootShareProbeDescriptionKernel plan identity id)
+    providerIdentity <-
+        either
+            (throwE . refuse . Text.pack . show)
+            pure
+            (rootShareProviderProbeIdentityKernel plan identity)
+    description <-
+        either
+            (throwE . refuse . Text.pack . show)
+            pure
+            (withRootProviderProbeDescriptionKernel plan providerIdentity id)
+    selected <-
+        either
+            (throwE . refuse)
+            pure
+            (selectRootedProbeObservationsKernel store [providerIdentity, identity] retained)
     (providerRow, shareRow) <- case selected of
         [providerRecord, shareRecord] -> pure (providerRecord, shareRecord)
         _ -> throwE (refuse "the exact provider and share records were not selected")
@@ -760,7 +793,9 @@ A plan without a share probe yields 'Nothing'; more than one share probe is a
 refusal. The result grants nothing on its own.
 -}
 observePlannedRootShare ::
-    HostConfig -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg ->
+    HostConfig ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
     IO (Either ReconcileError (Maybe RootedShareObservation))
 observePlannedRootShare cfg store plan =
     case [ identity
@@ -795,8 +830,11 @@ constructor is private, so no caller supplies another frame or record.
 data RootedAliasTarget = RootedAliasTarget RootProbeIdentity LiftContext FilePath FilePath [(RootProbeIdentity, RootedResourceObservation)]
 
 rootedAliasTarget ::
-    ProtectedStore -> ProjectPlan scope specDigest planId configId cfg ->
-    RootProbeIdentity -> [RootedResourceObservation] -> Either ReconcileError RootedAliasTarget
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    RootProbeIdentity ->
+    [RootedResourceObservation] ->
+    Either ReconcileError RootedAliasTarget
 rootedAliasTarget store plan identity retained = do
     AliasProbeDescription aliasPath target <- planned (withRootAliasProbeDescriptionKernel plan identity id)
     shareIdentity <- planned (rootAliasShareProbeIdentityKernel plan identity)
@@ -831,8 +869,9 @@ checkRootedAliasTargetRecords store (RootedAliasTarget _ _ _ _ pairs) = do
   where
     refuse = Failure . failed "observe rooted alias"
 
--- | The Docker daemon identity the root observed for its plan's own frame,
--- bound to the exact current record it was read under. It grants nothing.
+{- | The Docker daemon identity the root observed for its plan's own frame,
+bound to the exact current record it was read under. It grants nothing.
+-}
 data RootedDockerObservation = RootedDockerObservation RootProbeIdentity [RootedResourceObservation] Text
 
 {- | Observe the plan-owned Docker daemon in the root's own frame.
@@ -843,8 +882,12 @@ answer with one bounded identity line. A Docker resource in a child frame lives
 behind that frame's boundary and is refused rather than observed from here.
 -}
 observeRootedDocker ::
-    HostConfig -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg ->
-    RootProbeIdentity -> [RootedResourceObservation] -> IO (Either ReconcileError RootedDockerObservation)
+    HostConfig ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    RootProbeIdentity ->
+    [RootedResourceObservation] ->
+    IO (Either ReconcileError RootedDockerObservation)
 observeRootedDocker cfg store plan identity retained
     | rootProbeIdentityFamilyKernel identity /= RootDockerProbe =
         pure (Left (refuse "the identity is not a Docker resource"))
@@ -876,21 +919,33 @@ observeRootedDocker cfg store plan identity retained
             | capturedExit captured /= ExitSuccess -> Left (refuse "the Docker daemon did not answer")
             | not (null (capturedStderr captured)) -> Left (refuse "the Docker daemon answered on its diagnostic stream")
             | [line] <- lines (capturedStdout captured)
-            , not (null line), length line <= 256, all (\character -> character > ' ' && character < '\DEL') line ->
+            , not (null line)
+            , length line <= 256
+            , all (\character -> character > ' ' && character < '\DEL') line ->
                 Right (Text.pack line)
             | otherwise -> Left (refuse "the Docker daemon identity is not one bounded line")
 
 -- | Reobserve the daemon and refuse a different identity.
 recheckRootedDocker ::
-    HostConfig -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg ->
-    RootedDockerObservation -> IO (Either ReconcileError ())
+    HostConfig ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    RootedDockerObservation ->
+    IO (Either ReconcileError ())
 recheckRootedDocker cfg store plan (RootedDockerObservation identity retained expected) = do
     observed <- observeRootedDocker cfg store plan identity retained
     pure $ do
         RootedDockerObservation _ _ actual <- observed
         unless (actual == expected) $
-            Left (Conflict (ConflictDetail key ("daemon=" <> expected) ("daemon=" <> actual)
-                "reconcile the replacement Docker daemon before any dependent mutation"))
+            Left
+                ( Conflict
+                    ( ConflictDetail
+                        key
+                        ("daemon=" <> expected)
+                        ("daemon=" <> actual)
+                        "reconcile the replacement Docker daemon before any dependent mutation"
+                    )
+                )
   where
     (_, _, key, _) = rootProbeIdentityCoordinatesKernel identity
 
@@ -916,8 +971,11 @@ rootShareObservationAvailable StrongLimaBackend{} = True
 
 -- | Reobserve rather than trusting the previous result or executor-local state.
 recheckRootedShare ::
-    HostConfig -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg ->
-    RootedShareObservation -> IO (Either ReconcileError ())
+    HostConfig ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    RootedShareObservation ->
+    IO (Either ReconcileError ())
 recheckRootedShare cfg store plan (RootedShareObservation identity retained expectedProvider expectedShare) = do
     observed <- observeRootedShare cfg store plan identity retained
     pure $ do
@@ -928,7 +986,11 @@ recheckRootedShare cfg store plan (RootedShareObservation identity retained expe
     (_, _, key, _) = rootProbeIdentityCoordinatesKernel identity
 
 readRootShareGenerations ::
-    ProtectedStore -> RootProbeIdentity -> RootedResourceObservation -> RootProbeIdentity -> RootedResourceObservation ->
+    ProtectedStore ->
+    RootProbeIdentity ->
+    RootedResourceObservation ->
+    RootProbeIdentity ->
+    RootedResourceObservation ->
     IO (Either ReconcileError (Word64, Word64))
 readRootShareGenerations store providerIdentity providerRow shareIdentity shareRow = do
     entered <- withProtectedEntry store $ \protected -> do
@@ -958,11 +1020,18 @@ observeRootShareIdentity backend owner key binding source target = case backend 
                         withExistingOwnedProviderTransaction cfg spec owner $ \session instanceKey ownedInstance -> runExceptT $ do
                             first <- ExceptT (observeOwnedShare cfg session share)
                             mount <- ExceptT (execInOwnedInstance cfg session instanceKey ownedInstance "findmnt" ["-n", "-o", "FSTYPE", "--mountpoint", target])
-                            unless (capturedExit mount == ExitSuccess && lines (capturedStdout mount) == ["virtiofs"] && null (capturedStderr mount))
+                            unless
+                                (capturedExit mount == ExitSuccess && lines (capturedStdout mount) == ["virtiofs"] && null (capturedStderr mount))
                                 (throwE guestShareNotReady)
-                            fact <- ExceptT (GuestVm.observeGuestShareFact (\argv -> case argv of
-                                command : arguments -> execInOwnedInstance cfg session instanceKey ownedInstance command arguments
-                                [] -> pure (Left guestShareNotReady)) target)
+                            fact <-
+                                ExceptT
+                                    ( GuestVm.observeGuestShareFact
+                                        ( \argv -> case argv of
+                                            command : arguments -> execInOwnedInstance cfg session instanceKey ownedInstance command arguments
+                                            [] -> pure (Left guestShareNotReady)
+                                        )
+                                        target
+                                    )
                             second <- ExceptT (observeOwnedShare cfg session share)
                             unless (first == second) (throwE guestShareNotReady)
                             either (throwE . ProviderOwnershipClause) pure (rootShareNativeIdentity hostIdentity first fact)
@@ -985,7 +1054,9 @@ observeRootShareIdentity backend owner key binding source target = case backend 
                         actualHost <- after
                         unless (actualHost == hostIdentity) (Left (nativeIdentityConflict key hostIdentity actualHost))
                         observed <- either (Left . Failure . failed "observe rooted share" . Text.pack . show) Right fact
-                        either (Left . Failure . failed "observe rooted share" . Text.pack . show) Right
+                        either
+                            (Left . Failure . failed "observe rooted share" . Text.pack . show)
+                            Right
                             (rootShareNativeIdentity hostIdentity hostIdentity observed)
     _ -> pure (Left (Failure (failed "observe rooted share" "invalid provider backend state")))
 
@@ -1222,21 +1293,36 @@ registerRunningProviderDependencyPackage backend execution scopeCommitment gate 
         let binding = preparedProviderReadyBinding prepared
             runtime = stepExecutionRuntime execution
             refuse = Failure . failed "register provider runtime dependency"
-        unless (preparedGatePlan gate == preparedProviderBindingPlanDigest binding)
+        unless
+            (preparedGatePlan gate == preparedProviderBindingPlanDigest binding)
             (throwE (refuse "the producer gate names another plan"))
-        unless (preparedGateOperation gate == preparedProviderBindingOperationKey binding)
+        unless
+            (preparedGateOperation gate == preparedProviderBindingOperationKey binding)
             (throwE (refuse "the producer gate names another operation"))
         native <- ExceptT (observeRunningProviderIdentity backend managed)
-        stamp <- either (throwE . refuse . providerReportFaultMessage) pure
-            (encodeProviderNativeObservation (providerReadyCommitment binding managed) native)
-        package <- either (throwE . refuse) pure $
-            mkProviderRuntimeDependencyPackage
-                (stepExecutionPlanDigest execution) scopeCommitment
-                (preparedProviderBindingResourceKey binding) (stepExecutionFrame execution)
-                (preparedProviderBindingOwner binding) (managedProviderGeneration managed)
-                (preparedGateCommitment gate) stamp route expiry
-        ExceptT (fmap (Bifunctor.first (dependencyRegistrationConflict (preparedProviderBindingResourceKey binding)))
-            (registerStepRuntimeDependencyPackage runtime package))
+        stamp <-
+            either
+                (throwE . refuse . providerReportFaultMessage)
+                pure
+                (encodeProviderNativeObservation (providerReadyCommitment binding managed) native)
+        package <-
+            either (throwE . refuse) pure $
+                mkProviderRuntimeDependencyPackage
+                    (stepExecutionPlanDigest execution)
+                    scopeCommitment
+                    (preparedProviderBindingResourceKey binding)
+                    (stepExecutionFrame execution)
+                    (preparedProviderBindingOwner binding)
+                    (managedProviderGeneration managed)
+                    (preparedGateCommitment gate)
+                    stamp
+                    route
+                    expiry
+        ExceptT
+            ( fmap
+                (Bifunctor.first (dependencyRegistrationConflict (preparedProviderBindingResourceKey binding)))
+                (registerStepRuntimeDependencyPackage runtime package)
+            )
         usedNonces <- lift (newIORef [])
         installed <- lift $
             registerStepRuntimeDependencyService runtime package $ \request -> runExceptT $ do
@@ -1245,14 +1331,26 @@ registerRunningProviderDependencyPackage backend execution scopeCommitment gate 
                     if nonce `elem` seen then (seen, True) else (nonce : seen, False)
                 when replay (throwE "runtime dependency probe nonce has already been consumed")
                 observed <- lift (observeRunningProviderIdentity backend managed)
-                let refuseNative failure = renderRuntimeDependencyProbeRefusal package nonce
-                        (maybe (Text.pack (show failure)) id (encodeProviderNativeRefusal failure))
-                ExceptT (pure (case observed of
-                    Left failure -> refuseNative failure
-                    Right actual
-                        | actual /= native -> refuseNative (nativeIdentityConflict (managedProviderKey managed) native actual)
-                        | otherwise -> Right (renderRuntimeDependencyProbeResponse package nonce
-                            (identityObservationVersion (Text.unpack (objectIdentityText actual))))))
+                let refuseNative failure =
+                        renderRuntimeDependencyProbeRefusal
+                            package
+                            nonce
+                            (maybe (Text.pack (show failure)) id (encodeProviderNativeRefusal failure))
+                ExceptT
+                    ( pure
+                        ( case observed of
+                            Left failure -> refuseNative failure
+                            Right actual
+                                | actual /= native -> refuseNative (nativeIdentityConflict (managedProviderKey managed) native actual)
+                                | otherwise ->
+                                    Right
+                                        ( renderRuntimeDependencyProbeResponse
+                                            package
+                                            nonce
+                                            (identityObservationVersion (Text.unpack (objectIdentityText actual)))
+                                        )
+                        )
+                    )
 
         either (throwE . dependencyRegistrationConflict (preparedProviderBindingResourceKey binding)) pure installed
         pure package
@@ -1271,17 +1369,29 @@ withProviderShareDependency backend prepared managed@(ManagedProviderShareHandle
     let binding = preparedProviderShareBinding prepared
         declared = preparedProviderShareHandle prepared
         key = resourceHandleKey handle
-        mismatch = Conflict (ConflictDetail key "the exact prepared share and provider origin"
-            "a different backend, origin, share declaration, key, or generation"
-            "use the share settled from this backend and prepared operation")
-    unless (sameBackendBinding (providerBackendBinding backend) (providerOriginBackendBinding origin)
-        && providerOriginOwner origin == preparedProviderBindingOwner binding
-        && settledCall == preparedProviderBindingCallDigest binding
-        && key == resourceHandleKey declared
-        && resourceHandleGeneration handle == resourceHandleGeneration declared)
+        mismatch =
+            Conflict
+                ( ConflictDetail
+                    key
+                    "the exact prepared share and provider origin"
+                    "a different backend, origin, share declaration, key, or generation"
+                    "use the share settled from this backend and prepared operation"
+                )
+    unless
+        ( sameBackendBinding (providerBackendBinding backend) (providerOriginBackendBinding origin)
+            && providerOriginOwner origin == preparedProviderBindingOwner binding
+            && settledCall == preparedProviderBindingCallDigest binding
+            && key == resourceHandleKey declared
+            && resourceHandleGeneration handle == resourceHandleGeneration declared
+        )
         (Left mismatch)
-    pure (consume (LocalProviderShareDependency managed
-        (probeProviderShare backend prepared (resourceHandleGeneration handle))))
+    pure
+        ( consume
+            ( LocalProviderShareDependency
+                managed
+                (probeProviderShare backend prepared (resourceHandleGeneration handle))
+            )
+        )
 
 {- | Publish one settled provider-derived share and a nonce-bound fresh share
 transaction for successor preconditions. The canonical package contains only
@@ -1353,9 +1463,14 @@ registerProviderShareDependencyPackage backend execution scopeCommitment gate pr
                                         Right () -> Right package
 
 dependencyRegistrationConflict :: Text -> Text -> ReconcileError
-dependencyRegistrationConflict key refusal = Conflict (ConflictDetail key
-    "one exact canonical dependency package and retained live service" refusal
-    "reuse the exact package, route and invocation")
+dependencyRegistrationConflict key refusal =
+    Conflict
+        ( ConflictDetail
+            key
+            "one exact canonical dependency package and retained live service"
+            refusal
+            "reuse the exact package, route and invocation"
+        )
 
 providerReadyCommitment ::
     PreparedProviderBinding scope planId backendId providerId ->
@@ -1392,7 +1507,8 @@ probeRunningProvider ::
     ManagedProviderHandle scope planId backendId providerId Running ->
     IO (Either ReconcileError Word64)
 probeRunningProvider backend managed =
-    fmap (fmap (identityObservationVersion . Text.unpack . objectIdentityText))
+    fmap
+        (fmap (identityObservationVersion . Text.unpack . objectIdentityText))
         (observeRunningProviderIdentity backend managed)
 
 observeRunningProviderIdentity ::
@@ -1407,7 +1523,9 @@ observeProviderIdentity backend key owner = case backend of
     StrongDirectHostBackend _ cfg (DirectHostBackendSpec root _ image) -> runExceptT $ do
         before <- ExceptT (observeDirectProviderIdentity key root)
         egress <- lift (interpretHostCommand cfg (directEgressCommand image))
-        maybe (pure ()) (throwE . Failure)
+        maybe
+            (pure ())
+            (throwE . Failure)
             (directReadyProbeFailure "reprobe Direct provider provisioning egress" egress)
         after <- ExceptT (observeDirectProviderIdentity key root)
         unless (before == after) (throwE (nativeIdentityConflict key before after))
@@ -1419,7 +1537,8 @@ observeProviderIdentity backend key owner = case backend of
             withOwnedProviderTransaction cfg spec owner $
                 \session record owned -> probeRunningOwnedInstance cfg session record owned
     StrongLimaBackend _ cfg spec ->
-        fmap (nativeReadyIdentity key)
+        fmap
+            (nativeReadyIdentity key)
             (withOwnedGuestVm spec owner (GuestVm.probeRunningOwnedGuestVm cfg))
 
 -- Root observations reenter existing authority and never create its storage.
@@ -1430,7 +1549,8 @@ observeExistingProviderIdentity backend key owner = case backend of
             withExistingOwnedProviderTransaction cfg spec owner $
                 \session record owned -> probeRunningOwnedInstance cfg session record owned
     StrongLimaBackend _ cfg spec ->
-        fmap (nativeReadyIdentity key)
+        fmap
+            (nativeReadyIdentity key)
             (withOwnedGuestVm spec owner (GuestVm.probeExistingRunningOwnedGuestVm cfg))
     _ -> observeProviderIdentity backend key owner
 
@@ -1454,18 +1574,30 @@ nativeReadyIdentity key outcome = case outcome of
     Right (ReadyAlready identity) -> Right identity
     Right (ReadyNotAnswering reason) -> Left (Failure (failed "reprobe running provider" reason))
     Left fault -> case ownedRefusal "reconcile provider ready" key fault of
-        RefusedForeign _ _ expected actual -> Left (Conflict (ConflictDetail key
-            ("identity=" <> Text.pack (show expected)) ("identity=" <> Text.pack (show actual))
-            "reconcile the replacement provider before any dependent mutation"))
+        RefusedForeign _ _ expected actual ->
+            Left
+                ( Conflict
+                    ( ConflictDetail
+                        key
+                        ("identity=" <> Text.pack (show expected))
+                        ("identity=" <> Text.pack (show actual))
+                        "reconcile the replacement provider before any dependent mutation"
+                    )
+                )
         RefusedAbsent -> Left (Failure (failed "reprobe running provider" "the provider is absent"))
         RefusedConflict detail -> Left (Conflict detail)
         RefusedUnsupported detail -> Left (Unsupported detail)
         RefusedFailed detail -> Left (Failure detail)
 
 nativeIdentityConflict :: Text -> ObjectIdentity -> ObjectIdentity -> ReconcileError
-nativeIdentityConflict key expected actual = Conflict (ConflictDetail key
-    ("identity=" <> objectIdentityText expected) ("identity=" <> objectIdentityText actual)
-    "reconcile the provider identity before any dependent mutation")
+nativeIdentityConflict key expected actual =
+    Conflict
+        ( ConflictDetail
+            key
+            ("identity=" <> objectIdentityText expected)
+            ("identity=" <> objectIdentityText actual)
+            "reconcile the provider identity before any dependent mutation"
+        )
 
 managedOriginOwner :: ManagedProviderHandle scope planId backendId providerId phase -> Text
 managedOriginOwner (ManagedProviderHandle origin _ _) = providerOriginOwner origin
@@ -1529,14 +1661,29 @@ withOwnedGuestVm ::
     IO (Either ProviderOwnershipFault value)
 withOwnedGuestVm (LimaBackendSpec provider envelope share _) owner action
     | Context.cpu envelope > fromIntegral (maxBound :: Word64) =
-        pure (Left (ProviderOwnershipClause (OwnedObject.OwnershipMalformed
-            "the guest-VM CPU quantity exceeds its provider representation")))
+        pure
+            ( Left
+                ( ProviderOwnershipClause
+                    ( OwnedObject.OwnershipMalformed
+                        "the guest-VM CPU quantity exceeds its provider representation"
+                    )
+                )
+            )
     | otherwise =
-        action (GuestVm.OwnedGuestVm provider
-            (ProviderSizing (fromIntegral (Context.cpu envelope)) (Text.unpack (Context.memory envelope)) (Text.unpack (Context.storage envelope)))
-            share owner)
-withOwnedGuestVm _ _ _ = pure (Left (ProviderOwnershipReport
-    (ProviderCommandUnrun "the guest-VM transaction received a non-VM backend")))
+        action
+            ( GuestVm.OwnedGuestVm
+                provider
+                (ProviderSizing (fromIntegral (Context.cpu envelope)) (Text.unpack (Context.memory envelope)) (Text.unpack (Context.storage envelope)))
+                share
+                owner
+            )
+withOwnedGuestVm _ _ _ =
+    pure
+        ( Left
+            ( ProviderOwnershipReport
+                (ProviderCommandUnrun "the guest-VM transaction received a non-VM backend")
+            )
+        )
 
 runLimaProvision ::
     HostConfig ->
@@ -1544,8 +1691,11 @@ runLimaProvision ::
     PreparedProviderBinding scope planId backendId providerId ->
     IO ProviderProvisionObservation
 runLimaProvision cfg spec binding =
-    provisionObservation binding <$> withOwnedGuestVm spec (preparedProviderBindingOwner binding)
-        (GuestVm.provisionOwnedGuestVm cfg)
+    provisionObservation binding
+        <$> withOwnedGuestVm
+            spec
+            (preparedProviderBindingOwner binding)
+            (GuestVm.provisionOwnedGuestVm cfg)
 
 pollLimaReady ::
     HostConfig ->
@@ -1902,31 +2052,49 @@ probeProviderShare backend prepared expectedGeneration = do
             outcome <- case providerOwnershipAddress spec owner of
                 Left fault -> pure (Left fault)
                 Right (_, _, owned) ->
-                    let share = OwnedProviderShare owned (shareDeviceName prepared)
-                            (providerShareHostPath shareSpec) (providerShareGuestPath shareSpec)
-                            (preparedShareBinding prepared)
+                    let share =
+                            OwnedProviderShare
+                                owned
+                                (shareDeviceName prepared)
+                                (providerShareHostPath shareSpec)
+                                (providerShareGuestPath shareSpec)
+                                (preparedShareBinding prepared)
                      in withOwnedProviderTransaction cfg spec owner $ \session instanceKey ownedInstance -> do
                             first <- observeOwnedShare cfg session share
                             case first of
                                 Left fault -> pure (Left fault)
                                 Right identity -> do
-                                    mount <- execInOwnedInstance cfg session instanceKey ownedInstance "findmnt"
-                                        ["-n", "-o", "FSTYPE", "--mountpoint", providerShareGuestPath shareSpec]
+                                    mount <-
+                                        execInOwnedInstance
+                                            cfg
+                                            session
+                                            instanceKey
+                                            ownedInstance
+                                            "findmnt"
+                                            ["-n", "-o", "FSTYPE", "--mountpoint", providerShareGuestPath shareSpec]
                                     case mount of
                                         Left fault -> pure (Left fault)
                                         Right report
                                             | capturedExit report /= ExitSuccess
                                                 || lines (capturedStdout report) /= ["virtiofs"]
-                                                || not (null (capturedStderr report)) -> pure (Left guestShareNotReady)
+                                                || not (null (capturedStderr report)) ->
+                                                pure (Left guestShareNotReady)
                                             | otherwise -> do
-                                                writeCheck <- execInOwnedInstance cfg session instanceKey ownedInstance "test"
-                                                    ["-w", providerShareGuestPath shareSpec]
+                                                writeCheck <-
+                                                    execInOwnedInstance
+                                                        cfg
+                                                        session
+                                                        instanceKey
+                                                        ownedInstance
+                                                        "test"
+                                                        ["-w", providerShareGuestPath shareSpec]
                                                 case writeCheck of
                                                     Left fault -> pure (Left fault)
                                                     Right check
                                                         | capturedExit check /= ExitSuccess
                                                             || not (null (capturedStdout check))
-                                                            || not (null (capturedStderr check)) -> pure (Left guestShareNotReady)
+                                                            || not (null (capturedStderr check)) ->
+                                                            pure (Left guestShareNotReady)
                                                         | otherwise -> do
                                                             second <- observeOwnedShare cfg session share
                                                             pure $ case second of
@@ -1964,9 +2132,12 @@ probeProviderShare backend prepared expectedGeneration = do
                 )
 
 guestShareNotReady :: ProviderOwnershipFault
-guestShareNotReady = ProviderOwnershipClause
-    (OwnedObject.OwnershipProbeFailed "observe the guest share mount"
-        "the exact guest target is not a writable virtiofs mount")
+guestShareNotReady =
+    ProviderOwnershipClause
+        ( OwnedObject.OwnershipProbeFailed
+            "observe the guest share mount"
+            "the exact guest target is not a writable virtiofs mount"
+        )
 
 -- | What one share transaction means, as a total function of its answer.
 classifyProviderShareCall ::
@@ -2298,8 +2469,9 @@ sameBackendBinding left right =
     providerBackendSemanticFingerprint left == providerBackendSemanticFingerprint right
         && providerBackendRealizationFingerprint left == providerBackendRealizationFingerprint right
 
--- | Only the two admitted guest kinds describe a guest-VM route. Keep this
--- closed match exhaustive so another provider kind requires an explicit route.
+{- | Only the two admitted guest kinds describe a guest-VM route. Keep this
+closed match exhaustive so another provider kind requires an explicit route.
+-}
 providerBoundRouteFor :: ProviderBackendSpec -> Either ReconcileError ProviderBoundRoute
 providerBoundRouteFor spec = case spec of
     IncusBackendSpec name image _ _ _ _ _ _ -> Right (ProviderBoundIncusRoute name image)
@@ -2468,13 +2640,15 @@ runBoundLima ::
 runBoundLima cfg spec@(LimaBackendSpec provider _ _ _) owner request =
     case providerProbeRequestView request of
         ProviderHostToolRequest tool argv
-            | foldExistsProbe False (\retainedTool retainedArgv _ -> tool == retainedTool && argv == retainedArgv)
+            | foldExistsProbe
+                False
+                (\retainedTool retainedArgv _ -> tool == retainedTool && argv == retainedArgv)
                 (providerExistsProbe provider) -> do
-                    observed <- withOwnedGuestVm spec owner (GuestVm.observeOwnedGuestVm cfg)
-                    pure $ case observed of
-                        Right () -> RawProviderExit ExitSuccess "" ""
-                        Left fault -> guestOutcome (Left fault)
-            | elem (providerKind provider, tool) [(ProviderLima, Lima), (ProviderWsl2, Wsl)] ->
+                observed <- withOwnedGuestVm spec owner (GuestVm.observeOwnedGuestVm cfg)
+                pure $ case observed of
+                    Right () -> RawProviderExit ExitSuccess "" ""
+                    Left fault -> guestOutcome (Left fault)
+            | (providerKind provider, tool) `elem` [(ProviderLima, Lima), (ProviderWsl2, Wsl)] ->
                 pure (RawProviderFailure "the bound guest-VM backend refused an unknown host-tool vector")
         ProviderHostToolRequest _ _ ->
             pure (RawProviderFailure "the bound guest-VM backend refused a different host tool")
@@ -2546,4 +2720,3 @@ providerConflictMarker expected observed reason =
                 <> " "
                 <> Text.unpack reason
         else "HB_PROVIDER_CONFLICT bounded-token invalid-token invalid-conflict-marker"
-

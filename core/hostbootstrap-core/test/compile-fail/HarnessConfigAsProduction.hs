@@ -4,8 +4,8 @@
 module HarnessConfigAsProduction where
 
 import HostBootstrap.Config.Vocab (
-    HarnessAuthority,
     Harness,
+    HarnessAuthority,
     Production,
     ProductionSecretRefWire,
     SecretRef,

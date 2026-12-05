@@ -1,35 +1,29 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE CPP #-}
 
--- | Docker Hub registry credentials as an /effect-only/, non-serialisable
--- capability — never represented in Dhall, never persisted, never logged.
+-- | Docker Hub registry credentials as an /effect-only/ capability that the library
+-- never writes into Dhall, a @show@-based log, or a generated artifact.
 --
 -- The composition model (see @development_plan_standards.md § U@) says every
--- project binary at every level has global knowledge of where it sits in the
--- lift chain. Pulling an image from Docker Hub from inside a nested context (a
--- VM @docker build@, a container's @kind@/@docker run@) hits Docker Hub's
--- unauthenticated rate limit. The fix is to /forward/ the host's Docker Hub
--- login down the lift so the nested pull authenticates — but credentials are a
--- security boundary, so this module models them so that leaking them is
--- /unrepresentable/:
+-- project binary at every level knows where it sits in the lift chain. Pulling an
+-- image from Docker Hub from inside a nested context hits Docker Hub's
+-- unauthenticated rate limit, so the host's Docker Hub login is /forwarded/ down the
+-- lift. What the type guarantees, and no more:
 --
---   * 'RegistryAuth' is opaque (its constructor is not exported), its 'Show' is
---     redacted, and it has no @FromDhall@/@ToDhall@ instance — it cannot appear
---     in a @\<project\>.dhall@, a log line, or a config artifact.
+--   * 'RegistryAuth' has a hidden constructor, a redacted 'Show', and no
+--     @FromDhall@\/@ToDhall@ or JSON instance, so the library itself never puts it in
+--     a @\<project\>.dhall@, a @show@-based log, or a generated file.
+--   * 'registryConfigPayload' returns the raw bytes; a caller holding them can log or
+--     persist them, and nothing here prevents that.
 --   * It is discovered at run time from the host's own Docker config
---     ('discoverHostRegistryAuth'); it is never written into 'HostConfig', the
---     binary context, or any generated file.
---   * It is forwarded only over ephemeral channels: piped on @stdin@ into a
---     transient @DOCKER_CONFIG@ that is removed when the command exits
---     ('dockerAuthStdinWrapper'), or carried into a container through an
---     environment variable ('registryAuthEnvVar') that the in-container binary
---     consumes once into a transient @DOCKER_CONFIG@ ('withForwardedRegistryAuth')
---     and never persists.
+--     ('discoverHostRegistryAuth') and forwarded over stdin
+--     ('dockerAuthStdinWrapper') or an environment variable ('registryAuthEnvVar')
+--     that the in-container binary consumes into a transient @DOCKER_CONFIG@
+--     ('withForwardedRegistryAuth') removed when the action ends.
 --
--- The payload is the minimal @config.json@ holding /only/ the Docker Hub auth
--- entries (never the host's other registry credentials). When the host is not
--- logged in, discovery yields 'Nothing' and every caller degrades to the
--- previous anonymous-pull behaviour — the pristine-host story is unchanged.
+-- The payload is the minimal @config.json@ holding only Docker Hub entries with an
+-- inline credential. When the host is not logged in, discovery yields 'Nothing' and
+-- every caller degrades to anonymous pulls.
 module HostBootstrap.Registry
   ( -- * The opaque credential
     RegistryAuth,
@@ -53,8 +47,8 @@ import Control.Exception.Safe (bracket, try)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as K
 import qualified Data.Aeson.KeyMap as KM
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
-import Data.List (isInfixOf)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -92,8 +86,9 @@ import System.Posix.Temp (mkdtemp)
 
 -- | An opaque Docker Hub credential: a minimal @config.json@ carrying only the
 -- Docker Hub auth entries. The constructor is intentionally /not/ exported, there
--- is no @FromDhall@/@ToDhall@ instance, and 'Show' is redacted, so the secret
--- cannot leak into Dhall, logs, or generated artifacts.
+-- is no @FromDhall@/@ToDhall@ instance, and 'Show' is redacted, so the library
+-- never writes the secret into Dhall, a @show@-based log, or a generated artifact.
+-- 'registryConfigPayload' hands out the raw bytes, so a caller can still leak them.
 newtype RegistryAuth = RegistryAuth Text
 
 -- | Redacted: a 'RegistryAuth' never prints its payload (so it is safe in any
@@ -113,11 +108,20 @@ registryConfigPayload (RegistryAuth payload) = payload
 registryAuthEnvVar :: String
 registryAuthEnvVar = "HOSTBOOTSTRAP_REGISTRY_AUTH"
 
--- | Docker Hub registry keys in a @config.json@ @auths@ map. Matching on
--- @docker.io@ keeps the host's /other/ registry credentials (private registries,
--- a local Harbor) out of the forwarded payload.
+-- | Docker Hub registry keys in a @config.json@ @auths@ map: exactly
+-- @index.docker.io/v1@, @index.docker.io@, @docker.io@, and
+-- @registry-1.docker.io@, after dropping an @https:\/\/@ or @http:\/\/@ prefix and
+-- a trailing @\/@ and lowercasing. Any other key (a private registry, a local
+-- Harbor, a host merely containing @docker.io@) stays out of the forwarded payload.
 isDockerHubKey :: K.Key -> Bool
-isDockerHubKey k = "docker.io" `isInfixOf` K.toString k
+isDockerHubKey k = normalised `elem` hubNames
+  where
+    lowered = T.toLower (T.pack (K.toString k))
+    noScheme = maybe lowered id (T.stripPrefix "https://" lowered `orElse` T.stripPrefix "http://" lowered)
+    normalised = T.dropWhileEnd (== '/') noScheme
+    orElse (Just a) _ = Just a
+    orElse Nothing b = b
+    hubNames = ["index.docker.io/v1", "index.docker.io", "docker.io", "registry-1.docker.io"]
 
 -- | Parse a Docker @config.json@ and project out a minimal config holding only
 -- the Docker Hub auth entries. Pure, so the projection is unit-tested. Yields
@@ -257,9 +261,11 @@ withForwardedRegistryAuth action = do
 -- environment — whatever happens.
 withEphemeralDockerConfig :: Text -> IO a -> IO a
 withEphemeralDockerConfig payload action =
-  bracket acquire release (const action)
+  bracket acquireDir removePathForcibly $ \dir -> do
+    BS.writeFile (dir </> "config.json") (TE.encodeUtf8 payload)
+    bracket (activate dir) restore (const action)
   where
-    acquire = do
+    acquireDir = do
 #ifdef mingw32_HOST_OS
       -- This branch materialises the transient DOCKER_CONFIG on the frame that
       -- *consumes* a forwarded credential — which is always the in-VM /Linux/
@@ -268,18 +274,16 @@ withEphemeralDockerConfig payload action =
       -- which runs in the WSL2 Linux shell); it never sets HOSTBOOTSTRAP_REGISTRY_AUTH
       -- for itself, so 'withForwardedRegistryAuth' is a no-op there and this code is
       -- unreachable. If it ever fires on Windows the env var was set in the wrong frame.
-      dir <- fail "withForwardedRegistryAuth: the ephemeral DOCKER_CONFIG is only consumed inside the in-VM Linux container, never on the Windows metal host (which forwards over stdin); HOSTBOOTSTRAP_REGISTRY_AUTH must not be set on a Windows frame"
+      fail "withForwardedRegistryAuth: the ephemeral DOCKER_CONFIG is only consumed inside the in-VM Linux container, never on the Windows metal host (which forwards over stdin); HOSTBOOTSTRAP_REGISTRY_AUTH must not be set on a Windows frame"
 #else
       base <- getTemporaryDirectory
-      dir <- mkdtemp (base </> "hb-registry-")
+      mkdtemp (base </> "hb-registry-")
 #endif
-      writeFile (dir </> "config.json") (T.unpack payload)
+    activate dir = do
       previous <- lookupEnv "DOCKER_CONFIG"
       setEnv "DOCKER_CONFIG" dir
       -- Drop the forwarded secret from the environment so it is not re-exported
       -- to grandchildren or visible for longer than the pull needs it.
       unsetEnv registryAuthEnvVar
-      pure (dir, previous)
-    release (dir, previous) = do
-      maybe (unsetEnv "DOCKER_CONFIG") (setEnv "DOCKER_CONFIG") previous
-      removePathForcibly dir
+      pure previous
+    restore previous = maybe (unsetEnv "DOCKER_CONFIG") (setEnv "DOCKER_CONFIG") previous

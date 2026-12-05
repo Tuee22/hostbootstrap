@@ -80,13 +80,13 @@ module HostBootstrap.Substrate.Provider.Ownership (
 where
 
 import Control.Concurrent (threadDelay)
-import HostBootstrap.Cluster.Cordon.Foundation (ResourceBudget)
 import Crypto.Hash (Digest, SHA256, hash)
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import Data.List (sort)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
+import HostBootstrap.Cluster.Cordon.Foundation (ResourceBudget)
 import HostBootstrap.Effect.Interpreter (interpretHostCommand)
 import HostBootstrap.Effect.Run (CapturedRun)
 import HostBootstrap.Effect.Vocabulary (HostCommand)
@@ -124,11 +124,11 @@ import HostBootstrap.Ownership.Object (
 import HostBootstrap.Ownership.Primitive (
     bindReportedIdentity,
     enterReportedObject,
-    reenterStoredReportedObject,
     recordReportedOrigin,
+    reenterStoredReportedObject,
     releaseReportedObject,
-    resumeReportedRemoval,
     reobserveReportedIdentity,
+    resumeReportedRemoval,
  )
 import HostBootstrap.Ownership.Tape (
     OwnershipCarrier (fromClauseFault, fromStoreFault),
@@ -141,8 +141,8 @@ import HostBootstrap.Ownership.Tape (
     publishFreshRecord,
     readRecordUnder,
     readStoredRecordUnder,
-    storedOriginRecord,
     recordTape,
+    storedOriginRecord,
  )
 import HostBootstrap.Protected (
     ProtectedError (ProtectedInvalid),
@@ -158,7 +158,6 @@ import HostBootstrap.Protected (
  )
 import HostBootstrap.Readiness (ProbeResult (NotReady), microsValue, pollSchedule, vmBootPoll)
 import HostBootstrap.Substrate.Provider (RawProviderOutcome (RawProviderExit), classifyProviderProbe)
-import System.Exit (ExitCode (ExitFailure))
 import HostBootstrap.Substrate.Provider.Command (
     ProviderSizing,
     attachShareDeviceCommand,
@@ -175,25 +174,25 @@ import HostBootstrap.Substrate.Provider.Command (
     stopInstanceCommand,
  )
 import HostBootstrap.Substrate.Provider.Report (
-    ProviderSizingObservation,
-    incusSizingBudget,
-    classifyIncusSizing,
-    providerSizingMatches,
-    declaredSizingText,
-    observedSizingText,
-    sizingConflictRemedy,
     ProviderConfigValue (ProviderConfigUnset),
-    providerConfigValueText,
     ProviderListing (listedState),
     ProviderReportFault (ProviderCommandExited, ProviderCommandUnrun),
     ProviderRunState (ProviderRunning, ProviderStopped),
+    ProviderSizingObservation,
+    classifyIncusSizing,
     classifyProviderConfigValue,
     classifyProviderIdentity,
     classifyProviderListing,
     classifyProviderReport,
+    declaredSizingText,
+    incusSizingBudget,
+    observedSizingText,
+    providerConfigValueText,
     providerObservedOrigin,
     providerReportFaultMessage,
     providerReportLineBound,
+    providerSizingMatches,
+    sizingConflictRemedy,
  )
 import HostBootstrap.Substrate.Provider.Resume (
     ProviderStanding (InstanceCreated, InstanceOwned, NothingDone, OriginRecorded),
@@ -201,6 +200,7 @@ import HostBootstrap.Substrate.Provider.Resume (
     providerStanding,
     providerStandingConflictMessage,
  )
+import System.Exit (ExitCode (ExitFailure))
 
 -- ---------------------------------------------------------------------------
 -- What is owned
@@ -316,8 +316,12 @@ providerOwnershipFaultMessage fault = case fault of
     ProviderOwnershipStanding inner -> providerStandingConflictMessage inner
     ProviderOwnershipClause inner -> ownershipFaultMessage inner
     ProviderOwnershipSizing declared observed ->
-        "declared " <> declaredSizingText declared <> "; observed " <> observedSizingText observed
-            <> "; " <> sizingConflictRemedy
+        "declared "
+            <> declaredSizingText declared
+            <> "; observed "
+            <> observedSizingText observed
+            <> "; "
+            <> sizingConflictRemedy
 
 -- ---------------------------------------------------------------------------
 -- What the provider is currently reporting
@@ -394,7 +398,10 @@ provisionOwnedInstance cfg session key owned =
         Right _ -> provisionSizedInstance cfg session key owned
 
 provisionSizedInstance ::
-    HostConfig -> ProtectedSession session -> RecordKey -> OwnedProviderInstance ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedProviderInstance ->
     IO (Either ProviderOwnershipFault ProviderProvisionOutcome)
 provisionSizedInstance cfg session key owned = do
     entered <- standingOf cfg session key owned
@@ -426,7 +433,11 @@ provisionSizedInstance cfg session key owned = do
 
 -- | Compare retained limits while holding and rechecking the exact owned binding.
 checkOwnedInstanceSizing ::
-    HostConfig -> ProtectedSession session -> RecordKey -> OwnedProviderInstance -> ObjectIdentity ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedProviderInstance ->
+    ObjectIdentity ->
     IO (Either ProviderOwnershipFault ProviderProvisionOutcome)
 checkOwnedInstanceSizing cfg session key owned identity =
     withBoundInstance session key owned identity $ \bound -> do
@@ -436,15 +447,24 @@ checkOwnedInstanceSizing cfg session key owned identity =
         fresh <- standingOf cfg session key owned
         pure $ do
             (current, observation) <- fresh
-            _ <- either (Left . ProviderOwnershipClause) Right
-                (reobserveReportedIdentity bound (observedOrigin observation))
+            _ <-
+                either
+                    (Left . ProviderOwnershipClause)
+                    Right
+                    (reobserveReportedIdentity bound (observedOrigin observation))
             case current of
                 InstanceOwned claim actual
                     | claim == ownedInstanceClaim owned && actual == identity -> Right ()
-                    | otherwise -> Left (ProviderOwnershipStanding
-                        (InstanceUnderAnotherClaim (ownerClaimText (ownedInstanceClaim owned)) (ownerClaimText claim)))
-                _ -> Left (ProviderOwnershipClause
-                    (OwnershipOccupied "the retained provider origin changed during sizing readback"))
+                    | otherwise ->
+                        Left
+                            ( ProviderOwnershipStanding
+                                (InstanceUnderAnotherClaim (ownerClaimText (ownedInstanceClaim owned)) (ownerClaimText claim))
+                            )
+                _ ->
+                    Left
+                        ( ProviderOwnershipClause
+                            (OwnershipOccupied "the retained provider origin changed during sizing readback")
+                        )
             declared <- reported (incusSizingBudget (ownedInstanceSizing owned))
             observed <- reported (classifyIncusSizing cpu memory storage)
             if providerSizingMatches declared observed
@@ -733,14 +753,22 @@ deleteOwnedInstance cfg session key owned = do
         Right (InstanceCreated claim _, _)
             | claim == ownedInstanceClaim owned -> bindCreatedThenDelete cfg session key owned claim
             | otherwise ->
-                pure (Left (ProviderOwnershipStanding
-                    (InstanceUnderAnotherClaim (ownerClaimText (ownedInstanceClaim owned)) (ownerClaimText claim))))
+                pure
+                    ( Left
+                        ( ProviderOwnershipStanding
+                            (InstanceUnderAnotherClaim (ownerClaimText (ownedInstanceClaim owned)) (ownerClaimText claim))
+                        )
+                    )
         Right (InstanceOwned _ identity, observation) ->
             case fmap listedState (observedListing observation) of
                 Nothing -> pure (Left (unlistedOwnedInstance owned))
                 Just ProviderRunning -> pure (Right DeleteStillPresent)
                 Just ProviderStopped ->
-                    withBoundInstance session key owned identity
+                    withBoundInstance
+                        session
+                        key
+                        owned
+                        identity
                         (removeInstance cfg session key owned identity)
 
 {- | Delete the instance named by the exact retained provider record.
@@ -791,7 +819,12 @@ deleteRetainedOwnedInstance cfg session key owned = do
             case stopped of
                 Left fault -> pure (Left fault)
                 Right () ->
-                    withBoundInstanceClaim session key owned claim identity
+                    withBoundInstanceClaim
+                        session
+                        key
+                        owned
+                        claim
+                        identity
                         (removeInstance cfg session key owned identity)
 
 -- | Bind the interrupted launch before the retained release stops and removes it.
@@ -821,11 +854,23 @@ withRetainedInstanceClaim session key continue = do
         Left fault -> pure (Left fault)
         Right (Just record) -> case originRecordKind record of
             ReportedObject claim -> continue claim
-            _ -> pure (Left (ProviderOwnershipClause
-                (OwnershipMalformed "the retained provider record describes a kernel object")))
-        Right Nothing -> pure (Left (ProviderOwnershipClause
-            (OwnershipProbeFailed "recover the retained provider removal"
-                "the bound record vanished inside the exclusive entry")))
+            _ ->
+                pure
+                    ( Left
+                        ( ProviderOwnershipClause
+                            (OwnershipMalformed "the retained provider record describes a kernel object")
+                        )
+                    )
+        Right Nothing ->
+            pure
+                ( Left
+                    ( ProviderOwnershipClause
+                        ( OwnershipProbeFailed
+                            "recover the retained provider removal"
+                            "the bound record vanished inside the exclusive entry"
+                        )
+                    )
+                )
 
 {- | Retire an unfinished removal only after validating records and fresh absence.
 
@@ -882,8 +927,11 @@ absentInstanceShareRecords session key owned = do
                 Right (Just record) -> case originRecordKind record of
                     ReportedObject _
                         | originRecordOrigin record == OriginAbsent -> Right ()
-                    _ -> Left (ProviderOwnershipClause
-                        (OwnershipMalformed "the retained provider share record is not a reported object over absence"))
+                    _ ->
+                        Left
+                            ( ProviderOwnershipClause
+                                (OwnershipMalformed "the retained provider share record is not a reported object over absence")
+                            )
 
 {- | Forget a record whose instance was never created.
 
@@ -1594,22 +1642,34 @@ withBoundInstanceClaim session key owned claim identity continue = do
         Left fault -> pure (Left fault)
         Right Nothing ->
             pure
-                (Left (ProviderOwnershipClause
-                    (OwnershipProbeFailed "re-enter the provider origin record"
-                        "the origin record vanished inside the exclusive entry")))
+                ( Left
+                    ( ProviderOwnershipClause
+                        ( OwnershipProbeFailed
+                            "re-enter the provider origin record"
+                            "the origin record vanished inside the exclusive entry"
+                        )
+                    )
+                )
         Right (Just held)
             | originRecordKind (storedOriginRecord held) == ReportedObject claim
             , originRecordOrigin (storedOriginRecord held) == OriginAbsent
             , originRecordBinding (storedOriginRecord held) == Just identity -> do
                 outcome <-
-                    reenterStoredReportedObject session (ownedInstanceName owned) held
+                    reenterStoredReportedObject
+                        session
+                        (ownedInstanceName owned)
+                        held
                         (\token -> Right <$> continue token)
                 pure (carryClause outcome)
             | otherwise ->
                 pure
-                    (Left (ProviderOwnershipClause
-                        (OwnershipOccupied
-                            "the stored provider origin record does not match this instance claim and bound identity")))
+                    ( Left
+                        ( ProviderOwnershipClause
+                            ( OwnershipOccupied
+                                "the stored provider origin record does not match this instance claim and bound identity"
+                            )
+                        )
+                    )
 
 {- | What this owner calls its records, for the tape's refusals.
 

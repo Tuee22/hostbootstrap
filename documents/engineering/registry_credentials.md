@@ -18,9 +18,9 @@
   `FromDhall`/`ToDhall` instance**. This reduces accidental config/`Show` leakage, but
   `registryConfigPayload :: RegistryAuth -> Text` is public, so arbitrary caller code can still log,
   serialize, or persist the bytes.
-- Discovery is currently called on the outer host. Projection uses a **substring** key test
-  (`"docker.io" isInfixOf key`), not a canonical Docker Hub registry parser, so the implementation does
-  not prove that every forwarded entry is Docker Hub-only.
+- Discovery is currently called on the outer host. Projection selects a key only by exact match after
+  normalisation (drop `https://` or `http://` and a trailing `/`, lowercase) against `index.docker.io/v1`,
+  `index.docker.io`, `docker.io`, and `registry-1.docker.io`, so every forwarded entry is Docker Hub-only.
 - Current forwarding avoids putting the value directly in the constructed command `argv`, but it does
   use process memory, pipes, a container environment variable, shell environment, and a temporary
   `DOCKER_CONFIG` file. A value forwarded through a container environment variable is stored in Docker's
@@ -49,19 +49,16 @@ only `RegistrySpec` calls it. The in-container `deploy-kind` node-image pull and
 owns the credential policy and that gap; the route itself belongs to the
 [recursive lifecycle phase](../../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md).
 
-The module header of `HostBootstrap.Registry` describes leakage as unrepresentable and the credential as
-never logged or persisted. This page's narrower statement is the accurate one: the public `Text` accessor
-lets caller code log, serialize, or persist the bytes (see
-[Why credentials are not in Dhall](#why-credentials-are-not-in-dhall)). The
-[composition-and-network-algebra phase](../../DEVELOPMENT_PLAN/phase-21-composition-and-network-algebra.md)
-owns that header.
+The module header of `HostBootstrap.Registry` states the same narrower guarantee: the public `Text`
+accessor lets caller code log, serialize, or persist the bytes (see
+[Why credentials are not in Dhall](#why-credentials-are-not-in-dhall)).
 
-The same phase owes two changes to the forwarding described on this page: Docker Hub entries selected by an
-exact normalised key match instead of the `docker.io` substring test, with the in-container lifecycle of
-`withForwardedRegistryAuth` and `discoverHostRegistryAuth` under test; and forwarding as a typed operation of
+The
+[composition-and-network-algebra phase](../../DEVELOPMENT_PLAN/phase-21-composition-and-network-algebra.md)
+still owes one change to the forwarding described on this page: forwarding as a typed operation of
 the binary that replaces the `dockerAuthStdinWrapper` shell wrapper and the provider shell script of
 `registryAuthLiftPlan`, with the authenticated plan itself adding `-e HOSTBOOTSTRAP_REGISTRY_AUTH`. The
-sections below describe the substring filter and the shell transport the tree implements.
+sections below describe the shell transport the tree implements.
 
 The [target capability boundary](#target-capability-boundary) is a target only. No phase schedules it.
 
@@ -83,8 +80,8 @@ currently makes impossible.
 |---|---|
 | `RegistryAuth` | Constructor-hidden newtype; `Show` is redacted and no Dhall/JSON instance is supplied. The public `registryConfigPayload` exposes its raw `Text`, so this is an accidental-leak guard rather than non-extractable authority. |
 | `registryConfigPayload :: RegistryAuth -> Text` | The only accessor: the minimal `config.json` payload holding the projected Docker Hub `auths` entries. Any caller can log, serialize, or persist what it returns. |
-| `discoverHostRegistryAuth :: IO (Maybe RegistryAuth)` | Reads `$DOCKER_CONFIG/config.json` (or `~/.docker/config.json`). Filters auth keys by a `docker.io` substring and inline credential presence; this may overmatch non-Hub hostnames. `Nothing` on read/parse/no-match failure. |
-| `dockerHubAuthFromConfig` | The pure projection `discoverHostRegistryAuth` applies to the file bytes: keeps each `auths` entry whose key contains `docker.io` and that carries a non-empty `auth` or `identitytoken`; `Nothing` when no entry survives. |
+| `discoverHostRegistryAuth :: IO (Maybe RegistryAuth)` | Reads `$DOCKER_CONFIG/config.json` (or `~/.docker/config.json`). Filters auth keys by exact normalised Docker Hub name and inline credential presence; this may overmatch non-Hub hostnames. `Nothing` on read/parse/no-match failure. |
+| `dockerHubAuthFromConfig` | The pure projection `discoverHostRegistryAuth` applies to the file bytes: keeps each `auths` entry whose key is an exact normalised Docker Hub name and that carries a non-empty `auth` or `identitytoken`; `Nothing` when no entry survives. |
 | `registryAuthEnvVar` | The environment-variable name, `HOSTBOOTSTRAP_REGISTRY_AUTH`, that carries the payload into a container. |
 | `dockerAuthStdinWrapper :: String -> String` | Wraps a shell command so it reads `stdin` into `mktemp -d/config.json` and registers an exit trap. The returned command string embeds no secret, but the file can survive an untrappable kill/crash. |
 | `withForwardedRegistryAuth :: IO a -> IO a` | On a Linux frame, consumes a non-empty forwarded environment value into a temporary `DOCKER_CONFIG`, unsets the variable in the current process's environment array, and removes the directory on normal/exceptional `bracket` exit; with the variable unset or empty it runs the action unchanged. On a Windows frame a non-empty value is a fatal configuration error: the action never runs, and because the demo wraps every ordinary command in this function, every ordinary demo command fails on Windows while the variable is set. `unsetEnv` does not clear the process's initial environment block, Docker's stored container configuration, or anything observed before consumption, and uncatchable termination skips cleanup. |
@@ -136,8 +133,8 @@ it as project state; the current type/API and kill behavior do not prove that pr
 
 Discovery reads an **inline** token only. For the ordinary Hub key,
 `auths."https://index.docker.io/v1/"`, `dockerHubAuthFromConfig` keeps the matching entry verbatim —
-both the `auth` (base64 `username:token`) and any `identitytoken` field — and forwards it. The current
-filter matches keys containing `docker.io`; it does not canonicalize registry names. It
+both the `auth` (base64 `username:token`) and any `identitytoken` field — and forwards it. The
+filter matches the exact normalised names above and nothing containing `docker.io` otherwise. It
 deliberately does **not** resolve credential stores
 (`credsStore`/`credHelpers`) — no `docker-credential-*` helper is ever invoked. So the credential must
 live inline in `config.json`, which is exactly what a plain `docker login` writes **when no credential

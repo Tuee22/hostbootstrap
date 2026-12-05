@@ -1072,20 +1072,13 @@ None.
 
 #### Objective
 
-The WSL2 provider's fully indexed backend (`mkWsl2BackendSpec`) is the provider-only realization this
-acceptance phase completes (§ II). In the tree today, `runCopySource` branches on `providerKind`: Incus and
-Lima run only `runExactVmShare`, while WSL2 first runs the compatibility route (`reconcileDurableShare`,
-`awaitDurableShareMounted`, then `reconcileShippedDurableAlias`) and then `runExactVmShare`, so the WSL2 guest
-alias has two producers. After this sprint, the demo's `copy-source` action reaches the durable share and the
-guest alias for every VM provider through one route: `runExactVmShare`, which settles the exact provider share
-inside `withProviderShareSettlement` and reconciles the alias through `reconcileNodeGuestAlias`, whose share
-probe runs `awaitDurableShareMounted`. A WSL2 guest's alias then has one producer, so its ownership record has
-one writer (§ W).
-
-This sprint and Sprint 28.5 close on the same native Windows visit. This sprint's code and its
-`CommandsSpec` case land, and pass the host static gate, before that visit starts the declared gate; the
-visit's matrix is the live confirmation both sprints record. `documents/engineering/wsl2.md` § Durable share
-already names `runExactVmShare` as the `copy-source` route and needs no change.
+Confirm on native Windows that the WSL2 provider's fully indexed backend (`mkWsl2BackendSpec`)
+settles its durable share and guest alias through `runExactVmShare`. The managed share settles inside
+`withProviderShareSettlement`, then `reconcileNodeGuestAlias` probes it with
+`awaitDurableShareMounted` and reconciles the alias through the single shipped ownership row (§ W).
+[Phase 17 Sprint 17.74d7](phase-17-recursive-lifecycle-command.md)
+implements this route and its demo regression case. This sprint and Sprint 28.5 close on the same
+native Windows visit.
 
 #### Deliverables
 
@@ -1113,17 +1106,8 @@ four-command host static gate passes, and the native Windows matrix of Sprint 28
 
 #### Remaining Work
 
-- Before Sprint 28.5's visit starts the declared gate, `demo/src/HostBootstrapDemo/Commands.hs`: replace the
-  `providerKind` branch in `runCopySource` with one `runExactVmShare projectCfg cfg execution durableShare`
-  call for every VM provider; delete `reconcileShippedDurableAlias`, `reconcileDurableShare`, and their
-  Haddocks; and drop the imports only they use, which `-Werror` otherwise rejects as unused:
-  `ShipTakeSymbolicLink` from the `ShippedAct` import, `ShippedSymbolicLinkCreated` and
-  `ShippedSymbolicLinkRetained` from the `ShippedOutcome` import, and `ShareReconcile (..)` and
-  `shareReconcileEffects` from the `HostBootstrap.ProjectPlan` import.
-- `demo/test/CommandsSpec.hs`: add the case "copy-source settles every VM provider's durable alias through the
-  exact route alone" as Validation states.
-- Rewrite the WSL2 sentences of `documents/architecture/durable_state.md` and
-  `documents/architecture/ownership_invariant.md` so every VM provider runs only `runExactVmShare`.
+- Pass the Windows host static gate and the native Sprint 28.5 matrix on the single-route build.
+
 ### Sprint 28.8: Integrate native WSL disk-cap confirmation [Planned]
 
 **Status**: Planned
@@ -1174,9 +1158,7 @@ no-reinstallation/no-mutation observations, exact command, date, duration and au
   operation-holder kill, each resolved through supported commands), re-run the declared gate against the tree
   carrying Sprints 6.5, 7.9, 16.61, 24.43, 28.7, and 28.8 while recording each generation's four distinct loopback
   ports.
-- Sprint 28.7: route WSL2 `copy-source` through `runExactVmShare` alone, deleting `reconcileShippedDurableAlias`,
-  `reconcileDurableShare`, and their now-unused imports, with the `CommandsSpec` case that pins the single
-  route; it lands before Sprint 28.5's visit and closes on that visit's matrix.
+- Sprint 28.7: confirm the single WSL2 `copy-source` route on Sprint 28.5's native Windows matrix.
 - Sprint 28.8: integrate the original WSL disk-cap native acceptance case, with its live confirmation
   included in Sprint 28.5's final Windows gate.
 

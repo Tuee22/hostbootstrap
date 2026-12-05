@@ -10,16 +10,15 @@ to answer what it was told to answer; a value cannot.
 -}
 module ProviderReportSpec (tests) where
 
+import Data.Aeson ((.=))
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.Key as AesonKey
 import qualified Data.Aeson.KeyMap as AesonMap
-import Data.Aeson ((.=))
 import qualified Data.ByteString as Bytes
 import qualified Data.ByteString.Lazy as LazyBytes
-import Expect (expectRight)
-import HostBootstrap.Wsl2.Registration (RawWslRegistration (..), classifyWslRegistration)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
+import Expect (expectRight)
 import HostBootstrap.Effect.Run (CapturedRun (..))
 import HostBootstrap.Ownership.Object (
     ObjectIdentity,
@@ -28,9 +27,10 @@ import HostBootstrap.Ownership.Object (
     mkOwnerClaim,
     ownerClaimText,
  )
-import HostBootstrap.Substrate.Provider.Report
 import qualified HostBootstrap.Reconcile as Reconcile
 import HostBootstrap.Substrate.Provider.Command (ProviderSizing (..))
+import HostBootstrap.Substrate.Provider.Report
+import HostBootstrap.Wsl2.Registration (RawWslRegistration (..), classifyWslRegistration)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -72,43 +72,76 @@ sizingTests =
         observed <- expectRight (classifyIncusSizing (ok "2") (ok "2GB") (ok "12GiB"))
         providerSizingMatches declared observed @?= False
     , testCase "every admitted native Incus suffix has an exact byte budget" $ do
-        mapM_ (\(unit, bytes) -> do
-            incusQuantityBytes ("1" <> unit) @?= Just bytes
-            budget <- expectRight (incusSizingBudget (ProviderSizing 2 ("1" <> unit) ("1" <> unit)))
-            declared <- expectRight (providerSizingBudget (ProviderSizing 2 (show bytes) (show bytes)))
-            budget @?= declared)
-            [("", 1), ("B", 1), (" bytes", 1), ("kB", 1000), ("MB", 1000000),
-                ("GB", 1000000000), ("TB", 1000000000000), ("PB", 1000000000000000),
-                ("EB", 1000000000000000000), ("KiB", 1024), ("MiB", 1048576),
-                ("GiB", 1073741824), ("TiB", 1099511627776), ("PiB", 1125899906842624),
-                ("EiB", 1152921504606846976)]
+        mapM_
+            ( \(unit, bytes) -> do
+                incusQuantityBytes ("1" <> unit) @?= Just bytes
+                budget <- expectRight (incusSizingBudget (ProviderSizing 2 ("1" <> unit) ("1" <> unit)))
+                declared <- expectRight (providerSizingBudget (ProviderSizing 2 (show bytes) (show bytes)))
+                budget @?= declared
+            )
+            [ ("", 1)
+            , ("B", 1)
+            , (" bytes", 1)
+            , ("kB", 1000)
+            , ("MB", 1000000)
+            , ("GB", 1000000000)
+            , ("TB", 1000000000000)
+            , ("PB", 1000000000000000)
+            , ("EB", 1000000000000000000)
+            , ("KiB", 1024)
+            , ("MiB", 1048576)
+            , ("GiB", 1073741824)
+            , ("TiB", 1099511627776)
+            , ("PiB", 1125899906842624)
+            , ("EiB", 1152921504606846976)
+            ]
     , testCase "native Incus byte overflow and non-ASCII digits refuse" $
-        mapM_ (\value -> assertUnreadable "invalid provider sizing"
-            (incusSizingBudget (ProviderSizing 2 value "12GiB")))
+        mapM_
+            ( \value ->
+                assertUnreadable
+                    "invalid provider sizing"
+                    (incusSizingBudget (ProviderSizing 2 value "12GiB"))
+            )
             ["9223372036854775808", "9EiB", "12invalid", "\x0661GiB"]
     , testCase "zero declared quantities refuse rather than imply no limit" $
-        mapM_ (assertUnreadable "invalid provider sizing" . providerSizingBudget)
+        mapM_
+            (assertUnreadable "invalid provider sizing" . providerSizingBudget)
             [ProviderSizing 0 "2GiB" "12GiB", ProviderSizing 2 "0" "12GiB", ProviderSizing 2 "2GiB" "0"]
     , testCase "a missing native quantity cannot become a budget" $ do
         assertUnreadable "omits the CPU" (classifyIncusSizing (ok "") (ok "2GiB") (ok "12GiB"))
         assertUnreadable "omits the memory" (classifyIncusSizing (ok "2") (ok "") (ok "12GiB"))
         assertUnreadable "omits the root" (classifyIncusSizing (ok "2") (ok "2GiB") (ok ""))
     , testCase "CPU pin sets fractions negatives zero and overflow refuse" $
-        mapM_ (\value -> assertUnreadable "positive representable CPU count"
-            (classifyIncusSizing (ok value) (ok "2GiB") (ok "12GiB")))
+        mapM_
+            ( \value ->
+                assertUnreadable
+                    "positive representable CPU count"
+                    (classifyIncusSizing (ok value) (ok "2GiB") (ok "12GiB"))
+            )
             ["0", "-1", "1.5", "0-1", "18446744073709551616", "18446744073709551617"]
     , testCase "the canonical CPU bound stays exact and larger Word64 values refuse" $ do
         declared <- expectRight (providerSizingBudget (ProviderSizing (fromIntegral (maxBound :: Int)) "2GiB" "12GiB"))
         classifyIncusSizing (ok (show (maxBound :: Int))) (ok "2GiB") (ok "12GiB")
             @?= Right (NativeProviderSizing declared)
-        assertUnreadable "DimensionAboveBound BudgetCpu"
+        assertUnreadable
+            "DimensionAboveBound BudgetCpu"
             (classifyIncusSizing (ok "18446744073709551615") (ok "2GiB") (ok "12GiB"))
     , testCase "invalid or fractional-byte memory is refused" $
-        mapM_ (\value -> assertUnreadable "invalid provider sizing"
-            (classifyIncusSizing (ok "2") (ok value) (ok "12GiB"))) ["garbage", "-1", "0", "0.1B"]
+        mapM_
+            ( \value ->
+                assertUnreadable
+                    "invalid provider sizing"
+                    (classifyIncusSizing (ok "2") (ok value) (ok "12GiB"))
+            )
+            ["garbage", "-1", "0", "0.1B"]
     , testCase "invalid or non-positive storage is refused" $
-        mapM_ (\value -> assertUnreadable "invalid provider sizing"
-            (classifyIncusSizing (ok "2") (ok "2GiB") (ok value))) ["garbage", "-1", "0", "0.1B"]
+        mapM_
+            ( \value ->
+                assertUnreadable
+                    "invalid provider sizing"
+                    (classifyIncusSizing (ok "2") (ok "2GiB") (ok value))
+            )
+            ["garbage", "-1", "0", "0.1B"]
     , testCase "every native sizing read retains noisy-success refusal" $ do
         let noisy = Right (CapturedRun ExitSuccess "2" "warning\n")
         classifyIncusSizing noisy (ok "2GiB") (ok "12GiB") @?= Left (ProviderCommandNoisy "warning")
@@ -135,13 +168,17 @@ sizingTests =
         declared <- expectRight (providerSizingBudget (ProviderSizing 2 "2GiB" "12GiB"))
         declaredSizingText declared @?= "cpu=2, memory=2147483648 bytes, storage=12884901888 bytes"
         observedSizingText (NativeProviderSizing declared) @?= declaredSizingText declared
-    ] <>
-    [ testCase ("a different native " <> label <> " does not match") $ do
-        declared <- expectRight (providerSizingBudget (ProviderSizing 2 "2GiB" "12GiB"))
-        actual <- expectRight (providerSizingBudget sizing)
-        providerSizingMatches declared (NativeProviderSizing actual) @?= False
-    | (label, sizing) <- [("CPU count", ProviderSizing 3 "2GiB" "12GiB"),
-        ("memory limit", ProviderSizing 2 "3GiB" "12GiB"), ("root size", ProviderSizing 2 "2GiB" "13GiB")] ]
+    ]
+        <> [ testCase ("a different native " <> label <> " does not match") $ do
+                declared <- expectRight (providerSizingBudget (ProviderSizing 2 "2GiB" "12GiB"))
+                actual <- expectRight (providerSizingBudget sizing)
+                providerSizingMatches declared (NativeProviderSizing actual) @?= False
+           | (label, sizing) <-
+                [ ("CPU count", ProviderSizing 3 "2GiB" "12GiB")
+                , ("memory limit", ProviderSizing 2 "3GiB" "12GiB")
+                , ("root size", ProviderSizing 2 "2GiB" "13GiB")
+                ]
+           ]
 
 limaReportTests :: [TestTree]
 limaReportTests =
@@ -159,8 +196,12 @@ limaReportTests =
     , testCase "prefix neighbors cannot be adopted as the exact instance" $
         classifyLimaInstanceReport "demo" (jsonRows [limaRow "demo-other" "Running" "/native/demo-other" Nothing []]) @?= Right Nothing
     , testCase "the exact row is selected beside another prefix match" $ do
-        value <- expectLimaReport (classifyLimaInstanceReport "demo"
-            (jsonRows [limaRow "demo-other" "Running" "/native/demo-other" Nothing [], limaRow "demo" "Stopped" "/native/demo" Nothing []]))
+        value <-
+            expectLimaReport
+                ( classifyLimaInstanceReport
+                    "demo"
+                    (jsonRows [limaRow "demo-other" "Running" "/native/demo-other" Nothing [], limaRow "demo" "Stopped" "/native/demo" Nothing []])
+                )
         limaInstanceListing value @?= ProviderListing "demo" ProviderStopped
     , testCase "duplicate exact rows refuse" $
         assertUnreadable "repeats the exact instance name" $
@@ -185,7 +226,8 @@ limaReportTests =
         classifyLimaInstanceReport "demo" (ok ("{}\x202e"))
             @?= Left (ProviderReportUnreadable "the provider report carries a control character")
     , testCase "a line past the native JSON bound refuses" $
-        assertUnreadable "line past the admitted bound" $ classifyLimaInstanceReport "demo" (ok (replicate 65537 'a'))
+        assertUnreadable "line past the admitted bound" $
+            classifyLimaInstanceReport "demo" (ok (replicate 65537 'a'))
     ]
         <> [ testCase ("native JSON refuses " <> label) $
                 assertUnreadable reason (classifyLimaInstanceReport "demo" (jsonRows [value]))
@@ -222,51 +264,112 @@ limaSizingTests =
         limaInstanceSizing native @?= budget
     , testCase "the native signed bounds remain exact canonical quantities" $ do
         let maximumBytes = 9223372036854775807 :: Integer
-        native <- expectLimaReport (classifyLimaInstanceReport "demo" (jsonRows [limaSizingFields
-            [("cpus", Just (Aeson.toJSON (maxBound :: Int))), ("memory", Just (Aeson.toJSON maximumBytes)),
-             ("disk", Just (Aeson.toJSON maximumBytes))]]))
-        budget <- expectRight (providerSizingBudget (ProviderSizing (fromIntegral (maxBound :: Int))
-            (show maximumBytes) (show maximumBytes)))
+        native <-
+            expectLimaReport
+                ( classifyLimaInstanceReport
+                    "demo"
+                    ( jsonRows
+                        [ limaSizingFields
+                            [ ("cpus", Just (Aeson.toJSON (maxBound :: Int)))
+                            , ("memory", Just (Aeson.toJSON maximumBytes))
+                            , ("disk", Just (Aeson.toJSON maximumBytes))
+                            ]
+                        ]
+                    )
+                )
+        budget <-
+            expectRight
+                ( providerSizingBudget
+                    ( ProviderSizing
+                        (fromIntegral (maxBound :: Int))
+                        (show maximumBytes)
+                        (show maximumBytes)
+                    )
+                )
         limaInstanceSizing native @?= budget
     , testCase "creation config cannot supply missing native sizing fields" $
-        assertUnreadable "omits native sizing" (classifyLimaInstanceReport "demo" (jsonRows [limaSizingFields
-            [("cpus", Nothing), ("memory", Nothing), ("disk", Nothing),
-             ("config", Just (Aeson.object ["cpus" .= (2 :: Int), "memory" .= ("4GiB" :: String),
-                 "disk" .= ("40GiB" :: String)]))]]))
+        assertUnreadable
+            "omits native sizing"
+            ( classifyLimaInstanceReport
+                "demo"
+                ( jsonRows
+                    [ limaSizingFields
+                        [ ("cpus", Nothing)
+                        , ("memory", Nothing)
+                        , ("disk", Nothing)
+                        ,
+                            ( "config"
+                            , Just
+                                ( Aeson.object
+                                    [ "cpus" .= (2 :: Int)
+                                    , "memory" .= ("4GiB" :: String)
+                                    , "disk" .= ("40GiB" :: String)
+                                    ]
+                                )
+                            )
+                        ]
+                    ]
+                )
+            )
     , testCase "an unrelated prefix row need not supply the selected instance's sizing" $
-        classifyLimaInstanceReport "another" (jsonRows [limaSizingFields
-            [("cpus", Nothing), ("memory", Nothing), ("disk", Nothing)]]) @?= Right Nothing
+        classifyLimaInstanceReport
+            "another"
+            ( jsonRows
+                [ limaSizingFields
+                    [("cpus", Nothing), ("memory", Nothing), ("disk", Nothing)]
+                ]
+            )
+            @?= Right Nothing
     , testCase "bounded native numeric parsing refuses enormous exponents" $
-        mapM_ (\field -> assertUnreadable "not valid native JSON"
-            (classifyLimaInstanceReport "demo" (ok
-                ("{\"name\":\"demo\",\"status\":\"Stopped\",\"dir\":\"/native/demo\","
-                    <> "\"cpus\":" <> number field "cpus" "2"
-                    <> ",\"memory\":" <> number field "memory" "4294967296"
-                    <> ",\"disk\":" <> number field "disk" "42949672960" <> "}"))))
+        mapM_
+            ( \field ->
+                assertUnreadable
+                    "not valid native JSON"
+                    ( classifyLimaInstanceReport
+                        "demo"
+                        ( ok
+                            ( "{\"name\":\"demo\",\"status\":\"Stopped\",\"dir\":\"/native/demo\","
+                                <> "\"cpus\":"
+                                <> number field "cpus" "2"
+                                <> ",\"memory\":"
+                                <> number field "memory" "4294967296"
+                                <> ",\"disk\":"
+                                <> number field "disk" "42949672960"
+                                <> "}"
+                            )
+                        )
+                    )
+            )
             ["cpus", "memory", "disk"]
-    ] <>
-    [ testCase ("native Lima " <> label <> " drift does not match") $ do
-        native <- expectLimaReport (classifyLimaInstanceReport "demo" (jsonRows [limaSizingFields [(field, Just value)]]))
-        declared <- expectRight (providerSizingBudget (ProviderSizing 2 "4GiB" "40GiB"))
-        providerSizingMatches declared (NativeProviderSizing (limaInstanceSizing native)) @?= False
-    | (label, field, value) <- [("CPU", "cpus", Aeson.toJSON (3 :: Int)),
-        ("memory", "memory", Aeson.toJSON (8589934592 :: Integer)),
-        ("disk", "disk", Aeson.toJSON (85899345920 :: Integer))]
-    ] <>
-    [ testCase ("native Lima refuses " <> Text.unpack (AesonKey.toText field) <> " " <> label) $
-        assertUnreadable reason (classifyLimaInstanceReport "demo"
-            (jsonRows [limaSizingFields [(field, value)]]))
-    | field <- ["cpus", "memory", "disk"]
-    , (label, value, reason) <-
-        [ ("missing", Nothing, "omits native sizing")
-        , ("null", Just Aeson.Null, "omits native sizing")
-        , ("zero", Just (Aeson.toJSON (0 :: Int)), if field == "cpus" then "CPU count is not positive" else "invalid Lima sizing")
-        , ("negative", Just (Aeson.toJSON (-1 :: Int)), if field == "cpus" then "CPU count is not positive" else "invalid Lima sizing")
-        , ("fraction", Just (Aeson.toJSON (1.5 :: Double)), "not valid native JSON")
-        , ("overflow", Just (Aeson.toJSON (9223372036854775808 :: Integer)), "not valid native JSON")
-        , ("string units", Just (Aeson.toJSON ("4GiB" :: String)), "not valid native JSON")
-        ]
     ]
+        <> [ testCase ("native Lima " <> label <> " drift does not match") $ do
+                native <- expectLimaReport (classifyLimaInstanceReport "demo" (jsonRows [limaSizingFields [(field, Just value)]]))
+                declared <- expectRight (providerSizingBudget (ProviderSizing 2 "4GiB" "40GiB"))
+                providerSizingMatches declared (NativeProviderSizing (limaInstanceSizing native)) @?= False
+           | (label, field, value) <-
+                [ ("CPU", "cpus", Aeson.toJSON (3 :: Int))
+                , ("memory", "memory", Aeson.toJSON (8589934592 :: Integer))
+                , ("disk", "disk", Aeson.toJSON (85899345920 :: Integer))
+                ]
+           ]
+        <> [ testCase ("native Lima refuses " <> Text.unpack (AesonKey.toText field) <> " " <> label) $
+                assertUnreadable
+                    reason
+                    ( classifyLimaInstanceReport
+                        "demo"
+                        (jsonRows [limaSizingFields [(field, value)]])
+                    )
+           | field <- ["cpus", "memory", "disk"]
+           , (label, value, reason) <-
+                [ ("missing", Nothing, "omits native sizing")
+                , ("null", Just Aeson.Null, "omits native sizing")
+                , ("zero", Just (Aeson.toJSON (0 :: Int)), if field == "cpus" then "CPU count is not positive" else "invalid Lima sizing")
+                , ("negative", Just (Aeson.toJSON (-1 :: Int)), if field == "cpus" then "CPU count is not positive" else "invalid Lima sizing")
+                , ("fraction", Just (Aeson.toJSON (1.5 :: Double)), "not valid native JSON")
+                , ("overflow", Just (Aeson.toJSON (9223372036854775808 :: Integer)), "not valid native JSON")
+                , ("string units", Just (Aeson.toJSON ("4GiB" :: String)), "not valid native JSON")
+                ]
+           ]
   where
     number :: String -> String -> String -> String
     number selected field original = if selected == field then "1e1000000" else original
@@ -280,11 +383,17 @@ limaSizingFields changes = case limaRow "demo" "Running" "/native/demo" (Just "o
     update row (field, Just value) = AesonMap.insert field value row
 
 limaRow :: String -> String -> FilePath -> Maybe String -> [String] -> Aeson.Value
-limaRow name state directory claim errors = Aeson.object
-    [ "name" .= name, "status" .= state, "dir" .= directory, "errors" .= errors
-    , "cpus" .= (2 :: Int), "memory" .= (4294967296 :: Integer), "disk" .= (42949672960 :: Integer)
-    , "config" .= Aeson.object ["env" .= maybe (Aeson.object []) (\value -> Aeson.object ["HOSTBOOTSTRAP_OWNER" .= value]) claim]
-    ]
+limaRow name state directory claim errors =
+    Aeson.object
+        [ "name" .= name
+        , "status" .= state
+        , "dir" .= directory
+        , "errors" .= errors
+        , "cpus" .= (2 :: Int)
+        , "memory" .= (4294967296 :: Integer)
+        , "disk" .= (42949672960 :: Integer)
+        , "config" .= Aeson.object ["env" .= maybe (Aeson.object []) (\value -> Aeson.object ["HOSTBOOTSTRAP_OWNER" .= value]) claim]
+        ]
 
 jsonRows :: [Aeson.Value] -> Either String CapturedRun
 jsonRows = ok . unlines . map (escapeFormat . Text.unpack . TextEncoding.decodeUtf8 . LazyBytes.toStrict . Aeson.encode)
@@ -299,9 +408,13 @@ wslLocationTests :: [TestTree]
 wslLocationTests =
     [ testCase label $ do
         let claim = mkOwnerClaim "this recorded VM"
-        registration <- expectRight (classifyWslRegistration "demo"
-            [RawWslRegistration "{01234567-89ab-cdef-0123-456789abcdef}" "demo" observed 2])
-            >>= maybe (assertFailure "the native registration fixture is absent") pure
+        registration <-
+            expectRight
+                ( classifyWslRegistration
+                    "demo"
+                    [RawWslRegistration "{01234567-89ab-cdef-0123-456789abcdef}" "demo" observed 2]
+                )
+                >>= maybe (assertFailure "the native registration fixture is absent") pure
         providerConfigValueText (wslLocationClaim expected claim registration)
             @?= if same then Just (ownerClaimText claim) else Nothing
     | (label, expected, observed, same) <-
@@ -540,40 +653,44 @@ nativeObservationTests =
         classifyProviderNativeObservation encoded @?= Right (ready, identity)
     , testCase "encoding refuses empty overlong and control-bearing ready commitments" $ do
         identity <- expectRight (mkObjectIdentity (Bytes.singleton 0))
-        mapM_ (\ready -> encodeProviderNativeObservation ready identity @?= Left
-            (ProviderReportUnreadable "the provider ready commitment is empty, overlong or contains controls"))
+        mapM_
+            ( \ready ->
+                encodeProviderNativeObservation ready identity
+                    @?= Left
+                        (ProviderReportUnreadable "the provider ready commitment is empty, overlong or contains controls")
+            )
             ["", Text.replicate 257 "r", "ready\NUL"]
-    ] <>
-    [ testCase ("native metadata refuses " <> label) $
-        case classifyProviderNativeObservation wire of
-            Left (ProviderReportUnreadable _) -> pure ()
-            other -> assertFailure ("expected unreadable metadata, got " <> show other)
-    | (label, wire) <-
-        [ ("empty text", "")
-        , ("an empty tuple", "[]")
-        , ("an object", "{}")
-        , ("a different version", tuple ["different", "ready", "00"])
-        , ("an empty native identity", tuple [domain, "ready", ""])
-        , ("invalid native hex", tuple [domain, "ready", "GG"])
-        , ("odd native hex", tuple [domain, "ready", "0"])
-        , ("an overlong native identity", tuple [domain, "ready", Text.replicate 65 "00"])
-        , ("an empty ready commitment", tuple [domain, "", "00"])
-        , ("an overlong ready commitment", tuple [domain, Text.replicate 257 "r", "00"])
-        , ("a control-bearing ready commitment", tuple [domain, "ready\NUL", "00"])
-        , ("extra tuple fields", tuple [domain, "ready", "00", "extra"])
-        , ("leading JSON whitespace", " " <> tuple [domain, "ready", "00"])
-        , ("trailing bytes", tuple [domain, "ready", "00"] <> "!")
-        , ("an oversized body", Text.replicate 2049 " ")
-        ]
-    ] <>
-    [ testCase ("the shared observation version preserves the " <> label <> " vector") $
-        identityObservationVersion raw @?= expected
-    | (label, raw, expected) <-
-        [ ("empty", "", 1469598103934665603)
-        , ("native hex", "00", 11172343261825283451)
-        , ("wrapping ASCII", "hello", 25347132070217633)
-        ]
     ]
+        <> [ testCase ("native metadata refuses " <> label) $
+                case classifyProviderNativeObservation wire of
+                    Left (ProviderReportUnreadable _) -> pure ()
+                    other -> assertFailure ("expected unreadable metadata, got " <> show other)
+           | (label, wire) <-
+                [ ("empty text", "")
+                , ("an empty tuple", "[]")
+                , ("an object", "{}")
+                , ("a different version", tuple ["different", "ready", "00"])
+                , ("an empty native identity", tuple [domain, "ready", ""])
+                , ("invalid native hex", tuple [domain, "ready", "GG"])
+                , ("odd native hex", tuple [domain, "ready", "0"])
+                , ("an overlong native identity", tuple [domain, "ready", Text.replicate 65 "00"])
+                , ("an empty ready commitment", tuple [domain, "", "00"])
+                , ("an overlong ready commitment", tuple [domain, Text.replicate 257 "r", "00"])
+                , ("a control-bearing ready commitment", tuple [domain, "ready\NUL", "00"])
+                , ("extra tuple fields", tuple [domain, "ready", "00", "extra"])
+                , ("leading JSON whitespace", " " <> tuple [domain, "ready", "00"])
+                , ("trailing bytes", tuple [domain, "ready", "00"] <> "!")
+                , ("an oversized body", Text.replicate 2049 " ")
+                ]
+           ]
+        <> [ testCase ("the shared observation version preserves the " <> label <> " vector") $
+                identityObservationVersion raw @?= expected
+           | (label, raw, expected) <-
+                [ ("empty", "", 1469598103934665603)
+                , ("native hex", "00", 11172343261825283451)
+                , ("wrapping ASCII", "hello", 25347132070217633)
+                ]
+           ]
   where
     domain = "hostbootstrap/provider-native-observation/v1"
     tuple :: [Text.Text] -> Text.Text
@@ -590,17 +707,25 @@ nativeRefusalTests =
         encodeProviderNativeRefusal refusal @?= Just wire
         classifyProviderNativeRefusal wire @?= Just refusal
     , testCase "malformed noncanonical and oversized refusal envelopes remain unclassified" $ do
-        mapM_ (\wire -> classifyProviderNativeRefusal wire @?= Nothing)
-            ["", "[]", "{}", " " <> conflictWire, conflictWire <> "!",
-             "[\"different\",\"unsupported\",\"probe\",\"reason\"]",
-             "[\"hostbootstrap/provider-native-refusal/v1\",\"unknown\",\"probe\",\"reason\"]",
-             Text.replicate 4097 " "]
+        mapM_
+            (\wire -> classifyProviderNativeRefusal wire @?= Nothing)
+            [ ""
+            , "[]"
+            , "{}"
+            , " " <> conflictWire
+            , conflictWire <> "!"
+            , "[\"different\",\"unsupported\",\"probe\",\"reason\"]"
+            , "[\"hostbootstrap/provider-native-refusal/v1\",\"unknown\",\"probe\",\"reason\"]"
+            , Text.replicate 4097 " "
+            ]
         encodeProviderNativeRefusal
             (Reconcile.Conflict (Reconcile.ConflictDetail "provider" "" (Text.replicate 4097 "x") "reconcile"))
             @?= Nothing
     , testCase "other failures retain their ordinary failure diagnostic" $
-        encodeProviderNativeRefusal (Reconcile.Failure
-            (Reconcile.FailureDetail "probe" "transport failed" Reconcile.ReprobeBeforeRetry))
+        encodeProviderNativeRefusal
+            ( Reconcile.Failure
+                (Reconcile.FailureDetail "probe" "transport failed" Reconcile.ReprobeBeforeRetry)
+            )
             @?= Nothing
     ]
   where
@@ -611,22 +736,39 @@ nativeRefusalTests =
 limaMountTests :: [TestTree]
 limaMountTests =
     [ testCase "configured mounts keep location, default mount point and write policy" $ do
-        native <- expectLimaReport (classifyLimaInstanceReport "demo" (jsonRows [withMounts
-            [ Aeson.object ["location" .= ("/host/share/" :: String), "mountPoint" .= ("/guest/share" :: String), "writable" .= True]
-            , Aeson.object ["location" .= ("/host/plain" :: String)]
-            , Aeson.object ["location" .= ("/host/null" :: String), "mountPoint" .= Aeson.Null, "writable" .= Aeson.Null]
-            ]]))
-        limaInstanceMounts native @?= Right
-            [ LimaMount "/host/share" "/guest/share" True
-            , LimaMount "/host/plain" "/host/plain" False
-            , LimaMount "/host/null" "/host/null" False
-            ]
+        native <-
+            expectLimaReport
+                ( classifyLimaInstanceReport
+                    "demo"
+                    ( jsonRows
+                        [ withMounts
+                            [ Aeson.object ["location" .= ("/host/share/" :: String), "mountPoint" .= ("/guest/share" :: String), "writable" .= True]
+                            , Aeson.object ["location" .= ("/host/plain" :: String)]
+                            , Aeson.object ["location" .= ("/host/null" :: String), "mountPoint" .= Aeson.Null, "writable" .= Aeson.Null]
+                            ]
+                        ]
+                    )
+                )
+        limaInstanceMounts native
+            @?= Right
+                [ LimaMount "/host/share" "/guest/share" True
+                , LimaMount "/host/plain" "/host/plain" False
+                , LimaMount "/host/null" "/host/null" False
+                ]
     , testCase "a row without configured mounts reports none" $ do
         native <- expectLimaReport (classifyLimaInstanceReport "demo" (jsonRows [limaRow "demo" "Running" "/native/demo" Nothing []]))
         limaInstanceMounts native @?= Right []
     , testCase "a malformed mount entry makes the row unreadable" $
-        assertUnreadable "not valid native JSON" (classifyLimaInstanceReport "demo" (jsonRows [withMounts
-            [Aeson.object ["mountPoint" .= ("/guest" :: String)]]]))
+        assertUnreadable
+            "not valid native JSON"
+            ( classifyLimaInstanceReport
+                "demo"
+                ( jsonRows
+                    [ withMounts
+                        [Aeson.object ["mountPoint" .= ("/guest" :: String)]]
+                    ]
+                )
+            )
     ]
         <> [ testCase ("an inadmissible mount path refuses correspondence but keeps the instance: " <> label) $ do
                 native <- expectLimaReport (classifyLimaInstanceReport "demo" (jsonRows [withMounts [mount]]))

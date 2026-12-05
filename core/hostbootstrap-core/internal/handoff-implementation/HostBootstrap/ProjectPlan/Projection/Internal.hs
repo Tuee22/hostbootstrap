@@ -39,6 +39,7 @@ import HostBootstrap.Handoff (
     HandoffPayloadKind (NarrowedProjectConfig),
     childConfigDigest,
  )
+import HostBootstrap.Lifecycle.FrameRole (ChildFrameId (ChildFrameId), ParentFrameId (ParentFrameId))
 import HostBootstrap.Lifecycle.Plan (
     PlanDigestBinding,
     ProjectPlan,
@@ -59,7 +60,6 @@ import HostBootstrap.Lift.Context (
     liftLayers,
     mapTerminalContainer,
  )
-import HostBootstrap.Lifecycle.FrameRole (ChildFrameId (ChildFrameId), ParentFrameId (ParentFrameId))
 import HostBootstrap.ProjectPlan.Construct.Internal (
     FinalizedProjectSpec,
     finalizedProjectCodecKernel,

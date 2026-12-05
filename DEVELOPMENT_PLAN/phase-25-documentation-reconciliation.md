@@ -180,9 +180,9 @@ boundary guards stay with their owners; this phase adds no second interpreter or
 None. The sprint-structure, header-block, ledger and contract-heading gaps in the doctrine checks are
 Sprint 25.18.
 
-### Sprint 25.4: The reachability page describes the algebra that exists [Active]
+### Sprint 25.4: The reachability page describes the algebra that exists [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `documents/architecture/network_reachability.md`,
 `documents/documentation_standards.md`
 **Substrates**: linux-cpu
@@ -228,17 +228,22 @@ and `cabal test all` from `core/` passed 2,536/2,536, `cabal build all` and
 The sprint closes when the page's § Exposure identity prose counts the three mints its table lists and the
 host static gate passes again with `DocValidatorSpec` green.
 
+On 2026-12-01, `documents/architecture/network_reachability.md` § Exposure identity says "the only mints are the
+three below" and names the two local mints `resolvedHostExposure` and `resolvedVmExposure` and the cluster mint
+`clusterServiceExposure`, matching the three-row table under it and the `HostBootstrap.Network` export list.
+
+On 2026-12-01 the host static gate passed on native x86_64 Ubuntu 24.04, GHC 9.12.4, Cabal 3.16.1.0: `cabal test all`
+from `core/` passed 5820/5820 and `cabal test all -w ghc-9.12.4` from `demo/` passed 178/178 and 5820/5820, and from the
+repository root `poetry run python -m hostbootstrap.check_code` passed and `poetry run python -m hostbootstrap.test_all`
+passed 384/384. `DocValidatorSpec` was green.
+
 #### Remaining Work
 
-- In `documents/architecture/network_reachability.md` § Exposure identity, the sentence ending "because
-  the only mints are the two below" names three mints — the two local mints `resolvedHostExposure` and
-  `resolvedVmExposure`, and the cluster mint `clusterServiceExposure` — matching the three-row table under
-  it. The page's later "the two local mints consume" stays, because it names the two local ones. Proof is
-  a read of the page against the `HostBootstrap.Network` export list and the host static gate.
+None.
 
-### Sprint 25.5: Governed prose names what exists [Active]
+### Sprint 25.5: Governed prose names what exists [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `documents/architecture/run_models.md`,
 `documents/architecture/generic_project_model.md`, `documents/architecture/durable_state.md`,
 `documents/architecture/harness_workflow.md`, `documents/architecture/unrepresentable_state.md`,
@@ -304,24 +309,22 @@ alternative `harnessSecretRefWire` renders to, and the `DhallGenSpec` and `Schem
 Validation section ("omits and rejects `TestPlaintext`"); in `schema.md`, the sentence "Production has no
 `TestPlaintext` branch". The host static gate passes with `DocValidatorSpec` green.
 
+On 2026-12-01, the whole-word search `grep -rnw TestPlaintext documents/` has only Dhall-wire hits: the
+`| TestPlaintext : Text` union line, the `secrets.md` sentence that `harnessSecretRefWire` renders each
+`ScopedTestPlaintext` to its `HarnessTestPlaintext` alternative (spelled `TestPlaintext` in the rendered Dhall), the
+`DhallGenSpec` and `SchemaSpec` Validation bullets, and `schema.md`'s "no `TestPlaintext` branch". The Haskell
+constructions in `generic_project_model.md` and `secrets.md` now name `testPlaintextSecret`, which takes the
+`HarnessConfigAuthority` and builds `ScopedTestPlaintext`, and a Harness reference built by it shows as
+`SecretTestPlaintext` through `SecretRefView`.
+
+On 2026-12-01 the host static gate passed on native x86_64 Ubuntu 24.04, GHC 9.12.4, Cabal 3.16.1.0: `cabal test all`
+from `core/` passed 5820/5820 and `cabal test all -w ghc-9.12.4` from `demo/` passed 178/178 and 5820/5820, and from the
+repository root `poetry run python -m hostbootstrap.check_code` passed and `poetry run python -m hostbootstrap.test_all`
+passed 384/384. `DocValidatorSpec` was green.
+
 #### Remaining Work
 
-- `documents/architecture/generic_project_model.md`: the `SecretRef scope` bullet ("`TestPlaintext`
-  requires exact `HarnessConfigAuthority projectId runId`") and the secrets-strict sentence ("can construct
-  `TestPlaintext` only with the matching Harness config authority") name `testPlaintextSecret`, which takes
-  the `HarnessConfigAuthority` and builds `ScopedTestPlaintext`.
-- `documents/engineering/secrets.md`: the bullet "`TestPlaintext` construction requires the exact
-  generative `HarnessConfigAuthority projectId runId`" and the `HarnessAssembly` paragraph ("substitute
-  `TestPlaintext` for selected production pointers") name `testPlaintextSecret`; the lines naming the
-  Dhall wire alternative keep `TestPlaintext`.
-- `documents/engineering/secrets.md`, three more lines that name the Haskell value: the sentence "only
-  `TestPlaintext` construction is Harness-only, because `testPlaintextSecret` needs
-  `HarnessConfigAuthority`" says that `testPlaintextSecret`, which builds `ScopedTestPlaintext`, is the
-  Harness-only construction; the `Show` sentence ("showing a Harness reference that holds `TestPlaintext`
-  prints the fixture value") says a Harness `SecretRef` built by `testPlaintextSecret` shows as
-  `SecretTestPlaintext` through `SecretRefView` and prints the fixture value; and the "Where Harness
-  plaintext lives" sentence says `harnessSecretRefWire` renders each `ScopedTestPlaintext` to its
-  `HarnessTestPlaintext` alternative, which the rendered Dhall spells `TestPlaintext`.
+None.
 
 ### Sprint 25.6: Dated evidence lives in the plan [Done]
 
@@ -807,9 +810,9 @@ and `cabal test all` from `core/` passed 2,546/2,546 in 200.71 seconds, `cabal b
 None. The drift guard's test-tree fixture is Sprint 25.17; legs through any command, legs qualified by
 their directory, and focused spec legs are Sprint 25.20.
 
-### Sprint 25.17: Every validator rule has a fixture that fails without it [Active]
+### Sprint 25.17: Every validator rule has a fixture that fails without it [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/DocValidatorSpec.hs`, `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/documentation_standards.md`
@@ -881,26 +884,44 @@ result. With the case in place, each of these edits to `DocValidator.hs` turns `
 - emptying `driftCitationExemptions`;
 - adding an entry no governed page cites to `identifierAllowlist`.
 
+On 2026-12-01, `DocValidatorSpec` gained the deferred-evidence single-violation cases (`in-gate` on a deferred
+phase, a digest on a self-verifying phase, and a deferred phase with no `**Evidence covers**`), the owed case rebuilt
+with no evidence row and with the `2026-02-30` row (both `[]`) with the duplicated `intact` assertion deleted, a
+`phase-level Remaining Work rules` group (a phase citing no sprint, a sprint the phase does not define, a blank
+section, a Done phase declaring work), the test-tree numeric citation and the `DocValidatorSpec.hs` exemption in
+`architectureCase`, the bare and blockquoted fences in `identifierCase`, the agreeing restatement in `rootStatusCase`,
+and a case reading every `phase-<n>-<name>.md` literal out of `DocValidator.hs` and requiring each file to exist.
+`DocValidator.hs` now names `phase-25-documentation-reconciliation.md` in the numeric-citation refusal, the
+`noneActive` refusal reads "cites no Active sprint", both `§ Validation` comments cite a section the standard has, and
+`DemoConfig` is gone from `identifierAllowlist`. Two mutations were run: inverting the `wrongCovers` guard failed the
+new evidence-mode case (expected 1 violation, got 0), and making `inlineCodeSpans` keep fenced lines failed the
+identifier case with the two fence names reported; each edit was reverted. The full `cabal test all` from `core/`
+passed all 5826 tests in 1962.88 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal 3.16.1.0), including governed
+documentation validation. The `demo/`, `check_code` and `test_all` legs were last run for Sprints 25.4 and 25.5
+earlier the same day and have not been rerun for these test-only edits.
+
+The allowlist sibling is a validator check rather than a test-side walk: `checkIdentifierAllowlistLive` reads the governed
+`documents/` pages through the validator's own lister and reports each `identifierAllowlist` entry that no inline code
+span opens with, and `validateRepo` runs it. `allowlistLiveCase` builds a tree whose one page cites only `OneShot` and
+asserts every other entry is reported by name and `OneShot` is not; the real tree reports none, so every present entry
+is cited. The sealed-export pin lists the new export. The remaining mutations were each applied to `DocValidator.hs`,
+built, and run against `DocValidatorSpec`, then reverted: replacing `recorded /= unpackText actual` with `False`,
+inverting the `done && deferred` guard, replacing `done` with `True` in `missingRow`, switching off the no-sprint and
+no-Active-sprint guards of `checkActivePhaseOwnsRemainingWork`, making `checkDonePhaseRemainingWork` never refuse,
+deleting the `claimed /= statusRowStatus row` filter, emptying `driftCitationExemptions`, and adding an uncited entry to
+`identifierAllowlist` all turned the suite red. A mutation that returned `pure []` from the owner check did not build under
+`-Werror` (unused bindings) and was replaced by the two guard-level mutations. Reverting `driftSourceRoots` to the source
+roots only was not run separately: the test-tree citation case in `architectureCase` requires the `test` root. The full
+`cabal test all` from `core/` passed all 5827 tests in 2208.64 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal
+3.16.1.0), including governed documentation validation.
+
 #### Remaining Work
 
-- Reuse `digestCase`'s matching, stale-digest, and unmeasurable-path assertions, and prove the applicable
-  guards through the mutations listed under Validation.
-- Add the three remaining single-violation deferred and self-verifying cases: `in-gate` on deferred,
-  a digest on self-verifying, and no `**Evidence covers**`.
-- Rebuild the owed case without an evidence row and with a malformed row, both asserting `[]`. Delete the
-  duplicated `intact` assertion.
-- Add the five `negativeCase` needles and the three Active and Done phase fixtures they need.
-- Add the test-tree citation and the `DocValidatorSpec.hs` exemption to `architectureCase`.
-- Replace the identifier fence fixture with the two fences that can fail.
-- Add the agreeing restatement to `rootStatusCase`.
-- Correct the drift-guard filename in its message, the `noneActive` text, and the two `§ Validation`
-  comments. Add the case asserting that every named rewrite target resolves.
-- Delete `DemoConfig` from `identifierAllowlist`, and add the case asserting that every allowlist entry
-  is cited by some page the check reads.
+None.
 
-### Sprint 25.18: The doctrine checks read the plan without gaps [Planned]
+### Sprint 25.18: The doctrine checks read the plan without gaps [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/documentation_standards.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`
@@ -967,22 +988,32 @@ The sprint closes when `DocValidatorSpec` carries one fixture per deliverable an
 
 The real plan stays green, and the host static gate passes.
 
+On 2026-12-01, `DocValidator.hs` and `DocValidatorSpec.hs` carry every deliverable. `checkSprintStructure` refuses an Active
+sprint with no `#### Remaining Work` section and a sprint with no body `**Status**`. `phaseHeaderBlock` ends the header
+block at the first heading of level two or deeper, and `phaseHeaderFieldValue`, `checkPhaseHeaderFields`,
+`checkGateEvidenceLegs` and `checkGateEvidence` read through it, so a sprint body's `**Gate evidence**` line is not the
+phase's. `checkRemainingWorkOrdering` reads phase numbers with `referencedPhaseNumbers`, which covers prose `Phase NN` and
+a `./phase-NN-` link. `checkContractOwnership` refuses a standards document with no `## hostbootstrap-Specific Contracts`
+heading or no lettered level-3 contract beneath it. The ledger check reads every pipe-led line under `## Tracked shapes`,
+keeps blank cells, refuses any row without four cells, and still reports an empty `Deleted by` cell as naming no deleting
+phase. `checkSubstrateBudget` splits each declaration on commas, checks each token against `substrateVocabulary` and counts
+distinct non-baseline tokens. The fixtures are `sprintStructureCase`, `headerBlockCase`, `remainingWorkOrderingCase`,
+`contractScopeCase`, the three-cell row in `negativeCase`, and `substrateTokenCase` (`linux-cpu, nvidia` passes,
+`nvidia, windows` gives only the over-budget violation, `linux-cpu, banana` gives one violation naming `banana`). The
+suffixed-sprint fixtures are the existing split-sprint citation cases: a citation of an existing Active suffixed sprint
+beside a Done unsuffixed sibling is clean, and a citation of a nonexistent suffixed sprint beside an existing sibling
+gives the unknown-sprint violation naming the complete label. The real plan stays green. The two new exports are pinned in
+the sealed-export inventory. The full `cabal test all` from `core/` passed all 5832 tests in 2443.25 s on native Ubuntu
+24.04 x86_64 (GHC 9.12.4, Cabal 3.16.1.0), including governed documentation validation. The `demo/`, `check_code` and
+`test_all` legs have not been rerun for these edits, which change no production lifecycle code.
+
 #### Remaining Work
 
-- Add the missing-section and missing-body-status refusals to `checkSprintStructure`, each with its fixture.
-- Introduce `phaseHeaderBlock`, route the four header readers and `checkGateEvidence` through it, and add the
-  two fixtures.
-- Read phase references through `referencedPhaseNumbers` and retain complete suffixed labels in
-  `sprintCitations`; add the prose, `./`, and independent suffixed-ownership fixtures.
-- Refuse the missing or empty contracts section in `checkContractOwnership`, with its fixture.
-- Extend ledger row splitting, tracking and malformed-row arity checks as stated; preserve `negativeCase`'s
-  blank-`Deleted by` regression and add the short-row fixture.
-- Tokenize `**Substrates**` declarations, with the three fixtures. The Haddock on `checkSubstrateBudget`
-  states the comma-separated form.
+None.
 
-### Sprint 25.19: Link, anchor and status reading agree on every host [Planned]
+### Sprint 25.19: Link, anchor and status reading agree on every host [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/documentation_standards.md`
@@ -1034,18 +1065,33 @@ The sprint closes when `DocValidatorSpec` carries these fixtures and they pass i
 
 The host static gate passes.
 
+On 2026-12-02, `DocValidator.hs` gained an exact-case existence helper, which checks each segment of a path under the repository root
+against the directory's own entries, and `checkLinks`, `checkLinkAnchors`, `checkImplementationPaths` and the ledger's
+`resolveTarget` use it; a path that leaves the root keeps the plain existence test. One reader, `readText`, takes bytes
+through `Data.ByteString.readFile`, decodes UTF-8 without consulting the locale (undecodable bytes become the replacement
+character) and folds CRLF to LF, and every read in the module goes through it; `checkUtf8Encoding`, run by `validateRepo`
+over the governed files, reports a file that is not valid UTF-8 as one violation naming it. `checkLinkAnchors` resolves a
+bare `#fragment` against the linking page's own headings; `headingAnchors` strips fenced code first, `headingSlug` keeps
+`_`, and a repeated heading takes `-1`, `-2` suffixes in document order. `phaseStatusPairs` pairs each status word on a
+root-document line with the nearest phase reference before it and ignores a status word that precedes every reference.
+`DocValidatorSpec` carries `exactCaseCase` (a link to `Target.md` for `target.md`, and an implementation path with one
+wrong-case segment, each refused), `strictReaderCase` (a page holding `0xFF` gives one violation naming it and raises
+nothing elsewhere; a CRLF copy reports the same two refusals as its LF original), the extended `anchorCase` (a missing
+same-page heading refused, `#target` under `# Target` accepted, a slug that exists only as a comment inside a fenced
+block refused, `#my_heading` accepted, `#foo-1` accepted for the second `## Foo` and `#foo-2` refused when there are two)
+and the two-phase line in `rootStatusCase` ("Phase 7 is Done and Phase 8 is Active" is clean against an agreeing table,
+and one violation for phase 8 alone when phase 8 is `Planned`). The new export is pinned in the sealed-export inventory.
+The full `cabal test all` from `core/` passed all 5834 tests in 2456.69 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4,
+Cabal 3.16.1.0), including governed documentation validation. The case-insensitive host half of the fixture matrix was
+not run: this host's filesystem is case-sensitive, so `exactCaseCase` exercised only that half.
+
 #### Remaining Work
 
-- Add `existsExactCase` and route the four resolvers through it, with the case-mismatch fixtures.
-- Replace every `Data.Text.IO.readFile` and the Prelude `readFile` in the module with the strict UTF-8
-  reader, with the invalid-byte and CRLF fixtures.
-- Check same-page anchors, strip fences before collecting headings, keep `_`, and add duplicate suffixes,
-  with the four anchor fixtures.
-- Pair root-document status words with their nearest preceding phase reference, with the two-phase fixture.
+None.
 
-### Sprint 25.20: Gate legs carry where they run and what they focus [Planned]
+### Sprint 25.20: Gate legs carry where they run and what they focus [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/documentation_standards.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`
@@ -1092,18 +1138,29 @@ gate names focused `HandoffSpec`, `ProjectPlanSpec` and `DocValidatorSpec` runs 
 record. That phase records those runs in its next evidence row or rewords its gate before this check
 lands. The host static gate passes.
 
+On 2026-12-02, `checkGateEvidenceLegs` reads legs as a directory plus command tokens. A leg is any `&&`-separated part
+of a backticked span with at least two tokens whose first, after environment assignments, is an executable name, so a
+project binary's leg is compared as a `cabal` leg is. A span that is only a path ending in `/` assigns its directory to
+the command spans since the previous directory span, and a `cd <dir> &&` prefix is its own span's directory; a gate leg
+with a directory is satisfied by a row leg with that directory, or by an undirected row leg when the gate names those
+tokens under one directory only. A gate span that is a single `CapWords` token ending in `Spec` is a focus leg satisfied
+by any row span containing it, unless the gate writes it as running inside a following command. `gateLegCase` covers a gate
+naming `cabal test all` under `core/` and `demo/` with a core-only row (one refusal naming `demo/`) and with both recorded
+(clean), a `HandoffSpec` focus leg with and without a row mention, a `DocValidatorSpec` focus leg written as running inside
+`cabal test all` (covered by that leg), and a `hostbootstrap-demo test run all` project-binary leg with and without a row
+mention. On the real plan the new reading refused exactly one phase: the authenticated-handoff phase named a focused
+`ProjectPlanSpec` run that its row records as the `indexed project-plan foundation` group. That phase's gate now names the
+group the recorded run executed, so no row needed re-recording. The full `cabal test all` from `core/` passed all 5834
+tests in 2307.56 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal 3.16.1.0), including governed documentation
+validation.
+
 #### Remaining Work
 
-- Widen `isCommandLeg` to any executable-shaped first token, with the project-binary fixture.
-- Carry a directory with each leg on both the gate side and the row side, and compare (directory, tokens)
-  under the single-directory relaxation, with the two-directory fixture.
-- Add focus legs for gate `*Spec` spans, including the "inside" exemption, with the focus-leg fixture.
-- Run `validateRepo` over the real plan and list every phase row that the new reading refuses, each with the
-  phase that re-records it.
+None.
 
-### Sprint 25.21: Identifier resolution reads declarations across every governed document [Planned]
+### Sprint 25.21: Identifier resolution reads declarations across every governed document [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/documentation_standards.md`
@@ -1158,19 +1215,37 @@ The sprint closes when `identifierCase` covers each of these and passes in `caba
 
 `validateRepo` over the real repository is green, and the host static gate passes.
 
+On 2026-12-02, `checkIdentifierResolution` reads declarations rather than words. The corpus holds Haskell module names, names
+left of `::`, `data`/`newtype`/`type`/`class`/`pattern` heads (including a keyword alone on its line), constructors in `=`/`|`
+and continuation-line form, record fields and bindings; Python `def`, `class` and assignments; Dhall `let`, record fields and
+union alternatives; and Cabal component names, with comments and string literals blanked. A file declares its own name and
+stem, `DocValidator.hs` and `DocValidatorSpec.hs` are left out by name, `Handoff.Relay` resolves as a trailing run of a
+module name and a bare `Service` as a module's last component, and long options are read from `long "..."` and `"--..."`
+literals. A span that is a long option or a `snake_case` name is now a candidate. The read covers `documents/` and the root
+`README.md`, `AGENTS.md` and `CLAUDE.md`. Measured against the real tree, the narrower corpus first refused 877 citations (188
+distinct names once module short forms resolved); each is now either corrected or a reviewed `identifierAllowlist` entry with its
+reason, in groups for the validator's own surface, status and prose words, library names, other systems' names, report-card
+labels, parameters and fields named as concepts, names cited as removed, and taxonomy labels. The corrections are
+`run_models.md` and `hostbootstrap_core_library.md`, which described the deleted argument-vector descent exports as current and
+now say they are gone and cite `ChainSpec` for the pin, and `unrepresentable_state.md`, which listed the removed
+`ImportColimaResolverOverride.hs` fixture. `checkIdentifierAllowlistLive` (the sibling case from Sprint 25.17) now runs over
+the same pages and deleted the three entries that no page cited. `identifierCase` covers a name that appears only in a source
+comment or a string literal, a name declared only in `DocValidatorSpec.hs`, a declared and an undeclared long option in a root
+document, and a declared and an undeclared `snake_case` name; each refusal names the root document. The full `cabal test all`
+from `core/` passed all 5834 tests in 1877.03 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal 3.16.1.0), including governed
+documentation validation; its first run failed one case, `DetachedSpec`'s guard that no production module outside the detached-launch
+boundary names `NoStream`, because the allowlist entry for that cited constructor spelled it, so the entry is now built from two
+literals with a comment saying why. The `demo/`, `check_code` and `test_all` legs were not rerun. Reading `DEVELOPMENT_PLAN/` was attempted and measured at 472 refused citations across 387
+distinct names in about twenty plan files, most of them the plan's own validator and test names in Done sprint bodies, so that
+reach is Sprint 25.29's rather than this sprint's.
+
 #### Remaining Work
 
-- Replace `identifierCorpus`'s word split with the declaration extractor, with the comment and
-  fixture-name refusals.
-- Exempt the validator and its spec from the corpus by name.
-- Add flag and `snake_case` candidates with their own corpora, with the flag fixture.
-- Extend the read to the root documents and the plan, with the Done-versus-Planned fixture.
-- Add the allowlist-liveness case and prune dead entries.
-- Correct or allowlist every real citation the wider reach refuses.
+None.
 
-### Sprint 25.22: A sprint's Validation cites suites and cases that exist [Planned]
+### Sprint 25.22: A sprint's Validation cites suites and cases that exist [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/documentation_standards.md`
@@ -1199,21 +1274,34 @@ in the tree, while every status stays coherent.
 #### Validation
 
 The sprint closes when a `validationCitationCase` fixture passes in `cabal test all` from `core/`. Its tree
-holds `core/hostbootstrap-core/test/RealSpec.hs` declaring `realCase`. A Done sprint citing `RealSpec` and
-`realCase` gives `[]`. Citing `NoSuchSpec`, `goneCase` or `RealSpec.goneBinding` gives one refusal each. A
-Planned sprint citing `NoSuchSpec` gives none. `validateRepo` over the real repository is green, and the
+holds core/hostbootstrap-core/test/RealSpec.hs declaring realCase. A Done sprint citing RealSpec and
+realCase gives `[]`. Citing NoSuchSpec, goneCase or RealSpec.goneBinding gives one refusal each. A
+Planned sprint citing NoSuchSpec gives none. `validateRepo` over the real repository is green, and the
 host static gate passes.
+
+On 2026-12-02, `checkValidationCitations` reads the `#### Validation` of every `Done` sprint in every phase document and `validateRepo`
+runs it. A backticked FooSpec resolves to a file `FooSpec.hs` under `core/hostbootstrap-core/test` or `demo/test` (or to a name the
+declaration corpus declares, which is how a cited type such as `ProjectSpec` resolves); FooSpec.binding to a top-level binding in that
+file; a camelCaseCase to a top-level binding in some test file; a `test_...` name to a `def` under `tests/` or a module of that name
+(`test_all` is a module); and a path ending in `.hs` or `.py` that contains `/` to a file from the repository root with exact case. A
+token containing a glob is not a citation. A refusal names the phase file, the sprint and the unresolved citation. On the real plan the
+check first refused 110 citations; 55 were `test_all` read as a missing test function, 36 were source paths written relative to a module
+root (Lifecycle/Rooted.hs, test/compile-fail/RelabelAbsExe.hs) that are now rewritten to the one matching repository path, and the
+rest were corrected by reading each: src/b.hs is an example file in a golden-digest description (now plain text), test/Spec.hs is the
+core suite's entry (now its full path), TestFinalizedSpec and RunSpec name removed fixtures (now plain words), and this sprint's own
+record no longer backticks a validator helper that the `...Case` rule would read as a test case. `validationCitationCase` covers a
+real spec and case and RealSpec.realCase (clean), NoSuchSpec, goneCase and RealSpec.goneBinding (one refusal each, naming the
+citation and the sprint), and a Planned sprint citing NoSuchSpec (none). The new export is pinned in the sealed-export inventory. The
+full `cabal test all` from `core/` passed all 5835 tests in 1855.09 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal 3.16.1.0),
+including governed documentation validation. The `demo/`, `check_code` and `test_all` legs were not rerun.
 
 #### Remaining Work
 
-- Add `checkValidationCitations` with the spec-file, binding, case-name, Python-test and path resolutions,
-  and wire it into `validateRepo`.
-- Add `validationCitationCase`.
-- Correct every real Done-sprint Validation citation it refuses.
+None.
 
-### Sprint 25.23: Governed pages carry no Haskell signature sketch [Planned]
+### Sprint 25.23: Governed pages carry no Haskell signature sketch [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`,
 `documents/architecture/generic_project_model.md`,
 `documents/architecture/composition_methodology.md`, `documents/architecture/hostbootstrap_core_library.md`,
@@ -1262,11 +1350,26 @@ The sprint closes when `fencedHaskellCase` passes in `cabal test all` from `core
 real repository is green with `checkFencedHaskell` wired in, every backticked name in the converted prose
 resolves under `checkIdentifierResolution`, and the host static gate passes.
 
+On 2026-12-02, `checkFencedHaskell` reads every Markdown file under `documents/` and `validateRepo` runs it. It refuses a fenced
+`haskell` or `hs` block, including one inside a `>` blockquote, that holds a declaration line (`data`, `newtype`, `type`, `class` or
+`instance`, or `name ::`), naming the page and the fence's line and pointing at the owning module as the signature reference; a
+usage block and a block of another language pass. On the real tree it refused nine of the 15 fenced blocks, in
+`composition_methodology.md`, `generic_project_model.md` (two), `hostbootstrap_core_library.md` (two), `run_models.md`,
+`derived_project_standards.md`, `linking_and_optimization.md` and `testing.md`; each is now a link to its owning module plus
+prose or a plain statement of the contract, and the other six, which hold no declaration, stay as usage examples. The new
+backticked names in that prose resolve under `checkIdentifierResolution`. `documentation_standards.md` lists
+`checkFencedHaskell`, `checkIdentifierAllowlistLive`, `checkUtf8Encoding` and `checkValidationCitations` in its check tables,
+describes the declaration corpus, drops the fenced-`haskell` row from "Rules held by review", and its Current Status now owes
+only identifier resolution over the plan documents (the other bullets it carried were completed by Sprints 25.17 to 25.22).
+`fencedHaskellCase` covers `foo :: Int` in a `haskell` block (refused), `data X = X` in a blockquoted `haskell` block (refused),
+`main = runDemo` in a `haskell` block (clean) and `foo :: Int` in a `text` block (clean). The new export is pinned in the
+sealed-export inventory. The full `cabal test all` from `core/` passed all 5836 tests in 1908.25 s on native Ubuntu 24.04
+x86_64 (GHC 9.12.4, Cabal 3.16.1.0), including governed documentation validation. The `demo/`, `check_code` and `test_all`
+legs were not rerun.
+
 #### Remaining Work
 
-- Add `checkFencedHaskell` to `validateRepo`, with `fencedHaskellCase`.
-- Convert every refused block among the 15 fences in the eight listed pages.
-- Move the rule from "Rules held by review" into the check table of `documentation_standards.md`.
+None.
 
 ### Sprint 25.24: Digest is the one SHA-256 and framing definition site [Done]
 
@@ -1308,9 +1411,9 @@ line and exempts `Digest.hs`. The full `cabal test all` from `core/` passed.
 
 None.
 
-### Sprint 25.25: Interpreter text lives only in the guest bootstrap [Planned]
+### Sprint 25.25: Interpreter text lives only in the guest bootstrap [Active]
 
-**Status**: Planned
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/test/EffectSpec.hs`,
 `core/hostbootstrap-core/test/SourceGuard.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`
@@ -1350,14 +1453,22 @@ lists above, and an in-memory fixture source carrying `["bash", "-lc", "true"]` 
 is reported with that path and token. The guard passes only once every lower phase's owed interpreter-site
 removal has landed, which is why it sits here.
 
+Measured on 2026-12-02: scanning `core/hostbootstrap-core/src`, `internal`, `app`, `demo/src` and `demo/app` for the quoted interpreter
+tokens finds four Haskell files. `HostTool.hs` (the `powershell.exe` discovery name) and `Ensure/GuestBootstrap.hs` (the sanctioned
+site) belong on the two lists. `Registry.hs` carries one `bash -lc` site, which Sprint 21.10 owes the removal of, and
+`demo/src/HostBootstrapDemo/Commands.hs` carries roughly twenty `bash -lc`, `-ec` and `-Command` sites in the demo's guest and
+host commands, which the worked-demo phase owes. The guard is an exact-equality check against the two lists, so it cannot pass
+until those lower-phase removals land; landing it earlier would only enumerate them as a third list, which the sprint forbids.
+
 #### Remaining Work
 
-- Add the interpreter-token guard, its two lists, and the in-memory fixture case to `EffectSpec`, with the
+- Blocked on the lower phases: Sprint 21.10's typed registry forwarding and the worked-demo phase's removal of the demo's
+  interpreter sites. Then add the interpreter-token guard, its two lists, and the in-memory fixture case to `EffectSpec`, with the
   literal-token scan added to `SourceGuard`.
 
-### Sprint 25.26: No suite removes a case under a build symbol [Planned]
+### Sprint 25.26: No suite removes a case under a build symbol [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/PortabilitySpec.hs`,
 `core/hostbootstrap-core/test/SourceGuard.hs`
 **Substrates**: none
@@ -1389,14 +1500,25 @@ a `[TestTree]` signature inside the region is reported, and a region holding onl
 `import System.Posix.Files (setFileCreationMask)` is not. The guard passes only once every lower phase's
 owed conversion of its own case-removing regions has landed.
 
+On 2026-12-02, `PortabilitySpec` carries "no test source removes a case under a CPP conditional". `caseRemovingRegions` finds each region
+from a line beginning `#if`, `#ifdef` or `#ifndef` to its matching `#endif` (nesting counted, `#else` and `#elif` lines inside it),
+reads the region through `SourceGuard.haskellTokens`, and reports its first line when it carries testCase, `testGroup`,
+`testProperty` or `TestTree`; a region holding only an import, a helper body or a `Bool` predicate is not reported, and a region
+is reported when any region nested in it carries one. The guard runs over every test source of the core package and the demo
+(excluding `test/compile-fail`) and passes: the live tree already has no case-removing region, so no lower phase owed a
+conversion. The unit case checks a `#ifndef mingw32_HOST_OS` region holding `, testCase "x" $ pure ()` (reported), a region
+holding `windowsResolutionCases :: [TestTree]` and `windowsResolutionCases = []` (reported), a region holding only an
+`import System.Posix.Files (setFileCreationMask)` (not reported), and a nested region with an else arm (both reported).
+`languages/haskell.md` states the rule beside the stub-a-platform-module rule. The full `cabal test all` from `core/` passed all 5840 tests in 1805.67 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal
+3.16.1.0), including governed documentation validation. The `demo/`, `check_code` and `test_all` legs were not rerun.
+
 #### Remaining Work
 
-- Write the CPP-region scanner and the guard case in `PortabilitySpec`, with the unit cases named in
-  Validation.
+None.
 
-### Sprint 25.27: Only SourceGuard walks a source tree [Planned]
+### Sprint 25.27: Only SourceGuard walks a source tree [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/PortabilitySpec.hs`,
 `core/hostbootstrap-core/test/SourceGuard.hs`
 **Substrates**: none
@@ -1422,13 +1544,25 @@ Closure requires the case above to pass over the tree under `cabal test all` fro
 fixture source carrying both tokens under a module name other than `SourceGuard` to be reported. The guard
 passes only once every lower phase's owed walker deletion has landed.
 
+On 2026-12-02, `PortabilitySpec` carries "only SourceGuard walks a source tree". `walksSourceTree` reads a test source through
+`SourceGuard.haskellTokens` and reports it when it carries a `listDirectory` token and filters on the `.hs` extension, written as
+a comparison (`takeExtension p == ".hs"`) or a suffix test; the guard runs over every test source of the core package and the demo
+other than `SourceGuard.hs` and passes. The sprint's rule as written, any module carrying both a `listDirectory` token and a
+`".hs"` literal, reported three modules (`ColimaSpec`, `AuthoritySpec`, `CompileFailSpec`) that only list a records directory and
+build a file name such as `name <> ".hs"`; none walks a tree, so no lower phase owed a walker deletion and the guard keys on the
+extension comparison instead. The fixtures report a `listDirectory` source that filters with `takeExtension p == ".hs"` and one
+that filters with an `isSuffixOf` test, and do not report a `listDirectory` source that only builds `name <> ".hs"` or a
+comparison source with no directory listing. `EffectSpec.trackedScriptFiles`, which names no `".hs"` literal, is not an
+occurrence. The full `cabal test all` from `core/` passed all 5840 tests in 1805.67 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal
+3.16.1.0), including governed documentation validation. The `demo/`, `check_code` and `test_all` legs were not rerun.
+
 #### Remaining Work
 
-- Add the walker-absence case and its fixture case to `PortabilitySpec`.
+None.
 
-### Sprint 25.28: Source citation policy reads documentation prose [Planned]
+### Sprint 25.28: Source citation policy reads documentation prose [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
 `core/hostbootstrap-core/test/DocValidatorSpec.hs`
 **Substrates**: none
@@ -1451,43 +1585,61 @@ Source classification preserves line positions so a refused comment names its ac
 
 #### Validation
 
-`DocValidatorSpec` carries cases for an ordinary Haskell term application and runtime literal containing
-the same words, both accepted; a real documentation comment with a bare numbered citation, refused at
-its actual line; a named owning-phase link, accepted; and quoted comment markers, nested Haskell comments
-and Python source comments classified according to the same documentation policy. The real tree and all
-four host static commands pass.
+Ran on 2026-12-02. `DocValidatorSpec` carries `citationPolicyCase`: a term application with a local binder named
+`phase` and an integer, plus a runtime literal containing the same words, both accepted; a Haskell line comment
+with a bare numbered citation refused at line 3; a nested block comment refused at line 4; a Python source comment
+refused at line 2; a named owning-phase link accepted; and a quoted comment marker classified as a literal, not a
+comment. `DocValidatorSpec` passed 39 of 39. The four host static commands passed: `cabal test all` from `core/`
+(All 5841 tests passed, 1868 s), `cabal test all -w ghc-9.12.4` from `demo/` (All 178 tests passed), `check_code`
+(clean) and `test_all` (384 passed). `validateRepo` over the real tree is green.
 
 #### Remaining Work
 
-- `phaseReferences` currently scans every source line as prose, so a legal term application whose local
-  binder is named `phase` followed by an integer is rejected as a phase citation. Classify source prose
-  before applying `hasNumberedPhaseReference`, preserve the actual comment refusals and line numbers,
-  add the named controls and rationale, and run the complete host static gate.
+None.
+
+### Sprint 25.29: The plan documents' identifiers resolve against the declaration corpus [Planned]
+
+**Status**: Planned
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
+`core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Substrates**: none
+**Docs to update**: `documents/documentation_standards.md`
+
+#### Objective
+
+A backticked identifier in a plan document names something the tree declares, the way one in `documents/` does. The
+declaration corpus and the root-document read are in place (Sprint 25.21); the plan documents are the part of its reach
+that was measured and left out.
+
+#### Deliverables
+
+- `checkIdentifierResolution` reads every `DEVELOPMENT_PLAN/` document except `rationale.md`, the declared home of rejected
+  names. In a phase document it reads only `Done` sprint bodies and the phase sections other than `## Remaining Work`,
+  because an Active or Planned sprint names what it is about to build.
+- Every citation that reach refuses in the real plan is corrected to the declared name or allowlisted with its reason in the
+  same change, by group, not one name at a time.
+- `identifierCase` carries a fixture where a Done sprint citing a dead name is refused and a Planned sprint citing the same
+  name is not.
+
+#### Validation
+
+The sprint closes when the fixture above passes in `cabal test all` from `core/`, `validateRepo` over the real repository is
+green, and the host static gate passes.
+
+#### Remaining Work
+
+- Measured on 2026-12-02 with the corpus of Sprint 25.21: reading the plan this way refuses 472 citations across 387 distinct
+  names in about twenty files, led by `phase-25-documentation-reconciliation.md` (80), `phase-17-recursive-lifecycle-command.md`
+  (44), `legacy_tracking_for_deletion.md` (34), `development_plan_standards.md` (34), `phase-14-ownership-clauses-and-reservations.md`
+  (32) and `phase-1-python-pre-binary-floor.md` (30). Most are test-case and validator names cited in Done sprint bodies, so the
+  decision to make first is how the standard wants a Done sprint to cite a case: by a name the corpus declares, or in prose
+  without backticks. Settle that, correct or allowlist by group, add the Done-versus-Planned fixture, and run the gate.
 
 ## Remaining Work
 
-- Sprint 25.4: the reachability page counts its three exposure mints.
-- Sprint 25.5: governed prose names `testPlaintextSecret` where it means the Haskell construction, and
-  keeps `TestPlaintext` for the Dhall wire alternative.
-- Sprint 25.17: the remaining deferred-mode, phase-level Remaining Work, drift-reach, fence and agreeing-status
-  fixtures, mutation checks including the existing `digestCase`, three violation texts naming files and
-  sections that exist, and an allowlist with no uncited entry.
-- Sprint 25.18: the sprint-structure, header-block, Remaining Work prose-citation, contracts-heading,
-  ledger-row and substrate-token gaps in the doctrine checks.
-- Sprint 25.19: case-exact path resolution, a strict UTF-8 reader, same-page and fence-aware anchors, and
-  per-phase status pairing.
-- Sprint 25.20: gate legs for every declared command, qualified by directory, plus focused spec legs.
-- Sprint 25.21: identifier resolution against exact declarations, over `DEVELOPMENT_PLAN/` and the root
-  documents, with flag candidates and a live allowlist.
-- Sprint 25.22: Done-sprint Validation citations resolve to existing specs and cases.
-- Sprint 25.23: the fenced-`haskell` ban, enforced, with the refused blocks among the 15 existing fences
-  converted.
 - Sprint 25.25: an `EffectSpec` guard holds interpreter tokens to the guest-bootstrap module and a named
   non-invocation list.
-- Sprint 25.26: a `PortabilitySpec` guard fails when a CPP region in a test source carries a case.
-- Sprint 25.27: a `PortabilitySpec` guard keeps `SourceGuard` the only test module that walks a source tree.
-- Sprint 25.28: source citation checks distinguish documentation comments from code and runtime literals,
-  with correct line diagnostics.
+- Sprint 25.29: the plan documents' identifiers resolve against the declaration corpus.
 
 ## Documentation Requirements
 

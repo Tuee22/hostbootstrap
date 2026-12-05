@@ -48,6 +48,7 @@ module HostBootstrap.Harness (
     Case (..),
     CaseLifecycle (..),
     AssertionPhase (..),
+    AssertionVerdict (..),
     CaseResult (..),
     caseResultPassed,
     caseResultLabel,
@@ -76,11 +77,14 @@ module HostBootstrap.Harness (
     refusedObservationMarker,
     classifyLifecycleReason,
     runSuiteSelection,
+    ProductionStateObservation,
+    observeProductionState,
+    productionStateChange,
     testSafetyPreconditions,
     testDataRoot,
-    testDataGeneration,
     selfCreatedTestDataRemoval,
     HarnessRunCleanupFailure (..),
+    HarnessRunAborted (..),
     HarnessRunOwnership (..),
     runWithOwnedRun,
     runMatrix,
@@ -89,14 +93,17 @@ module HostBootstrap.Harness (
 )
 where
 
-import Control.Exception (Exception, SomeAsyncException, SomeException, displayException, fromException, throwIO, tryJust)
-import Control.Exception.Safe (finally)
+import Control.Exception (Exception, IOException, SomeAsyncException, SomeException, displayException, fromException, throwIO, try, tryJust)
+import Control.Exception.Safe (onException)
+import Control.Monad (forM)
 import qualified Data.ByteString as ByteString
 import Data.Char (isAlphaNum)
+import Data.Either (isLeft)
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (group, isPrefixOf, sort)
 import Data.List.NonEmpty (NonEmpty)
 import qualified Data.List.NonEmpty as NE
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, mapMaybe)
 import qualified Data.Text as T
 import HostBootstrap.Config.Vocab (HarnessAuthority)
 import HostBootstrap.Harness.Lifecycle.Internal (
@@ -110,6 +117,7 @@ import HostBootstrap.Step (
     refusedObservationMarker,
     unsupportedObservationMarker,
  )
+import System.Directory (doesDirectoryExist, getFileSize, getModificationTime, listDirectory)
 import System.FilePath ((</>))
 
 {- | A validated, stable test-case identity. Construction rejects empty,
@@ -342,6 +350,20 @@ data Case = Case
     }
     deriving (Eq, Show)
 
+{- | What a project assertion can say: pass or fail, and nothing else. Refusals,
+conflicts, skips, lifecycle breaks, and leaked cleanup are the engine's
+classification of lifecycle and cleanup outcomes, so the type of a 'TestSuite'
+assertion cannot produce them.
+-}
+data AssertionVerdict
+    = AssertionPass
+    | AssertionFail String
+    deriving (Eq, Show)
+
+verdictResult :: AssertionVerdict -> CaseResult
+verdictResult AssertionPass = Pass
+verdictResult (AssertionFail reason) = Fail reason
+
 {- | The outcome of one case.
 
 Non-passing outcomes are __distinct__, not one flattened failure string
@@ -351,8 +373,10 @@ different operator consequences, so the report card names which one happened
 instead of leaving the reader to parse a prefix.
 
 'Fail' is the project's own verdict; every other non-passing constructor is the
-engine's classification of a lifecycle outcome, so a project assertion cannot
-label itself a refusal or a teardown failure.
+engine's classification of a lifecycle outcome. The assertion's type,
+'AssertionVerdict', is what keeps those constructors out of a project's reach: it
+can say only pass or fail, so a project assertion cannot label itself a refusal or
+a teardown failure.
 -}
 data CaseResult
     = Pass
@@ -451,14 +475,6 @@ identifiable by name as well as by kernel identity.
 testDataRoot :: FilePath
 testDataRoot = ".test_data"
 
-{- | The durable generation one harness run owns: @.test_data\/\<runId\>@
-(development_plan_standards § Z). The run identity is generative, so no two runs
-— concurrent or sequential — can name the same generation, and the terminal
-close projection releases exactly the generation its own @runId@ names.
--}
-testDataGeneration :: FilePath -> T.Text -> FilePath
-testDataGeneration parent run = parent </> T.unpack run
-
 {- | The **self-created-only** delete-guard removal set for a run's @.test_data@
 directory (development_plan_standards § Z): a directory this run created is
 removed on teardown; a directory that already existed is **preserved** (mirroring
@@ -486,6 +502,24 @@ data HarnessRunCleanupFailure
       HarnessModeCloseFailed String
     deriving (Eq, Show)
 
+{- | A body that raised a synchronous exception inside the ownership bracket,
+together with the finalizer's verdict on what the run left behind.
+
+The finalizer runs while the exception propagates, so a plain rethrow would
+discard its 'HarnessRunCleanupFailure' and let the caller treat an unresolved
+data root or open lease as clean. The owner therefore rethrows the body's
+synchronous exception wrapped in this one; asynchronous exceptions propagate
+unchanged, because a cancelled run is not a failed body.
+-}
+data HarnessRunAborted = HarnessRunAborted
+    { harnessRunAbortedCause :: SomeException
+    , harnessRunAbortedVerdict :: Maybe HarnessRunCleanupFailure
+    }
+    deriving (Show)
+
+instance Exception HarnessRunAborted where
+    displayException (HarnessRunAborted cause _) = displayException cause
+
 newtype HarnessRunOwnership authority = HarnessRunOwnership
     { runWithOwnedRunAfterRecovery ::
         forall result.
@@ -500,7 +534,9 @@ newtype HarnessRunOwnership authority = HarnessRunOwnership
         -- Acquisition refusals are the outer 'Left'. Once the body completes,
         -- its result is retained even when the finalizer reports that ownership
         -- remains unresolved; the engine renders that failure as teardown and
-        -- must not start a later variant.
+        -- must not start a later variant. A body that raises a synchronous
+        -- exception is rethrown wrapped in 'HarnessRunAborted' carrying the
+        -- finalizer's verdict; asynchronous exceptions propagate unchanged.
         IO (Either String (result, Maybe HarnessRunCleanupFailure))
     }
 
@@ -516,8 +552,8 @@ runWithOwnedRun ::
 runWithOwnedRun ownership = runWithOwnedRunAfterRecovery ownership (pure (Right ()))
 
 {- | Drive the case matrix: per case run setup → body → teardown, guaranteeing
-teardown via 'finally' (the body's exception is recorded as a 'Fail', not
-leaked), and aggregate a 'Report'. A throwing /setup/ is isolated too — it
+teardown always running after the body (a throwing body is a
+'LifecycleFailed' row and a throwing teardown a 'TeardownFailed' one, not leaked), and aggregate a 'Report'. A throwing /setup/ is isolated too — it
 fails that one case (there is nothing to tear down, since setup did not
 complete) rather than crashing the whole matrix.
 -}
@@ -530,10 +566,18 @@ runMatrix seams cases = Report <$> mapM runOne cases
             Left (err :: SomeException) ->
                 pure (renderCaseId c, LifecycleFailed ("setup: " ++ displayException err))
             Right env -> do
-                result <-
-                    trySynchronousIO (seamRun seams env c)
-                        `finally` seamTeardown seams env c
-                pure (renderCaseId c, either (LifecycleFailed . displayException) id result)
+                -- A teardown that throws is that case's own 'TeardownFailed' row when the
+                -- body passed; a non-pass body row is kept. Either way the matrix goes on.
+                -- An asynchronous exception still tears the case down before it propagates.
+                result <- trySynchronousIO (seamRun seams env c) `onException` seamTeardown seams env c
+                tornDown <- trySynchronousIO (seamTeardown seams env c)
+                let bodyRow = either (LifecycleFailed . displayException) id result
+                pure
+                    ( renderCaseId c
+                    , case tornDown of
+                        Left (err :: SomeException) | caseResultPassed bodyRow -> TeardownFailed (displayException err)
+                        _ -> bodyRow
+                    )
     renderCaseId = T.unpack . caseIdText . caseId
 
 {- | A project's complete assertion surface (development_plan_standards § W,
@@ -564,7 +608,7 @@ data TestSuite
         (IO (Either String ()))
         (AssertionPhase -> VariantId -> IO env)
         [Case]
-        (env -> Case -> IO CaseResult)
+        (env -> Case -> IO AssertionVerdict)
         (IO ())
     | ScopedTestSuite
         (IO (Either String ()))
@@ -577,7 +621,7 @@ rendering is pinned against, not the suite the bare binary ships (that is
 @bareClusterLiveSuite@ in "HostBootstrap.CLI.Bare").
 -}
 emptySuite :: TestSuite
-emptySuite = TestSuite (pure (Right ())) (\_ _ -> pure ()) [] (\_ _ -> pure Pass) (pure ())
+emptySuite = TestSuite (pure (Right ())) (\_ _ -> pure ()) [] (\_ _ -> pure AssertionPass) (pure ())
 
 {- | The case ids in a suite. Used by the CLI layer to reject accidental empty or
 duplicate project suites before command dispatch.
@@ -605,9 +649,13 @@ actions and removes the generated config only after the engine has interpreted
 both directions.
 -}
 data ConfigVariant authority
-    = ConfigVariant VariantId (NonEmpty CaseId)
+    = ConfigVariant
+        VariantId
+        (NonEmpty CaseId)
         (forall a. authority -> (HarnessLifecycle -> IO a) -> IO a)
-    | ScopedConfigVariant VariantId (NonEmpty CaseId)
+    | ScopedConfigVariant
+        VariantId
+        (NonEmpty CaseId)
         (forall a. authority -> (forall projectId runId. HarnessAuthority projectId runId -> ByteString.ByteString -> HarnessLifecycle -> IO a) -> IO a)
 
 variantId :: ConfigVariant authority -> VariantId
@@ -631,7 +679,10 @@ newtype SafetyRefusal = SafetyRefusal {safetyRefusalReason :: String}
 instance Show SafetyRefusal where
     show (SafetyRefusal reason) = safetyRefusalMarker ++ " " ++ reason
 
-instance Exception SafetyRefusal
+instance Exception SafetyRefusal where
+    -- The marker-free reason: 'Show' carries the marker for the subprocess
+    -- round-trip, while a report row renders only the cause.
+    displayException (SafetyRefusal reason) = reason
 
 safetyRefusalMarker :: String
 safetyRefusalMarker = "HOSTBOOTSTRAP_SAFETY_REFUSAL:"
@@ -743,11 +794,13 @@ could appear between variants. Reports are aggregated into one 'Report', each
 row identified by its stable variant ID.
 -}
 runSuiteSelection ::
+    -- | the project's production @.data@ path, watched for changes across each variant
+    FilePath ->
     HarnessRunOwnership authority ->
     TestSuite ->
     [ConfigVariant authority] ->
     IO (Either String Report)
-runSuiteSelection ownership suite variants = do
+runSuiteSelection productionData ownership suite variants = do
     variantReports <- runVariants variants
     pure (Report . concatMap reportResults <$> variantReports)
   where
@@ -763,17 +816,41 @@ runSuiteSelection ownership suite variants = do
     -- bracket has resolved.
     runVariants [] = pure (Right [])
     runVariants (cv : rest) = do
+        before <- observeProductionState productionData (isLeft <$> safety)
         attempted <- safeRunVariant cv
+        after <- observeProductionState productionData (isLeft <$> safety)
+        let tripped = productionStateChange before after
         case attempted of
-            Left refusal -> pure (Left refusal)
-            Right (report, cleanupFailure) ->
-                case cleanupFailure of
-                    Nothing -> fmap (fmap (report :)) (runVariants rest)
-                    Just failure ->
-                        -- A failed finalizer has not proved the prior lease closed. Do
-                        -- not even enter another ownership bracket; preserve a total
-                        -- report by refusing every still-unstarted variant.
-                        pure (Right (report : map (blockedByCleanup failure) rest))
+            -- A post-sweep safety refusal keeps every earlier variant's rows and
+            -- renders this one and each later variant refused without entering
+            -- their ownership, so the card is total and the run still fails.
+            Left refusal ->
+                pure
+                    ( Right
+                        ( map
+                            ( \blocked ->
+                                labelReport
+                                    (variantId blocked)
+                                    (allOutcomes (casesFor (variantCaseIds blocked)) (Refused refusal))
+                            )
+                            (cv : rest)
+                        )
+                    )
+            Right (unwatched, cleanupFailure) ->
+                let report = case tripped of
+                        Nothing -> unwatched
+                        Just changed ->
+                            addRows unwatched (reportResults (labelReport (variantId cv) (Report [("production-state tripwire", TeardownFailed changed)])))
+                 in case cleanupFailure of
+                        Nothing
+                            -- A variant that changed production state blocks every later one, as an unresolved cleanup does.
+                            | Just _ <- tripped -> pure (Right (report : map blockedByTripwire rest))
+                            | otherwise -> fmap (fmap (report :)) (runVariants rest)
+                        Just failure ->
+                            -- A failed finalizer has not proved the prior lease closed. Do
+                            -- not even enter another ownership bracket; preserve a total
+                            -- report by refusing every still-unstarted variant.
+                            pure (Right (report : map (blockedByCleanup failure) rest))
     -- A whole variant is isolated, including its ownership acquisition. An
     -- ownership refusal is a structured refusal for that variant; an unexpected
     -- exception anywhere in the bracket/config/lifecycle fails only that variant.
@@ -782,11 +859,14 @@ runSuiteSelection ownership suite variants = do
     safeRunVariant cv = do
         let ident = variantId cv
             chosen = casesFor (variantCaseIds cv)
+        entered <- newIORef False
         e <-
             trySynchronousIO
-                ( runWithOwnedRunAfterRecovery ownership safety $ \ownedAuthority ->
+                ( runWithOwnedRunAfterRecovery ownership safety $ \ownedAuthority -> do
+                    writeIORef entered True
                     runVariant chosen cv ownedAuthority
                 )
+        wasEntered <- readIORef entered
         pure $ case e of
             Right (Right (report, Nothing)) -> Right (report, Nothing)
             Right (Right (report, Just failure)) ->
@@ -804,6 +884,29 @@ runSuiteSelection ownership suite variants = do
             Left err
                 | Just refusal <- fromException err ->
                     Left ("test run refused: " ++ safetyRefusalReason refusal)
+                -- The body raised inside an entered bracket: its finalizer's
+                -- verdict travels with the exception, and an unresolved one blocks
+                -- every later variant exactly as a returned verdict does.
+                | Just (HarnessRunAborted cause verdict) <- fromException err ->
+                    let rows = allOutcomes chosen (LifecycleFailed ("variant failed: " ++ displayException cause))
+                        labelled = labelReport ident rows
+                     in Right
+                            ( maybe
+                                labelled
+                                (\failure -> addRows labelled (reportResults (labelReport ident (Report [cleanupFailureRow failure]))))
+                                verdict
+                            , verdict
+                            )
+                -- Anything else escaping after the ownership callback was entered
+                -- has not proved the lease closed, so later variants do not start.
+                | wasEntered ->
+                    let failure = HarnessModeCloseFailed ("an exception escaped the entered ownership bracket: " ++ displayException err)
+                     in Right
+                            ( addRows
+                                (labelReport ident (allOutcomes chosen (LifecycleFailed ("variant failed: " ++ displayException err))))
+                                (reportResults (labelReport ident (Report [cleanupFailureRow failure])))
+                            , Just failure
+                            )
                 | otherwise ->
                     Right
                         ( labelReport
@@ -811,6 +914,10 @@ runSuiteSelection ownership suite variants = do
                             (allOutcomes chosen (LifecycleFailed ("variant failed: " ++ displayException err)))
                         , Nothing
                         )
+    blockedByTripwire cv =
+        labelReport
+            (variantId cv)
+            (allOutcomes (casesFor (variantCaseIds cv)) (Refused "a prior variant changed production state"))
     blockedByCleanup failure cv =
         labelReport
             (variantId cv)
@@ -872,21 +979,39 @@ runSuiteSelection ownership suite variants = do
                 withReverse assertReversed lifecycle chosen $ do
                     initial <- runAssertions openAssertions assertCase BeforeRestart chosen ident
                     let restartCases = filter ((== AssertAcrossRestart) . caseLifecycle) chosen
-                    if null restartCases || not (casesPassed restartCases initial)
+                    if null restartCases
                         then pure initial
-                        else do
-                            restarted <- trySynchronousIO (runHarnessRestart lifecycle)
-                            case restarted of
-                                Left err ->
+                        else
+                            if not (casesPassed restartCases initial)
+                                then
+                                    -- A sibling restart-spanning case failed before the
+                                    -- restart, which therefore never runs: a restart case
+                                    -- that passed the first half was not exercised across it.
                                     pure
                                         ( replaceCaseRows
                                             initial
-                                            restartCases
-                                            (LifecycleFailed ("same-run restart failed: " ++ displayException err))
+                                            [c | c <- restartCases, lookup (T.unpack (caseIdText (caseId c))) (reportResults initial) == Just Pass]
+                                            (LifecycleFailed "restart not exercised: a sibling restart-spanning case failed before the restart")
                                         )
-                                Right () -> do
-                                    after <- runAssertions openAssertions assertCase AfterRestart restartCases ident
-                                    pure (mergeCaseRows initial after)
+                                else do
+                                    restarted <- trySynchronousIO (runHarnessRestart lifecycle)
+                                    case restarted of
+                                        Left err ->
+                                            pure
+                                                ( replaceCaseRows
+                                                    initial
+                                                    restartCases
+                                                    ( case fromException err of
+                                                        Just refusal -> Refused (safetyRefusalReason refusal)
+                                                        Nothing ->
+                                                            fromMaybe
+                                                                (LifecycleFailed ("same-run restart failed: " ++ displayException err))
+                                                                (classifyLifecycleReason (displayException err))
+                                                    )
+                                                )
+                                        Right () -> do
+                                            after <- runAssertions openAssertions assertCase AfterRestart restartCases ident
+                                            pure (mergeCaseRows initial after)
     runFrame _ _ ScopedTestSuite{} _ =
         throwIO (LifecycleFailure "scoped suite requires a Harness config authority")
     runAssertions openAssertions assertCase phase selectedCases ident = do
@@ -961,13 +1086,62 @@ runSuiteSelection ownership suite variants = do
     assertSeams assertCase env =
         Seams
             { seamSetup = \_ -> pure env
-            , seamRun = assertCase
+            , seamRun = \assertionEnv assertedCase -> verdictResult <$> assertCase assertionEnv assertedCase
             , seamTeardown = \_ _ -> pure ()
             }
     -- Prefix each case id with the stable variant ID so the aggregated report card
     -- attributes every row to the variant it ran under.
     labelReport ident (Report rs) =
         Report [("[" ++ T.unpack (variantIdText ident) ++ "] " ++ cid, r) | (cid, r) <- rs]
+
+{- | What production state looked like at one moment: the recursive listing of the project's @.data@ (relative path,
+entry kind, size, modification time; 'Nothing' when the directory is absent) and whether a production cluster was
+live. Read access is excluded by profile derivation, so this only has to notice /changes/.
+-}
+data ProductionStateObservation = ProductionStateObservation (Maybe [(FilePath, String, Integer, String)]) Bool
+    deriving (Eq, Show)
+
+-- | Observe the given production @.data@ path and the production-cluster liveness probe.
+observeProductionState :: FilePath -> IO Bool -> IO ProductionStateObservation
+observeProductionState dataPath clusterRunning = do
+    present <- doesDirectoryExist dataPath
+    listing <- if present then Just <$> walk "" else pure Nothing
+    ProductionStateObservation listing <$> clusterRunning
+  where
+    walk relative = do
+        listed <- try (listDirectory (dataPath </> relative)) :: IO (Either IOException [FilePath])
+        fmap concat . forM (sort (either (const []) id listed)) $ \name -> do
+            let entry = relative </> name
+                full = dataPath </> entry
+            -- An entry that vanishes mid-walk is a change the next observation will show.
+            described <- try $ do
+                isDirectory <- doesDirectoryExist full
+                size <- if isDirectory then pure 0 else getFileSize full
+                modified <- getModificationTime full
+                nested <- if isDirectory then walk entry else pure []
+                pure ((entry, if isDirectory then "directory" else "file", size, show modified) : nested)
+            pure (either (const []) id (described :: Either IOException [(FilePath, String, Integer, String)]))
+
+{- | The first change between two observations: a differing path under @.data@, or a production cluster that was not
+running and now is. A cluster that stopped is not a change this tripwire reports.
+-}
+productionStateChange :: ProductionStateObservation -> ProductionStateObservation -> Maybe String
+productionStateChange (ProductionStateObservation beforeListing beforeCluster) (ProductionStateObservation afterListing afterCluster) =
+    case (beforeListing, afterListing) of
+        (Nothing, Just _) -> Just "the production data directory appeared"
+        (Just _, Nothing) -> Just "the production data directory disappeared"
+        (Just before, Just after) | before /= after -> Just ("production data changed at " ++ firstDifference before after)
+        _
+            | not beforeCluster && afterCluster -> Just "a production cluster started"
+            | otherwise -> Nothing
+  where
+    path (entry, _, _, _) = entry
+    firstDifference (x : xs) (y : ys)
+        | x == y = firstDifference xs ys
+        | otherwise = min (path x) (path y)
+    firstDifference (x : _) [] = path x
+    firstDifference [] (y : _) = path y
+    firstDifference [] [] = ""
 
 {- | Catch synchronous failures while allowing cancellation and user interrupts
 to propagate through the surrounding cleanup brackets.

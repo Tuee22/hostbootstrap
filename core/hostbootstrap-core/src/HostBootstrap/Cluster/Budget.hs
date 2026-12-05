@@ -96,23 +96,23 @@ import HostBootstrap.Cluster.Budget.Internal (
     IncusProvider,
     LimaProvider,
     PreparedProviderWallCall (..),
+    PreparedStorageWallCall (..),
     ProviderBackend (..),
     ProviderKey (..),
-    ProviderWallReservation (..),
     ProviderWallAuthority (..),
-    PreparedStorageWallCall (..),
-    StorageWallObservation (..),
-    StorageWallSettlementPermit,
-    samePreparedStorageWallCall,
-    withStorageWallSettlementPermit,
+    ProviderWallReservation (..),
     ProviderWallSettlementPermit,
     SettledWallObservation (..),
+    StorageWallObservation (..),
+    StorageWallSettlementPermit,
     WallAcquireObservation (..),
     Wsl2Provider,
     providerBackend,
     samePreparedProviderWallCall,
+    samePreparedStorageWallCall,
     withProviderKeyForBackend,
     withProviderWallSettlementPermit,
+    withStorageWallSettlementPermit,
  )
 import HostBootstrap.Cluster.Cordon (budgetFromResources)
 import HostBootstrap.Cluster.Cordon.Foundation (
@@ -1008,8 +1008,9 @@ prepareStorageWallCall
         backend = providerBackend providerKey
         storageBytes = budgetStorageBytes budget
 
--- | Render the mechanism selected by the canonical policy, with no second
--- provider-to-mechanism decision.
+{- | Render the mechanism selected by the canonical policy, with no second
+provider-to-mechanism decision.
+-}
 storageWallMechanismArgs :: String -> ResourceBudget -> Cordon.StorageCordonMechanism -> Either String [String]
 storageWallMechanismArgs name budget mechanism =
     case mechanism of

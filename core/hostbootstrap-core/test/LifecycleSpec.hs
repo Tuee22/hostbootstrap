@@ -17,6 +17,7 @@ import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Char8 as ByteStringChar8
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.Char (ord)
+import Data.Functor (void)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (findIndex, isInfixOf, isPrefixOf, sort, tails)
 import qualified Data.List.NonEmpty as NonEmpty
@@ -54,7 +55,9 @@ import HostBootstrap.Lift (ContainerLift (..), ContainerPlacement (ProviderGuest
 import qualified HostBootstrap.Lifecycle.Execution as Execution
 import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore
 import HostBootstrap.Lifecycle.Mode
-    ( BoundInvocationRecovery
+    ( authorizeProductionDestroy
+    , releaseProductionMode
+    , BoundInvocationRecovery
     , BoundRunLease
     , LeaseConflict
     , LifecycleProfile
@@ -196,6 +199,7 @@ import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import SessionSpec (withInterruptedProductionTransaction)
 import Unsafe.Coerce (unsafeCoerce)
 
 rootPath :: FilePath
@@ -378,13 +382,17 @@ livePrepareCases =
             retains "the opening validates before recovery or bookkeeping"
                 "openChainJournal = inPrepareEntry current $ \\protected -> do swept <- recoverAbandonedSessions" interpreter
             retains "each node validates its actual descriptor before registration"
-                "runNode session fence permit planned execution runtime = do prepared <- inPrepareEntry (stepExecutionFrame execution) $ \\protected -> do registered <- registerAll" interpreter
+                "prepareNode session fence permit planned execution runtime effects = inPrepareEntry (stepExecutionFrame execution) $ \\protected -> do registered <- registerAll" interpreter
             retains "the shared entry stays inside the same protected action"
                 "inPrepareEntry frame action = inEntry $ \\protected -> withLifecyclePrepareEntry protected authority cursor frame (action protected)" interpreter
             length (filter (== "withStepPreparedGate") interpreter) @?= 1
             length (filter (== "withPreparedGate") interpreter) @?= 1
             retains "the projected prepare remains under the checked node entry"
-                "Right afterRegistration -> openProjections protected session commandEpoch fence runtime afterRegistration" interpreter
+                "Right afterRegistration -> openProjections protected session commandEpoch fence runtime effects afterRegistration" interpreter
+            retains "the successor validates the same protected entry before persisting the carried result"
+                "result <- inPrepareEntry (stepExecutionFrame execution) $ \\protected -> do persisted <- if priorPhase == effectBindingPendingPhase then pure (Right ()) else persistCarriedSettlement protected runtime operation (managedSuccessorPhases phase)" interpreter
+            retains "the successor publishes only after the predecessor settlement succeeds"
+                "case persisted of Left failure -> pure (Left failure) Right () -> withPreparedGateSuccessorForEffect" interpreter
     ]
 
 withLivePrepareFixture ::
@@ -931,6 +939,11 @@ reverseTerminalizationEvidenceCases =
                 frameAction
     , closureRefusalCase "down refuses a destroy closure" ProjectDown False "down destroy closure" "absent" "present"
     , closureRefusalCase "destroy refuses a pre-effect closure" ProjectDestroy True "destroy closure" "settled" "pre-effect"
+    , settledDestroyInterruptionCase 0
+    , settledDestroyInterruptionCase 1
+    , settledDestroyInterruptionCase 2
+    , settledDestroyInterruptionCase 3
+    , settledDestroyInterruptionCase 4
     , testCase "a child settlement cannot terminalize the committed root intent" $
         withPersistedSnapshotPlanUsing (Just 2) (const childReverseEvidenceStepPlan) $ \store project root unbound plan -> do
             let snapshot = renderSnapshot plan
@@ -974,6 +987,47 @@ reverseTerminalizationEvidenceCases =
                     outcome @?= Right ()
             frameAction
     ]
+
+settledDestroyInterruptionCase :: Int -> TestTree
+settledDestroyInterruptionCase prefix =
+    testCase ("settled Production destroy closure recovers after " <> show prefix <> " materialized targets") $
+        Fixture.withFixtureInstalledProject $ \project ->
+            withPersistedSnapshotPlanWithRoot project (Just 2) (const reverseEvidenceStepPlan) $ \store _ productionRoot unbound plan -> do
+                let snapshot = renderSnapshot plan
+                    config =
+                        Fixture.defaultProjectConfig
+                            (installedProjectName project)
+                            (Text.pack (stablePlanSnapshotRoot snapshot))
+                            Context.HostOrchestrator
+                    digest = stablePlanSnapshotDigest snapshot
+                    rootAuthority = productionRootAuthority productionRoot
+                frameAction <- either (fail . show) pure $
+                    withCurrentFrame plan (Fixture.context config) $ \current _ _ -> do
+                        let projection = Teardown.teardownPlan plan current ProjectDestroy
+                        forest <- either (fail . show) pure (Teardown.openTeardownForest projection)
+                        completed <- completeReverseEvidenceForest forest
+                        subtree <- either (fail . show) pure (Teardown.verifySubtreeSettled projection completed)
+                        destroySettled <- either (fail . show) pure (Teardown.verifyDestroySettled plan current subtree)
+                        closedResult <- withProtectedEntry store (\session -> Right <$> Session.verifyAllSessionsClosed session digest)
+                        closed <- either (fail . show) (either (fail . show) pure) closedResult
+                        outcome <- withPersistedPlanSnapshot rootAuthority unbound plan $ \_ _ _ bound _ -> do
+                            seedCommittedReverseIntent True store project unbound snapshot (brokerEpochWord (rootAuthorityEpoch rootAuthority))
+                            -- The Up run that precedes a destroy opened this plan's project journal.
+                            opened <- withProtectedEntry store (\session -> Right . void <$> Session.openProjectJournal session digest)
+                            either (fail . show) (either (fail . show) pure) opened
+                            -- The snapshot is persisted under the Up root; only the verb phantom differs for the destroy proof.
+                            authorization <- either (fail . show) pure (authorizeProductionDestroy (unsafeCoerce rootAuthority) bound closed destroySettled)
+                            (restored, planDigest, verify) <- withInterruptedProductionTransaction prefix store $ do
+                                released <- withProtectedEntry store (\session -> Right <$> releaseProductionMode session project authorization)
+                                either (fail . show) (@?= Right ()) released
+                            state <- withProtectedEntry restored (\session -> Right <$> Session.readProjectJournalState session planDigest)
+                            state @?= Right (Right Session.ClosedProject)
+                            verify
+                            retried <- withProtectedEntry restored (\session -> Right <$> releaseProductionMode session project authorization)
+                            retried @?= Right (Right ())
+                            verify
+                        outcome @?= Right ()
+                frameAction
 
 closureRefusalCase :: String -> ProjectVerb verb -> Bool -> Text.Text -> Text.Text -> Text.Text -> TestTree
 closureRefusalCase label verb isDestroy subject expected observed = testCase label $

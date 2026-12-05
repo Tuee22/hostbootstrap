@@ -3,10 +3,10 @@ module ForgeRoleCursor where
 import HostBootstrap.RoleLifecycle
 
 -- The cursor is the engine's private position in the phase machine. Asserting
--- one would let project code enter Serve without ever acquiring or probing, or
--- retain a Serve cursor into Drain.
-forgedCursor :: RoleCursor s p f i ServePhase
-forgedCursor = RoleCursor Serve
+-- one would let project code run the lifecycle without the verified admission
+-- that produces the sole initial cursor.
+forgedCursor :: RoleCursor s p f i PrereqPhase
+forgedCursor = RoleCursor Prereq
 
 -- The narrowed role plan exists only inside 'withRuntimeRolePlan', after the
 -- one-use lifecycle admission was compare-and-swap-consumed.

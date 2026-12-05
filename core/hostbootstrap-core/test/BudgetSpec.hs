@@ -44,28 +44,28 @@ import HostBootstrap.Reconcile (
     UnsupportedDetail (..),
  )
 import HostBootstrap.Step (
+    ReversePolicy (ProjectManagedReverse),
     StepFrame (StepFrame),
     StepObservation (StepChanged),
-    ReversePolicy (ProjectManagedReverse),
     StepPlan,
     contextInitStep,
     declaresChartWorkloadResource,
+    declaresProviderResource,
     deployChartStep,
     deployKindStep,
     deployVMStep,
     descendsVia,
-    declaresProviderResource,
-    providerResourceAtCurrentFrame,
+    mkStepPlan,
     projectStep,
     projectStepId,
-    mkStepPlan,
+    providerResourceAtCurrentFrame,
  )
 import Numeric.Natural (Natural)
 import PrepareFixture (gateFor, gateForValues)
 import SealedExportInventory (pinnedPrivateExportLists)
 import qualified SourceGuard
-import System.FilePath ((</>))
 import System.Exit (ExitCode (ExitSuccess))
+import System.FilePath ((</>))
 import System.Process (readProcessWithExitCode)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -74,7 +74,8 @@ import Unsafe.Coerce (unsafeCoerce)
 privateWallSettlementCases :: TestTree
 privateWallSettlementCases =
     withPrivateBudgetKernel privateWallSettlementSource $ \getExecutable ->
-        testGroup "private provider-wall settlement"
+        testGroup
+            "private provider-wall settlement"
             [ testCase label $ do
                 executable <- getExecutable
                 (code, output, diagnostic) <- readProcessWithExitCode executable [argument] ""
@@ -128,7 +129,7 @@ privateWallSettlementSource =
         , "import HostBootstrap.ProjectPlan"
         , "import HostBootstrap.Reconcile hiding (plannedResourceKey)"
         , "import HostBootstrap.Step"
-        , "import PrepareFixture (gateForValues)"
+        , "import PrepareFixture (bindFixtureGate, gateForValues)"
         , "import System.Environment (getArgs)"
         , "import Test.Tasty.HUnit ((@?=), assertFailure)"
         , ""
@@ -175,7 +176,8 @@ privateWallSettlementSource =
         , "                withPlannedResourceOfKind plan ProviderResourceKind (plannedStepOperationKey node) $ \\provider -> do"
         , "                    let digest = stablePlanSnapshotDigest (renderSnapshot plan)"
         , "                        operationKey = plannedResourceKey provider"
-        , "                    gate <- gateForValues digest operationKey \"session-1\" 7 3"
+        , "                    storedGate <- gateForValues digest operationKey \"session-1\" 7 3"
+        , "                    let gate = bindFixtureGate \"ReservationOutcomeUnknown\" \"wall:acquire\" storedGate"
         , "                    let result = joinResult $ withObservedProjectResource plan provider 19 2 $ \\observed -> do"
         , "                            descriptor <- plannedProjectOperation plan provider observed \"wall:acquire\""
         , "                            joinResult $ withPreparedZeroDependencyOperation descriptor gate $ \\operation preconditions ->"
@@ -214,7 +216,8 @@ privateWallSettlementSource =
         , "                    marker <- newIORef False"
         , "                    let digest = stablePlanSnapshotDigest (renderSnapshot plan)"
         , "                        operationKey = plannedResourceKey provider"
-        , "                    gate <- gateForValues digest operationKey \"session-1\" 7 3"
+        , "                    storedGate <- gateForValues digest operationKey \"session-1\" 7 3"
+        , "                    let gate = bindFixtureGate \"ReservationOutcomeUnknown\" \"wall:acquire\" storedGate"
         , "                    otherGate <- gateForValues digest operationKey \"session-1\" 8 3"
         , "                    let result = joinResult $ withObservedProjectResource plan provider 19 2 $ \\observed -> do"
         , "                            descriptor <- plannedProjectOperation plan provider observed \"wall:acquire\""
@@ -350,6 +353,10 @@ tests =
             forwardIdentity <- workloadOrderIdentitySummary False
             reversedIdentity <- workloadOrderIdentitySummary True
             assertBool "reordered workloads retained one canonical digest" (forwardIdentity /= reversedIdentity)
+            shiftedLeft <- workloadBoundaryIdentitySummary 1 11
+            shiftedRight <- workloadBoundaryIdentitySummary 11 1
+            assertBool "both boundary-shift workloads must admit" (all (either (const False) (const True)) [shiftedLeft, shiftedRight])
+            assertBool "a digit moved between adjacent fields retained one workload digest" (shiftedLeft /= shiftedRight)
         , testCase "the stable chart declaration matches only its exact generative workload partition" $ do
             exact <- chartBindingSummary "1e046bfc5e54f83b6e493f9d2222217011a4d58e477c31c65b6c351515b9e3a8"
             drifted <- chartBindingSummary "sha256:another-partition"
@@ -385,23 +392,34 @@ tests =
                 vocabulary <- readSource (packageRoot </> "internal" </> "wall-observation" </> "HostBootstrap" </> "Cluster" </> "Budget" </> "Observation.hs")
                 public <- either assertFailure pure (SourceGuard.effectiveMainExposedModules description)
                 assertBool "the declaration owner is private" (moduleName `notElem` public)
-                private <- maybe (assertFailure "the observation leaf is absent") pure
-                    (SourceGuard.namedStanza "library wall-observation-internal" description)
+                private <-
+                    maybe
+                        (assertFailure "the observation leaf is absent")
+                        pure
+                        (SourceGuard.namedStanza "library wall-observation-internal" description)
                 SourceGuard.fieldValues "visibility" private @?= ["private"]
                 SourceGuard.fieldValues "hs-source-dirs" private @?= ["internal/wall-observation"]
                 SourceGuard.fieldModules "exposed-modules" private @?= [moduleName]
                 SourceGuard.fieldValues "build-depends" private
                     @?= ["base", ">=4.18", "&&", "<5", "hostbootstrap-core:reconcile-error-internal"]
-                expected <- maybe (assertFailure "the observation export pin is absent") pure
-                    (lookup moduleName pinnedPrivateExportLists)
+                expected <-
+                    maybe
+                        (assertFailure "the observation export pin is absent")
+                        pure
+                        (lookup moduleName pinnedPrivateExportLists)
                 SourceGuard.moduleExportTokens moduleName vocabulary @?= Just (SourceGuard.haskellTokens expected)
                 SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens "data WallAcquireObservation") kernel @?= 0
                 SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens "data WallAcquireObservation") vocabulary @?= 1
-                assertBool "the existing kernel imports and reexports the same descriptive type"
+                assertBool
+                    "the existing kernel imports and reexports the same descriptive type"
                     (SourceGuard.importsModule moduleName kernel)
-                kernelExports <- maybe (assertFailure "the budget kernel export list is absent") pure
-                    (SourceGuard.moduleExportTokens "HostBootstrap.Cluster.Budget.Internal" kernel)
-                assertBool "the observation remains available through the budget kernel"
+                kernelExports <-
+                    maybe
+                        (assertFailure "the budget kernel export list is absent")
+                        pure
+                        (SourceGuard.moduleExportTokens "HostBootstrap.Cluster.Budget.Internal" kernel)
+                assertBool
+                    "the observation remains available through the budget kernel"
                     ("WallAcquireObservation" `elem` kernelExports)
         , testCase "only the budget facade and owning Colima adapter import the private kernel" budgetKernelImportCase
         , testCase "the exact journal gate mints the provider reservation fence" $ do
@@ -419,17 +437,18 @@ tests =
         , testCase "a zero journal fence cannot reserve the provider wall" $ do
             result <- reservationGateSummary ZeroReservationFence
             result @?= Left (InvalidWallReservation "the prepare gate fence must be positive")
-        , testCase "prepared storage mechanisms equal the canonical provider policy" $
-            forM_
+        , testCase "prepared storage mechanisms equal the canonical provider policy"
+            $ forM_
                 [ (ColimaBackend, ColimaVmStorage)
                 , (LimaBackend, LimaVmStorage)
                 , (IncusBackend, IncusVmStorage)
                 , (Wsl2Backend, Wsl2DistroStorage)
-                ] $ \(backend, target) -> do
-                    result <- storageWallSummary backend (Right . storageWallCallMechanism)
-                    case result of
-                        Right (Right mechanism) -> StorageCordonSupported mechanism @?= storageCordonPolicy target
-                        other -> assertFailure ("expected a prepared storage wall, got " <> show other)
+                ]
+            $ \(backend, target) -> do
+                result <- storageWallSummary backend (Right . storageWallCallMechanism)
+                case result of
+                    Right (Right mechanism) -> StorageCordonSupported mechanism @?= storageCordonPolicy target
+                    other -> assertFailure ("expected a prepared storage wall, got " <> show other)
         , testCase "the storage-wall call renders each provider launch token" $ do
             lima <- storageWallSummary LimaBackend storageWallShape
             lima @?= Right (Right (LimaDiskFlag, ["--disk", "100"], 100 * gib))
@@ -597,10 +616,11 @@ planBudgetCases =
         invalidWorkloadSummary 1 1 gib 0 >>= (@?= Left (InvalidWorkload "core:deploy-kind: storage must be positive"))
     , testCase "a provider package refuses another admitted plan's genuine topology" $
         providerPackageSummary
-            >>= ( @?= Right
-                    ( Right ()
-                    , Left (InvalidProviderPackage "the supplied topology is not the exact topology projected by the project plan")
-                    )
+            >>= ( @?=
+                    Right
+                        ( Right ()
+                        , Left (InvalidProviderPackage "the supplied topology is not the exact topology projected by the project plan")
+                        )
                 )
     , testCase "partition memory includes overhead without overflowing earlier dimensions" $
         partitionBoundarySummary (1, gib, gib) (6, 16 * gib, 80 * gib)
@@ -637,10 +657,11 @@ withEffectiveBudgetFixture ::
     IO (Either BudgetError result)
 withEffectiveBudgetFixture consume =
     withBudgetProjectPlan $ \plan provider cluster -> pure $
-        joinBudget $ withValidatedBudget plan $ \validated ->
-            withProviderBudgetCapability plan provider LimaProviderKey $ \capability ->
-                joinBudget $ admitProviderBudget validated capability $ \_wall effective ->
-                    consume plan provider cluster effective
+        joinBudget $
+            withValidatedBudget plan $ \validated ->
+                withProviderBudgetCapability plan provider LimaProviderKey $ \capability ->
+                    joinBudget $ admitProviderBudget validated capability $ \_wall effective ->
+                        consume plan provider cluster effective
 
 workloadFitSummary :: Natural -> Natural -> Integer -> Integer -> IO (Either BudgetError ())
 workloadFitSummary replicas cores memoryBytes storageBytes =
@@ -651,8 +672,9 @@ workloadFitSummary replicas cores memoryBytes storageBytes =
 
 invalidWorkloadSummary :: Natural -> Natural -> Integer -> Integer -> IO (Either BudgetError ())
 invalidWorkloadSummary replicas cores memoryBytes storageBytes =
-    withBudgetProjectPlan $ \_plan _provider cluster -> pure $
-        () <$ mkWorkload cluster replicas cores memoryBytes storageBytes
+    withBudgetProjectPlan $ \_plan _provider cluster ->
+        pure $
+            () <$ mkWorkload cluster replicas cores memoryBytes storageBytes
 
 partitionBoundarySummary ::
     (Natural, Integer, Integer) ->
@@ -710,14 +732,26 @@ providerPackageSummary =
                                                     joinBudget $ withBudgetPartition effective fit overhead (request :| []) $ \partition _slices ->
                                                         withProviderWallReservation plan provider wall partition gate $ \reservation ->
                                                             let prepare supplied =
-                                                                    () <$ preparePlanOwnedProviderWallCall
-                                                                        plan provider supplied validated capability wall fit partition reservation "demo"
+                                                                    ()
+                                                                        <$ preparePlanOwnedProviderWallCall
+                                                                            plan
+                                                                            provider
+                                                                            supplied
+                                                                            validated
+                                                                            capability
+                                                                            wall
+                                                                            fit
+                                                                            partition
+                                                                            reservation
+                                                                            "demo"
                                                              in (prepare (topology plan), prepare (alignPackageTopologyForRefusal (topology otherPlan)))
             nodes -> assertFailure ("expected provider and cluster nodes, got " ++ show (length nodes))
   where
-    alternativePlan = either (error . show) id $ mkStepPlan
-        [contextInitStep "another topology" (StepFrame "other-host" "Other host") (const (pure StepChanged))
-        ]
+    alternativePlan =
+        either (error . show) id $
+            mkStepPlan
+                [ contextInitStep "another topology" (StepFrame "other-host" "Other host") (const (pure StepChanged))
+                ]
 
 -- Both gates share fence 7; only their genuine provider operations differ.
 crossProviderReservationSummary :: IO (Either BudgetError (Either BudgetError Word64, Either BudgetError Word64))
@@ -750,19 +784,30 @@ crossProviderReservationSummary =
                                                                 let prepare reservation =
                                                                         providerWallCallFence
                                                                             <$> preparePlanOwnedProviderWallCall
-                                                                                plan secondProvider (topology plan) validated capability wall fit partition reservation "demo"
+                                                                                plan
+                                                                                secondProvider
+                                                                                (topology plan)
+                                                                                validated
+                                                                                capability
+                                                                                wall
+                                                                                fit
+                                                                                partition
+                                                                                reservation
+                                                                                "demo"
                                                                 matched <- withProviderWallReservation plan secondProvider wall partition secondGate prepare
                                                                 crossed <- withProviderWallReservation plan firstProvider wall partition firstGate prepare
                                                                 pure (matched, crossed)
             nodes -> assertFailure ("expected two providers and one cluster, got " <> show (length nodes))
   where
-    twoProviderPlan = either (error . show) id $ mkStepPlan
-        [ declaresProviderResource providerResourceAtCurrentFrame $
-            projectStep (either error id (projectStepId "first-provider")) ProjectManagedReverse "first provider" (StepFrame "host" "Host") (const (pure StepChanged))
-        , descendsVia localContext $
-            deployVMStep "second provider" (StepFrame "host" "Host") (const (pure StepChanged))
-        , deployKindStep "cluster" (StepFrame "provider" "Provider") (const (pure StepChanged))
-        ]
+    twoProviderPlan =
+        either (error . show) id $
+            mkStepPlan
+                [ declaresProviderResource providerResourceAtCurrentFrame $
+                    projectStep (either error id (projectStepId "first-provider")) ProjectManagedReverse "first provider" (StepFrame "host" "Host") (const (pure StepChanged))
+                , descendsVia localContext $
+                    deployVMStep "second provider" (StepFrame "host" "Host") (const (pure StepChanged))
+                , deployKindStep "cluster" (StepFrame "provider" "Provider") (const (pure StepChanged))
+                ]
 
 -- A negative-only alignment preserves the actual alternate topology and scope.
 alignPackageTopologyForRefusal :: DerivedTopology scope sourcePlanId -> DerivedTopology scope targetPlanId
@@ -915,6 +960,13 @@ workloadOrderIdentitySummary reversed =
             second <- mkWorkload cluster 2 1 gib gib
             let ordered = if reversed then [second, first] else [first, second]
             withPlannedWorkloadSet plan ordered plannedWorkloadSetDigest
+
+workloadBoundaryIdentitySummary :: Natural -> Natural -> IO (Either BudgetError Text.Text)
+workloadBoundaryIdentitySummary replicas cores =
+    withBudgetProjectPlan $ \plan _provider cluster ->
+        pure $ do
+            workload <- mkWorkload cluster replicas cores gib gib
+            withPlannedWorkloadSet plan [workload] plannedWorkloadSetDigest
 
 projectedIdentitySummary ::
     IO

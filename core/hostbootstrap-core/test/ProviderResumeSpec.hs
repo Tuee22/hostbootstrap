@@ -11,9 +11,9 @@ and every conflict below is reached by handing it one.
 -}
 module ProviderResumeSpec (tests) where
 
-import qualified Expect as OwnershipFixture
 import Data.Foldable (for_)
 import qualified Data.Text as Text
+import qualified Expect as OwnershipFixture
 import HostBootstrap.Effect.Run (CapturedRun (CapturedRun))
 import HostBootstrap.Ownership.Object (
     ObjectIdentity,
@@ -206,7 +206,9 @@ unboundRecord value = originRecord (ReportedObject value) OriginAbsent
 
 carrying :: OwnerClaim -> ProviderConfigValue
 carrying value =
-    either (error . show) id
+    either
+        (error . show)
+        id
         (classifyProviderConfigValue (Right (CapturedRun ExitSuccess (Text.unpack (ownerClaimText value) <> "\n") "")))
 
 expectIdentity :: Word -> Word -> IO ObjectIdentity

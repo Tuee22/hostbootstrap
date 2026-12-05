@@ -14,9 +14,9 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Text.Encoding
 import HostBootstrap.Digest (sha256Hex)
 import HostBootstrap.Reconcile.Error (
-    ReconcileError (Conflict, Failure),
     ConflictDetail (ConflictDetail),
     FailureDetail (FailureDetail),
+    ReconcileError (Conflict, Failure),
     RecoveryDisposition (DoNotRetry),
  )
 import System.FilePath ((</>))

@@ -39,6 +39,7 @@ module HostBootstrap.Lifecycle.Rooted (
     prepareRootedOperationJournalKernel,
     prepareRootedEffectJournalKernel,
     prepareRootedEffectJournalForPrerequisitesKernel,
+    advanceRootedEffectJournalKernel,
     validateRootedJournalCoordinatesKernel,
     packageRootedJournalGateKernel,
     prepareRootedOperationJournalWithObservationsKernel,
@@ -93,7 +94,7 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
-import HostBootstrap.Authority (brokerEpochWord, BrokerEpoch, CommandAuthority, ExecutePhase, ProjectVerb, VerbUp, projectVerbName)
+import HostBootstrap.Authority (BrokerEpoch, CommandAuthority, ExecutePhase, ProjectVerb, VerbUp, brokerEpochWord, projectVerbName)
 import HostBootstrap.Authority.Kernel (validateAllocatedBrokerEpochKernel)
 import HostBootstrap.Handoff (
     childConfigDigest,
@@ -105,10 +106,14 @@ import HostBootstrap.Handoff (
 import HostBootstrap.Handoff.Rooted (
     RootedNodeObservation (..),
     RootedProjectedObservation (..),
+    mkLifecycleOrdinal,
+    mkLifecycleSession,
+    mkLifecycleStage,
+    mkRequestDigest,
     readRootedNodeObservationForPlanKernel,
+    renderRootedLifecycleUnsignedResponseKernel,
     rootedLifecycleRequestFromWireKernel,
     rootedLifecycleResponseFromWireKernel,
-    renderRootedLifecycleUnsignedResponseKernel,
     rootedOpenedResponseUnsignedKernel,
     withRootedLifecycleRequestKernel,
     withRootedLifecycleResponseKernel,
@@ -118,59 +123,77 @@ import HostBootstrap.Handoff.Runtime (
     withRecursiveHandoffRuntimeKernel,
     withRootArmRecursiveHandoffRuntimeKernel,
  )
-import HostBootstrap.Lifecycle.Prepared.Internal (
-    GateAttempt (GateAttempt), GateCatalogIdentity (GateCatalogIdentity), GateCallDigest (GateCallDigest),
-    GateFence (GateFence), GateFrame (GateFrame), GateJournalVersion (GateJournalVersion),
-    GateOperationKey (GateOperationKey), GatePlanDigest (GatePlanDigest), GateSession (GateSession),
-    GateSupersessionGeneration (GateSupersessionGeneration), GateUnknownPhase (GateUnknownPhase),
-    PreparedGate, preparedGateAttempt, preparedGateEffect, preparedGateFence, preparedGateJournalVersion,
-    preparedGateOperation, preparedGatePlan, preparedGateSession, renderFencedPreparedGatePackageKernel,
-    renderEffectPreparedGatePackageKernel,
- )
 import HostBootstrap.Lifecycle.Plan (PlannedStep, ProjectPlan, RootProbeFamily (RootChartWorkloadProbe, RootClusterProbe, RootDurableShareProbe, RootObjectStoreProbe, RootProviderProbe, RootRegistryProbe), RootProbeIdentity, forwardKernel, plannedRootProbeIdentitiesKernel, plannedStepFrameIdKernel, rootProbeIdentityCoordinatesKernel, rootProbeIdentityFamilyKernel, topologyDescentFromKernel, topologyKernel, withRootClusterObjectProbeDescriptionKernel)
+import HostBootstrap.Lifecycle.Prepared.Internal (
+    GateAttempt (GateAttempt),
+    GateCallDigest (GateCallDigest),
+    GateCatalogIdentity (GateCatalogIdentity),
+    GateFence (GateFence),
+    GateFrame (GateFrame),
+    GateJournalVersion (GateJournalVersion),
+    GateOperationKey (GateOperationKey),
+    GatePlanDigest (GatePlanDigest),
+    GateSession (GateSession),
+    GateSupersessionGeneration (GateSupersessionGeneration),
+    GateUnknownPhase (GateUnknownPhase),
+    PreparedGate,
+    effectBindingPendingPhase,
+    isConcreteEffectPhase,
+    managedPhaseCoordinates,
+    preparedGateAttempt,
+    preparedGateEffect,
+    preparedGateFence,
+    preparedGateJournalVersion,
+    preparedGateOperation,
+    preparedGatePlan,
+    preparedGateSession,
+    renderEffectPreparedGatePackageKernel,
+    renderFencedPreparedGatePackageKernel,
+ )
+import HostBootstrap.Lifecycle.ResourceRecord (checkResourceSettlementKernel, persistResourcePhasePredecessorKernel, persistResourceSettlementKernel, resourceRecordKeyKernel, verifyExactResourceRecordBundleKernel, verifyRecoveredResourceReleaseKernel, withVerifiedResourceRecordBundleKernel)
 import HostBootstrap.Lifecycle.RootedPlan (
+    ChildFrameId (ChildFrameId),
+    ParentFrameId (ParentFrameId),
     RootedPlanCatalog,
     rootedPlanCatalogRecordIdentityKernel,
     withRootedPlanCatalogEntriesKernel,
-    ParentFrameId (ParentFrameId),
-    ChildFrameId (ChildFrameId),
     withRootedPlanCatalogRootKernel,
  )
-import HostBootstrap.Lifecycle.ResourceRecord (checkResourceSettlementKernel, persistResourceSettlementKernel, resourceRecordKeyKernel, verifyExactResourceRecordBundleKernel, verifyRecoveredResourceReleaseKernel, withVerifiedResourceRecordBundleKernel)
 import HostBootstrap.Lifecycle.Session (
     FenceEpoch,
-    LifecycleCursor,
     IntentOrigin (NoHistory),
+    LifecycleCursor,
     OperationSession,
     ProjectPermit,
     SessionError,
     acknowledgeOutcome,
+    attachRootedFrameSessionRecordKernel,
+    cancelOpenedRootedFrameSessionRecordKernel,
     closeOperationSession,
     currentFence,
     fenceEpochWord,
+    isOutcomeUnknownPhase,
+    lifecycleCursorFrame,
     openProjectJournal,
+    openRootedFrameSessionRecordKernel,
     operationSessionId,
     operationSessionMatchesPlan,
-    sessionIdText,
-    publishRootedSettlementRowKernel,
     projectPermitVersion,
+    publishRootedSettlementRowKernel,
     registerOperationIntent,
+    rootedDirectFrameSessionKeyKernel,
+    rootedFrameSessionKeyKernel,
+    sessionErrorMessage,
+    sessionIdText,
     validatePreparedGateForSettlementKernel,
+    withLifecyclePrepareEntry,
     withOperationAdvance,
     withPreparedGate,
     withPreparedGateForEffect,
-    withLifecyclePrepareEntry,
-    lifecycleCursorFrame,
-    attachRootedFrameSessionRecordKernel,
-    cancelOpenedRootedFrameSessionRecordKernel,
-    openRootedFrameSessionRecordKernel,
-    rootedFrameSessionKeyKernel,
-    rootedDirectFrameSessionKeyKernel,
-    sessionErrorMessage,
+    withPreparedGateSuccessorForEffect,
  )
 import HostBootstrap.ProjectPlan (renderSnapshot, stablePlanSnapshotDigest)
 import HostBootstrap.ProjectPlan.Frame (currentFrameId)
-import HostBootstrap.Step (ClusterObjectProbeDescription, TeardownOutcome (..))
 import HostBootstrap.Protected (
     Expectation (ExpectVersion),
     ProtectedSession,
@@ -188,6 +211,7 @@ import HostBootstrap.Protected (
     sessionStoreIdentity,
     withProtectedEntry,
  )
+import HostBootstrap.Step (ClusterObjectProbeDescription, TeardownOutcome (..))
 
 {- | The root's retained plan-indexed operation session and its latest permit.
 
@@ -211,8 +235,11 @@ type role RootedOperationJournal nominal nominal nominal nominal nominal nominal
 
 newRootedOperationJournalKernel ::
     RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    ProtectedStore -> BrokerEpoch brokerGeneration -> OperationSession scope planId ->
-    FenceEpoch scope planId -> ProjectPermit scope planId ->
+    ProtectedStore ->
+    BrokerEpoch brokerGeneration ->
+    OperationSession scope planId ->
+    FenceEpoch scope planId ->
+    ProjectPermit scope planId ->
     IO (RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb)
 newRootedOperationJournalKernel _frameSession store epoch session fence permit =
     RootedOperationJournal store epoch session fence (const (pure (Right ()))) <$> newMVar (Just (permit, [])) <*> newMVar False
@@ -220,8 +247,11 @@ newRootedOperationJournalKernel _frameSession store epoch session fence permit =
 -- | Retain the root's acquisition for validation inside every forward prepare entry.
 newForwardRootedOperationJournalKernel ::
     RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId VerbUp ->
-    ProtectedStore -> BrokerEpoch brokerGeneration -> OperationSession scope planId ->
-    FenceEpoch scope planId -> ProjectPermit scope planId ->
+    ProtectedStore ->
+    BrokerEpoch brokerGeneration ->
+    OperationSession scope planId ->
+    FenceEpoch scope planId ->
+    ProjectPermit scope planId ->
     CommandAuthority scope rootPlanId rootFrame brokerGeneration VerbUp ExecutePhase ->
     LifecycleCursor scope rootPlanId rootFrame brokerGeneration VerbUp ExecutePhase ->
     IO (RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId VerbUp)
@@ -236,10 +266,15 @@ newForwardRootedOperationJournalKernel _frameSession store epoch session fence p
 withRootedOperationJournalKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
     ( forall planId.
-      ProtectedStore -> BrokerEpoch brokerGeneration -> OperationSession scope planId -> FenceEpoch scope planId ->
-      ProjectPermit scope planId -> [(Text, PreparedGate)] ->
+      ProtectedStore ->
+      BrokerEpoch brokerGeneration ->
+      OperationSession scope planId ->
+      FenceEpoch scope planId ->
+      ProjectPermit scope planId ->
+      [(Text, PreparedGate)] ->
       IO (Either Text (ProjectPermit scope planId, [(Text, PreparedGate)], result))
-    ) -> IO (Either Text result)
+    ) ->
+    IO (Either Text result)
 withRootedOperationJournalKernel (RootedOperationJournal store epoch session fence _ state _) use = do
     result <- modifyMVar state $ \current -> case current of
         Nothing -> pure (Nothing, Right (Left "rooted operation journal: the retained permit is no longer usable"))
@@ -291,20 +326,34 @@ leaving any already committed unknown rows to recovery.
 -}
 prepareRootedOperationJournalKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    [Text] -> IO (Either Text [PreparedGate])
+    [Text] ->
+    IO (Either Text [PreparedGate])
 prepareRootedOperationJournalKernel journal = prepareRootedOperationJournalWithObservationsKernel journal []
 
 -- | Check the journal's retained authority before minting a node grant.
 validateRootedJournalCoordinatesKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    Text -> Word64 -> Text -> Text -> IO (Either Text Bool)
+    Text ->
+    Word64 ->
+    Text ->
+    Text ->
+    IO (Either Text Bool)
 validateRootedJournalCoordinatesKernel journal runtimeStore generation localDigest token =
     withRootedOperationJournalKernel journal $ \journalStore epoch operationSession fence permit pending -> do
         observed <- withProtectedEntry journalStore $ \protected -> Right <$> currentFence protected permit
         let liveFence = case observed of Right (Right actual) -> fenceEpochWord actual == fenceEpochWord fence; _ -> False
-        pure (Right (permit, pending, liveFence && protectedStoreIdentityText (protectedStoreIdentity journalStore) == runtimeStore
-            && brokerEpochWord epoch == generation && operationSessionMatchesPlan localDigest operationSession
-            && sessionIdText (operationSessionId operationSession) == token <> "-f" <> Text.pack (show (fenceEpochWord fence)) && fenceEpochWord fence > 0))
+        pure
+            ( Right
+                ( permit
+                , pending
+                , liveFence
+                    && protectedStoreIdentityText (protectedStoreIdentity journalStore) == runtimeStore
+                    && brokerEpochWord epoch == generation
+                    && operationSessionMatchesPlan localDigest operationSession
+                    && sessionIdText (operationSessionId operationSession) == token <> "-f" <> Text.pack (show (fenceEpochWord fence))
+                    && fenceEpochWord fence > 0
+                )
+            )
 
 -- | Package only the exact committed journal gate selected by the root.
 packageRootedJournalGateKernel :: Text -> Text -> Text -> Text -> Word64 -> Bool -> PreparedGate -> Either Text ByteString
@@ -312,10 +361,17 @@ packageRootedJournalGateKernel localDigest catalog frame token generation effect
     requireGateCoordinate "the journal gate names another plan" (preparedGatePlan gate == localDigest)
     requireGateCoordinate "the journal gate names another session" (preparedGateSession gate == token <> "-f" <> Text.pack (show (preparedGateFence gate)))
     requireGateCoordinate "the journal gate has no observed fence" (preparedGateFence gate > 0)
-    let fenced = renderFencedPreparedGatePackageKernel (GatePlanDigest localDigest) (GateCatalogIdentity catalog)
-            (GateFrame frame) (GateSession token) (GateOperationKey (preparedGateOperation gate))
-            (GateSupersessionGeneration generation) (GateFence (preparedGateFence gate)) (GateAttempt (preparedGateAttempt gate))
-            (GateJournalVersion (preparedGateJournalVersion gate))
+    let fenced =
+            renderFencedPreparedGatePackageKernel
+                (GatePlanDigest localDigest)
+                (GateCatalogIdentity catalog)
+                (GateFrame frame)
+                (GateSession token)
+                (GateOperationKey (preparedGateOperation gate))
+                (GateSupersessionGeneration generation)
+                (GateFence (preparedGateFence gate))
+                (GateAttempt (preparedGateAttempt gate))
+                (GateJournalVersion (preparedGateJournalVersion gate))
     case (effectAware, preparedGateEffect gate) of
         (False, Nothing) -> Right fenced
         (True, Just (phase, digest)) -> renderEffectPreparedGatePackageKernel fenced phase digest
@@ -324,37 +380,111 @@ packageRootedJournalGateKernel localDigest catalog frame token generation effect
     requireGateCoordinate _ True = Right ()
     requireGateCoordinate detail False = Left ("rooted node: " <> detail)
 
--- | Prepare ordered operations under explicit effect coordinates. Callers must
--- authenticate or derive the coordinates before entering this private route.
+{- | Prepare ordered operations under explicit effect coordinates. Callers must
+authenticate or derive the coordinates before entering this private route.
+-}
 prepareRootedEffectJournalKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    [(Text, Text, Text)] -> IO (Either Text [PreparedGate])
+    [(Text, Text, Text)] ->
+    IO (Either Text [PreparedGate])
 prepareRootedEffectJournalKernel journal effects
-    | any (\(_, phase, digest) -> invalid phase || invalid digest) effects =
+    | any invalidRootedEffect effects =
         pure (Left "rooted operation journal: invalid effect coordinates")
     | otherwise = prepareRootedOperationJournalWithChecksAndEffects journal [] [] (map (\(operation, _, _) -> operation) effects) (Just effects)
-  where
-    invalid value = Text.null value || Text.any (== '\t') value
 
 -- | Recheck the exact prerequisites before recording supplied effects.
 prepareRootedEffectJournalForPrerequisitesKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    [RootProbeIdentity] -> [RootedResourceObservation] -> [(Text, Text, Text)] -> IO (Either Text [PreparedGate])
+    [RootProbeIdentity] ->
+    [RootedResourceObservation] ->
+    [(Text, Text, Text)] ->
+    IO (Either Text [PreparedGate])
 prepareRootedEffectJournalForPrerequisitesKernel journal@(RootedOperationJournal store _ _ _ _ _ _) identities retained effects
-    | any (\(_, phase, digest) -> invalid phase || invalid digest) effects =
+    | any invalidRootedEffect effects =
         pure (Left "rooted operation journal: invalid effect coordinates")
     | otherwise = case selectRootedProbeObservationsKernel store identities retained of
         Left failure -> pure (Left failure)
         Right observations -> prepareRootedOperationJournalWithChecksAndEffects journal [] (zip identities observations) (map (\(operation, _, _) -> operation) effects) (Just effects)
-  where
-    invalid value = Text.null value || Text.any (== '\t') value
 
--- | Select exact plan-derived prerequisite identities before the entry-scoped
--- ownership and physical-version rechecks. This does not run backend probes or
--- establish that the supplied identity set is complete for an operation.
+invalidRootedEffect :: (Text, Text, Text) -> Bool
+invalidRootedEffect (_, phase, digest) =
+    not (isOutcomeUnknownPhase phase) || Text.null digest || Text.any (== '\t') digest
+
+{- | Replace the retained gate only after the protected journal commits its
+successor. The caller admits the prior effect observation before entering here.
+An out-of-date request leaves the live journal available for settlement.
+-}
+advanceRootedEffectJournalKernel ::
+    RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId VerbUp ->
+    PreparedGate ->
+    Maybe (Text, Maybe ByteString, ByteString) ->
+    Text ->
+    Text ->
+    IO (Either Text PreparedGate)
+advanceRootedEffectJournalKernel journal@(RootedOperationJournal _ _ _ _ validate _ _) prior resource phase digest =
+    fmap (>>= id) $
+        withRootedOperationJournalKernel journal $ \store epoch session fence permit pending ->
+            case lookup operation pending of
+                Just held
+                    | held == prior
+                    , Just (GateUnknownPhase priorPhase, GateCallDigest priorDigest) <- preparedGateEffect held
+                    , phase /= priorPhase
+                    , digest /= priorDigest
+                    , preparedGateAttempt held < maxBound
+                    , priorPhase /= effectBindingPendingPhase || (isNothing resource && isConcreteEffectPhase phase)
+                    , not (invalidRootedEffect (operation, phase, digest)) -> do
+                        entered <- withProtectedEntry store $ \protected -> do
+                            acquisition <- validate protected
+                            case acquisition of
+                                Left failure -> pure (Right (Left failure))
+                                Right () -> do
+                                    live <- validateAllocatedBrokerEpochKernel protected epoch
+                                    case live of
+                                        Left failure -> pure (Right (Left (Text.pack (show failure))))
+                                        Right () -> do
+                                            exact <-
+                                                if priorPhase == effectBindingPendingPhase
+                                                    then pure (Right ())
+                                                    else validatePreparedGateForSettlementKernel protected session prior permit
+                                            case exact of
+                                                Left failure -> pure (Right (Left (Text.pack (sessionErrorMessage failure))))
+                                                Right () -> do
+                                                    persisted <- case resource of
+                                                        Nothing -> pure (Right ())
+                                                        Just (frame, expected, bytes) ->
+                                                            case managedPhaseCoordinates (GateUnknownPhase phase) of
+                                                                Right (Just phases) ->
+                                                                    persistResourcePhasePredecessorKernel protected (preparedGatePlan prior) frame operation phases expected bytes
+                                                                _ ->
+                                                                    persistResourceSettlementKernel protected (preparedGatePlan prior) frame operation expected bytes
+                                                    case persisted of
+                                                        Left failure -> pure (Right (Left failure))
+                                                        Right () -> do
+                                                            prepared <- withPreparedGateSuccessorForEffect protected session epoch fence prior phase digest permit $
+                                                                \gate successor -> pure (Right (gate, successor))
+                                                            pure (Right (either (Left . Text.pack . sessionErrorMessage) Right prepared))
+                        pure $ case entered of
+                            Left failure -> Left (Text.pack (show failure))
+                            Right (Left failure) -> Left failure
+                            Right (Right (gate, successor)) ->
+                                Right (successor, map (replace gate) pending, Right gate)
+                _ -> pure (Right (permit, pending, Left "rooted operation journal: invalid successor or stale predecessor"))
+  where
+    operation = preparedGateOperation prior
+    replace gate row@(key, _)
+        | key == operation = (key, gate)
+        | otherwise = row
+
+{- | Select exact plan-derived prerequisite identities before the entry-scoped
+ownership and physical-version rechecks. This does not run backend probes or
+establish that the supplied identity set is complete for an operation.
+-}
 prepareRootedOperationJournalForPrerequisitesKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    [RootProbeIdentity] -> [RootedResourceObservation] -> [Text] -> IO (Either Text [PreparedGate])
+    [RootProbeIdentity] ->
+    [RootedResourceObservation] ->
+    [Text] ->
+    IO (Either Text [PreparedGate])
 prepareRootedOperationJournalForPrerequisitesKernel journal@(RootedOperationJournal store _ _ _ _ _ _) identities retained operations =
     case selectRootedProbeObservationsKernel store identities retained of
         Left failure -> pure (Left failure)
@@ -363,21 +493,29 @@ prepareRootedOperationJournalForPrerequisitesKernel journal@(RootedOperationJour
 -- | Recheck root-observed records in the same protected entry as preparation.
 prepareRootedOperationJournalWithObservationsKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    [RootedResourceObservation] -> [Text] -> IO (Either Text [PreparedGate])
+    [RootedResourceObservation] ->
+    [Text] ->
+    IO (Either Text [PreparedGate])
 prepareRootedOperationJournalWithObservationsKernel journal observations =
     prepareRootedOperationJournalWithChecks journal observations []
 
 prepareRootedOperationJournalWithChecks ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    [RootedResourceObservation] -> [(RootProbeIdentity, RootedResourceObservation)] -> [Text] -> IO (Either Text [PreparedGate])
+    [RootedResourceObservation] ->
+    [(RootProbeIdentity, RootedResourceObservation)] ->
+    [Text] ->
+    IO (Either Text [PreparedGate])
 prepareRootedOperationJournalWithChecks journal observations prerequisites operations =
     prepareRootedOperationJournalWithChecksAndEffects journal observations prerequisites operations Nothing
 
 prepareRootedOperationJournalWithChecksAndEffects ::
     forall scope rootPlanId brokerGeneration catalogId frame sessionId verb.
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    [RootedResourceObservation] -> [(RootProbeIdentity, RootedResourceObservation)] -> [Text] ->
-    Maybe [(Text, Text, Text)] -> IO (Either Text [PreparedGate])
+    [RootedResourceObservation] ->
+    [(RootProbeIdentity, RootedResourceObservation)] ->
+    [Text] ->
+    Maybe [(Text, Text, Text)] ->
+    IO (Either Text [PreparedGate])
 prepareRootedOperationJournalWithChecksAndEffects journal@(RootedOperationJournal _ _ _ _ validate _ _) observations prerequisites operations effects
     | null operations || any Text.null operations || length operations /= length (nub operations) =
         pure (Left "rooted operation journal: invalid or duplicate operation keys")
@@ -407,10 +545,17 @@ prepareRootedOperationJournalWithChecksAndEffects journal@(RootedOperationJourna
             Left failure -> Left (Text.pack (show failure))
             Right outcome -> outcome
   where
-    prepare :: forall protected planId.
-        ProtectedSession protected -> BrokerEpoch brokerGeneration -> OperationSession scope planId ->
-        FenceEpoch scope planId -> ProjectPermit scope planId -> [(Text, PreparedGate)] -> [Text] ->
-        [PreparedGate] -> IO (Either Text (ProjectPermit scope planId, [(Text, PreparedGate)], [PreparedGate]))
+    prepare ::
+        forall protected planId.
+        ProtectedSession protected ->
+        BrokerEpoch brokerGeneration ->
+        OperationSession scope planId ->
+        FenceEpoch scope planId ->
+        ProjectPermit scope planId ->
+        [(Text, PreparedGate)] ->
+        [Text] ->
+        [PreparedGate] ->
+        IO (Either Text (ProjectPermit scope planId, [(Text, PreparedGate)], [PreparedGate]))
     prepare _ _ _ _ permit pending [] collected = pure (Right (permit, pending, reverse collected))
     prepare protected epoch session fence permit pending (operation : rest) collected =
         case lookup operation pending of
@@ -437,7 +582,6 @@ prepareRootedOperationJournalWithChecksAndEffects journal@(RootedOperationJourna
         (phase, digest) <- lookup operation [(key, (phase, digest)) | (key, phase, digest) <- supplied]
         pure (GateUnknownPhase phase, GateCallDigest digest)
 
-
 {- | Persist reported resource settlements before acknowledging their unknown gates.
 
 The report is rechecked against the exact frame and ordered plan operations.
@@ -447,7 +591,11 @@ handle and leaves the durable session to recovery.
 -}
 settleRootedOperationJournalKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    Text -> Text -> [Text] -> ByteString -> IO (Either Text ())
+    Text ->
+    Text ->
+    [Text] ->
+    ByteString ->
+    IO (Either Text ())
 settleRootedOperationJournalKernel journal frame node projections raw =
     fmap (fmap (const ())) (settleRootedOperationJournalObservingKernel journal frame node projections raw)
 
@@ -455,7 +603,11 @@ settleRootedOperationJournalKernel journal frame node projections raw =
 settleRootedOperationJournalRetainingKernel ::
     MVar [RootedResourceObservation] ->
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    Text -> Text -> [Text] -> ByteString -> IO (Either Text ())
+    Text ->
+    Text ->
+    [Text] ->
+    ByteString ->
+    IO (Either Text ())
 settleRootedOperationJournalRetainingKernel retained journal frame node projections raw =
     case readRootedNodeObservationForPlanKernel frame node projections raw of
         Left failure -> pure (Left failure)
@@ -470,7 +622,11 @@ settleRootedOperationJournalRetainingKernel retained journal frame node projecti
 -- | Return only observations captured under the same entry as settlement.
 settleRootedOperationJournalObservingKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    Text -> Text -> [Text] -> ByteString -> IO (Either Text [RootedResourceObservation])
+    Text ->
+    Text ->
+    [Text] ->
+    ByteString ->
+    IO (Either Text [RootedResourceObservation])
 settleRootedOperationJournalObservingKernel journal frame node projections raw =
     case readRootedNodeObservationForPlanKernel frame node projections raw of
         Left failure -> pure (Left failure)
@@ -552,7 +708,9 @@ not manufacture a resource settlement or infer that a foreign object was ours.
 -}
 settleRootedReverseOperationJournalKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    Text -> TeardownOutcome -> IO (Either Text ())
+    Text ->
+    TeardownOutcome ->
+    IO (Either Text ())
 settleRootedReverseOperationJournalKernel journal operation outcome =
     withRootedOperationJournalKernel journal $ \store epoch session _fence permit pending ->
         case lookup operation pending of
@@ -578,13 +736,18 @@ settleRootedReverseOperationJournalKernel journal operation outcome =
     phase (TeardownRefused _) = "StepObservedTerminal"
     phase (TeardownFailed _) = "StepObservedTerminal"
 
--- | Settle a recovered owned resource only after its exact release transition,
--- predecessor, broker epoch, and prepared operation gate all agree.
+{- | Settle a recovered owned resource only after its exact release transition,
+predecessor, broker epoch, and prepared operation gate all agree.
+-}
 settleRootedReverseResourceJournalKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
     RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
     Maybe (RecordKey, ByteString) ->
-    Text -> TeardownOutcome -> ByteString -> ByteString -> IO (Either Text ())
+    Text ->
+    TeardownOutcome ->
+    ByteString ->
+    ByteString ->
+    IO (Either Text ())
 settleRootedReverseResourceJournalKernel journal frameSession checkpoint operation outcome previous successor =
     withRootedFrameSessionKernel frameSession $ \attached _ _ _ frame _ _ _ _ _ ->
         if not attached
@@ -700,17 +863,20 @@ selectRootedResourceObservationsKernel store coordinates retained = do
         [row] -> Right row
         _ -> Left "rooted resource observation: duplicate retained resource"
 
--- | Select protected observations only through plan-derived probe identities.
--- This checks record identity, not backend readiness or grant authority.
+{- | Select protected observations only through plan-derived probe identities.
+This checks record identity, not backend readiness or grant authority.
+-}
 selectRootedProbeObservationsKernel ::
     ProtectedStore -> [RootProbeIdentity] -> [RootedResourceObservation] -> Either Text [RootedResourceObservation]
 selectRootedProbeObservationsKernel store identities =
-    selectRootedResourceObservationsKernel store
+    selectRootedResourceObservationsKernel
+        store
         [(plan, frame, operation) | identity <- identities, let (plan, frame, operation, _) = rootProbeIdentityCoordinatesKernel identity]
 
--- | Derive the complete ordered prerequisite set from the admitted node;
--- retained observations cannot add, omit or reorder its requirements. The
--- result establishes protected-record selection, not native backend readiness.
+{- | Derive the complete ordered prerequisite set from the admitted node;
+retained observations cannot add, omit or reorder its requirements. The
+result establishes protected-record selection, not native backend readiness.
+-}
 selectPlannedRootPrerequisitesKernel ::
     ProtectedStore ->
     ProjectPlan scope specDigest planId configId cfg ->
@@ -754,8 +920,9 @@ validateRootedResourceObservationInEntryKernel protected (RootedResourceObservat
                 | protectedRecordBytes record /= bytes -> Left "rooted resource observation: resource bytes changed"
                 | otherwise -> Right ()
 
--- | Require the exact plan-derived prerequisite to remain an owned protected
--- record at the observed physical version. This is not backend readiness.
+{- | Require the exact plan-derived prerequisite to remain an owned protected
+record at the observed physical version. This is not backend readiness.
+-}
 validateRootedProbePrerequisiteInEntryKernel ::
     ProtectedSession session -> RootProbeIdentity -> RootedResourceObservation -> IO (Either Text ())
 validateRootedProbePrerequisiteInEntryKernel protected identity observation@(RootedResourceObservation _ observedKey _ bytes) =
@@ -766,7 +933,8 @@ validateRootedProbePrerequisiteInEntryKernel protected identity observation@(Roo
             | otherwise -> case verifyExactResourceRecordBundleKernel plan frame operation bytes of
                 Left failure -> pure (Left failure)
                 Right bundle ->
-                    withVerifiedResourceRecordBundleKernel bundle
+                    withVerifiedResourceRecordBundleKernel
+                        bundle
                         (\_ _ _ -> validateRootedResourceObservationInEntryKernel protected observation)
                         (\_ _ _ _ _ _ _ -> pure (Left "rooted probe prerequisite: resource is released"))
   where
@@ -833,7 +1001,7 @@ record must still be the bound one and the native identity, including its
 conditional version, must be unchanged.
 -}
 recheckRootedClusterObjectKernel ::
-    Eq native =>
+    (Eq native) =>
     ProtectedStore ->
     ProjectPlan scope specDigest planId configId cfg ->
     RootedClusterObjectObservation native ->
@@ -853,8 +1021,9 @@ recheckRootedClusterObjectKernel store plan (RootedClusterObjectObservation iden
     sameRow (RootedResourceObservation storeA keyA versionA bytesA) (RootedResourceObservation storeB keyB versionB bytesB) =
         storeA == storeB && keyA == keyB && versionA == versionB && bytesA == bytesB
 
--- | Recover the owned generation only from the exact, still-current root row.
--- This is descriptive input to a native probe, not a readiness observation.
+{- | Recover the owned generation only from the exact, still-current root row.
+This is descriptive input to a native probe, not a readiness observation.
+-}
 observeRootedProviderGenerationInEntryKernel ::
     ProtectedSession session -> RootProbeIdentity -> RootedResourceObservation -> IO (Either Text Word64)
 observeRootedProviderGenerationInEntryKernel = observeRootedGenerationInEntryKernel RootProviderProbe "provider"
@@ -874,7 +1043,8 @@ observeRootedGenerationInEntryKernel family label protected identity observation
         pure $ do
             current
             bundle <- verifyExactResourceRecordBundleKernel plan frame operation bytes
-            withVerifiedResourceRecordBundleKernel bundle
+            withVerifiedResourceRecordBundleKernel
+                bundle
                 (\_ generation _ -> Right generation)
                 (\_ _ _ _ _ _ _ -> Left ("rooted " <> label <> " observation: resource is released"))
   where
@@ -899,28 +1069,32 @@ readRootedResourcePredecessorInEntryKernel protected frame plan operation =
 withRootedPreparedResourcePredecessorKernel ::
     RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
     RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    Text -> (Maybe ByteString -> IO (Either Text ())) -> IO (Either Text ())
+    Text ->
+    (Maybe ByteString -> IO (Either Text ())) ->
+    IO (Either Text ())
 withRootedPreparedResourcePredecessorKernel journal frameSession operation use =
     withRootedFrameSessionKernel frameSession $ \attached _ _ _ frame _ _ _ _ _ ->
-        if not attached then pure (Left "rooted operation journal: predecessor requires an attached frame") else do
-            selected <- withRootedOperationJournalKernel journal $ \store epoch session _fence permit pending ->
-                case lookup operation pending of
-                    Nothing -> pure (Left "rooted operation journal: predecessor has no prepared gate")
-                    Just gate -> do
-                        entered <- withProtectedEntry store $ \protected -> do
-                            live <- validateAllocatedBrokerEpochKernel protected epoch
-                            case live of
-                                Left failure -> pure (Right (Left (Text.pack (show failure))))
-                                Right () -> do
-                                    valid <- validatePreparedGateForSettlementKernel protected session gate permit
-                                    case valid of
-                                        Left failure -> pure (Right (Left (Text.pack (sessionErrorMessage failure))))
-                                        Right () -> Right <$> readRootedResourcePredecessorInEntryKernel protected frame (preparedGatePlan gate) (preparedGateOperation gate)
-                        pure $ case entered of
-                            Left failure -> Left (Text.pack (show failure))
-                            Right (Left failure) -> Left failure
-                            Right (Right predecessor) -> Right (permit, pending, predecessor)
-            either (pure . Left) use selected
+        if not attached
+            then pure (Left "rooted operation journal: predecessor requires an attached frame")
+            else do
+                selected <- withRootedOperationJournalKernel journal $ \store epoch session _fence permit pending ->
+                    case lookup operation pending of
+                        Nothing -> pure (Left "rooted operation journal: predecessor has no prepared gate")
+                        Just gate -> do
+                            entered <- withProtectedEntry store $ \protected -> do
+                                live <- validateAllocatedBrokerEpochKernel protected epoch
+                                case live of
+                                    Left failure -> pure (Right (Left (Text.pack (show failure))))
+                                    Right () -> do
+                                        valid <- validatePreparedGateForSettlementKernel protected session gate permit
+                                        case valid of
+                                            Left failure -> pure (Right (Left (Text.pack (sessionErrorMessage failure))))
+                                            Right () -> Right <$> readRootedResourcePredecessorInEntryKernel protected frame (preparedGatePlan gate) (preparedGateOperation gate)
+                            pure $ case entered of
+                                Left failure -> Left (Text.pack (show failure))
+                                Right (Left failure) -> Left failure
+                                Right (Right predecessor) -> Right (permit, pending, predecessor)
+                either (pure . Left) use selected
 
 {- | One root-owned frame session through its two durable states.
 
@@ -952,8 +1126,19 @@ data
         RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb
 
 -- A durable opening is retained directly, so an attachment cannot nest another attachment.
-data OpenedFrameFields verb = OpenedFrameFields
-    (ProjectVerb verb) Text Text Text [Text] Text Text Word64 RecordKey RecordVersion ByteString
+data OpenedFrameFields verb
+    = OpenedFrameFields
+        (ProjectVerb verb)
+        Text
+        Text
+        Text
+        [Text]
+        Text
+        Text
+        Word64
+        RecordKey
+        RecordVersion
+        ByteString
 
 type role RootedFrameSession nominal nominal nominal nominal nominal nominal nominal
 
@@ -1038,17 +1223,17 @@ withRootOpenedFrameSessionPathKernel direct runtime catalog store verb requested
                             use
                                 ( OpenedRootedFrameSession
                                     ( OpenedFrameFields
-                                    verb
-                                    rootPlanDigest
-                                    catalogIdentity
-                                    requestedFrame
-                                    path
-                                    (sessionTokenFor path)
-                                    openingStage
-                                    initialOrdinal
-                                    key
-                                    version
-                                    opened
+                                        verb
+                                        rootPlanDigest
+                                        catalogIdentity
+                                        requestedFrame
+                                        path
+                                        (sessionTokenFor path)
+                                        openingStage
+                                        initialOrdinal
+                                        key
+                                        version
+                                        opened
                                     )
                                 )
   where
@@ -1384,23 +1569,28 @@ withRootedFrameOpeningKernel runtime session store envelope request sign use =
                 (\_ _ _ _ _ _ _ -> postOpenOpening)
                 (\_ _ _ _ _ _ -> postOpenOpening)
                 (\_ _ _ _ _ _ -> postOpenOpening)
-        either
-            (Left . rootedFailure)
-            Right
-            (rootedOpenedResponseUnsignedKernel (childConfigDigest request) path token stage ordinal)
+        either (Left . rootedFailure) Right $ do
+            checkedDigest <- mkRequestDigest (childConfigDigest request)
+            checkedSession <- mkLifecycleSession token
+            checkedStage <- mkLifecycleStage stage
+            checkedOrdinal <- mkLifecycleOrdinal ordinal
+            rootedOpenedResponseUnsignedKernel checkedDigest path checkedSession checkedStage checkedOrdinal
 
     validateSignedOpening unsigned signedOpened = do
         response <- either (Left . rootedFailure) Right (rootedLifecycleResponseFromWireKernel signedOpened)
-        isOpened <- withRootedLifecycleResponseKernel response
-            (\_ _ _ _ _ _ -> Right True)
-            (\_ _ _ _ _ _ _ _ _ _ _ -> Right False)
-            (\_ _ _ _ _ _ _ _ -> Right False)
-            (\_ _ _ _ _ _ _ _ -> Right False)
-            (\_ _ _ _ _ _ _ _ -> Right False)
-            (\_ _ _ _ _ _ _ _ -> Right False)
-            (\_ _ _ _ _ _ _ _ -> Right False)
+        isOpened <-
+            withRootedLifecycleResponseKernel
+                response
+                (\_ _ _ _ _ _ -> Right True)
+                (\_ _ _ _ _ _ _ _ _ _ _ -> Right False)
+                (\_ _ _ _ _ _ _ _ -> Right False)
+                (\_ _ _ _ _ _ _ _ -> Right False)
+                (\_ _ _ _ _ _ _ _ -> Right False)
+                (\_ _ _ _ _ _ _ _ -> Right False)
+                (\_ _ _ _ _ _ _ _ -> Right False)
         require "the signed opening is not an Opened response" isOpened
-        require "the signed opening differs from the rendered Opened response"
+        require
+            "the signed opening differs from the rendered Opened response"
             (renderRootedLifecycleUnsignedResponseKernel response == unsigned)
 
     {- The sealed external ancestry uses the same grammar as the post-open
@@ -1648,13 +1838,17 @@ rootedEmptyFrameProofKernel ::
     RootedPlanCatalog scope rootPlanId brokerGeneration catalogId -> Text -> Either Text ()
 rootedEmptyFrameProofKernel catalog frame =
     case [ empty
-         | (child, empty) <- withRootedPlanCatalogEntriesKernel catalog (\plan _ _ _ (ChildFrameId child) _ _ _ _ _ _ ->
-            ( child
-            , all ((/= child) . plannedStepFrameIdKernel) (forwardKernel plan)
-                && case topologyDescentFromKernel (topologyKernel plan) child of
-                    Nothing -> True
-                    Just _ -> False
-            ))
+         | (child, empty) <-
+            withRootedPlanCatalogEntriesKernel
+                catalog
+                ( \plan _ _ _ (ChildFrameId child) _ _ _ _ _ _ ->
+                    ( child
+                    , all ((/= child) . plannedStepFrameIdKernel) (forwardKernel plan)
+                        && case topologyDescentFromKernel (topologyKernel plan) child of
+                            Nothing -> True
+                            Just _ -> False
+                    )
+                )
          , child == frame
          ] of
         [True] -> Right ()

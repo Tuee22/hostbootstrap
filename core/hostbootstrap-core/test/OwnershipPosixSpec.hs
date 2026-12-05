@@ -26,33 +26,25 @@ import Control.Exception (IOException)
 #endif
 import qualified Data.ByteString as ByteString
 import Data.Foldable (for_)
-import qualified Expect as OwnershipFixture
-import qualified Data.Text as Text
-import GHC.IO.Encoding (getFileSystemEncoding)
-import System.IO (hPutStrLn, stderr)
-import HostBootstrap.DocValidator (findRepoRoot)
-import qualified SourceGuard
-import SealedExportInventory (pinnedPrivateExportLists)
-import qualified HostBootstrap.Ownership.Manifest as Manifest
-import HostBootstrap.Ownership.Clause (Bound)
-import HostBootstrap.Ownership.Remainder (releaseManifestRemainder)
-import HostBootstrap.Ownership.Row (ownershipRowForHost)
-import HostBootstrap.Ownership.Tape (RecordSubject (..), recordTape, publishFreshRecord, publishBoundRecord)
-import HostBootstrap.Protected (mkRecordKey, openProtectedStore, withProtectedEntry)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import qualified Network.Socket as Socket
+import qualified Data.Text as Text
 import Expect (assertOwnershipReleaseOnDeath, expectOccupied, expectOwned, expectProbeFailure, runOwnershipLockProbe)
+import qualified Expect as OwnershipFixture
+import GHC.IO.Encoding (getFileSystemEncoding)
+import HostBootstrap.DocValidator (findRepoRoot)
+import HostBootstrap.Ownership.Clause (Bound)
+import qualified HostBootstrap.Ownership.Manifest as Manifest
 import HostBootstrap.Ownership.Object (
     ObjectIdentity,
     ObjectKind (OwnedDirectory),
     OwnershipFault (OwnershipConflict, OwnershipMalformed, OwnershipOccupied, OwnershipProbeFailed, OwnershipUnsupported),
  )
 import HostBootstrap.Ownership.Posix (
+    posixObserveOwnershipManifest,
+    posixObserveOwnershipManifestAt,
     posixOwnershipCapabilities,
     posixOwnershipRow,
     posixOwnershipSupported,
-    posixObserveOwnershipManifest,
-    posixObserveOwnershipManifestAt,
     posixReleaseManifestEntry,
  )
 import HostBootstrap.Ownership.Primitive (
@@ -68,14 +60,22 @@ import HostBootstrap.Ownership.Primitive (
         rowRemoveObject,
         rowSyncParent
     ),
-    withOwnershipRow,
+    bindOwnedIdentity,
+    createOwnedDirectory,
     enterOwnedObject,
     recordOwnedOrigin,
-    createOwnedDirectory,
-    bindOwnedIdentity,
+    withOwnershipRow,
  )
-import System.Directory (createDirectory, createFileLink, doesFileExist, doesPathExist, getCurrentDirectory, doesDirectoryExist, renameDirectory, renameFile, removeFile, removeDirectory)
+import HostBootstrap.Ownership.Remainder (releaseManifestRemainder)
+import HostBootstrap.Ownership.Row (ownershipRowForHost)
+import HostBootstrap.Ownership.Tape (RecordSubject (..), publishBoundRecord, publishFreshRecord, recordTape)
+import HostBootstrap.Protected (mkRecordKey, openProtectedStore, withProtectedEntry)
+import qualified Network.Socket as Socket
+import SealedExportInventory (pinnedPrivateExportLists)
+import qualified SourceGuard
+import System.Directory (createDirectory, createFileLink, doesDirectoryExist, doesFileExist, doesPathExist, getCurrentDirectory, removeDirectory, removeFile, renameDirectory, renameFile)
 import System.FilePath ((</>))
+import System.IO (hPutStrLn, stderr)
 import System.IO.Temp (withSystemTempDirectory)
 #ifndef mingw32_HOST_OS
 import System.IO.Temp (withTempDirectory)
@@ -139,7 +139,7 @@ declarationTests =
                 posixOwnershipSupported
     , testCase "the occupied assertion refuses other fault constructors" $
         mapM_
-            (\fault -> do
+            ( \fault -> do
                 refused <- try (expectOccupied "the occupied assertion" (Left fault :: Either OwnershipFault ()))
                 case (refused :: Either HUnitFailure ()) of
                     Left _ -> pure ()
@@ -487,9 +487,10 @@ manifestSourceGuard = do
     current <- getCurrentDirectory
     root <- findRepoRoot current >>= maybe (assertFailure "could not find repository root") pure
     source <- readFile (root </> "core" </> "hostbootstrap-core" </> "internal" </> "ownership" </> "HostBootstrap" </> "Ownership" </> "Posix.hs")
-    clauses <- mapM
-        (\name -> either assertFailure pure (SourceGuard.haskellDefinitionClauseTokens name source))
-        ["posixObserveOwnershipManifest", "posixObserveOwnershipManifestAt", "manifestEntryStatusAt", "manifestLinkTargetAt"]
+    clauses <-
+        mapM
+            (\name -> either assertFailure pure (SourceGuard.haskellDefinitionClauseTokens name source))
+            ["posixObserveOwnershipManifest", "posixObserveOwnershipManifestAt", "manifestEntryStatusAt", "manifestLinkTargetAt"]
     let tokens = concat (concat clauses)
     mapM_
         (\forbidden -> assertBool ("ambient manifest lookup returned: " <> forbidden) (forbidden `notElem` tokens))
@@ -565,7 +566,6 @@ expectManifestRefusal root = do
     entry <- either (assertFailure . show) pure (Manifest.mutableManifestEntry "entry" identity 0o600)
     posixReleaseManifestEntry root identity entry >>= (@?= refused)
 
-
 -- The root is created and identity-bound through the real selected kernel row.
 -- No test manufactures a Bound token or supplies substitute primitives.
 withBoundManifestRoot :: FilePath -> (forall session object. FilePath -> Bound session object -> IO ()) -> IO ()
@@ -576,11 +576,13 @@ withBoundManifestRoot fixture use = do
         let tree = fixture </> "tree"
             tape = recordTape session (RecordSubject "manifest root origin" "manifest root binding")
         result <- enterOwnedObject ownershipRowForHost session tree $ \entered -> do
-            recorded <- recordOwnedOrigin ownershipRowForHost entered OwnedDirectory (publishFreshRecord tape key)
-                >>= OwnershipFixture.expectRight
+            recorded <-
+                recordOwnedOrigin ownershipRowForHost entered OwnedDirectory (publishFreshRecord tape key)
+                    >>= OwnershipFixture.expectRight
             identity <- createOwnedDirectory ownershipRowForHost recorded >>= OwnershipFixture.expectRight
-            bound <- bindOwnedIdentity ownershipRowForHost recorded identity (publishBoundRecord tape key)
-                >>= OwnershipFixture.expectRight
+            bound <-
+                bindOwnedIdentity ownershipRowForHost recorded identity (publishBoundRecord tape key)
+                    >>= OwnershipFixture.expectRight
             use tree bound
             pure (Right ())
         OwnershipFixture.expectRight result
@@ -631,7 +633,8 @@ manifestRemainderTests =
             renameFile (tree </> "file") (fixture </> "parked-file")
             ByteString.writeFile (tree </> "file") "replacement bytes"
             replacement <- retainedManifestEntry tree "file"
-            assertBool "both live files have distinct identities"
+            assertBool
+                "both live files have distinct identities"
                 (Manifest.manifestEntryIdentity entry /= Manifest.manifestEntryIdentity replacement)
             releaseManifestRemainder bound entry >>= expectOccupied "replacement manifest remainder"
             retainedManifestEntry tree "file" >>= (@?= replacement)
@@ -691,27 +694,45 @@ manifestRemainderTests =
             exposed <- OwnershipFixture.expectRight (SourceGuard.effectiveMainExposedModules description)
             let remainderModule = "HostBootstrap.Ownership.Remainder"
             assertBool "the composition is not a main-library reexport" (notElem remainderModule exposed)
-            private <- maybe (assertFailure "the private ownership library is absent") pure
-                (SourceGuard.namedStanza "library ownership-internal" description)
-            assertBool "the private ownership library exposes the composition internally"
+            private <-
+                maybe
+                    (assertFailure "the private ownership library is absent")
+                    pure
+                    (SourceGuard.namedStanza "library ownership-internal" description)
+            assertBool
+                "the private ownership library exposes the composition internally"
                 (elem remainderModule (SourceGuard.fieldModules "exposed-modules" private))
-            expected <- maybe (assertFailure "the private export pin is absent") pure
-                (lookup remainderModule pinnedPrivateExportLists)
+            expected <-
+                maybe
+                    (assertFailure "the private export pin is absent")
+                    pure
+                    (lookup remainderModule pinnedPrivateExportLists)
             SourceGuard.moduleExportTokens remainderModule source @?= Just (SourceGuard.haskellTokens expected)
             tokens <- OwnershipFixture.expectRight (SourceGuard.haskellDefinitionTokens "releaseManifestRemainder" source)
             let before = takeWhile (/= "reobserveOwnedIdentity") tokens
             for_ ["clauseRefusal", "ClauseRelease", "ClauseRecord", "rowCapabilities"] $ \name ->
                 assertBool ("the actual producer checks " <> name <> " before IO") (elem name before)
             length (filter (== "clauseRefusal") before) @?= 2
-            for_ ["reobserveOwnedIdentity", "releasableEvidence", "originRecordKind",
-                  "OwnedDirectory", "originRecordOrigin", "OriginAbsent", "posixReleaseManifestEntry"] $ \name ->
-                assertBool ("the bound-root release retains " <> name) (elem name tokens)
+            for_
+                [ "reobserveOwnedIdentity"
+                , "releasableEvidence"
+                , "originRecordKind"
+                , "OwnedDirectory"
+                , "originRecordOrigin"
+                , "OriginAbsent"
+                , "posixReleaseManifestEntry"
+                ]
+                $ \name ->
+                    assertBool ("the bound-root release retains " <> name) (elem name tokens)
             SourceGuard.countHaskellIdentifier "recordReportedOrigin" source @?= 0
     ]
 
 remainderCase :: TestName -> (FilePath -> IO ()) -> TestTree
 remainderCase name body =
-    conditionalCase ["OwnershipPosixSpec", "manifest remainder"] posixOwnershipSupported name
+    conditionalCase
+        ["OwnershipPosixSpec", "manifest remainder"]
+        posixOwnershipSupported
+        name
         (withSystemTempDirectory "hb-remainder" body)
         (withSystemTempDirectory "hb-remainder" expectManifestRefusal)
 
@@ -742,13 +763,16 @@ rawManifestTests =
     , testCase "relative path grammar is POSIX bytes on every gate host" $ do
         identity <- either (assertFailure . show) pure (OwnershipFixture.kernelIdentityWords 1 2)
         mapM_
-            (\path -> Manifest.mutableManifestEntry path identity 0o600
-                @?= Left (OwnershipMalformed "an ownership manifest path is not canonical and relative"))
+            ( \path ->
+                Manifest.mutableManifestEntry path identity 0o600
+                    @?= Left (OwnershipMalformed "an ownership manifest path is not canonical and relative")
+            )
             ["", "/", "/x", "../x", "x/../y", "./x", "x/", "x//y", "x\0y", "x\ry", "x\ny"]
         mapM_
-            (\path -> do
+            ( \path -> do
                 entry <- either (assertFailure . show) pure (Manifest.mutableManifestEntry path identity 0o600)
-                Manifest.manifestEntryPath entry @?= path)
+                Manifest.manifestEntryPath entry @?= path
+            )
             ["profile/colima.yaml", ByteString.singleton 255, "directory/" <> ByteString.singleton 255, "C:\\relative"]
     , rawManifestCase "one raw tree renders identically under ASCII and UTF-8 child filesystem locales" rawManifestLocaleCase
     , rawManifestCase "raw-name cleanup removes exact files directories links and sockets" rawManifestRemovalCase
@@ -759,7 +783,10 @@ rawManifestTests =
 
 rawManifestCase :: TestName -> (FilePath -> IO ()) -> TestTree
 rawManifestCase name body =
-    conditionalCase ["OwnershipPosixSpec", "raw manifest bytes"] posixOwnershipSupported name
+    conditionalCase
+        ["OwnershipPosixSpec", "raw manifest bytes"]
+        posixOwnershipSupported
+        name
         (withSystemTempDirectory "hb-raw" body)
         (withSystemTempDirectory "hb-raw" expectManifestRefusal)
 
@@ -1030,7 +1057,6 @@ expectRowRefusal root = do
         >>= expectUnsupported "link without replacing"
     onRow (\row -> rowRemoveObject row target) >>= expectUnsupported "remove an object"
     onRow (\row -> rowSyncParent row target) >>= expectUnsupported "sync a parent directory"
-
 
 #ifndef mingw32_HOST_OS
 createFifo :: FilePath -> IO ()

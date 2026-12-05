@@ -13,16 +13,16 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import HostBootstrap.Cluster.Backend (releaseRecordedClusterExposureFenced, releaseRetainedClusterFenced)
+import HostBootstrap.Command.Child.Reverse.Internal (coreManagedReverseKernel, recoveryProfileNameKernel)
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Handoff (HandoffBinding, handoffErrorMessage, handoffScope, takeHandoffFrame)
 import HostBootstrap.Handoff.Rooted (RootedReverseObservation (..), RootedReverseResource (..), renderRootedReverseObservationKernel)
 import HostBootstrap.HostConfig (HostConfig)
-import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence, preparedGateOperation, preparedGatePlan)
 import HostBootstrap.Lifecycle.Execution.Internal (ExecutionNode (..))
+import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence, preparedGateOperation, preparedGatePlan)
 import HostBootstrap.Lifecycle.ResourceRecord (renderRecoveredResourceReleaseKernel)
 import HostBootstrap.ProjectPlan (ProjectPlan, projectPlanProjectName, renderSnapshot, stablePlanSnapshotDigest, stablePlanSnapshotRoot)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot, canonicalProjectRootPath)
-import HostBootstrap.Command.Child.Reverse.Internal (coreManagedReverseKernel, recoveryProfileNameKernel)
 import HostBootstrap.Step (TeardownOutcome (TeardownRefused, TeardownReleased))
 import HostBootstrap.Teardown (LocalWork, localWorkAction, localWorkKey, localWorkPolicy, teardownErrorMessage, teardownObservationsFromWire)
 
@@ -63,7 +63,8 @@ runCoreManagedReverse ::
     IO TeardownOutcome
 runCoreManagedReverse root context plan host gate local
     | preparedGatePlan gate /= stablePlanSnapshotDigest (renderSnapshot plan)
-        || preparedGateOperation gate /= localWorkKey local || preparedGateFence gate == 0
+        || preparedGateOperation gate /= localWorkKey local
+        || preparedGateFence gate == 0
         || Context.project context /= projectPlanProjectName plan
         || canonicalProjectRootPath root /= stablePlanSnapshotRoot (renderSnapshot plan) =
         pure (TeardownRefused "the reverse action has no matching prepared operation fence")

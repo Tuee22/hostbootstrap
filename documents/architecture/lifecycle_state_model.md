@@ -79,17 +79,6 @@ boundary described below.
 
 These boundaries fall short of the contracts below:
 
-- `PreparedGate` has three producers. The two production mints are `withPreparedGate` in
-  [Lifecycle.Session](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs) (the root's journal
-  admission) and the frame executor's local reification in
-  [Lifecycle.FrameExecutor](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/FrameExecutor.hs), both
-  through the package-private `mintPreparedGate`. The third, `recordDurableUnknown`, is exported unchecked from
-  the Cabal-exposed [Lifecycle.Prepared](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Prepared.hs)
-  and has no caller under `src/`. A holder of a `ProtectedSession` can call it with a record key and coordinates
-  of its own choosing, so a gate does not by itself prove that the interpreter's journal admission prepared that
-  operation. The [recursive lifecycle command phase](../../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md)
-  owns this gap, because the producer's remaining callers and its compile-fail boundary live in files that
-  phase and the providers phase introduce.
 - The migration brackets in `Lifecycle.Mode` described under [Recovery and migration](#recovery-and-migration)
   have no command caller: a Production `up` never freezes a revision, and no Production recovery path
   dispatches on an incomplete or completed migration. The only revision-kind dispatcher is the Harness
@@ -153,6 +142,15 @@ the plan kernel alone owns the canonical encoder.
 Provider probe descriptions are included in each step's canonical bytes. They describe the target and
 grant no authority or readiness evidence. Version 9 snapshots are refused before callbacks or protected
 record mutation; they are not silently reinterpreted as version 10.
+Canonical snapshot version 11 records each descent with its destination frame, so configless recovery reads
+the parent edges directly and refuses conflicting parents, undeclared destinations, cycles, and a root that
+has a parent. Version 10 remains admitted for recovery and keeps its linear interpretation.
+Recovery therefore keeps a shared parent for any number of child frames, independent of step order: two
+destinations declared from one frame both recover that frame as their parent, and a frame named as the
+destination of two different frames refuses as having conflicting parents. The forward step algebra still
+admits one descent per frame and computes each destination from the chain order, so a plan that declares
+sibling frames is not yet expressible; the [recovery and migration phase](../../DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md)
+owns that change, and the sibling cases in `RecoverySpec` exercise the recovery reader over altered snapshots.
 The bare live-gate plan supplies its Direct provider description to both the plan declaration and
 the backend constructor, so the recorded target and the target used for provisioning share one source.
 The demo's root VM plan likewise retains the selected Incus, Lima, or WSL2 target and its canonical
@@ -451,8 +449,8 @@ fence and gate fields; numeric admission is separate from their text transport.
 Prepared and Session share tab-separated UTF-8 field transport, preserving exact field spelling without
 trimming. Strict decoding returns `[]` for malformed UTF-8. The round-trip domain is a nonempty list of
 delimiter-free fields: empty bytes cannot distinguish an empty list from one empty field. `encodeFields`
-has no refusal channel and performs no generic separator validation. The low-level `recordDurableUnknown`
-writer still accepts caller-supplied fields; this transport change does not close its admission gap.
+performs text transport. The private fixture writer uses that encoding to seed caller-selected phase
+fields for adversarial tests.
 
 Eligible prepare and recovery-abandon writes require a canonically decoded recorded fence and attempt.
 Missing, invalid or noncanonical required fields return `SessionRecordCorrupt "operation record"`
@@ -1130,8 +1128,11 @@ activation details.
 
 ## Recovery and migration
 
-Recovery opens the exact recorded scope and plan. Abandoned Harness run recovery opens it under a fresh broker
-generation. Production recovery of an existing bound run, and convergence of a committed reverse-root
+Recovery opens the exact recorded scope and plan. Abandoned Harness run recovery reads the bound lease,
+snapshot, invocation disposition, and exact retained Harness mode inside one protected entry before
+allocating a fresh broker. A Production acknowledgment in the Harness invocation record refuses Harness
+recovery. A recorded Closing epoch resumes only its retained close.
+Production recovery of an existing bound run, and convergence of a committed reverse-root
 transition, instead reopen the recorded generation through the package-private
 `withReifiedAllocatedBrokerEpochKernel`, whose only caller is `Lifecycle.Mode`: it yields a fresh-phantom
 `BrokerEpoch` only for a nonzero recorded value equal to the installed project's current protected allocation
@@ -1140,9 +1141,64 @@ counter. A recorded number therefore reopens only the generation that is still a
 resource records are strictly decoded and rebound through verified evidence; serialized receipts and old
 broker handles are not live authority. Rehydration verifies every member while the same protected store is
 entered and yields an all-or-nothing set with separate owned and released cases.
+Resource record keys distinguish the frame and resource coordinates even when their concatenated text
+would match. Verification reports the invalid field or framing condition before it issues a receipt or
+tombstone.
+The handle's phase index fixes the canonical settled phase. A managed transition carries the source
+phase from its verified advance, and a release records the last owned phase with a released disposition.
+Within the invocation, the release replaces the owned carrier entry. The writer retains the exact
+predecessor and release bytes for publication. Dependent nodes can open managed handles and
+ownership receipts only from owned carrier entries.
+For recovery, the bound snapshot determines the complete resource membership. The protected
+fold verifies every canonical member against that snapshot and its store key. It hashes the
+domain, plan digest, and member bytes ordered by frame and resource. An empty set still binds to
+one plan. A stored digest-only snapshot cannot supply membership.
+The same protected entry compares each member's disposition with the newest committed
+ownership outcome for its journal operation. An operation without a committed outcome still
+needs recovery to determine what its interrupted effect did. Recovered teardown records the
+exact completed release in the journal before publishing the released member. The next fold
+can finish an interrupted publication from that exact predecessor. A later generation
+retains its own member.
+Rehydration rereads the protected bytes of every member against the verified set before it
+binds the set to a recovery broker. A missing or changed member prevents the callback from
+opening any handle, receipt, or released tombstone. The broker must match the current
+allocation of that store.
+The owned handle retains the verified set's plan digest, which supplies the durable key
+and bytes for recovered release. Only the owned branch supplies a release receipt.
+
+Completed migration reconstructs a fresh local plan identity under the persisted plan
+digest. The recovery profile must name the committed migration key, and the supplied
+config and drafts must reproduce the canonical candidate.
+Freeze checks the derived candidate key, current lease epoch, revision, and resource
+membership before settling sessions or changing the lease. A retry for the same frozen
+key and set digest keeps the lease and revision records intact.
+Frozen resume and down or destroy cancellation check the recorded revision key before
+using the lease. Cancellation restores the old binding and records the normal revision.
+A retry against that exact restored binding and normal revision leaves the records intact.
+The migration commit publishes the migrated lease and completed revision through the
+Production redo coordinator. Ordinary admission completes a partly applied descriptor
+before reading either record. Completed recovery checks the caller's bound spec, plan,
+and broker epoch against the durable lease.
+Activation checks the rebound resource-set digest before settling old sessions. It
+closes those sessions before admitting the new revision. A stale prepare sees the
+superseded fence before its expired permit can reach the journal write.
+The predecessor and successor retain the same ownership receipt.
+
+Configless frame recovery selects each owned member's reverse adapter by the
+operation and frame recorded in the verified snapshot, including projected
+operations. The ownership receipt must name that plan operation or one of
+its qualified calls. The core admits preserve, core-managed, project-managed,
+and step-declared at revision 1. Frame recovery refuses a missing operation
+adapter, and released members expose only their tombstones. The single-adapter
+recovery wire is available for a child with one distinct frame adapter.
+
 
 Migration first constructs a prospective new plan from the scope-correct codec, wire, validated configuration,
 and hidden non-empty drafts. It persists the canonical candidate snapshot before freezing the old revision.
+The migration profile requires a fresh Production Up lease, the same broker as the held mode, and a
+verified snapshot with that lease's run and both digests. Existing and migrated leases refuse profile
+creation. The verified snapshot retains its run key from the protected record address for the runtime
+comparison.
 The barrier binds the complete verified resource set and both plan digests. Activation requires the complete
 settled set and exact current lease/snapshot lineage. Partial publication remains frozen and recoverable;
 conflicting candidate bytes or incomplete membership never activate a mixed revision.
@@ -1154,6 +1210,22 @@ The exact exported migration and recovery operations live in `Lifecycle.Mode`; `
 `Lifecycle.Transaction` own their journal and redo mechanics. Migration is Production-only. These brackets are
 library operations with no command caller, and [Current Status](#current-status) records what does not yet reach
 them.
+
+### Role receipts
+
+A service role's acquisitions are durable before they are acknowledged. `runRoleLifecycle` writes a receipt record to
+the protected store in state `unknown` before each `engineAcquire`, moves it to `owned` when the acquisition is
+acknowledged, and deletes it when Drain releases the resource; a failed release keeps it with the failure text.
+`roleReceiptSet` reads every instance's receipts for one signed role-plan digest, frame, and service without the
+process that wrote them, so an instance killed before Drain leaves an enumerable set rather than an unrecorded one. When the next `service run` finds a contradictory admission row for its instance,
+`settleRoleReceipts` releases each receipt through the definition's backend and deletes it; only after every receipt
+settles is the row replaced with the matching reservation and admission retried once. An unsettled resource refuses the
+run, naming it, before Prereq. Under `RequiresGenerationLease`, once the liveness lock admits the run and before Prereq,
+`runRoleLifecycle` advances the durable fence generation of the service and frame by compare-and-swap
+(`roleFenceGeneration` reads it); a non-exclusive row neither advances nor creates it. A run reads the generation when Serve begins; each later
+per-call prepare re-reads it and is refused, publishing nothing, once a later instance has advanced it. Recovery also settles each predecessor instance's unknown journal records: a
+durable write whose file matches the sealed digest becomes `done`, any other becomes `failed`, and an unknown call or
+work record has no reprobe and refuses the run by name.
 
 ## Neutral execution packages
 
@@ -1288,14 +1360,87 @@ A version-4 effect-bearing gate package codec now carries the same
 fenced coordinates plus the phase and digest, with bounded canonical fields. A private forward grant route can
 package those committed coordinates after rechecking its prerequisites; the production routed producer and
 consumer still use version 3 until their adoption sprints.
-A bounded ordered effect-proposal codec describes operation keys, unknown phases and call digests; it does
-not itself authorize a write or an effect. The executing-frame preflight and authenticated request route that
-would supply these proposals are still outstanding. Steps can now retain a pure `HostConfig`-based preflight
-separately from their effectful actions; a missing declaration remains explicit. The current declaration is
-not yet supplied with backend realization evidence or used by the routed lifecycle. The plan-bound projection
+A bounded ordered effect-proposal codec describes operation keys, unknown phases and call digests. The
+rooted next-node request can carry the canonical proposal within the bytes bound to its signed response.
+The root checks the request's current session position and ordered node operations before journaling
+the supplied effects. A routed child evaluates its admitted node's declaration before requesting a gate
+and checks the signed phase and call digest against the proposal before running the callback.
+A step's pure preflight receives the executing frame's
+`HostConfig` and the admitted node's ordered operation keys. A missing declaration remains explicit, and
+a declaration can refuse when its runtime inputs cannot identify the backend. Bare and demo provider
+steps describe the initial reservation from their retained backend inputs. Bare Direct and the demo's
+Direct, Incus, Lima, and WSL2 paths carry a Provisioned settlement before requesting the separately
+prepared boot call. The Running settlement cites that durable predecessor. The journal can prepare a
+different effect from its exact live predecessor in a single update under the same fence. The root-local
+interpreter evaluates the preflight before preparing the node. It persists any carried predecessor resource
+settlement in the guarded entry and retains the successor gate and permit for the final observation. The
+local interpreter and routed root retain a previously committed target when it is byte-for-byte the
+owned successor of that same predecessor, with the exact phase and next observation version. The
+backend still has to confirm readiness under the new gate. The settlement wire binds a successful
+observation to one successor proposal and the digest of the previous signed gate package.
+The coordinator admits the canonical managed phase pair on that successor request.
+At the current prepared position, the root can persist the supplied resource settlement and commit the
+successor before signing the paired Prepared reply. The frame checks the reply against its current
+request and exact effect and retains the signed gate package for the next request. The step replaces its
+own gate only after its interpreter service returns a newer attempt and journal version under the same
+fence for the requested phase and call digest. The routed child binds the continuation to the
+previous signed gate package and advances its frame to the successor response before returning to the
+step. The final settlement echoes that updated position. A plan-derived operation descriptor classifies
+acquisition, verified foreign adoption, and managed transitions. It retains the exact phase names
+for a managed transition. Prepare requires a bound effect and compares its phase and call digest with the
+descriptor before probing dependencies. A running step can request a local successor from its own
+checked phase transition. The shipped and demo provider boot successors request the
+Provisioned-to-Running transition before invoking readiness. A managed transition coordinate
+length-frames the source phase and retains the target phase independently of the backend digest.
+The existing signed envelopes carry
+the coordinate as their phase field. The journal keeps the base unknown name, call digest, source
+and target in the operation row, and settlement checks the pair reconstructed from that row.
+Recovery can read historical rows without both phase coordinates. A managed adapter requires both
+coordinates before preparation.
+An operation whose call depends on runtime inputs can record a distinct pending effect. The
+pending gate can advance to an exact acquisition, adoption or managed phase call under the same
+fence. It cannot authorize a resource settlement or successful outcome. Only a definite step
+failure can close it before its call is known.
+The local interpreter lets the step bind its own pending operation or one it has taken from the
+declared projections. The typed request uses the plan-derived operation descriptor. The
+interpreter retains the successor permit, and the runtime retains the verified gate for the
+corresponding settlement.
+For a routed step, the root verifies the pending operation against the current node and its
+declared projections. It checks the digest of the exact retained package and requires an
+empty resource observation for that operation before binding the concrete call. The signed
+reply preserves the other packages and replaces only the operation that advanced.
+The child checks the retained package for the requested operation, the exact call in the signed
+reply and the unchanged bytes of every other package. It advances its frame position and retains
+the verified packages before returning the chosen gate to the action. The action settles from
+that latest signed position.
+Bare Kind and the demo's Kind and NVKind nodes bind their pending acquisition from the admitted
+cluster ownership identity, placement, budget and rendered configuration digest. The final gate
+supplies the observation version used by cluster reconciliation before the adapter runs.
+The chart workload binds its call from the admitted artifact, image, values and activation
+revision. It derives the observation version from the bound gate and still rechecks the exact
+ready cluster before the backend call. Callers with an independently prepared gate can derive the
+same cluster digest from the bound configuration and the chart coordinates from the admitted workload
+and canonical values.
+Incus, Lima and WSL2 copy-source declare their share and guest-alias effects pending. The share
+binds its provider realization and exact host and guest paths. After the share settles, the
+taken alias projection binds its own call with that settled share generation. Both adapters use
+the observation version from the gate that names their call.
+WSL2 applies the global wall through the host wall authority, then registers its distribution
+through the prepared guest-VM backend. The readiness call uses the same checked transition
+as the other VM backends.
+Provider readiness, stop, and delete can describe the exact journal coordinates from the managed
+handle and the planned transition before entering preparation. The Incus live fixture publishes
+those coordinates before calling the adapter. It also records the reservation digests for provision,
+share, and alias using the retained backend, share, and alias inputs.
+The legacy wire and journal rows remain readable for unmigrated routes. The plan-bound projection
 checks that proposed operation keys exactly match the admitted node and projections, then retains the canonical
 proposal under the plan identity. It is descriptive and grants no gate authority; canonical snapshot bytes are
 unchanged. The eventual signed request and preparation check must bind the actual effect.
+
+The checked journal in `Lifecycle.Session.withPreparedGate` mints production gates after re-reading
+the committed operation. The routed `gateFor` in `Lifecycle.FrameExecutor` reconstructs a gate from
+a verified signed package for the admitted node. The Cabal-private `Prepared.Fixture` writer is used
+by the store-backed tests and the live-provider fixture.
 
 **A prepared gate has one commitment.** Its six fields — plan, operation, session, fence, attempt and
 journal version — are projected once, beside the gate itself, and committed by length-framing each field
@@ -1452,12 +1597,9 @@ entry. The generic phase case also counts fresh snapshot observations and requir
 transition and gate refusals before probing. These controls establish static preparation behavior,
 not a live backend's observations.
 
-The recorded-phase acknowledgement control uses the existing public `Prepared.recordDurableUnknown`
-producer to write a committed record and mint its matching physical-version gate. Its exact category
-refusal therefore cannot be satisfied by an old gate's stale-version error. This adversarial fixture
-adds no producer and does not close the [separate producer gap](#current-status). Unknown future phases
-needed by recovery tests are seeded directly as stamped records instead of being acknowledged as lawful
-outcomes.
+The recorded-phase acknowledgement control uses the private `recordDurableUnknown` fixture to write
+a committed record and mint its matching physical-version gate. The matching version makes the refusal
+exercise the recorded phase check. Recovery tests seed unknown future phases directly as stamped records.
 
 Ordered permit controls leave a committed operation and an Open session after preparation and
 acknowledgement return P2. Closing with retained P1 refuses its exact stale version without changing
@@ -1542,6 +1684,11 @@ timeouts, have no captured run. After a command completes, the ownership driver 
 and both streams even if the second standing check refuses; the public wrapper preserves that
 capture through its subsequent toolchain check. The descriptive result reports those later
 failures without granting renewed ownership or retry authority.
+
+The Colima acquisition and cleanup preparations can select a gate after deriving the exact operation
+key, unknown phase and call digest from the admitted wall or retained cleanup authority. The selector
+receives the wall fence. Preparation checks the returned gate against the fence and the operation before
+it constructs the opaque adapter call.
 
 Colima teardown keeps its semantic release identity separate from the current prepared transition.
 The stable backend invocation digest binds the cleanup call, plan, operation and wall fence.

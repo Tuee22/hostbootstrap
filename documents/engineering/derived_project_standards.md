@@ -64,26 +64,10 @@ authority side effects: it takes Production mode and lease authority as an effec
 [the core library's current status](../architecture/hostbootstrap_core_library.md#current-status)). The `.dhall` carries **parameters + context + witness**, never the shape — each binary
 verifies it is in the frame its `.dhall` describes, or fails fast.
 
-The binary extends `hostbootstrap-core`'s command tree rather than re-implementing core verbs:
-
-```haskell
-import HostBootstrap.CLI
-  ( addForwardChildPlan, addServices, addSteps, finalizeProjectSpec, projectSpec
-  , runHostBootstrapCLI )
-import System.Exit (die)
-
-main :: IO ()
-main = do
-  let builder =
-        addForwardChildPlan appForwardChildPlan
-          ( addSteps appSteps
-              ( addServices appServices
-                  (projectSpec appTestSuite appCheckCode appArtifacts appTestCodec appTestInit appAssemble)
-              )
-          )
-  spec <- either (die . show) pure (finalizeProjectSpec builder)
-  runHostBootstrapCLI "app" spec
-```
+The binary extends `hostbootstrap-core`'s command tree rather than re-implementing core verbs. Its `main` builds a spec by
+applying `addForwardChildPlan`, `addSteps` and `addServices` to a `projectSpec`, finalizes it with `finalizeProjectSpec`,
+and hands the result and the program name to `runHostBootstrapCLI`; the worked consumer is
+[`demo/app/Main.hs`](../../demo/app/Main.hs).
 
 `projectSpec` takes the project's test suite, code-check action, schema artifacts, test codec,
 `psTestInit`, and the single scope-aware restricted `psAssemble`. `addSteps`, `addArtifacts`,

@@ -38,18 +38,17 @@ import HostBootstrap.Config.Class (
     ProjectCfg (withProductionProjectCodec),
     pureConfigAssembly,
  )
-import qualified HostBootstrap.Config.Schema as Schema
 import HostBootstrap.Config.Fields (
-    ScopeKind (ProductionScope),
     decodeRoleWire,
     inspectLocalContext,
     renderRoleWire,
     renderValidatedServiceRequest,
  )
+import qualified HostBootstrap.Config.Schema as Schema
 import HostBootstrap.Config.Vocab (Production)
 import HostBootstrap.Context
 import HostBootstrap.DocValidator (findRepoRoot)
-import HostBootstrap.Harness (Case (Case), CaseLifecycle (AssertOnce), CaseResult (Pass), TestSuite (TestSuite), mkCaseId)
+import HostBootstrap.Harness (AssertionVerdict (AssertionPass), Case (Case), CaseLifecycle (AssertOnce), TestSuite (TestSuite), mkCaseId)
 import HostBootstrap.Lifecycle.Context (
     LifecycleContextError (..),
     lifecycleContextErrorMessage,
@@ -125,6 +124,7 @@ import HostBootstrap.Step (
     mkStepPlan,
  )
 import qualified SourceGuard
+import PrivateFile (writePrivateFile)
 import System.Directory (doesFileExist, getCurrentDirectory, removeFile, withCurrentDirectory)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure))
@@ -177,7 +177,7 @@ withRestoredFiles paths action = do
         bytes <- if present then Just <$> ByteString.readFile path else pure Nothing
         pure (path, bytes)
     restore (path, Nothing) = removeIfPresent path
-    restore (path, Just bytes) = ByteString.writeFile path bytes
+    restore (path, Just bytes) = writePrivateFile path bytes
 
 removeIfPresent :: FilePath -> IO ()
 removeIfPresent path = do
@@ -283,7 +283,7 @@ executableProjectName = normalizeExecutableIdentity <$> getExecutablePath
 
 passingSuite :: TestSuite
 passingSuite =
-    TestSuite (pure (Right ())) (\_ _ -> pure ()) [Case (either (error . show) id (mkCaseId "ok")) AssertOnce] (\_ _ -> pure Pass) (pure ())
+    TestSuite (pure (Right ())) (\_ _ -> pure ()) [Case (either (error . show) id (mkCaseId "ok")) AssertOnce] (\_ _ -> pure AssertionPass) (pure ())
 
 tests :: TestTree
 tests =
@@ -1651,35 +1651,41 @@ lifecycleContextAdmissionTests =
 
 lifecycleContextErrorRows :: [(String, LifecycleContextError, String)]
 lifecycleContextErrorRows =
-    [ ( "LifecycleContextBinaryContextError"
-      , LifecycleContextBinaryContextError (ContextProjectMismatch "expected-project" "observed-project")
-      , "lifecycle context: binary context: project mismatch (expected expected-project, got observed-project)"
-      )
-    , ( "LifecycleContextPlanRootMismatch"
-      , LifecycleContextPlanRootMismatch "expected-root" "observed-root"
-      , "lifecycle context: plan root mismatch (expected \"expected-root\", got \"observed-root\")"
-      )
-    , ( "LifecycleContextSourceRootMismatch"
-      , LifecycleContextSourceRootMismatch "expected-root" "observed-root"
-      , "lifecycle context: context source root mismatch (expected \"expected-root\", got \"observed-root\")"
-      )
-    , ( "LifecycleContextStoreRootMismatch"
-      , LifecycleContextStoreRootMismatch "expected-store" "observed-store"
-      , "lifecycle context: protected-store root mismatch (expected \"expected-store\", got \"observed-store\")"
-      )
-    , ( "LifecycleContextStoreIdentityMismatch"
-      , LifecycleContextStoreIdentityMismatch "expected-identity" "observed-identity"
-      , "lifecycle context: protected-store identity mismatch (expected \"expected-identity\", got \"observed-identity\")"
-      )
-    , ( "LifecycleContextFrameError"
-      , LifecycleContextFrameError (FrameCurrentFrameEndpointMismatch "expected-frame" "observed-frame")
-      , "lifecycle context: frame admission failed: FrameCurrentFrameEndpointMismatch \"expected-frame\" \"observed-frame\""
-      )
-    , ( "LifecycleContextRootFrameRequired"
-      , LifecycleContextRootFrameRequired "nested-frame"
-      , "lifecycle context: root frame required, got \"nested-frame\""
-      )
-
+    [
+        ( "LifecycleContextBinaryContextError"
+        , LifecycleContextBinaryContextError (ContextProjectMismatch "expected-project" "observed-project")
+        , "lifecycle context: binary context: project mismatch (expected expected-project, got observed-project)"
+        )
+    ,
+        ( "LifecycleContextPlanRootMismatch"
+        , LifecycleContextPlanRootMismatch "expected-root" "observed-root"
+        , "lifecycle context: plan root mismatch (expected \"expected-root\", got \"observed-root\")"
+        )
+    ,
+        ( "LifecycleContextSourceRootMismatch"
+        , LifecycleContextSourceRootMismatch "expected-root" "observed-root"
+        , "lifecycle context: context source root mismatch (expected \"expected-root\", got \"observed-root\")"
+        )
+    ,
+        ( "LifecycleContextStoreRootMismatch"
+        , LifecycleContextStoreRootMismatch "expected-store" "observed-store"
+        , "lifecycle context: protected-store root mismatch (expected \"expected-store\", got \"observed-store\")"
+        )
+    ,
+        ( "LifecycleContextStoreIdentityMismatch"
+        , LifecycleContextStoreIdentityMismatch "expected-identity" "observed-identity"
+        , "lifecycle context: protected-store identity mismatch (expected \"expected-identity\", got \"observed-identity\")"
+        )
+    ,
+        ( "LifecycleContextFrameError"
+        , LifecycleContextFrameError (FrameCurrentFrameEndpointMismatch "expected-frame" "observed-frame")
+        , "lifecycle context: frame admission failed: FrameCurrentFrameEndpointMismatch \"expected-frame\" \"observed-frame\""
+        )
+    ,
+        ( "LifecycleContextRootFrameRequired"
+        , LifecycleContextRootFrameRequired "nested-frame"
+        , "lifecycle context: root frame required, got \"nested-frame\""
+        )
     ]
 
 withLifecycleContextPlan ::
@@ -2021,6 +2027,8 @@ renderSiblingServiceWire projectName = do
         backend =
             ServiceBackend
                 { backendServe = \_ -> pure (Left "context fixture declares no effects")
+                , backendCallDigest = \_ _ -> Nothing
+                , backendWorkDigest = \_ _ -> Nothing
                 , backendCall = \_ _ -> pure (Left "context fixture declares no effects")
                 , backendWork = \_ _ -> pure (Left "context fixture declares no effects")
                 }
@@ -2035,13 +2043,13 @@ renderSiblingServiceWire projectName = do
                     (\_ -> pure ())
         cfg = Fixture.defaultProjectConfig projectName "." ClusterService
     withProductionProjectCodec @Fixture.ProjectConfig @Fixture.FixtureProject $ \baseCodec ->
-        withFinalizedServiceRegistry ProductionScope baseCodec registry $ \_ finalized ->
+        withFinalizedServiceRegistry baseCodec registry $ \_ finalized ->
             case withSelectedServiceProgram
                 "projection-only"
                 (inspectLocalContext (Fixture.context cfg))
                 cfg
                 finalized
-                (\_ codec selected _ _ _ _ -> do
+                ( \_ codec selected _ _ _ _ -> do
                     decoded <- decodeRoleWire codec Dhall.defaultInputSettings (renderValidatedServiceRequest codec selected)
                     wire <- either assertFailure pure decoded
                     pure (renderRoleWire codec wire)

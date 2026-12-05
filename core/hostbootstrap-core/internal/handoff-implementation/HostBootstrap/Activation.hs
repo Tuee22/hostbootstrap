@@ -41,6 +41,7 @@ module HostBootstrap.Activation (
     activationSecretDigestText,
     ActivationManifestInput (..),
     activationManifest,
+    selectActivationPlacementKernel,
     ActivationManifest,
     manifestScope,
     manifestPlanDigest,
@@ -80,6 +81,7 @@ module HostBootstrap.Activation (
     activationGrantSignature,
     signActivationManifest,
     adoptRelayedActivationGrant,
+    verifyActivationGrant,
 
     -- * What startup measures for itself
     MeasuredInstance,
@@ -898,24 +900,27 @@ verifyRuntimeRoleActivation
                         (activationSecretDigestText (measuredSecretDigest measurement))
                     )
                 )
-        | otherwise = case Ed25519.signature signature of
-            CryptoFailed err -> pure (Left (ActivationSignatureInvalid (Text.pack (show err))))
-            CryptoPassed parsedSignature
-                | not (Ed25519.verify key (signedMaterial manifest) parsedSignature) ->
-                    pure
-                        ( Left
-                            ( ActivationSignatureInvalid
-                                "the grant does not authenticate this manifest"
-                            )
-                        )
-                | otherwise ->
-                    Right
-                        <$> use
-                            ( VerifiedRuntimeRoleActivation
-                                manifest
-                                (measuredInstance measurement)
-                                (protectedStoreIdentity store)
-                            )
+        | Left failure <- verifyActivationGrant (ActivationVerificationKey key) manifest (ActivationGrant signature) = pure (Left failure)
+        | otherwise =
+            Right
+                <$> use
+                    ( VerifiedRuntimeRoleActivation
+                        manifest
+                        (measuredInstance measurement)
+                        (protectedStoreIdentity store)
+                    )
+
+{- | Check that a grant authenticates a manifest under the independently supplied key.
+The one verifier: the runtime verification and the installer's pre-publication check
+both use it, so neither can accept a grant the other would refuse.
+-}
+verifyActivationGrant :: ActivationVerificationKey -> ActivationManifest -> ActivationGrant -> Either ActivationError ()
+verifyActivationGrant (ActivationVerificationKey key) manifest (ActivationGrant signature) =
+    case Ed25519.signature signature of
+        CryptoFailed err -> Left (ActivationSignatureInvalid (Text.pack (show err)))
+        CryptoPassed parsedSignature
+            | Ed25519.verify key (signedMaterial manifest) parsedSignature -> Right ()
+            | otherwise -> Left (ActivationSignatureInvalid "the grant does not authenticate this manifest")
 
 validateMeasuredInstance :: MeasuredInstance -> Either ActivationError ()
 validateMeasuredInstance instance' = case instance' of
@@ -1025,3 +1030,19 @@ activationErrorMessage err = case err of
             <> Text.unpack expected
             <> ", not "
             <> Text.unpack actual
+
+{- | Select the one admitted placement a manifest may be signed for: its frame
+must appear exactly once, and its plan digest, service and filtered effects must
+equal that placement's.
+-}
+selectActivationPlacementKernel :: [(Text, Text, Text, [Text])] -> ActivationManifest -> Either ActivationError ()
+selectActivationPlacementKernel placements manifest =
+    case [(digest, service, effects) | (frame, digest, service, effects) <- placements, frame == manifestFrame manifest] of
+        [(expectedDigest, expectedService, expectedEffects)]
+            | manifestPlanDigest manifest /= expectedDigest ->
+                Left (ActivationManifestInvalid "the manifest plan digest differs from its admitted frame plan")
+            | (manifestService manifest, manifestPermittedEffects manifest) /= (expectedService, expectedEffects) ->
+                Left (ActivationManifestInvalid "the manifest service/effect placement is absent from the admitted root plan")
+            | otherwise -> Right ()
+        [] -> Left (ActivationManifestInvalid "the manifest frame is absent from the admitted rooted plan catalog")
+        _ -> Left (ActivationManifestInvalid "the manifest frame is duplicated in the admitted rooted plan catalog")

@@ -4,7 +4,7 @@
 **Depends on**: Phase 12 (the step algebra and the single project plan)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all -j1` from `core/`, after focused `HandoffSpec`,
-public compile-fail boundary, `ProjectPlanSpec`, and `DocValidatorSpec` runs
+public compile-fail boundary, indexed project-plan foundation, and `DocValidatorSpec` runs
 **Gate kind**: self-verifying
 **Gate evidence**: 2026-11-03 ; linux x86_64 on retained Docker/WSL2, GHC 9.12.4, Cabal 3.16.1.0 / native Windows orchestration ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--pattern '--test-option=/HandoffSpec/ || /public compile-fail boundaries/ || /indexed project-plan foundation/ || /DocValidatorSpec/'` ; pass ; covers in-gate
 **Gate evidence**: 2026-11-03 ; linux x86_64 on retained Docker/WSL2, GHC 9.12.4, Cabal 3.16.1.0 / native Windows orchestration ; `cabal test all -j1 --test-show-details=direct --test-options=--hide-successes` ; pass ; covers in-gate
@@ -3166,7 +3166,7 @@ its independent no-fallback policy control.
 Closure requires the following genuine filesystem and channel cases:
 
 - The same nested tree under two different temporary roots measures equal digests. The fixed two-file
-  tree (`a.hs` = `"x"`, `src/b.hs` = `"y"`) has a literal golden digest. A shared ordinary non-ASCII-name
+  tree (`a.hs` = `"x"`, src/b.hs = `"y"`) has a literal golden digest. A shared ordinary non-ASCII-name
   vector also has the same literal digest on native Windows and Linux; the host-to-VM-to-container source
   context must not acquire UTF-16LE name bytes on one side and UTF-8 on another. Measure and review the
   literal framed-byte inputs independently and check the real implementation against those fixed
@@ -5542,7 +5542,7 @@ canonical request, and exact complete canonical unsigned response. The verifier 
 pairs, verifies that transcript, validates a `FrameComplete` lifecycle report, and only then enters its fixed
 CPS continuation. The value remains descriptive signed data rather than authority. This sprint adds no
 production caller of the signer; its production callers are Phase 17's root-service endpoints in
-`Handoff/Relay.hs`. Sprint 13.40's originating typed Relay operation is the verifier's production transport
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs`. Sprint 13.40's originating typed Relay operation is the verifier's production transport
 caller. An independent security/source audit passed.
 
 Dated 2026-08-12 landing production delta is 139/180 significant lines: `HostBootstrap.Handoff` +126,
@@ -11044,7 +11044,7 @@ pass under `cabal test all` from `core/`:
   installers blocked on one shared start `MVar ()` that the test fills only after both threads are waiting,
   and repeats that race 50 times (removing the sibling and its lock between rounds), each round asserting
   exactly one `Right SiblingConfigInstalled` and one `Right SiblingConfigAlreadyPresent`. The sibling path is
-  one other specs also write; that sharing is safe only because `test/Spec.hs` runs the tree under
+  one other specs also write; that sharing is safe only because `core/hostbootstrap-core/test/Spec.hs` runs the tree under
   `localOption (NumThreads 1)`, and a comment on the case says so.
 
 Dated2026-11-02 baseline23:46:43.970649 UTC captures65 texts,977 Haskell paths and683 compiler

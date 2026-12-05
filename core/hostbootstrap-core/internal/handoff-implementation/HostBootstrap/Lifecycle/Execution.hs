@@ -33,6 +33,7 @@ module HostBootstrap.Lifecycle.Execution (
 
     -- * The gates the interpreter opened for this node
     stepExecutionPreparedGate,
+    withStepExecutionEffectSuccessor,
     stepExecutionProjectedOperations,
     stepExecutionTakeProjectedGate,
 
@@ -53,6 +54,7 @@ import HostBootstrap.Lifecycle.Execution.Internal (
     executionNodeProjectedKeys,
     invokeStepRuntimeActivationSigningService,
     readCarriedResources,
+    requestStepEffectSuccessorKernel,
     stepExecutionConfigDigest,
     stepExecutionFrame,
     stepExecutionHostConfig,
@@ -94,6 +96,16 @@ no journal behind it, so there is nothing to authorise.
 -}
 stepExecutionPreparedGate :: StepExecution scope planId -> IO (Maybe PreparedGate)
 stepExecutionPreparedGate = stepRuntimeOwnGate . stepExecutionRuntime
+
+-- | Prepare the next effect after observing the current one, within this step.
+withStepExecutionEffectSuccessor ::
+    StepExecution scope planId ->
+    Text ->
+    Text ->
+    (PreparedGate -> IO result) ->
+    IO (Either Text result)
+withStepExecutionEffectSuccessor execution phase digest use =
+    requestStepEffectSuccessorKernel execution phase digest >>= traverse use
 
 {- | The operations this node projects, in declared order.
 

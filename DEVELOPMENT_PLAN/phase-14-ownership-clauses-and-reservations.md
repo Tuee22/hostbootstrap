@@ -3130,11 +3130,11 @@ gate passes 11/11 in 4.82 seconds. It checks the phase table, sprint status, gov
 and evidence against the working tree. `git diff --check` passes.
 
 Colima's publish helpers are the tape's, but its read-back and forget of the same origin records are
-not: `readReportedBinding`, `readBinding` and `readBoundRecord` in `Ensure/Colima/Ownership.hs` call
+not: `readReportedBinding`, `readBinding` and `readBoundRecord` in `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs` call
 `readProtectedRecord` and `parseOriginRecord` themselves, and the bound-record forget calls
 `compareAndDeleteProtectedRecord` directly. Colima is also absent from `storeAdapterOwners`, so the guard
 written to stop a sixth copy does not watch it. The sprint closes when `OwnershipSpec` carries a case
-"Colima reads and forgets its origin records through the tape" asserting that `Ensure/Colima/Ownership.hs`
+"Colima reads and forgets its origin records through the tape" asserting that `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`
 imports the tape and names `parseOriginRecord` zero times, and `cabal test all` from `core/` passes with
 `ColimaSpec` green.
 

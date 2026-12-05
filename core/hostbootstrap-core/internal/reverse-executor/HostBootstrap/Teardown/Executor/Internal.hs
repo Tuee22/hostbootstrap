@@ -27,7 +27,6 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
 import HostBootstrap.Authority (ProjectVerb (ProjectDestroy, ProjectDown, ProjectUp), projectVerbName)
-import HostBootstrap.Teardown.Preparation (renderReverseAdapterKernel)
 import HostBootstrap.Handoff (handoffErrorMessage, takeHandoffFrame)
 import HostBootstrap.HostConfig (HostConfig)
 import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateAttempt, preparedGateFence, preparedGateJournalVersion, preparedGateOperation, preparedGateSession)
@@ -72,6 +71,7 @@ import HostBootstrap.Teardown (
     withDescentWorkSubtree,
     withTeardownAuthorization,
  )
+import HostBootstrap.Teardown.Preparation (renderReverseAdapterKernel)
 
 -- | Admit only the canonical adapter for this exact local reverse projection.
 withStorelessReverseExecutorKernel ::
@@ -173,16 +173,16 @@ runStorelessReversePreparedKernel host runCoreManaged wrapObservation forest gat
             (nextTeardownWork forest)
             (const (pure (Left (refusal "the reverse frame is already complete"))))
             ( \point ->
-            withTeardownAuthorization
-                point
-                (const (pure (Left (refusal "a pre-descent reachability step is root-owned"))))
-                ( \_ work ->
-                    eliminateTeardownWork
-                        work
-                        runLocal
-                        (const (pure (Left (refusal "a Descend response is required for child work"))))
-                )
-        )
+                withTeardownAuthorization
+                    point
+                    (const (pure (Left (refusal "a pre-descent reachability step is root-owned"))))
+                    ( \_ work ->
+                        eliminateTeardownWork
+                            work
+                            runLocal
+                            (const (pure (Left (refusal "a Descend response is required for child work"))))
+                    )
+            )
   where
     runLocal local
         | localWorkKey local /= operation =

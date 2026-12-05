@@ -84,7 +84,8 @@ readWord raw
             | value >= 0
             , value <= toInteger (maxBound :: Word64)
             , let word = fromInteger value
-            , Text.pack (show word) == raw -> Just word
+            , Text.pack (show word) == raw ->
+                Just word
         _ -> Nothing
   where
     asciiDigit character = character >= '0' && character <= '9'

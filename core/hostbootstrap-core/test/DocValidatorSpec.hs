@@ -8,23 +8,37 @@ import Control.Monad (forM_)
 import qualified Data.ByteString as ByteString
 import Data.List (isInfixOf, sort)
 import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TextEncoding
 import qualified Data.Text.IO as TextIO
 import HostBootstrap.Digest (DigestError (..), frameWire, measurePathSetDigest, sha256Hex)
 import HostBootstrap.DocValidator (
     checkAcceptanceTerminal,
     checkActivePhaseOwnsRemainingWork,
+    checkActivePhaseRemainingWork,
     checkArchitectureDrift,
+    checkContractOwnership,
+    checkDonePhaseRemainingWork,
     checkEntryDocAgreement,
+    checkFencedHaskell,
     checkGateEvidence,
     checkGateEvidenceLegs,
+    checkIdentifierAllowlistLive,
     checkIdentifierResolution,
     checkImplementationPaths,
     checkLinkAnchors,
+    checkLinks,
     checkPhaseHeaderFields,
     checkPhaseOrdering,
+    checkRemainingWorkOrdering,
     checkRootDocStatus,
+    checkSprintStructure,
     checkSubstrateBudget,
+    checkUtf8Encoding,
+    checkValidationCitations,
     findRepoRoot,
+    identifierAllowlist,
+    phaseHeaderBlock,
+    phaseHeaderFieldValue,
     renderViolation,
     vFile,
     validateRepo,
@@ -33,6 +47,7 @@ import qualified SourceGuard
 import System.Directory (
     Permissions (readable, searchable),
     createDirectoryIfMissing,
+    doesFileExist,
     getCurrentDirectory,
     getPermissions,
     listDirectory,
@@ -56,8 +71,10 @@ tests = do
         testGroup
             "DocValidatorSpec"
             [ testCase "governed documentation conforms to the standard" (realRepoCase cwd mroot)
+            , testCase "every refusal that names a plan file to rewrite names one that exists" (rewriteTargetCase cwd mroot)
             , testCase "validator flags missing metadata, links, and sections" negativeCase
             , testGroup "split sprint citations" splitSprintCitationCases
+            , testGroup "phase-level Remaining Work rules" remainingWorkRuleCases
             , testCase "architecture drift guards reject obsolete authority and numeric citations" architectureCase
             , testGroup
                 "architecture boundary source homes"
@@ -69,12 +86,24 @@ tests = do
             , testCase "implementation citations and Done evidence are checked against the tree" citationCase
             , testCase "wrapped header fields are read whole, in the spelling the plan uses" fieldReadingCase
             , testCase "backticked identifiers resolve against the tree, with a reviewed allowlist" identifierCase
+            , testCase "every allowlisted identifier is cited by some governed page" allowlistLiveCase
+            , testCase "a substrate declaration is a list of vocabulary tokens with at most one beyond the baseline" substrateTokenCase
+            , testCase "a plan standard with no contracts heading, or no lettered contract, is refused" contractScopeCase
+            , testCase "an Active sprint without a Remaining Work section, and a sprint without a body status, are refused" sprintStructureCase
+            , testCase "the phase header block ends at the first heading of level two or deeper" headerBlockCase
+            , testCase "a Remaining Work section cites no later phase, in prose or through a ./ link" remainingWorkOrderingCase
             , testCase "a root document may summarize the plan's status and may not contradict it" rootStatusCase
             , testCase "the two entry documents differ only by the declared audience words" entryDocCase
             , testCase "a link fragment names a heading the target document has" anchorCase
+            , testCase "paths resolve with the case they were written in, on every host" exactCaseCase
+            , testCase "every governed read decodes strict UTF-8 and reads CRLF as LF" strictReaderCase
+            , testCase "a Done sprint's Validation cites suites and cases that exist" validationCitationCase
+            , testCase "a fenced haskell block restating a declaration is refused, a usage block is not" fencedHaskellCase
+            , testCase "the numbered-citation policy reads documentation comments, not code or runtime literals" citationPolicyCase
             , testCase "a phase header carries no field the standard does not declare" headerFieldCase
             , testCase "an evidence row records every leg its gate names" gateLegCase
             , testCase "covers digests refuse unavailable paths and detect source drift" digestCase
+            , testCase "each gate-evidence mode refuses the other mode's covers value and a missing covers path" deferredEvidenceCase
             , testCase "SHA-256 and wire framing match known-answer vectors" digestVectorCase
             ]
 
@@ -101,18 +130,72 @@ splitSprintCitationCases =
             messages <- map renderViolation <$> checkActivePhaseOwnsRemainingWork root path
             length messages @?= length expected
             forM_ expected $ \fragment ->
-                assertBool ("missing exact citation refusal: " <> unlines messages)
+                assertBool
+                    ("missing exact citation refusal: " <> unlines messages)
                     (any (fragment `isInfixOf`) messages)
     | (label, citation, expected) <-
         [ ("an active split is distinct from its done parent", "- Sprint 15.42a: owed.", [])
-        , ("a done parent does not borrow its active split", "- Sprint 15.42: owed.",
-            ["cites only Done sprints"])
-        , ("an unknown split does not borrow its parent's definition", "- Sprint 15.42b: owed.",
-            ["cites Sprint 15.42b, which this phase does not define", "cites only Done sprints"])
+        ,
+            ( "a done parent does not borrow its active split"
+            , "- Sprint 15.42: owed."
+            , ["cites no Active sprint"]
+            )
+        ,
+            ( "an unknown split does not borrow its parent's definition"
+            , "- Sprint 15.42b: owed."
+            , ["cites Sprint 15.42b, which this phase does not define", "cites no Active sprint"]
+            )
         , ("multiple citations preserve every complete label", "- Sprint 15.42 and Sprint 15.42a: owed.", [])
         , ("a longer suffix and possessive punctuation keep the full label", "- Sprint 15.42aa's validation is owed.", [])
         ]
     ]
+
+{- | One fixture per branch of the phase-level Remaining Work rules, each asserted as exactly one violation so a
+guard deleted or inverted turns its case red.
+-}
+remainingWorkRuleCases :: [TestTree]
+remainingWorkRuleCases =
+    [ testCase label $
+        withSystemTempDirectory "hb-docval-remaining-work" $ \root -> do
+            let path = root </> "phase-11-fixture.md"
+            writeUtf8 path (unlines (header ++ body))
+            messages <- map renderViolation <$> check root path
+            length messages @?= length expected
+            forM_ expected $ \needle ->
+                assertBool ("missing the exact refusal " <> show needle <> ": " <> unlines messages) (any (needle `isInfixOf`) messages)
+    | (label, check, header, body, expected) <-
+        [
+            ( "an Active phase whose Remaining Work cites no sprint is refused"
+            , checkActivePhaseOwnsRemainingWork
+            , activeHeader
+            , ["## Remaining Work", "- The run is owed."]
+            , ["names no sprint"]
+            )
+        ,
+            ( "an Active phase citing a sprint it does not define is refused"
+            , checkActivePhaseOwnsRemainingWork
+            , activeHeader
+            , ["## Remaining Work", "- Sprint 99.1: owed."]
+            , ["which this phase does not define", "cites no Active sprint"]
+            )
+        ,
+            ( "an Active phase with a blank Remaining Work section is refused"
+            , checkActivePhaseRemainingWork
+            , activeHeader
+            , ["## Remaining Work", ""]
+            , ["has an empty '## Remaining Work' section"]
+            )
+        ,
+            ( "a Done phase declaring remaining work is refused"
+            , checkDonePhaseRemainingWork
+            , ["# Phase 11", "**Status**: Done"]
+            , ["## Remaining Work", "", "Closes later."]
+            , ["Done phase declares remaining work"]
+            )
+        ]
+    ]
+  where
+    activeHeader = ["# Phase 11", "**Status**: Active", "## Sprints", "### Sprint 11.1: Owed [Active]", "**Status**: Active"]
 
 realRepoCase :: FilePath -> Maybe FilePath -> IO ()
 realRepoCase cwd mroot = case mroot of
@@ -128,6 +211,23 @@ realRepoCase cwd mroot = case mroot of
                         ++ show (length vs)
                         ++ " violation(s):\n"
                         ++ unlines (map renderViolation vs)
+
+{- | A refusal that tells the author to rewrite a plan file is only as good as the file it names. Read every
+quoted @phase-<n>-<name>.md@ literal out of the validator's own source, which is where its rewrite targets and
+owning-phase names live, and require the real repository to have each, so a renamed or imagined plan file cannot
+sit in a message unnoticed.
+-}
+rewriteTargetCase :: FilePath -> Maybe FilePath -> IO ()
+rewriteTargetCase cwd mroot = case mroot of
+    Nothing -> assertFailure ("could not locate repo root from " ++ cwd)
+    Just root -> do
+        bytes <- ByteString.readFile (root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap" </> "DocValidator.hs")
+        source <- either (assertFailure . show) pure (TextEncoding.decodeUtf8' bytes)
+        let literals = [Text.unpack token | token <- Text.splitOn (Text.pack "\"") source, Text.pack "phase-" `Text.isPrefixOf` token, Text.pack ".md" `Text.isSuffixOf` token]
+        assertBool "the validator names at least one plan file" (not (null literals))
+        forM_ literals $ \target -> do
+            present <- doesFileExist (root </> "DEVELOPMENT_PLAN" </> target)
+            assertBool ("the validator names DEVELOPMENT_PLAN/" ++ target ++ ", which does not exist") present
 
 {- | Build a deliberately broken miniature repo and assert the validator reports
 the expected violation classes, proving the checks are not vacuous.
@@ -388,6 +488,7 @@ negativeCase = withSystemTempDirectory "hb-docval" $ \root -> do
                 ++ "([not this one](phase-10-doctrine.md)) "
                 ++ "| [one](phase-10-doctrine.md) and [two](phase-12-later.md) |"
             , "| a fourth | `src/W.hs` | [not this one](phase-10-doctrine.md) | |"
+            , "| a fifth | `src/V.hs` | [phase](phase-10-doctrine.md) |"
             ]
         )
     violations <- validateRepo root
@@ -459,6 +560,8 @@ negativeCase = withSystemTempDirectory "hb-docval" $ \root -> do
         ("the Why column must not count toward the deleting-phase arity:" ++ unlines msgs)
         (not (any ("names 3 deleting phases" `isInfixOf`) msgs))
     length (filter ("legacy ledger row names no deleting phase" `isInfixOf`) msgs) @?= 2
+    -- A row with three cells is malformed, not skipped for having too few pipes.
+    length (filter ("legacy ledger row has 3 cells" `isInfixOf`) msgs) @?= 1
 
 {- | The identifier-resolution check fires on a name no source declares, stays
 silent on one that resolves, and stays silent on a reviewed allowlist entry.
@@ -484,9 +587,13 @@ identifierCase = withSystemTempDirectory "hb-identifier" $ \root -> do
             , "`RealType` is produced by `realProducer`, and `HostBootstrap.Example` owns both."
             , "The `OneShot` shape is a label rather than a dispatch value."
             , ""
-            , "```haskell"
-            , "thisIsInsideAFenceAndIsNotChecked :: NoSuchTypeAtAll"
             , "```"
+            , "`NoSuchTypeAtAll` is named only inside a bare fence"
+            , "```"
+            , ""
+            , "> ```haskell"
+            , "> a quoted fence naming `noSuchQuoted` is not checked either"
+            , "> ```"
             ]
         )
     checkIdentifierResolution root >>= (@?= [])
@@ -503,6 +610,165 @@ identifierCase = withSystemTempDirectory "hb-identifier" $ \root -> do
     assertBool
         ("the refusal names the allowlist as the reviewed escape: " ++ unlines messages)
         (any ("identifierAllowlist" `isInfixOf`) messages)
+
+    -- The corpus is declarations, not words: a name that appears only in a comment or a string literal resolves
+    -- nowhere, and the validator's own spec is left out of the corpus by name.
+    writeUtf8
+        (source </> "Commented.hs")
+        (unlines ["module HostBootstrap.Commented where", "", "-- onlyInComment is prose, not a declaration", "label :: String", "label = \"onlyInLiteral\""])
+    createDirectoryIfMissing True (root </> "core" </> "hostbootstrap-core" </> "test")
+    writeUtf8
+        (root </> "core" </> "hostbootstrap-core" </> "test" </> "DocValidatorSpec.hs")
+        (unlines ["module DocValidatorSpec where", "", "spuriousSpecFixture :: Int", "spuriousSpecFixture = 1"])
+    writeUtf8
+        (root </> "documents" </> "architecture" </> "drifted.md")
+        (unlines ["# Drifted", "", "A `onlyInComment`, an `onlyInLiteral` and a `spuriousSpecFixture` name nothing declared."])
+    refused <- map renderViolation <$> checkIdentifierResolution root
+    forM_ ["onlyInComment", "onlyInLiteral", "spuriousSpecFixture"] $ \name ->
+        assertBool ("the refusal names " ++ name ++ ": " ++ unlines refused) (any ((" " ++ name ++ " ") `isInfixOf`) refused)
+    length refused @?= 3
+
+    -- Long options resolve against what the parsers register, and snake_case against Python declarations; the root
+    -- documents are read too.
+    writeUtf8
+        (source </> "Options.hs")
+        (unlines ["module HostBootstrap.Options where", "", "projectRoot :: Parser String", "projectRoot = strOption (long \"project-root\")"])
+    createDirectoryIfMissing True (root </> "hostbootstrap")
+    writeUtf8 (root </> "hostbootstrap" </> "builder.py") (unlines ["def build_binary():", "    parser.add_argument(\"--offline\")"])
+    writeUtf8 (root </> "documents" </> "architecture" </> "drifted.md") (unlines ["# Clean again", "", "Uses `RealType`."])
+    writeUtf8
+        (root </> "README.md")
+        (unlines ["# hostbootstrap", "", "Pass `--project-root` and `--offline`, call `build_binary`, never `--no-such-flag` or `no_such_name`."])
+    rootRefusals <- map renderViolation <$> checkIdentifierResolution root
+    length rootRefusals @?= 2
+    assertBool ("the undeclared flag is refused: " ++ unlines rootRefusals) (any ((" --no-such-flag " `isInfixOf`)) rootRefusals)
+    assertBool ("the undeclared snake_case name is refused: " ++ unlines rootRefusals) (any ((" no_such_name " `isInfixOf`)) rootRefusals)
+    assertBool "the refusals name the root document" (all ("README.md" `isInfixOf`) rootRefusals)
+
+{- | A Remaining Work section states only what this phase owes. A later phase named in prose, or linked with a leading
+@./@, is the same forbidden claim as a bare @phase-NN-@ link, so each is refused; an earlier phase is not.
+-}
+remainingWorkOrderingCase :: IO ()
+remainingWorkOrderingCase = withSystemTempDirectory "hb-remaining-order" $ \root -> do
+    let check name line = do
+            let file = root </> ("phase-3-" ++ name ++ ".md")
+            writeUtf8 file (unlines ["# Phase 3", "", "**Status**: Active", "", "## Remaining Work", "", line])
+            map renderViolation <$> checkRemainingWorkOrdering root file
+    check "earlier" "- Phase 2 and [it](./phase-2-earlier.md) are already closed." >>= (@?= [])
+    prose <- check "prose" "- This waits for Phase 12 to land."
+    length prose @?= 1
+    assertBool ("prose citation is refused: " ++ unlines prose) (any ("cites phase 12" `isInfixOf`) prose)
+    dotted <- check "dotted" "- See [the later phase](./phase-12-later.md)."
+    length dotted @?= 1
+    assertBool ("a ./ link is refused: " ++ unlines dotted) (any ("cites phase 12" `isInfixOf`) dotted)
+
+{- | The header block ends at the first heading of level two or deeper. A @### Sprint@ placed before any @## @
+heading therefore cannot supply a missing phase @**Status**@, and a gate-evidence line that only a sprint body carries
+is not the phase's evidence.
+-}
+headerBlockCase :: IO ()
+headerBlockCase = withSystemTempDirectory "hb-header-block" $ \root -> do
+    let early = ["# Phase 3", "", "### Sprint 3.1: Early [Done]", "", "**Status**: Done"]
+    phaseHeaderFieldValue "Status" early @?= Nothing
+    phaseHeaderBlock early @?= ["# Phase 3", ""]
+    createDirectoryIfMissing True (root </> "DEVELOPMENT_PLAN")
+    let file = root </> "DEVELOPMENT_PLAN" </> "phase-3-body-evidence.md"
+    writeUtf8
+        file
+        ( unlines
+            [ "# Phase 3"
+            , ""
+            , "**Status**: Done"
+            , "**Gate kind**: self-verifying"
+            , ""
+            , "## Sprints"
+            , ""
+            , "### Sprint 3.1: Quoted [Done]"
+            , ""
+            , "**Status**: Done"
+            , "**Gate evidence**: 2026-01-01 ; a gate host ; `cabal test all` ; pass ; covers in-gate"
+            ]
+        )
+    messages <- map renderViolation <$> checkGateEvidence root file
+    length messages @?= 1
+    assertBool ("only the header block records evidence: " ++ unlines messages) (any ("records no '**Gate evidence**' row" `isInfixOf`) messages)
+
+{- | An @Active@ sprint with no @#### Remaining Work@ section, and a sprint whose body declares no @**Status**@, each
+give exactly one refusal; a well-formed pair gives none.
+-}
+sprintStructureCase :: IO ()
+sprintStructureCase = withSystemTempDirectory "hb-sprint-structure" $ \root -> do
+    let check name body = do
+            let file = root </> ("phase-3-" ++ name ++ ".md")
+            writeUtf8 file (unlines (["# Phase 3", "", "**Status**: Active", "", "## Sprints", ""] ++ body))
+            map renderViolation <$> checkSprintStructure root file
+    check
+        "well-formed"
+        ["### Sprint 3.1: Owed [Active]", "", "**Status**: Active", "", "#### Remaining Work", "", "- the run is owed."]
+        >>= (@?= [])
+    noSection <- check "no-section" ["### Sprint 3.1: Owed [Active]", "", "**Status**: Active"]
+    length noSection @?= 1
+    assertBool ("the missing section is named: " ++ unlines noSection) (any ("Active Sprint 3.1 has no '#### Remaining Work' section" `isInfixOf`) noSection)
+    noStatus <- check "no-status" ["### Sprint 3.1: Owed [Done]", "", "#### Remaining Work", "", "None."]
+    length noStatus @?= 1
+    assertBool ("the missing body status is named: " ++ unlines noStatus) (any ("Sprint 3.1 has no '**Status**' field" `isInfixOf`) noStatus)
+
+{- | The ownership check is scoped to the contracts heading, so a renamed heading used to leave it reading nothing and
+passing. Each of the two scope failures is now refused, and an owned contract beneath the heading is clean.
+-}
+contractScopeCase :: IO ()
+contractScopeCase = withSystemTempDirectory "hb-contract-scope" $ \root -> do
+    createDirectoryIfMissing True (root </> "DEVELOPMENT_PLAN")
+    let standards = root </> "DEVELOPMENT_PLAN" </> "development_plan_standards.md"
+        check body = do
+            writeUtf8 standards (unlines body)
+            map renderViolation <$> checkContractOwnership root
+    check
+        [ "# Standards"
+        , ""
+        , "## hostbootstrap-Specific Contracts"
+        , ""
+        , "### K. Host tools"
+        , ""
+        , "**Owning phase**: [Phase 3](phase-3-host-tools.md)"
+        ]
+        >>= (@?= [])
+    renamed <- check ["# Standards", "", "## Specific Contracts", "", "### K. Host tools", "", "**Owning phase**: [Phase 3](phase-3-host-tools.md)"]
+    length renamed @?= 1
+    assertBool ("a renamed heading is named: " ++ unlines renamed) (any ("no '## hostbootstrap-Specific Contracts' heading" `isInfixOf`) renamed)
+    empty <- check ["# Standards", "", "## hostbootstrap-Specific Contracts", "", "Prose only."]
+    length empty @?= 1
+    assertBool ("an empty contracts section is named: " ++ unlines empty) (any ("holds no lettered level-3 contract section" `isInfixOf`) empty)
+
+{- | The standard permits a combined declaration such as @linux-cpu, nvidia@. Each token is read against the closed
+vocabulary and the one-accelerator budget counts tokens, so the three shapes below are the three outcomes.
+-}
+substrateTokenCase :: IO ()
+substrateTokenCase = withSystemTempDirectory "hb-substrate-tokens" $ \root -> do
+    createDirectoryIfMissing True (root </> "DEVELOPMENT_PLAN")
+    let check name declaration = do
+            let file = root </> "DEVELOPMENT_PLAN" </> ("phase-3-" ++ name ++ ".md")
+            writeUtf8 file (unlines ["# Phase 3", "", "**Status**: Active", "**Substrates**: " ++ declaration])
+            map renderViolation <$> checkSubstrateBudget root file
+    check "baseline-plus-one" "linux-cpu, nvidia" >>= (@?= [])
+    over <- check "two-accelerators" "nvidia, windows"
+    length over @?= 1
+    assertBool ("only the over-budget refusal: " ++ unlines over) (any ("more than one non-baseline substrate" `isInfixOf`) over)
+    unknown <- check "unknown-token" "linux-cpu, banana"
+    length unknown @?= 1
+    assertBool ("the unknown token is named: " ++ unlines unknown) (any ("banana" `isInfixOf`) unknown && any ("not one of" `isInfixOf`) unknown)
+
+{- | The allowlist excuses only names a governed page actually writes. A tree whose one page cites a single entry
+leaves every other entry uncited, and each is reported by name; the cited one is not.
+-}
+allowlistLiveCase :: IO ()
+allowlistLiveCase = withSystemTempDirectory "hb-allowlist-live" $ \root -> do
+    createDirectoryIfMissing True (root </> "documents")
+    writeUtf8 (root </> "documents" </> "page.md") (unlines ["# Page", "", "The `OneShot` shape is a label."])
+    messages <- map renderViolation <$> checkIdentifierAllowlistLive root
+    length messages @?= length identifierAllowlist - 1
+    assertBool "the cited entry is not reported" (not (any (" OneShot " `isInfixOf`) messages))
+    assertBool ("an uncited entry is named: " ++ unlines messages) (any (" serveWeb " `isInfixOf`) messages)
 
 -- | A root document that repeats the table's status is compared against it.
 rootStatusCase :: IO ()
@@ -525,6 +791,11 @@ rootStatusCase = withSystemTempDirectory "hb-root-status" $ \root -> do
         (root </> "README.md")
         (unlines ["# hostbootstrap", "", "Status lives in [the plan](DEVELOPMENT_PLAN/README.md); see [seven](DEVELOPMENT_PLAN/phase-7-seven.md)."])
     checkRootDocStatus root >>= (@?= [])
+    -- Restating it correctly is clean too: the guard rejects a contradiction, not a mention of status.
+    writeUtf8
+        (root </> "README.md")
+        (unlines ["# hostbootstrap", "", "The [seven phase](DEVELOPMENT_PLAN/phase-7-seven.md) is Done."])
+    checkRootDocStatus root >>= (@?= [])
     -- Restating it, wrongly, is not.
     writeUtf8
         (root </> "README.md")
@@ -534,6 +805,38 @@ rootStatusCase = withSystemTempDirectory "hb-root-status" $ \root -> do
     assertBool
         ("the refusal names both statuses: " ++ unlines messages)
         (any (\m -> "Active" `isInfixOf` m && "Done" `isInfixOf` m) messages)
+    -- A line naming two phases is two claims: each status word pairs with the nearest reference before it.
+    writeUtf8
+        (root </> "DEVELOPMENT_PLAN" </> "README.md")
+        ( unlines
+            [ "# Development Plan"
+            , ""
+            , "## Current Phase Status"
+            , ""
+            , "| # | Phase | Status | Substrate | Open |"
+            , "|---|-------|--------|-----------|------|"
+            , "| 7 | [Seven](phase-7-seven.md) | Done | linux-cpu | — |"
+            , "| 8 | [Eight](phase-8-eight.md) | Active | linux-cpu | Sprint 8.1 |"
+            ]
+        )
+    writeUtf8 (root </> "README.md") (unlines ["# hostbootstrap", "", "Phase 7 is Done and Phase 8 is Active."])
+    checkRootDocStatus root >>= (@?= [])
+    writeUtf8
+        (root </> "DEVELOPMENT_PLAN" </> "README.md")
+        ( unlines
+            [ "# Development Plan"
+            , ""
+            , "## Current Phase Status"
+            , ""
+            , "| # | Phase | Status | Substrate | Open |"
+            , "|---|-------|--------|-----------|------|"
+            , "| 7 | [Seven](phase-7-seven.md) | Done | linux-cpu | — |"
+            , "| 8 | [Eight](phase-8-eight.md) | Planned | linux-cpu | Sprint 8.1 |"
+            ]
+        )
+    twoClaims <- map renderViolation <$> checkRootDocStatus root
+    length twoClaims @?= 1
+    assertBool ("only phase 8 is refused: " ++ unlines twoClaims) (any ("phase 8" `isInfixOf`) twoClaims && not (any ("phase 7" `isInfixOf`) twoClaims))
 
 -- | A one-sided edit to either entry document is a violation.
 entryDocCase :: IO ()
@@ -546,6 +849,166 @@ entryDocCase = withSystemTempDirectory "hb-entry-docs" $ \root -> do
     assertBool
         ("the one-sided edit is reported: " ++ unlines messages)
         (any ("line 4" `isInfixOf`) messages)
+
+{- | The validator's verdict must not depend on the host's locale or newline mode. A page holding an invalid byte is one
+violation naming it, with no exception from any other check; a CRLF copy of a page reads exactly as its LF original.
+-}
+strictReaderCase :: IO ()
+strictReaderCase = withSystemTempDirectory "hb-strict-reader" $ \root -> do
+    createDirectoryIfMissing True (root </> "documents")
+    let bad = root </> "documents" </> "bad.md"
+    ByteString.writeFile bad (ByteString.pack (map (fromIntegral . fromEnum) "# Bad\n\nbyte: " ++ [0xff] ++ map (fromIntegral . fromEnum) "\n"))
+    encoding <- map renderViolation <$> checkUtf8Encoding root [bad]
+    length encoding @?= 1
+    assertBool ("the invalid file is named: " ++ unlines encoding) (any ("bad.md" `isInfixOf`) encoding && any ("is not valid UTF-8" `isInfixOf`) encoding)
+    -- Reading the same file elsewhere raises nothing: the page is read leniently and reported once, above.
+    _ <- checkLinks root bad
+    -- A CRLF copy of a page with a dead anchor and a dead link reports exactly what the LF original reports.
+    let body = ["# Page", "", "See [gone](missing.md) and [it](#nowhere)."]
+        lf = root </> "documents" </> "lf.md"
+        crlf = root </> "documents" </> "crlf.md"
+    writeUtf8 lf (unlines body)
+    ByteString.writeFile crlf (ByteString.pack (map (fromIntegral . fromEnum) (concatMap (++ "\r\n") body)))
+    fromLf <- (++) <$> (map renderViolation <$> checkLinks root lf) <*> (map renderViolation <$> checkLinkAnchors root lf)
+    fromCrlf <- (++) <$> (map renderViolation <$> checkLinks root crlf) <*> (map renderViolation <$> checkLinkAnchors root crlf)
+    length fromLf @?= 2
+    length fromCrlf @?= 2
+    forM_ [fromLf, fromCrlf] $ \messages -> do
+        assertBool ("the dead link is reported: " ++ unlines messages) (any ("unresolved relative link: missing.md" `isInfixOf`) messages)
+        assertBool ("the dead fragment is reported: " ++ unlines messages) (any ("link to #nowhere names no heading" `isInfixOf`) messages)
+
+{- | The numbered phase and sprint citation policy applies to documentation prose and to source documentation comments. A
+term application or a runtime literal that spells the same words is code, a comment marker inside a string opens no comment,
+and a refusal names the line the citation is actually on.
+-}
+citationPolicyCase :: IO ()
+citationPolicyCase = withSystemTempDirectory "hb-citation-policy" $ \root -> do
+    let source = root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap"
+    createDirectoryIfMissing True source
+    createDirectoryIfMissing True (root </> "documents")
+    createDirectoryIfMissing True (root </> "hostbootstrap")
+    let check = map renderViolation <$> checkArchitectureDrift root
+    -- Code that spells the words, a runtime literal, and a quoted comment marker are all accepted.
+    writeUtf8
+        (source </> "Code.hs")
+        ( unlines
+            [ "module HostBootstrap.Code where"
+            , ""
+            , "advance = completePreparedPhaseTransition phase 5"
+            , "label = \"phase 5 is a runtime literal\""
+            , "marker = \"-- sprint 3 inside a string\""
+            , "sample = ('\"', \"x\")"
+            ]
+        )
+    check >>= (@?= [])
+    -- A named owning-phase link in a comment is the legal spelling.
+    writeUtf8 (source </> "Link.hs") (unlines ["module HostBootstrap.Link where", "", "-- Owned by [the recovery phase](phase-18-recovery-and-migration.md)."])
+    check >>= (@?= [])
+    -- A real documentation comment with a bare numbered citation is refused at its own line.
+    writeUtf8 (source </> "Comment.hs") (unlines ["module HostBootstrap.Comment where", "", "x = 1 -- Phase 7 owns this", "y = 2"])
+    lineComment <- check
+    length lineComment @?= 1
+    assertBool ("the refusal names line 3: " ++ unlines lineComment) (any ("line 3" `isInfixOf`) lineComment)
+    -- A nested block comment is classified as a comment, and its refusal names the inner line.
+    writeUtf8 (source </> "Comment.hs") (unlines ["module HostBootstrap.Comment where", "", "{- outer", "   {- Sprint 4 inside -}", "-}", "z = 3"])
+    nested <- check
+    length nested @?= 1
+    assertBool ("the nested comment is refused at line 4: " ++ unlines nested) (any ("line 4" `isInfixOf`) nested)
+    -- A Python comment is a comment; a Python string literal with the same words is not.
+    writeUtf8 (root </> "hostbootstrap" </> "note.py") (unlines ["label = \"phase 6\"", "# phase 6 note", "value = 1"])
+    writeUtf8 (source </> "Comment.hs") (unlines ["module HostBootstrap.Comment where"])
+    python <- check
+    length python @?= 1
+    assertBool ("the Python comment is refused at line 2: " ++ unlines python) (any ("line 2" `isInfixOf`) python)
+
+{- | A fenced @haskell@ block that restates a declaration is a second signature reference, so it is refused, including one
+inside a @>@ blockquote; a usage block with no declaration line passes, and so does a block of another language.
+-}
+fencedHaskellCase :: IO ()
+fencedHaskellCase = withSystemTempDirectory "hb-fenced-haskell" $ \root -> do
+    createDirectoryIfMissing True (root </> "documents")
+    let page = root </> "documents" </> "page.md"
+        check body = do
+            writeUtf8 page (unlines (["# Page", ""] ++ body))
+            map renderViolation <$> checkFencedHaskell root page
+    declared <- check ["```haskell", "foo :: Int", "```"]
+    length declared @?= 1
+    assertBool ("the refusal names the fence line: " ++ unlines declared) (any ("line 3" `isInfixOf`) declared)
+    quoted <- check ["> ```haskell", "> data X = X", "> ```"]
+    length quoted @?= 1
+    assertBool ("a blockquoted fence is refused: " ++ unlines quoted) (any ("line 3" `isInfixOf`) quoted)
+    check ["```haskell", "main = runDemo", "```"] >>= (@?= [])
+    check ["```text", "foo :: Int", "```"] >>= (@?= [])
+
+{- | A Done sprint's Validation is the record of what proved it, so every suite, case and binding it names must exist. A
+Planned sprint's Validation states criteria for cases still to be written and is not read.
+-}
+validationCitationCase :: IO ()
+validationCitationCase = withSystemTempDirectory "hb-validation-citations" $ \root -> do
+    let testDirectory = root </> "core" </> "hostbootstrap-core" </> "test"
+    createDirectoryIfMissing True testDirectory
+    createDirectoryIfMissing True (root </> "DEVELOPMENT_PLAN")
+    writeUtf8 (testDirectory </> "RealSpec.hs") (unlines ["module RealSpec (realCase) where", "", "realCase :: IO ()", "realCase = pure ()"])
+    let phase status validation =
+            writeUtf8
+                (root </> "DEVELOPMENT_PLAN" </> "phase-3-citations.md")
+                ( unlines
+                    [ "# Phase 3"
+                    , ""
+                    , "**Status**: Active"
+                    , ""
+                    , "## Sprints"
+                    , ""
+                    , "### Sprint 3.1: Cited [" ++ status ++ "]"
+                    , ""
+                    , "**Status**: " ++ status
+                    , ""
+                    , "#### Validation"
+                    , ""
+                    , validation
+                    , ""
+                    , "#### Remaining Work"
+                    , ""
+                    , "None."
+                    ]
+                )
+        cited status validation = do
+            phase status validation
+            map renderViolation <$> checkValidationCitations root (root </> "DEVELOPMENT_PLAN" </> "phase-3-citations.md")
+    cited "Done" "`RealSpec` carries `realCase` and `RealSpec.realCase`." >>= (@?= [])
+    forM_ ["NoSuchSpec", "goneCase", "RealSpec.goneBinding"] $ \name -> do
+        found <- cited "Done" ("The record cites `" ++ name ++ "`.")
+        length found @?= 1
+        assertBool ("the refusal names " ++ name ++ ": " ++ unlines found) (any (("`" ++ name ++ "`") `isInfixOf`) found && any ("Sprint 3.1" `isInfixOf`) found)
+    cited "Planned" "The closure criteria cite `NoSuchSpec`." >>= (@?= [])
+
+{- | A link or an @**Implementation**@ path resolves only when each segment matches a directory entry in the case it was
+written in, so a tree that validates on a case-insensitive host cannot fail on a case-sensitive one.
+-}
+exactCaseCase :: IO ()
+exactCaseCase = withSystemTempDirectory "hb-exact-case" $ \root -> do
+    createDirectoryIfMissing True (root </> "documents")
+    createDirectoryIfMissing True (root </> "DEVELOPMENT_PLAN")
+    createDirectoryIfMissing True (root </> "core" </> "hostbootstrap-core" </> "src")
+    writeUtf8 (root </> "documents" </> "target.md") "# Target\n"
+    writeUtf8 (root </> "core" </> "hostbootstrap-core" </> "src" </> "HostTool.hs") "module HostTool where"
+    let page = root </> "documents" </> "page.md"
+    writeUtf8 page (unlines ["# Page", "", "See [it](target.md)."])
+    checkLinks root page >>= (@?= [])
+    writeUtf8 page (unlines ["# Page", "", "See [it](Target.md)."])
+    wrongCaseLink <- map renderViolation <$> checkLinks root page
+    length wrongCaseLink @?= 1
+    assertBool ("the wrong-case link is named: " ++ unlines wrongCaseLink) (any ("Target.md" `isInfixOf`) wrongCaseLink)
+    let phase body =
+            writeUtf8
+                (root </> "DEVELOPMENT_PLAN" </> "phase-3-case.md")
+                (unlines ["# Phase 3", "", "**Status**: Done", "", "## Sprints", "", "### Sprint 3.1: Cited [Done]", "", "**Status**: Done", "**Implementation**: `" ++ body ++ "`"])
+    phase "core/hostbootstrap-core/src/HostTool.hs"
+    checkImplementationPaths root (root </> "DEVELOPMENT_PLAN" </> "phase-3-case.md") >>= (@?= [])
+    phase "core/hostbootstrap-core/SRC/HostTool.hs"
+    wrongCasePath <- map renderViolation <$> checkImplementationPaths root (root </> "DEVELOPMENT_PLAN" </> "phase-3-case.md")
+    length wrongCasePath @?= 1
+    assertBool ("the wrong-case segment is refused: " ++ unlines wrongCasePath) (any ("SRC" `isInfixOf`) wrongCasePath)
 
 -- | A fragment that names no heading is a dead link even though its path resolves.
 anchorCase :: IO ()
@@ -560,6 +1023,22 @@ anchorCase = withSystemTempDirectory "hb-anchors" $ \root -> do
     assertBool
         ("the refusal names the fragment: " ++ unlines messages)
         (any ("renamed-away" `isInfixOf`) messages)
+
+    -- A same-page fragment is read against the linking page's own headings.
+    let own = root </> "documents" </> "own.md"
+        onPage body = writeUtf8 own (unlines body) >> map renderViolation <$> checkLinkAnchors root own
+    onPage ["# Target", "", "See [here](#target)."] >>= (@?= [])
+    missing <- onPage ["# Source", "", "See [here](#missing-heading)."]
+    length missing @?= 1
+    assertBool ("a same-page dead fragment is named: " ++ unlines missing) (any ("missing-heading" `isInfixOf`) missing)
+    -- A heading-shaped line inside a fenced block is not a heading.
+    fenced <- onPage ["# Source", "", "```sh", "# only a comment", "```", "", "See [here](#only-a-comment)."]
+    length fenced @?= 1
+    -- An underscore stays in the slug, and a repeated heading takes the renderer's numeric suffix.
+    onPage ["# Source", "", "## my_heading", "", "See [here](#my_heading)."] >>= (@?= [])
+    onPage ["# Source", "", "## Foo", "", "## Foo", "", "See [first](#foo) and [second](#foo-1)."] >>= (@?= [])
+    third <- onPage ["# Source", "", "## Foo", "", "## Foo", "", "See [third](#foo-2)."]
+    length third @?= 1
 
 -- | An invented phase-header field is a violation even when it reads plausibly.
 headerFieldCase :: IO ()
@@ -625,6 +1104,41 @@ gateLegCase = withSystemTempDirectory "hb-gate-legs" $ \root -> do
         ("the refusal names the unrecorded leg: " ++ unlines messages)
         (any ("project up" `isInfixOf`) messages)
 
+    -- A leg is identified by where it runs as well as by its tokens.
+    let withGate gate row =
+            writeUtf8
+                phase
+                ( unlines
+                    [ "# Phase 4 \8212 example"
+                    , ""
+                    , "**Status**: Done"
+                    , "**Depends on**: Phase 3 (example)"
+                    , "**Substrates**: linux-cpu"
+                    , "**Gate**: " ++ gate
+                    , "**Gate kind**: deferred"
+                    , "**Gate evidence**: 2026-01-01 ; a host ; " ++ row ++ " ; pass ; covers abc"
+                    , ""
+                    , "## Phase Objective"
+                    ]
+                )
+        refused gate row needle = do
+            withGate gate row
+            found <- map renderViolation <$> checkGateEvidenceLegs root phase
+            length found @?= 1
+            assertBool ("the refusal names " ++ show needle ++ ": " ++ unlines found) (any (needle `isInfixOf`) found)
+        accepted gate row = withGate gate row >> checkGateEvidenceLegs root phase >>= (@?= [])
+        twoDirectories = "`cabal test all` from `core/` and `cabal test all` from `demo/`"
+    refused twoDirectories "`cabal test all` from `core/`" "demo/"
+    accepted twoDirectories "`cabal test all` from `core/` and `cabal test all` from `demo/`"
+    -- A focused spec run the gate names must appear in the row.
+    refused "`cabal test all` from `core/`, after a focused `HandoffSpec` run" "`cabal test all` from `core/`" "HandoffSpec"
+    accepted "`cabal test all` from `core/`, after a focused `HandoffSpec` run" "`cabal test all --pattern HandoffSpec` from `core/`"
+    -- A spec the gate writes as running inside a following command is covered by that command.
+    accepted "`DocValidatorSpec` inside `cabal test all` from `core/`" "`cabal test all` from `core/`"
+    -- A project binary's leg is compared the way a cabal leg is.
+    refused "`hostbootstrap-demo test run all` on a gate host" "`cabal test all` from `core/`" "hostbootstrap-demo test run all"
+    accepted "`hostbootstrap-demo test run all` on a gate host" "`hostbootstrap-demo test run all`"
+
 architectureCase :: IO ()
 architectureCase = withSystemTempDirectory "hb-architecture-drift" $ \root -> do
     let source = root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap"
@@ -655,6 +1169,19 @@ architectureCase = withSystemTempDirectory "hb-architecture-drift" $ \root -> do
     writeUtf8 (root </> "documents" </> "example.md") "See [recursive lifecycle](../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md)."
     remaining <- checkArchitectureDrift root
     length remaining @?= 6
+
+    -- The suites are read too: a numeric citation in a spec is refused by name, except in the one
+    -- reviewed exemption, whose fixtures author synthetic plan text.
+    let suiteDirectory = root </> "core" </> "hostbootstrap-core" </> "test"
+    createDirectoryIfMissing True suiteDirectory
+    writeUtf8 (suiteDirectory </> "SomeSpec.hs") "-- Sprint 17.1 owns this boundary."
+    inTestTree <- map renderViolation <$> checkArchitectureDrift root
+    length inTestTree @?= 7
+    assertBool ("a spec's numeric citation is refused by name: " ++ unlines inTestTree) (any ("SomeSpec.hs" `isInfixOf`) inTestTree)
+    writeUtf8 (suiteDirectory </> "DocValidatorSpec.hs") "-- Sprint 17.1 owns this boundary."
+    exempt <- map renderViolation <$> checkArchitectureDrift root
+    length exempt @?= 7
+    assertBool ("the exempt fixture file is not refused: " ++ unlines exempt) (not (any ("DocValidatorSpec.hs" `isInfixOf`) exempt))
 
 architectureBoundaryHomesCase :: [FilePath] -> IO ()
 architectureBoundaryHomesCase homes =
@@ -740,7 +1267,6 @@ citationCase = withSystemTempDirectory "hb-citation-drift" $ \root -> do
 
     -- A Done phase recording no gate evidence at all is refused.
     undated <- writeDocument "undated" (phaseDocumentWith "Done" present "The dated run." "")
-    checkGateEvidence root intact >>= (@?= [])
     dateless <-
         map renderViolation
             <$> checkGateEvidence root undated
@@ -766,8 +1292,19 @@ citationCase = withSystemTempDirectory "hb-citation-drift" $ \root -> do
         (any ("is not <date>" `isInfixOf`) malformed)
 
     -- The same document as an Active phase is owed rather than overdue.
-    owed <- document "owed" "Active" present "The dated run."
+    -- Owed means no evidence row at all, and also a row whose date is impossible: neither is overdue until Done.
+    owed <- writeDocument "owed" (phaseDocumentWith "Active" present "The dated run." "")
     checkGateEvidence root owed >>= (@?= [])
+    owedMalformed <-
+        writeDocument
+            "owed-malformed"
+            ( phaseDocumentWith
+                "Active"
+                present
+                "The dated run."
+                "**Gate evidence**: 2026-02-30 ; a gate host ; `cabal test all` ; pass ; covers in-gate"
+            )
+    checkGateEvidence root owedMalformed >>= (@?= [])
 
 -- | Evidence measures source bytes and refuses a cited tree with no source.
 digestCase :: IO ()
@@ -858,6 +1395,45 @@ digestCase = withSystemTempDirectory "hb-covers-digest" $ \root -> do
                 assertBool
                     ("a directory the kernel still permits must remain measurable; permission change: " ++ show permissionChange ++ "; result: " ++ show measured)
                     (measured == Right readableDigest)
+
+{- | The three evidence-mode refusals of 'checkGateEvidence', each asserted as exactly one violation so a guard
+that is deleted or inverted turns the case red: a deferred phase whose row covers @in-gate@, a self-verifying
+phase whose row covers a digest, and a deferred phase that names no covered paths.
+-}
+deferredEvidenceCase :: IO ()
+deferredEvidenceCase = withSystemTempDirectory "hb-deferred-evidence" $ \root -> do
+    let plan = root </> "DEVELOPMENT_PLAN"
+        writePhase name gateKind evidenceCovers covers = do
+            let file = plan </> ("phase-3-" ++ name ++ ".md")
+            writeUtf8
+                file
+                ( unlines
+                    ( [ "# Phase 3 \8212 evidence modes"
+                      , ""
+                      , "**Status**: Done"
+                      , "**Gate**: `cabal test all`"
+                      , "**Gate kind**: " ++ gateKind
+                      , "**Gate evidence**: 2026-01-01 ; a gate host ; `cabal test all` ; pass ; covers " ++ covers
+                      ]
+                        ++ ["**Evidence covers**: `source`" | evidenceCovers]
+                    )
+                )
+            pure file
+        refusal name gateKind evidenceCovers covers needle = do
+            file <- writePhase name gateKind evidenceCovers covers
+            messages <- map renderViolation <$> checkGateEvidence root file
+            length messages @?= 1
+            assertBool
+                ("expected the single refusal " ++ show needle ++ ", got: " ++ unlines messages)
+                (any (needle `isInfixOf`) messages)
+    createDirectoryIfMissing True plan
+    createDirectoryIfMissing True (root </> "source")
+    writeUtf8 (root </> "source" </> "source.txt") "abc"
+    digest <- measurePathSetDigest root ["source"]
+    let realDigest = either (const (replicate 64 '0')) (Text.unpack) digest
+    refusal "deferred-in-gate" "deferred" True "in-gate" "must name the digest it covers"
+    refusal "self-verifying-digest" "self-verifying" False realDigest "covers 'in-gate'"
+    refusal "deferred-no-covers" "deferred" False realDigest "names no '**Evidence covers**' paths"
 
 digestVectorCase :: IO ()
 digestVectorCase = do

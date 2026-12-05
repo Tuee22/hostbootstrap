@@ -175,9 +175,9 @@ normalization, and a `localhost:5000/repo` repository keeping its registry port.
 
 None.
 
-### Sprint 23.3: The opportunistic warm store [Active]
+### Sprint 23.3: The opportunistic warm store [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/warm-deps/`, `core/cabal.project`, `tests/test_base_image.py`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/warm_store.md`, `documents/engineering/cabal_layout.md`
@@ -218,18 +218,11 @@ internal libraries, and asserts each remaining package name appears in the core 
 `poetry run python -m hostbootstrap.test_all` pass; and, because the manifest is a warm-store input, the
 affected base tags are rebuilt, republished and pulled through this phase's gate.
 
+On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and stay outstanding under Sprint 23.12. Against the pulled cpu digest, `cabal build all` from `demo/` built and linked against the warm store and against a cold store (`CABAL_DIR` on an empty directory after `cabal update`), each exiting 0. `check_code` passed and `test_all` passed 384 cases.
+
 #### Remaining Work
 
-On 2026-11-11 `crypton` joined the core manifest's `build-depends`, and
-`test_core_warm_manifest_lists_every_direct_non_boot_dependency` parses every `build-depends` of
-`hostbootstrap-core.cabal`, drops `bytestring`, `file-io`, `Win32` and the package's own library, and asserts the
-rest are listed. The comments in `core/warm-deps/warm-store.config` and `core/cabal.project` now say top-level options
-reach only local packages, the daemon manifest says `http-client` and `http-client-tls` reach the core closure
-transitively through `dhall`, and `core/warm-deps/patches/README.md` carries the governed metadata block and the
-vendored-package wiring. `check_code` passed and `test_all` passed 383 cases.
-
-- Rebuild, republish and pull the affected base tags through this phase's gate, since the manifest is a warm-store
-  input, and run `cabal build all` from `demo/` against a warm and a cold store.
+None.
 
 ### Sprint 23.4: The publish, pull, and consumer smoke run [Done]
 
@@ -271,9 +264,9 @@ Cabal 3.16.1.0, the warm store, and an `Up to date` inherited-store resolution.
 
 None.
 
-### Sprint 23.5: A committed style contract [Active]
+### Sprint 23.5: A committed style contract [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `fourmolu.yaml`, `.hlint.yaml`, `core/hostbootstrap-core/hostbootstrap-core.cabal`,
 `documents/engineering/code_check_doctrine.md`, `docker/basecontainer.Dockerfile`, `tests/test_base_image.py`
 **Substrates**: linux-cpu
@@ -331,18 +324,11 @@ and the `HASKELL_STYLE_TOOLS_DIR` install step in `docker/basecontainer.Dockerfi
 `fourmolu --mode check`, and, because the Dockerfile is a base input, this phase's gate rebuilding,
 republishing and pulling the affected tags with that sample check passing.
 
+On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and stay outstanding under Sprint 23.12. The base build's style sample check ran in that build with the committed `fourmolu.yaml` and `.hlint.yaml` copied beside it and passed, and the pulled image reports `fourmolu 0.19.0.1` and `HLint v3.10`.
+
 #### Remaining Work
 
-On 2026-11-11 both configuration headers were rewritten to say each file fixes the configurable options while
-the tool versions roll with the base; `.hlint.yaml` now says `demo/` is linted with the same file by the host
-source gate and a derived image's `check-code`, and `fourmolu.yaml` states its measurement in the past tense
-with the 2026-09-13 adoption date and names `_FORMATTER_UNREADABLE`. `docker/basecontainer.Dockerfile` copies
-`fourmolu.yaml` and `.hlint.yaml` into `/opt/basecontainer/haskell-deps/` ahead of the style sample `RUN`, and
-`test_base_style_sample_check_reads_the_committed_contract` in `tests/test_base_image.py` holds that ordering.
-`check_code` passed and `test_all` passed 381 cases.
-
-- Rebuild, republish and pull the affected base tags through this phase's gate with the sample check passing,
-  together with the other base-input sprints (23.3, 23.11), since the Dockerfile is a base input.
+None.
 
 ### Sprint 23.6: The repository's Haskell sources meet the committed style [Done]
 
@@ -451,9 +437,9 @@ owing its re-run (§ C evidence expiry).
 
 None.
 
-### Sprint 23.8: The compatibility smoke asks a consumer's question [Active]
+### Sprint 23.8: The compatibility smoke asks a consumer's question [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `docker/compatibility-smoke.Dockerfile`, `hostbootstrap/base_image.py`, `tests/test_base_image.py`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/base_image.md`, `documents/engineering/warm_store.md`
@@ -499,21 +485,11 @@ store step with that step's message, recorded here with its date; and a `tests/t
 instructions, the synthesized `cabal.project` sets `optimization: 2`, and the consumer's `build-depends` names a
 package that is absent from both `core/warm-deps` manifests.
 
+On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and stay outstanding under Sprint 23.12. On the pulled cpu image `ghc-pkg --package-db "${CABAL_DIR}/store/ghc-9.12.4-5301/package.db" list` shows `split-0.2.5.1` present, so the consumer's absent leaf is now `edit-distance` (`docker/compatibility-smoke.Dockerfile`); the smoke passed against the freshly built local image and the pulled digest, its plan naming `edit-distance-0.2.2.1 (lib) (requires download & build)`. The negative run, with `$CABAL_DIR/store/ghc-*` renamed to `ghc-0.0.0-x` ahead of the store step, fails the build at that step.
+
 #### Remaining Work
 
-On 2026-11-11 `docker/compatibility-smoke.Dockerfile` split the toolchain step from a store step that requires
-`$CABAL_DIR`, a `store/ghc-<ghc --numeric-version>-*` directory and a registered `package.db/*.conf`, each with its
-own message; its consumer now also depends on `split` and writes a `cabal.project` with `packages: .` and
-`optimization: 2`; its comments name only what each step checks, cite the phase by name and say the style tools also
-run in the host source gate and the base build's sample check; and the demo-Dockerfile requirements are named in
-that header, in `compatibility_smoke_spec` and in the consumer test's docstring.
-`test_compatibility_smoke_asks_a_consumer_question_past_the_store` holds the separate steps, the project settings and
-a consumer dependency absent from both warm-deps manifests. `check_code` passed and `test_all` passed 382 cases.
-
-- Confirm with `ghc-pkg --package-db "${CABAL_DIR}/store/ghc-<ver>-<abi>/package.db" list` on the published image that
-  `split` is absent from the store (substitute another leaf if it is present), pass the smoke against the freshly
-  built local image and the pulled digest, and record the dated negative run that renames `$CABAL_DIR/store/ghc-*` to
-  `ghc-0.0.0-x` and fails at the store step. These need Docker and run with the base republish.
+None.
 
 ### Sprint 23.9: The bootstrapper's image surface is typed [Done]
 
@@ -535,10 +511,10 @@ suppression, and no second `docker run` vocabulary whose mount rendering mixes h
 - A build carries one `Builder`: `BuildKitBuilder`, which has no field on which to request `--memory`/`--cpu-*`,
   or `ClassicBuilder`, the only builder that honours them and the only place a cap can be written.
 - The package carries no type suppression.
-- `hostbootstrap/docker_ops.py` holds only the vocabulary the publication pipeline calls. `RunSpec`,
+- `hostbootstrap/docker_ops.py` holds only the vocabulary the publication pipeline calls. RunSpec,
   `run_command`, `tag_command`, `image_exists_command`, `image_exists`, `image_entrypoint_command`,
   `image_entrypoint` and `parse_image_entrypoint` have no production caller and are deleted with their tests;
-  `_NO_ENV` goes with `RunSpec`, its only user.
+  `_NO_ENV` goes with RunSpec, its only user.
 
 #### Validation
 
@@ -552,7 +528,7 @@ The sprint closes when `grep -rnw` over `hostbootstrap/` and `tests/` finds none
 with coverage at 100%.
 
 Closing evidence, 2026-11-09, native Windows 11 Pro 10.0.26300 (Python 3.14.3, Poetry 2.4.1):
-`RunSpec`, `run_command`, `tag_command`, `image_exists_command`, `image_exists`, `image_entrypoint_command`,
+RunSpec, `run_command`, `tag_command`, `image_exists_command`, `image_exists`, `image_entrypoint_command`,
 `image_entrypoint`, `parse_image_entrypoint`, and `_NO_ENV` are deleted from `hostbootstrap/docker_ops.py` with
 their tests; `grep -rnw` over `hostbootstrap/` and `tests/` finds none of the names;
 `poetry run python -m hostbootstrap.check_code` passes; and `poetry run python -m hostbootstrap.test_all` passes
@@ -613,9 +589,9 @@ both tools search upward to, so the in-image `check-code` and the host source ga
 republished images carry fourmolu 0.19.0.1 and HLint 3.10, the versions the host source gate ran that day; the
 base installs both unpinned (§ FF), so a later republication can carry newer versions than the host gate runs.
 
-### Sprint 23.11: The base supplies the family-pinned compiler [Active]
+### Sprint 23.11: The base supplies the family-pinned compiler [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `docker/basecontainer.Dockerfile`, `docker/compatibility-smoke.Dockerfile`,
 `hostbootstrap/base_image.py`, `tests/test_base_image.py`
 **Substrates**: linux-cpu
@@ -688,25 +664,41 @@ passes against the local image and the pulled digest; a `tests/test_base_image.p
 directory, and the header names `GHC_VERSION` and `LLVM_MAJOR` as the pinned inputs; and this phase's gate
 republishes the affected tags, since the Dockerfile is a base input.
 
+On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and stay outstanding under Sprint 23.12. The published image's `ghc` resolves to `/opt/ghcup/.ghcup/bin/ghc` and reports 9.12.4 when run as uid 65534 with `--user 65534:65534`; the smoke's `setpriv --reuid=65534` step passed against the local image and the pulled digest.
+
 #### Remaining Work
 
-On 2026-11-11 `docker/basecontainer.Dockerfile` sets `GHCUP_INSTALL_BASE_PREFIX=/opt/ghcup` and its `ENV PATH`
-names `/opt/ghcup/.ghcup/bin` in place of `/root/.ghcup/bin`; its Go, Node, PureScript, kind, kubectl, Helm, MinIO
-client, Pulumi and GHC probes compare a command-substitution result instead of piping into `grep`; and its header
-names the three input classes. `docker/compatibility-smoke.Dockerfile` runs `ghc` and `cabal --numeric-version`
-through `setpriv --reuid=65534`. `test_base_dockerfile_probes_fail_the_build_and_name_its_input_classes` holds those
-properties. `check_code` passed and `test_all` passed 384 cases.
+None.
 
-- Rebuild, republish and pull the affected tags through this phase's gate, observe the published image carry GHC
-  9.12.4 under `/opt/ghcup`, and pass the non-root smoke step against the local image and the pulled digest.
+### Sprint 23.12: The arm64 base tags are republished on a native Apple host [Active]
 
+**Status**: Active
+**Implementation**: none; this sprint republishes the arm64 tags from the committed base inputs
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Sprints 23.3, 23.5, 23.8, and 23.11 changed base inputs (the Dockerfile and the warm-store manifests) and were
+republished for amd64 on 2026-12-03. The arm64 tags need a native arm64 host and no such host exists in the session
+that did the amd64 work, so they are reported outstanding rather than emulated.
+
+#### Deliverables
+
+- On a native arm64 host run the canonical `poetry run hostbootstrap base build-and-push --flavor cpu --arch arm64`
+  and record the pulled digest in this phase's gate evidence.
+
+#### Validation
+
+Not yet run.
+
+#### Remaining Work
+
+- Republish `basecontainer-cpu-arm64` on a native Apple Silicon host and record its digest.
 
 ## Remaining Work
 
-- Sprint 23.3: list `crypton` in the core manifest with a coverage test, and correct the warm-store, project, daemon-manifest and patches comments.
-- Sprint 23.5: narrow the `fourmolu.yaml` and `.hlint.yaml` headers to option drift, the demo scope and the dated adoption measurement, and copy both files beside the base build's style sample check.
-- Sprint 23.8: split the smoke's toolchain and compiler-keyed store checks, reach past the store's closure with `optimization: 2`, and correct its comments and the demo-secrets account in its docstrings.
-- Sprint 23.11: make the toolchain reachable by a non-root uid, replace the base Dockerfile's `grep` pipelines, name its three input classes, and republish the affected tags through this phase's gate.
+- Sprint 23.12: republish the arm64 base tags on a native arm64 host and record the pulled digest.
 
 ## Documentation Requirements
 

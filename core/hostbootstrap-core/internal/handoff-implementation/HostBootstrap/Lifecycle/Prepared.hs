@@ -14,18 +14,12 @@ The local production producer, @Lifecycle.Session.withPreparedGate@, checks the
 open journal permit, open session, operation registration, broker generation,
 live fence and recorded phase. It publishes the unknown phase transactionally,
 re-reads the committed operation record and only then mints the gate. The journal
-version comes from that record; the producer checks or selects the other
-coordinates.
+version comes from that record. For a routed child, @gateFor@ inside
+@Lifecycle.FrameExecutor.admitFrameNodeGate@ reconstructs the gate after verifying
+the signed package, plan, frame, session, operation and bound effect.
 
-'recordDurableUnknown' remains a lower-level writer of caller-supplied fields.
-It performs the protected compare-and-swap and takes the gate's journal version
-from its result; it does not perform the session producer's admission checks.
-
-The gate carries the plan digest and operation key it was recorded under, and
-'HostBootstrap.Reconcile.withPreparedOperation' checks both against the plan
-descriptor it is preparing.  That is deliberately a value check rather than a
-phantom index: a phantom parameter on this type would be freely instantiable by
-whoever holds the value, so it would record the binding without enforcing it.
+'HostBootstrap.Reconcile.withPreparedOperation' checks the gate's coordinates
+against the plan-derived operation descriptor before probing dependencies.
 -}
 module HostBootstrap.Lifecycle.Prepared (
     -- * The gate
@@ -39,9 +33,6 @@ module HostBootstrap.Lifecycle.Prepared (
     preparedGateFields,
     preparedGateCommitment,
 
-    -- * The retained durable writer
-    recordDurableUnknown,
-
     -- * Record encoding
     encodeFields,
     decodeFields,
@@ -52,31 +43,15 @@ import qualified Data.ByteString as ByteString
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
-import Data.Word (Word64)
 import HostBootstrap.Digest (frameWire, sha256Hex)
 import HostBootstrap.Lifecycle.Prepared.Internal (
-    GateAttempt (GateAttempt),
-    GateFence (GateFence),
-    GateJournalVersion (GateJournalVersion),
-    GateOperationKey (GateOperationKey),
-    GatePlanDigest (GatePlanDigest),
-    GateSession (GateSession),
     PreparedGate,
-    mintPreparedGate,
     preparedGateAttempt,
     preparedGateFence,
     preparedGateJournalVersion,
     preparedGateOperation,
     preparedGatePlan,
     preparedGateSession,
- )
-import HostBootstrap.Protected (
-    Expectation,
-    ProtectedError,
-    ProtectedSession,
-    RecordKey,
-    compareAndSwapProtectedRecord,
-    recordVersionWord,
  )
 
 -- ---------------------------------------------------------------------------
@@ -129,56 +104,3 @@ Invalid UTF-8 yields the record readers' existing empty-list failure sentinel.
 -}
 decodeFields :: ByteString -> [Text]
 decodeFields = either (const []) (Text.splitOn "\t") . TextEncoding.decodeUtf8'
-
-{- | Publish caller-supplied phase, session, fence and attempt fields, then mint
-a gate with the journal version returned by that protected compare-and-swap.
-
-The caller supplies the record key and all other gate coordinates. This
-lower-level writer needs a 'ProtectedSession' inside an exclusive entry, but
-does not perform the journal-permit, session, registration, broker or fence
-checks of the local production producer, @Lifecycle.Session.withPreparedGate@.
--}
-recordDurableUnknown ::
-    ProtectedSession session ->
-    -- | the operation's record
-    RecordKey ->
-    -- | the version this write must land against
-    Expectation ->
-    -- | the unknown phase to publish before the backend call
-    Text ->
-    -- | the plan digest this operation belongs to
-    Text ->
-    -- | the operation key
-    Text ->
-    -- | the recording operation session
-    Text ->
-    -- | the authoritative fence epoch
-    Word64 ->
-    -- | this attempt
-    Word64 ->
-    IO (Either ProtectedError PreparedGate)
-recordDurableUnknown session key expectation phase plan operation sessionId fence attempt = do
-    written <-
-        compareAndSwapProtectedRecord
-            session
-            key
-            expectation
-            ( encodeFields
-                [ phase
-                , sessionId
-                , Text.pack (show fence)
-                , Text.pack (show attempt)
-                ]
-            )
-    pure $ case written of
-        Left failure -> Left failure
-        Right journalVersion ->
-            Right
-                ( mintPreparedGate
-                    (GatePlanDigest plan)
-                    (GateOperationKey operation)
-                    (GateSession sessionId)
-                    (GateFence fence)
-                    (GateAttempt attempt)
-                    (GateJournalVersion (recordVersionWord journalVersion))
-                )

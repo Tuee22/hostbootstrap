@@ -41,8 +41,8 @@ where
 
 import qualified Data.Text as Text
 import Data.Word (Word64)
-import qualified HostBootstrap.Cluster.Cordon.Foundation as Cordon
 import HostBootstrap.Cluster.Budget.Observation (WallAcquireObservation (..))
+import qualified HostBootstrap.Cluster.Cordon.Foundation as Cordon
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,
     preparedGateAttempt,
@@ -124,7 +124,10 @@ type role ProviderWallAuthority nominal nominal nominal nominal nominal nominal
 
 -- | The exact storage invocation and its journal reservation.
 data PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence
-    = PreparedStorageWallCall Cordon.StorageCordonMechanism [String] Integer
+    = PreparedStorageWallCall
+        Cordon.StorageCordonMechanism
+        [String]
+        Integer
         (ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence)
 
 type role PreparedStorageWallCall nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal
@@ -152,8 +155,15 @@ samePreparedStorageWallCall ::
 samePreparedStorageWallCall
     (PreparedStorageWallCall leftMechanism leftArgs leftCeiling (ProviderWallReservation lp lo ls lf la lv))
     (PreparedStorageWallCall rightMechanism rightArgs rightCeiling (ProviderWallReservation rp ro rs rf ra rv)) =
-        leftMechanism == rightMechanism && leftArgs == rightArgs && leftCeiling == rightCeiling
-            && lp == rp && lo == ro && ls == rs && lf == rf && la == ra && lv == rv
+        leftMechanism == rightMechanism
+            && leftArgs == rightArgs
+            && leftCeiling == rightCeiling
+            && lp == rp
+            && lo == ro
+            && ls == rs
+            && lf == rf
+            && la == ra
+            && lv == rv
 
 withStorageWallSettlementPermitFromObservation ::
     PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
@@ -163,16 +173,27 @@ withStorageWallSettlementPermitFromObservation ::
     (StorageWallSettlementPermit scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence wallEpoch -> result) ->
     Either ReconcileError result
 withStorageWallSettlementPermitFromObservation prepared@(PreparedStorageWallCall _ _ _ (ProviderWallReservation plan operation session fence attempt version)) gate authority@(ProviderWallAuthority _ wallFence) observation consume
-    | preparedGatePlan gate /= plan || preparedGateOperation gate /= operation || preparedGateSession gate /= session
-        || preparedGateFence gate /= fence || preparedGateAttempt gate /= attempt || preparedGateJournalVersion gate /= version
-        || Text.null session || fence == 0 || attempt == 0 || version == 0 || wallFence /= fence =
+    | preparedGatePlan gate /= plan
+        || preparedGateOperation gate /= operation
+        || preparedGateSession gate /= session
+        || preparedGateFence gate /= fence
+        || preparedGateAttempt gate /= attempt
+        || preparedGateJournalVersion gate /= version
+        || Text.null session
+        || fence == 0
+        || attempt == 0
+        || version == 0
+        || wallFence /= fence =
         Left (Conflict (ConflictDetail (preparedGateOperation gate) "the prepared storage call and live wall fence" "a different journal lineage or wall fence" "use the exact prepared call and live wall"))
     | otherwise = Right (consume (StorageWallSettlementPermit prepared authority observation))
 
 withStorageWallSettlementPermit ::
     StorageWallSettlementPermit scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence wallEpoch ->
-    (PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
-     ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence -> StorageWallObservation -> result) ->
+    ( PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+      ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence ->
+      StorageWallObservation ->
+      result
+    ) ->
     result
 withStorageWallSettlementPermit (StorageWallSettlementPermit prepared authority observation) consume = consume prepared authority observation
 

@@ -8,6 +8,7 @@ import qualified Data.ByteString.Char8 as ByteString
 import qualified Data.Text as Text
 import qualified FakeCluster
 import HostBootstrap.Cluster.Backend (
+    describeChartWorkloadEffect,
     resolvedExposureClusterGeneration,
     resolvedExposureHostPort,
     resolvedExposureListenAddress,
@@ -24,11 +25,14 @@ import qualified HostBootstrap.ProjectPlan as ProjectPlan
 import HostBootstrap.Reconcile (
     ChangeView (..),
     ChangedKind (..),
+    FailureDetail (..),
     ReconcileError (..),
     ReconcileResult,
     withReconcileResult,
  )
-import PrepareFixture (gateFor)
+import Data.List (isPrefixOf)
+import PrepareFixture (describedGateFor)
+import System.Directory (listDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -51,6 +55,9 @@ tests =
             case result of
                 Left (Failure _) -> pure ()
                 other -> assertFailure ("expected malformed-output failure, got " <> show other)
+        , testCase "the prior Helm install phrase still settles a first install" $ do
+            result <- runArmed FakeCluster.armHelmLegacyInstall
+            result @?= Right (Changed Created)
         , testCase "rollout refusal prevents a successful settlement" $ do
             result <- runArmed FakeCluster.armRolloutRefusal
             case result of
@@ -67,6 +74,17 @@ tests =
             case result of
                 Left (Failure _) -> pure ()
                 other -> assertFailure ("expected cleanup-output failure, got " <> show other)
+        , testCase "cleanup refuses a failed uninstall, a lingering release and an unreadable status" $ do
+            let refusedWith arm reason = do
+                    result <- cleanupCase (Just arm)
+                    case result of
+                        Left (Failure (FailureDetail operation detail _)) -> do
+                            operation @?= "cleanup chart workload"
+                            assertBool ("expected " <> reason <> ", got " <> show detail) (Text.pack reason `Text.isInfixOf` detail)
+                        other -> assertFailure ("expected a cleanup refusal, got " <> show other)
+            refusedWith FakeCluster.armHelmUninstallFails "uninstall failed"
+            refusedWith FakeCluster.armHelmStatusStuck "Helm still reports the release after uninstall"
+            refusedWith FakeCluster.armHelmStatusError "connection refused"
         , testCase "successor readiness refuses a replayed nonce" $ do
             refused <- runtimeRefusal "runtime://cluster/fixture" "fixture-readiness-nonce"
             refused @?= Right ()
@@ -106,17 +124,20 @@ runtimeRefusal route nonce =
             other -> assertFailure ("expected runtime dependency refusal, got " <> show other) >> pure (Right ())
 
 runExact :: Maybe proof -> IO (Either ReconcileError ChangeView)
-runExact _ = prepareRun "apiVersion: v1\n" Nothing
+runExact _ = prepareRun canonicalValues Nothing
 
 runArmed :: (FilePath -> IO ()) -> IO (Either ReconcileError ChangeView)
 runArmed arm =
-    prepareRun "apiVersion: v1\n" (Just arm)
+    prepareRun canonicalValues (Just arm)
+
+canonicalValues :: String
+canonicalValues = "apiVersion: v1\n"
 
 prepareRun :: String -> Maybe (FilePath -> IO ()) -> IO (Either ReconcileError ChangeView)
 prepareRun values arming =
     ClusterReconcileSpec.withChartWorkloadFixture $ \plan cluster chart _workloads _partition execution readiness _exposures _backend root -> do
         let planDigest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
-        gate <- gateFor planDigest "core:deploy-chart"
+        gate <- describedGateFor planDigest (describeChartWorkloadEffect chart (ByteString.pack canonicalValues) Nothing)
         maybe (pure ()) ($ root) arming
         prepared <-
             withPreparedChartWorkload
@@ -134,18 +155,21 @@ prepareRun values arming =
 resultView :: Either ReconcileError (ReconcileResult scope planId resourceId resource phase) -> Either ReconcileError ChangeView
 resultView = fmap (\result -> withReconcileResult result (\_ _ change -> change) (\_ _ -> error "chart workload unexpectedly became foreign"))
 
+releaseMarkers :: FilePath -> IO [FilePath]
+releaseMarkers root = filter (isPrefixOf "helm-release-") <$> listDirectory root
+
 cleanupCase :: Maybe (FilePath -> IO ()) -> IO (Either ReconcileError ((), ()))
 cleanupCase arming =
     ClusterReconcileSpec.withChartWorkloadFixture $ \plan cluster chart _workloads _partition execution readiness _exposures backend root -> do
         let planDigest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
-        gate <- gateFor planDigest "core:deploy-chart"
+        gate <- describedGateFor planDigest (describeChartWorkloadEffect chart (ByteString.pack canonicalValues) Nothing)
         prepared <-
             withPreparedChartWorkload
                 chart
                 cluster
                 readiness
                 execution
-                (ByteString.pack "apiVersion: v1\n")
+                (ByteString.pack canonicalValues)
                 gate
                 (runChartWorkloadCall Nothing)
         case prepared of
@@ -156,9 +180,11 @@ cleanupCase arming =
                     Left failure -> pure (Left failure)
                     Right settlement -> do
                         maybe (pure ()) ($ root) arming
+                        releaseMarkers root >>= \markers -> assertBool "the settled release is not installed before cleanup" (length markers == 1)
                         first <- runChartWorkloadCleanupCall backend chart settlement
                         case first of
                             Left failure -> pure (Left failure)
                             Right () -> do
+                                releaseMarkers root >>= \markers -> assertBool ("cleanup returned without uninstalling: " ++ show markers) (null markers)
                                 second <- runChartWorkloadCleanupCall backend chart settlement
                                 pure ((\() -> ((), ())) <$> second)

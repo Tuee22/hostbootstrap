@@ -112,6 +112,7 @@ import HostBootstrap.Protected (
  )
 import HostBootstrap.Wire.LittleEndian (word32LE, word64LE)
 import HostBootstrap.Wsl2.GlobalWall
+import HostBootstrap.Wsl2.GlobalWall.ConfigBytes
 import HostBootstrap.Wsl2.GlobalWall.Location (
     HostWallLocation,
     hostWallActiveKey,
@@ -121,7 +122,6 @@ import HostBootstrap.Wsl2.GlobalWall.Location (
     hostWallTarget,
     hostWallTargetPath,
  )
-import HostBootstrap.Wsl2.GlobalWall.ConfigBytes
 import System.FilePath (takeDirectory)
 
 {- | Everything one transaction of the driver is entitled to: the row that holds
@@ -418,9 +418,10 @@ prepareFreshReceipt entry request target fenceValue =
                                                 >> Right (SomeWallReceipt withOrigin)
                                             )
 
--- | Reserve the future candidate and largest identity before publishing origin.
--- Optional tags already occupy one byte in the base encoding; a present
--- identity adds its four-byte length and bounded payload. Phase tags do not grow.
+{- | Reserve the future candidate and largest identity before publishing origin.
+Optional tags already occupy one byte in the base encoding; a present
+identity adds its four-byte length and bounded payload. Phase tags do not grow.
+-}
 maximumEncodedWallRecordBytes :: PersistedWallRecord -> Int
 maximumEncodedWallRecordBytes record =
     ByteString.length
@@ -634,7 +635,6 @@ driveApply entry target = go (0 :: Int)
                     WallReleased ->
                         refuseWallPhase WallReleased "apply cannot take over a wall already in teardown"
 
-
 driveStage ::
     WallEntry session ->
     Int ->
@@ -784,7 +784,6 @@ recoverDurablyBoundArmed entry boundPath armedPath receipt armedFile =
             refuseWallPhase WallRestored "unexpected armed-stage recovery phase"
         WallReleased ->
             refuseWallPhase WallReleased "unexpected armed-stage recovery phase"
-
   where
     active = wallReceiptRecord receipt
 
@@ -905,7 +904,8 @@ driveApplying entry steps continueApply target receipt =
         recoveryStep <-
             withApplyLayout entry target active $ \layout -> do
                 repaired <-
-                    recoverDuplicateMove entry
+                    recoverDuplicateMove
+                        entry
                         [ (expectedStagedObservation active, layoutApplyStage layout, layoutApplyTarget layout)
                         , (expectedOriginObservation active, layoutApplyTarget layout, layoutApplyRetained layout)
                         ]
@@ -1041,7 +1041,6 @@ driveRestore entry target = go (0 :: Int)
                     WallApplyOutcomeUnknown ->
                         refuseWallPhase WallApplyOutcomeUnknown "restore requires a durably applied wall"
 
-
 driveRestoring ::
     WallEntry session ->
     Int ->
@@ -1057,7 +1056,8 @@ driveRestoring entry steps continueRestore target receipt =
         recoveryStep <-
             withRestoreLayout entry target active $ \layout -> do
                 repaired <-
-                    recoverDuplicateMove entry
+                    recoverDuplicateMove
+                        entry
                         [ (expectedStagedObservation active, layoutRestoreTarget layout, layoutRestoreRetired layout)
                         , (expectedOriginObservation active, layoutRestoreRetained layout, layoutRestoreTarget layout)
                         ]
@@ -1240,8 +1240,9 @@ expectedStagedObservation record =
         Nothing -> ObservedAbsent
         Just identity -> ObservedPresent identity (persistedDesiredBytes record)
 
--- | Resolve an interrupted link/unlink only from the journal's identity and bytes.
--- A successful withdrawal is followed by a fresh layout observation before classification.
+{- | Resolve an interrupted link/unlink only from the journal's identity and bytes.
+A successful withdrawal is followed by a fresh layout observation before classification.
+-}
 recoverDuplicateMove ::
     WallEntry session ->
     [(WallObservation, Maybe WallFile, Maybe WallFile)] ->

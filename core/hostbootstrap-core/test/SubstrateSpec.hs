@@ -103,7 +103,8 @@ nvidiaCases =
     , testCase "a timeout is no GPU" $
         nvidiaProbeAnswer NvidiaListing (Just BoundedTimedOut) @?= False
     , testCase "other unsuccessful outcomes are no GPU" $
-        map (nvidiaProbeAnswer NvidiaListing . Just)
+        map
+            (nvidiaProbeAnswer NvidiaListing . Just)
             [ BoundedOutputLimit
             , BoundedFailed "unavailable"
             , BoundedCompleted (CapturedRun (ExitFailure 1) "GPU 0" "")

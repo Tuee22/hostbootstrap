@@ -4,16 +4,22 @@
 
 module CommandsSpec (hostCfg, tests) where
 
-import Control.Exception (SomeException, bracket, try)
+import Control.Exception (AsyncException (UserInterrupt), IOException, SomeException, bracket, finally, fromException, throwIO, try)
 import Control.Monad (forM, forM_)
 import qualified Data.ByteString as ByteString
+import Data.Char (isAlphaNum)
 import Data.Either (isLeft)
 import Data.Function ((&))
 import Data.List (findIndex, intercalate, isInfixOf, isPrefixOf, isSuffixOf, tails)
+import Data.Maybe (fromMaybe)
 import qualified Data.List.NonEmpty as NonEmpty
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
+import qualified Crypto.Hash as Hash
+import HostBootstrap.Build (BuildBinding (..), builderDigestFromText, buildSpecDigestFromText)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TextEncoding
 import qualified Dhall
+import GHC.Exts (fromList)
 import HostBootstrap.Activation (
     ActivationError (ActivationManifestInvalid),
     ActivationManifestInput (..),
@@ -28,7 +34,7 @@ import HostBootstrap.Activation (
     renderActivationManifest,
  )
 import HostBootstrap.CLI (ChildFrameId (ChildFrameId), ParentFrameId (ParentFrameId))
-import HostBootstrap.Cluster.Lifecycle (AcceleratorDaemonPlacement (HostResidentDaemon), ClusterDriver (..), ClusterPlan (clusterConfigFile, clusterDriver, clusterName, dataPath), ClusterProfile (Production), mkTestCaseProfile, acceleratorIngressPlan, ingressKindListenAddress, profileDataPath, profileDataSegments)
+import HostBootstrap.Cluster.Lifecycle (AcceleratorDaemonPlacement (HostResidentDaemon), ClusterDriver (..), ClusterPlan (clusterConfigFile, clusterDriver, clusterName, dataPath), ClusterProfile (Production), acceleratorIngressPlan, clusterNodeNames, ingressKindListenAddress, mkTestCaseProfile, profileDataPath, profileDataSegments, resolvePlanWithDriver)
 import HostBootstrap.Cluster.Reconcile (ClusterReadinessResultView (..))
 import HostBootstrap.Config.Class (ProjectCfg (withProductionProjectCodec), decodeProjectCodecWithSettings, projectCodecSpecDigest)
 import HostBootstrap.Config.Fields (
@@ -56,8 +62,10 @@ import qualified HostBootstrap.Context as Context
 import HostBootstrap.Detached (detachedLaunchArguments, detachedLaunchExecutable)
 import HostBootstrap.Dhall.Gen (artifactName)
 import HostBootstrap.Handoff (childConfigDigest)
-import HostBootstrap.HostTool (absExePath)
-import HostBootstrap.Lift (ContainerLift (clExtraArgs, clMounts), LiftLayer (ViaContainer), liftLayers, localContext)
+import HostBootstrap.HostConfig (HostConfig (..))
+import HostBootstrap.HostTool (HostTool (Cabal, Docker, Fourmolu, Hlint), absExePath, mkAbsExe)
+import HostBootstrap.Harness (AssertionPhase (..))
+import HostBootstrap.Lift (ContainerLift (clExtraArgs, clMounts), LiftLayer (ViaContainer), LiftLeaf (RawCmd), liftLayers, localContext)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot, canonicalProjectRootPath, withCanonicalProjectRoot)
 import HostBootstrap.Protected (
     Expectation (ExpectAbsent, ExpectVersion),
@@ -74,8 +82,8 @@ import HostBootstrap.Reconcile (ConflictDetail (ConflictDetail), FailureDetail (
 import HostBootstrap.RoleLifecycle (RoleEffect (DurableStore, NetworkListen, ProcessSpawn), declaredEffectList, roleEffectName, rolePlanDraftDigest)
 import HostBootstrap.Service (
     serviceIdText,
-    serviceRoleSchemaFamilies,
     serviceRolePlanDraft,
+    serviceRoleSchemaFamilies,
     serviceVariantNames,
     withFinalizedServiceRegistry,
     withSelectedServiceProgram,
@@ -83,16 +91,26 @@ import HostBootstrap.Service (
 import HostBootstrap.Step (Step, StepFrame (..), StepIdentity (..), StepPlan, chainFrames, frameDescent, frameId, mkStepPlan, postHandoffStepsForFrame, projectStepId, providerResourceDeclarationTargetsChild, renderChainPlan, stepFrame, stepIdentity, stepKind, stepKindName, stepLabel, stepPlanSteps, stepProviderResourceDeclarations, stepServiceActivationDeclarations)
 import qualified HostBootstrap.Step as Step
 import HostBootstrap.Substrate (Arch (Amd64, Arm64), Substrate (Substrate), SubstrateName (AppleSilicon, LinuxCpu, LinuxGpu, WindowsCpu, WindowsGpu))
-import HostBootstrap.Substrate.Provider (HostPathShare (..), ProviderWallDecision (..), ProviderWallDimension (..))
+import HostBootstrap.Substrate.Provider (HostPathShare (..), ProviderKind (..), ProviderWallDecision (..), ProviderWallDimension (..))
+import HostBootstrap.Substrate.Provider.Backend (mkDirectHostBackendSpec, withResolvedProviderBinding)
+import HostBootstrap.Substrate.Provider.Reconcile (providerProvisionCallDigest)
 import HostBootstrapDemo.ClusterConfig (durableDockerHostPath)
 import HostBootstrapDemo.Commands (
     absoluteHostAcceleratorDaemonExePath,
-    admitDemoVmProviderDescription,
-    admitDemoShareDescription,
-    admitDemoAliasDescription,
-    admitDemoDirectProviderDescription,
+    admitCheckTool,
+    canaryBlobDigest,
+    canaryBlobPayload,
+    isTransientPushError,
+    dependencyLifetime,
+    directContainerMountObservation,
+    directContainerMountSources,
+    trySynchronous,
     acceleratorDaemonManifest,
     acceleratorHelmValuesForContext,
+    admitDemoAliasDescription,
+    admitDemoDirectProviderDescription,
+    admitDemoShareDescription,
+    admitDemoVmProviderDescription,
     clusterReadinessProbeResult,
     containerPlan,
     demoArtifacts,
@@ -101,16 +119,29 @@ import HostBootstrapDemo.Commands (
     demoChainFor,
     demoDirectParentJoin,
     demoForwardChildPlan,
+    demoImageBuildBinding,
+    pushDiagnosticProbes,
+    shareReadinessCommand,
+    demoTestSafetyWith,
     demoImageBuildSpecDigest,
     demoProviderReachAdmission,
     demoServices,
     demoTestFrameContext,
     directClusterPresence,
-    renderDirectProviderWallDecision,
     directClusterReleaseArgs,
     directContainerCandidates,
     directDurableMountSource,
     directHarnessDataRootPermissionArgs,
+    guestShareRestoreCommand,
+    DurableReadbackProbes (..),
+    durableReadbackProbes,
+    durableMarker,
+    e2eDockerArgs,
+    registryRestartArgs,
+    registryRolloutArgs,
+    installDockerCommand,
+    installDockerCommands,
+    wsl2ImageStoreVerdict,
     dockerBuildArgsWithVerificationKey,
     foldDemoOperationRole,
     hostAcceleratorDaemonArgs,
@@ -124,27 +155,36 @@ import HostBootstrapDemo.Commands (
     objectStoreClusterEndpoint,
     readHostAcceleratorDaemonPid,
     renderActivationConfig,
+    renderDirectProviderWallDecision,
     renderRetainedDaemonOutput,
     renderServiceConfigForContext,
     repoRootOfProjectRoot,
     serviceConfigMapManifest,
+    responseStatus,
+    withDigestQuery,
     uploadSessionUrl,
     validateAcceleratorReplicaCount,
+    HostTeardownRefusal (..),
+    harnessHostArtifactsRefusal,
     verifyHarnessHostArtifacts,
  )
 import HostBootstrapDemo.Config (
+    AcceleratorPort (..),
     Port,
+    PublicPort (..),
+    objectStoreNodePort,
+    registryNodePort,
     ProjectConfig (..),
     RunProfile (HarnessRun),
     WebServiceConfig (WebServiceConfig),
     clusterProfileOf,
-    mkHarnessRunKey,
     demoDefaultDeployConfig,
     demoDefaultDockerfile,
     demoDefaultMessage,
     demoDefaultResources,
     deriveProjectConfigForKind,
-    mkPort,
+    mkHarnessRunKey,
+    portFromNatural,
     projectConfigForRole,
     projectConfigFromContext,
  )
@@ -156,7 +196,8 @@ import HostBootstrapDemo.Container (
  )
 import HostBootstrapDemo.Web.Bridge (writeBridge)
 import Numeric.Natural (Natural)
-import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removeFile, removePathForcibly)
+import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getPermissions, getTemporaryDirectory, removeFile, removePathForcibly, setOwnerExecutable, setPermissions)
+import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FilePath (isAbsolute, (</>))
 import System.IO (hClose, hPutStr, openTempFile)
@@ -209,7 +250,29 @@ withDemoRoot action = do
     either (assertFailure . show) pure outcome
 
 validPort :: Natural -> Port
-validPort = either (error . ("invalid test port: " ++)) id . mkPort
+validPort = either (error . ("invalid test port: " ++)) id . portFromNatural
+
+breakOnAll :: String -> String -> [String]
+breakOnAll needle haystack = go haystack
+  where
+    go text = case substringOffset needle text of
+        Nothing -> [text]
+        Just offset -> take offset text : go (drop (offset + length needle) text)
+
+{- | The text of exactly one top-level declaration: from its type signature to the next
+top-level signature, so a source guard cannot be satisfied by a neighbouring declaration.
+-}
+declarationSlice :: String -> String -> Maybe String
+declarationSlice name text =
+    case dropWhile (not . isSignature) (lines text) of
+        [] -> Nothing
+        (signature : rest) -> Just (unlines (signature : takeWhile (not . startsTopLevelSignature) rest))
+  where
+    isSignature line = (name ++ " ::") `isPrefixOf` line
+    startsTopLevelSignature line = case words line of
+        (identifier : "::" : _) -> not (isPrefixOf " " line) && all isIdentifierChar identifier
+        _ -> False
+    isIdentifierChar c = c == '_' || c == '\'' || isAlphaNum c
 
 substringOffset :: String -> String -> Maybe Int
 substringOffset needle = findIndex (isInfixOf needle . take (length needle)) . tails
@@ -221,7 +284,118 @@ tests :: TestTree
 tests =
     testGroup
         "CommandsSpec"
-        [ testCase "direct reservation reports every uncapped outer-host dimension" $ do
+        [ testCase "the e2e and registry-restart probes are argument vectors with no shell" $ do
+            let e2e = e2eDockerArgs "kind-control-plane" "hello there" (Just "cuda")
+            take 6 e2e @?= ["run", "--rm", "--network", "kind", "--entrypoint", "sh"]
+            assertBool "the message is not one whole argument" ("EXPECTED_MESSAGE=hello there" `elem` e2e)
+            assertBool "the base URL is not derived from the node" ("BASE_URL=http://kind-control-plane:30080" `elem` e2e)
+            assertBool "the accelerator backend is not passed" ("EXPECTED_ACCELERATOR_BACKEND=cuda" `elem` e2e)
+            assertBool "no backend should add no backend variable" (not (any ("EXPECTED_ACCELERATOR_BACKEND" `isInfixOf`) (e2eDockerArgs "n" "m" Nothing)))
+            assertBool "an interpreter is in the argv" ("bash" `notElem` e2e)
+            registryRestartArgs "n" @?= ["exec", "n", "kubectl", "delete", "pod", "-l", "app=registry", "--wait=true"]
+            registryRolloutArgs "n" @?= ["exec", "n", "kubectl", "rollout", "status", "deployment/registry", "--timeout=120s"]
+        , testCase "only WSL2 installs the overlay2 daemon configuration while every provider enables docker" $ do
+            let commands kind = installDockerCommands kind "/repo"
+            assertBool "WSL2 does not install its daemon.json" ("sudo install -m 0644 '/repo/demo/docker/wsl2-daemon.json' /etc/docker/daemon.json" `elem` commands ProviderWsl2)
+            assertBool "WSL2 does not restart the daemon after configuring it" ("sudo systemctl restart docker" `elem` commands ProviderWsl2)
+            forM_ [ProviderLima, ProviderIncus] $ \kind -> do
+                assertBool (show kind ++ " enables and starts docker") ("sudo systemctl enable --now docker" `elem` commands kind)
+                assertBool (show kind ++ " installs a daemon.json") (not (any ("daemon.json" `isInfixOf`) (commands kind)))
+            forM_ [ProviderLima, ProviderIncus, ProviderWsl2] $ \kind ->
+                assertBool (show kind ++ " lacks the socket ACL") ("sudo setfacl -m u:$(id -un):rw /var/run/docker.sock" `elem` commands kind)
+            assertBool "the single command line does not start by silencing apt prompts" ("export DEBIAN_FRONTEND=noninteractive; sudo -E apt-get update -qq && " `isPrefixOf` installDockerCommand ProviderLima "/repo")
+        , testCase "the WSL2 image-store verdict accepts only overlay2" $ do
+            wsl2ImageStoreVerdict (Right "overlay2\n" :: Either String String) @?= Right "pristine-bootstrap: WSL2 Docker image store is overlay2"
+            assertBool "vfs accepted" (isLeft (wsl2ImageStoreVerdict (Right "vfs\n" :: Either String String)))
+            assertBool "a probe failure accepted" (isLeft (wsl2ImageStoreVerdict (Left "boom" :: Either String String)))
+            assertBool "overlay2-extra accepted" (isLeft (wsl2ImageStoreVerdict (Right "overlay2 extra" :: Either String String)))
+        , testCase "the registry config's store address comes from the plan, not a literal" $ do
+            commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
+            config <- maybe (assertFailure "registryConfigYaml is not a top-level declaration") pure (declarationSlice "registryConfigYaml" commandsSource)
+            assertBool "the regionendpoint is not rendered by renderStorageStoreEndpoint" ("renderStorageStoreEndpoint plan" `isInfixOf` config)
+            assertBool "the registry config repeats the store address" (not ("object-store.default.svc" `isInfixOf` config || "regionendpoint" `isInfixOf` config))
+        , testCase "the digest joins an upload Location with ? or & as the Location requires" $ do
+            withDigestQuery "http://r/v2/x/blobs/uploads/u?_state=a" "sha256:d" @?= "http://r/v2/x/blobs/uploads/u?_state=a&digest=sha256:d"
+            withDigestQuery "http://r/v2/x/blobs/uploads/u" "sha256:d" @?= "http://r/v2/x/blobs/uploads/u?digest=sha256:d"
+        , testCase "the upload step reads the final HTTP status of a header dump" $ do
+            responseStatus "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 202 Accepted\r\nLocation: /x\r\n" @?= Just 202
+            responseStatus "HTTP/1.1 503 Service Unavailable\r\n" @?= Just 503
+            responseStatus "HTTP/2 500\r\n" @?= Just 500
+            responseStatus "Location: /x\r\n" @?= Nothing
+        , testCase "every push diagnostic addresses the demo cluster's own kubeconfig" $ do
+            let probes = pushDiagnosticProbes "/state/kubeconfig"
+            assertBool "no diagnostics are declared" (not (null probes))
+            forM_ probes $ \(label, arguments) ->
+                assertBool ("the " ++ label ++ " diagnostic does not start with --kubeconfig") (take 2 arguments == ["--kubeconfig", "/state/kubeconfig"])
+        , testCase "the registry bucket credential is in the environment only around its mc run" $ do
+            commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
+            bucket <- maybe (assertFailure "ensureRegistryBucket is not a top-level declaration") pure (declarationSlice "ensureRegistryBucket" commandsSource)
+            assertBool "the credential is not set, or is never unset" (all (`isInfixOf` bucket) ["setEnv", "\"MC_HOST_local\"", "`finally` unsetEnv \"MC_HOST_local\""])
+        , testCase "the push retry classifier retries transient registry errors and refuses deterministic ones" $ do
+            forM_
+                [ "provided digest did not match uploaded content", "blob upload unknown", "blob upload invalid"
+                , "connection refused", "connection reset", "i/o timeout", "TLS handshake timeout", "unexpected EOF"
+                , "500 Internal Server Error", "502 Bad Gateway", "503 Service Unavailable"
+                ]
+                $ \marker -> assertBool ("a transient marker was not retried: " ++ marker) (isTransientPushError ("push failed: " ++ marker))
+            forM_ ["unauthorized: authentication required", "denied: requested access to the resource is denied", ""] $ \failure ->
+                assertBool ("a deterministic failure was retried: " ++ failure) (not (isTransientPushError failure))
+        , testCase "the canary digest is the SHA-256 of the canary payload" $
+            canaryBlobDigest @?= "sha256:" ++ show (Hash.hash (TextEncoding.encodeUtf8 (T.pack canaryBlobPayload)) :: Hash.Digest Hash.SHA256)
+        , testCase "the demo and core workspaces carry the same build memory bound" $ do
+            demoProject <- readFile "cabal.project"
+            coreProject <- readFile ("../core" ++ "/cabal.project")
+            let boundLines project =
+                    [ line
+                    | line <- lines project
+                    , "jobs:" `isPrefixOf` line || "ghc-options: +RTS" `isInfixOf` line
+                    ]
+            assertBool "the core workspace carries no memory bound to compare" (length (boundLines coreProject) == 2)
+            boundLines demoProject @?= boundLines coreProject
+        , testCase "an unresolved check-code tool refuses by name and the check resolves nothing through findExecutable" $ do
+            admitCheckTool Fourmolu Nothing @?= Left "check-code: fourmolu is not available"
+            admitCheckTool Hlint Nothing @?= Left "check-code: hlint is not available"
+            admitCheckTool Cabal Nothing @?= Left "check-code: cabal is not available"
+            exe <- either (assertFailure . show) pure (mkAbsExe "/usr/bin/hlint")
+            admitCheckTool Hlint (Just exe) @?= Right (absExePath exe)
+            commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
+            let start = maybe commandsSource (`drop` commandsSource) (substringOffset "demoCheckCode ::" commandsSource)
+                checkSource = maybe start (`take` start) (substringOffset "runCheck ::" start)
+            assertBool "the check-code tools are resolved through findExecutable" (not ("findExecutable" `isInfixOf` checkSource))
+        , testCase "a container that departed before inspection is skipped and every other inspect failure stays fatal" $ do
+            directContainerMountObservation (Right (ExitFailure 1, "", "Error response from daemon: No such object: abc"))
+                @?= Right ""
+            directContainerMountObservation (Right (ExitSuccess, "/var/tmp/data\n", ""))
+                @?= Right "/var/tmp/data\n"
+            assertBool "an unrelated inspect failure was skipped" (isLeft (directContainerMountObservation (Right (ExitFailure 1, "", "permission denied"))))
+            assertBool "a failed run was skipped" (isLeft (directContainerMountObservation (Left "docker is absent")))
+            assertBool "a malformed listing was accepted" (isLeft (directContainerCandidates (Right (ExitSuccess, "not-a-container\n", ""))))
+            directContainerMountSources "/var/lib/data/tést" "[{\"Destination\":\"/var/lib/data/tést\",\"Source\":\"/host/tést\"},{\"Destination\":\"/other\",\"Source\":\"/x\"}]"
+                @?= Right ["/host/tést"]
+            directContainerMountSources "/var/lib/data" "null" @?= Right []
+            directContainerMountSources "/var/lib/data" "" @?= Right []
+            assertBool "a malformed mount list was accepted" (isLeft (directContainerMountSources "/var/lib/data" "{"))
+            assertBool "a mount without a destination was accepted" (isLeft (directContainerMountSources "/var/lib/data" "[{\"Source\":\"/x\"}]"))
+            let profile = fixtureHarnessProfile "mount"
+            directDurableMountSource profile "/var/lib/data" (Right (ExitSuccess, "", ""))
+                @?= Left "direct nvkind durable bind: the admitted child destination is absent"
+            directDurableMountSource profile "/var/lib/data" (Right (ExitSuccess, "/a\n/b\n", ""))
+                @?= Left "direct nvkind durable bind: the admitted child destination is duplicated"
+        , testCase "dependencyLifetime adds the 1024-version lease or refuses overflow" $ do
+            dependencyLifetime 0 @?= Right 1024
+            dependencyLifetime (maxBound - 1024) @?= Right maxBound
+            dependencyLifetime (maxBound - 1023) @?= Left "dependency lifetime overflows"
+            dependencyLifetime maxBound @?= Left "dependency lifetime overflows"
+        , testCase "a synchronous probe failure becomes a refusal and a cancellation is rethrown" $ do
+            failed <- trySynchronous (ioError (userError "probe failed") :: IO ())
+            fmap (const ()) failed `seq` assertBool "a synchronous exception was not converted" (either (const True) (const False) failed)
+            succeeded <- trySynchronous (pure (7 :: Int))
+            either (const Nothing) Just succeeded @?= Just 7
+            interrupted <- try (trySynchronous (throwIO UserInterrupt :: IO ()))
+            case interrupted of
+                Left raised -> fromException raised @?= Just UserInterrupt
+                Right other -> assertFailure ("the cancellation was swallowed: " ++ either (const "Left") (const "Right") other)
+        , testCase "direct reservation reports every uncapped outer-host dimension" $ do
             let envelope = Context.ResourceEnvelope 6 "10GiB" "80GiB"
                 decision = DirectHostWallsUnsupported envelope [ProviderCpuWall, ProviderMemoryWall, ProviderStorageWall]
             case renderDirectProviderWallDecision decision of
@@ -231,8 +405,9 @@ tests =
                         assertBool ("report omitted " ++ term) (term `isInfixOf` report)
             renderDirectProviderWallDecision ProviderWallsDelegated @?= Nothing
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
-            let reservation = maybe "" (`drop` commandsSource) (substringOffset "runDirectProviderReservation ::" commandsSource)
-            assertBool "direct reservation does not consume the planned decision"
+            let reservation = fromMaybe "" (declarationSlice "runDirectProviderReservation" commandsSource)
+            assertBool
+                "direct reservation does not consume the planned decision"
                 ("renderDirectProviderWallDecision (provisionWallDecision provision)" `isInfixOf` reservation)
         , testCase "provider reachability refuses an absent frame" $
             demoProviderReachAdmission False
@@ -241,7 +416,7 @@ tests =
             demoProviderReachAdmission True @?= Right ()
         , testCase "provider reverse admits reachability before entering either provider effect branch" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
-            let reverseSource = maybe "" (`drop` commandsSource) (substringOffset "demoProviderReverse projectCfg cfg action = do" commandsSource)
+            let reverseSource = fromMaybe "" (declarationSlice "demoProviderReverse" commandsSource)
                 admissionSource = maybe "" (`take` reverseSource) (substringOffset "    reversePresent provider = do" reverseSource)
                 admissionStages =
                     [ "if action == ReachFrame"
@@ -255,10 +430,7 @@ tests =
         , testCase "cluster config is derived only from the exact plan slices" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
             let rendererSource =
-                    maybe
-                        ""
-                        (`drop` commandsSource)
-                        (substringOffset "demoExactRenderedClusterConfig ::" commandsSource)
+                    (fromMaybe "" (declarationSlice "demoExactRenderedClusterConfig" commandsSource))
                 exactDerivation =
                     [ "demoExactPlanSlices cfg plan"
                     , "plannedStepFrameId planned"
@@ -284,8 +456,8 @@ tests =
                 (not ("demoExactRenderedClusterConfig published" `isInfixOf` rendererSource))
         , testCase "the cluster action adopts exact provider, reconcile, cordon, readiness, and package order" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
-            let adopter = maybe "" (`drop` commandsSource) (substringOffset "deployKindAction stepCfg execution" commandsSource)
-                stages =
+            adopter <- maybe (assertFailure "deployKindAction is not a top-level declaration") pure (declarationSlice "deployKindAction" commandsSource)
+            let stages =
                     [ "canonicalDemoConfigProjection (stepExecutionConfigDigest execution) projectCfg"
                     , "withFreshCarriedRunningProviderDependency"
                     , "withExecutionOwnedCluster"
@@ -316,15 +488,15 @@ tests =
                     ]
             mapM_
                 ( \(function, nonce, service) -> do
-                    let body = maybe "" (`drop` commandsSource) (substringOffset function commandsSource)
+                    let body = fromMaybe "" (declarationSlice (takeWhile (/= ' ') function) commandsSource)
                         exactOpen = "withDemoServiceExposure stepCfg execution"
                     assertBool (function ++ " does not open the exact cluster package") (exactOpen `isInfixOf` take 5000 body)
                     assertBool (function ++ " does not select its semantic service") (("\"" ++ nonce ++ "\" \"" ++ service ++ "\"") `isInfixOf` take 5000 body)
                     assertBool (function ++ " constructs a fixed local endpoint") (not ("127.0.0.1:" `isInfixOf` take 5000 body || "localhost:" `isInfixOf` take 5000 body))
                 )
                 adopters
-            let hostHelper = maybe "" (`drop` commandsSource) (substringOffset "withHostAcceleratorExposure ::" commandsSource)
-                hostAction = maybe "" (`drop` commandsSource) (substringOffset "startHostAcceleratorDaemonAction stepCfg execution" commandsSource)
+            let hostHelper = fromMaybe "" (declarationSlice "withHostAcceleratorExposure" commandsSource)
+                hostAction = fromMaybe "" (declarationSlice "startHostAcceleratorDaemonAction" commandsSource)
                 stages =
                     [ "discoverStrongProviderBackend"
                     , "withFreshRunningProviderHandle"
@@ -340,7 +512,7 @@ tests =
             assertBool "the host accelerator does not consume the freshly observed port" ("withHostAcceleratorExposure projectCfg execution" `isInfixOf` take 5000 hostAction && "show hostPort" `isInfixOf` take 5000 hostAction)
         , testCase "the chart action consumes the exact cluster package and generic workload transaction" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
-            let adopterTail = maybe "" (`drop` commandsSource) (substringOffset "deployChartAction stepCfg execution" commandsSource)
+            let adopterTail = fromMaybe "" (declarationSlice "deployChartAction" commandsSource)
                 adopter = maybe adopterTail (`take` adopterTail) (substringOffset "{- | The accelerator hub" adopterTail)
                 stages =
                     [ "stepExecutionPreparedGate execution"
@@ -355,10 +527,14 @@ tests =
             assertBool "chart adoption stages are out of order" (and (zipWith (<) offsets (drop 1 offsets)))
             assertBool "the chart adopter still calls the compatibility mutator" (not ("deployChart cfg" `isInfixOf` adopter))
             assertBool "the chart adopter still applies a caller-built ConfigMap" (not ("runOrDieStdin cfg Kubectl [\"apply\"" `isInfixOf` adopter))
-            let declarationTail = maybe "" (`drop` commandsSource) (substringOffset "declaredChartStep cfg frame" commandsSource)
+            let declarationTail = fromMaybe "" (declarationSlice "declaredChartStep" commandsSource)
                 declaration = take 1800 declarationTail
+                declarationShape = unwords (words declaration)
             assertBool "the chart declaration does not derive its exact service activation frame" ("serviceFrame = snd (renderServiceConfigForContext cfg (context cfg))" `isInfixOf` declaration)
-            assertBool "the exact service activation frame is absent from the chart resource declaration" ("workloadDigest\n        serviceFrame\n        \"web\"" `isInfixOf` declaration)
+            assertBool "the exact service activation frame is absent from the chart resource declaration" ("workloadDigest serviceFrame \"web\"" `isInfixOf` declarationShape)
+            assertBool
+                "the chart resource is missing its pending effect declaration"
+                ("Step.declaresEffectPreflight pendingReconcileEffects $ Step.declaresChartWorkloadResource" `isInfixOf` declarationShape)
         , testCase "the reverse command authenticates exact chart ownership without a forward package" $ do
             commandSource <- readFile "../core/hostbootstrap-core/src/HostBootstrap/Command.hs"
             let productionTail = maybe "" (`drop` commandSource) (substringOffset "runProductionTeardown root validated ctx cfg verb = do" commandSource)
@@ -385,16 +561,16 @@ tests =
                     (Just left, Just right) -> left < right
                     _ -> False
             assertBool "core reverse does not enter retained ownership release" ("releaseRetainedClusterLifecycle cfg (planForRoot root ctx)" `isInfixOf` coreReverse)
-            assertBool "core reverse does not release exposure before retained cluster ownership" (ordered coreRelease "releaseRecordedClusterExposure cfg plan" "releaseRetainedCluster cfg plan")
+            assertBool "core reverse does not release exposure before retained cluster ownership" (ordered coreRelease "releaseRecordedClusterExposure cfg plan" "releaseRetainedCluster cfg (retainedClusterProjection plan)")
             assertBool "child reverse does not release exposure before retained cluster ownership" (ordered childSource "releaseRecordedClusterExposureFenced host plan gate" "releaseRetainedClusterFenced host plan gate")
             assertBool "direct reverse does not release exposure before retained nvkind ownership" (ordered directReverse "releaseRecordedClusterExposure cfg directPlan" "directClusterReleaseArgs dockerHostDataPath (dataPath directPlan) profile")
             assertBool "direct reverse no longer bypasses retained ownership with raw kind" (not ("directClusterTeardownArgs" `isInfixOf` directReverse))
             let childRelease = maybe "" (`drop` demoSource) (substringOffset "runDirectClusterReleaseChild rawProfile = do" demoSource)
             assertBool "direct child does not use the closed lifecycle profile parser" ("profileFromPlanName (T.pack rawProfile)" `isInfixOf` childRelease)
-            assertBool "direct child does not release the fixed project plan through retained ownership" ("releaseRetainedCluster cfg directPlan" `isInfixOf` childRelease)
+            assertBool "direct child does not release the fixed project plan through retained ownership" ("releaseRetainedCluster cfg (retainedClusterProjection directPlan)" `isInfixOf` childRelease)
         , testCase "pristine guest setup uses the closed probe-first bootstrap before post-bootstrap delivery" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
-            let bootstrapTail = maybe "" (`drop` commandsSource) (substringOffset "runVmBootstrap stepCfg _execution" commandsSource)
+            let bootstrapTail = fromMaybe "" (declarationSlice "runVmBootstrap" commandsSource)
                 bootstrap = maybe bootstrapTail (`take` bootstrapTail) (substringOffset "reportGuestBootstrap outcome" bootstrapTail)
                 stages =
                     [ "stageSource vmReady cfg provider"
@@ -408,14 +584,14 @@ tests =
             assertBool "guest bootstrap and post-bootstrap delivery are out of order" (and (zipWith (<) offsets (drop 1 offsets)))
             assertBool "guest setup still carries a manual ghcup installer" (not ("get-ghcup.haskell.org" `isInfixOf` bootstrap))
             assertBool "guest setup still carries a manual pipx project install" (not ("pipx install --force" `isInfixOf` bootstrap))
-            assertBool "guest Docker install does not provide the authenticated-build frontend" ("docker.io docker-buildx acl" `isInfixOf` bootstrap)
+            assertBool "guest Docker install does not provide the authenticated-build frontend" (any ("docker.io docker-buildx acl" `isInfixOf`) (installDockerCommands ProviderLima "/repo") && "installDockerCommand (providerKind provider) vmRepoRoot" `isInfixOf` bootstrap)
         , testCase "the VM deployment performs exact provider settlement before package registration" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
-            let adopterSource =
-                    maybe
-                        ""
-                        (`drop` commandsSource)
-                        (substringOffset "runExactVmProvider ::" commandsSource)
+            let backendSource =
+                    fromMaybe "" (declarationSlice "demoVmBackendSpec" commandsSource)
+                adopterSource =
+                    fromMaybe "" (declarationSlice "runExactVmProvider" commandsSource)
+                        ++ fromMaybe "" (declarationSlice "runDemoProviderReadiness" commandsSource)
                 exactCallsite =
                     [ "stepExecutionPreparedGate execution"
                     , "withNodeResourceOfKind execution ProviderResourceKind (stepExecutionOperationKey execution)"
@@ -423,13 +599,14 @@ tests =
                     , "withPreparedProviderProvision execution"
                     , "runProviderProvisionCall backend preparedProvision"
                     , "settleProviderProvision Nothing preparedProvision provisionCall"
-                    , "withPreparedProviderReady execution"
-                    , "runProviderReadyCall backend preparedReady"
-                    , "settleProviderReady preparedReady readyCall"
-                    , "carryCreatedRunningProviderSettlement execution advance adapterVersion"
-                    , "registerRunningProviderDependencyPackage"
+                    , "withPreparedProviderReadinessSuccessor execution planned managed adapterVersion"
+                    , "runDemoProviderReadiness backend execution"
+                    , "runProviderReadyCall backend prepared"
+                    , "settleProviderReady prepared readyCall"
+                    , "carryRunningProviderSettlement execution advance adapterVersion"
+                    , "registerRunningProviderDependencyPackage backend execution scopeCommitment gate prepared advance"
                     ]
-                positions = traverse (`substringOffset` adopterSource) exactCallsite
+                positions = traverse (`substringOffset` unwords (words adopterSource)) (map (unwords . words) exactCallsite)
             case positions of
                 Nothing -> assertFailure "the exact VM provider callsite lost a required lifecycle stage"
                 Just offsets ->
@@ -439,6 +616,20 @@ tests =
             assertBool
                 "the VM action does not receive its exact StepExecution"
                 ("changed (runVmUp root description cfg)" `isInfixOf` commandsSource)
+            let vmActionTail = fromMaybe "" (declarationSlice "runVmUp" commandsSource)
+                vmAction = maybe vmActionTail (`take` vmActionTail) (substringOffset "runCopySource ::" vmActionTail)
+                wslAction = maybe "" (`drop` vmAction) (substringOffset "ProviderWsl2 -> do" vmAction)
+                wslStages =
+                    [ "planProviderProvision sp envelope (Just durableShare)"
+                    , "runEffects cfg (wallEffectsOnly (provisionEffects launch))"
+                    , "runExactVmProvider expected projectCfg cfg execution sp"
+                    ]
+            wslOffsets <-
+                maybe
+                    (assertFailure "the WSL2 action lost its wall or prepared registration stage")
+                    pure
+                    (traverse (`substringOffset` wslAction) wslStages)
+            assertBool "the WSL2 wall precedes prepared registration" (and (zipWith (<) wslOffsets (drop 1 wslOffsets)))
             assertBool
                 "the provider package route is no longer the fixed invocation-local readiness route"
                 ("\"runtime://provider/demo-vm-readiness\"" `isInfixOf` commandsSource)
@@ -446,14 +637,15 @@ tests =
                 "Lima does not enter the same exact VM provider adopter as Incus"
                 ( "ProviderIncus -> runExactVmProvider" `isInfixOf` commandsSource
                     && "runExactVmProvider expected projectCfg cfg execution sp" `isInfixOf` commandsSource
-                    && "mkLimaBackendSpec cfg provider envelope (HostPathShare host guest Nothing)" `isInfixOf` adopterSource
+                    && "demoVmBackendSpec description cfg provider" `isInfixOf` adopterSource
+                    && "mkLimaBackendSpec cfg provider envelope (HostPathShare host guest Nothing)" `isInfixOf` backendSource
                 )
             assertBool
                 "the provider adopter reconstructed an operation-name fallback"
                 (not ("withNodeResourceOfKind execution ProviderResourceKind \"" `isInfixOf` commandsSource))
         , testCase "Incus reverse re-enters the retained provider ownership record" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
-            let reverseSource = maybe "" (`drop` commandsSource) (substringOffset "demoProviderReverse projectCfg cfg action" commandsSource)
+            let reverseSource = fromMaybe "" (declarationSlice "demoProviderReverse" commandsSource)
                 incusBranch = maybe reverseSource (`take` reverseSource) (substringOffset "else case action of" reverseSource)
             assertBool "Incus reverse lost strong-backend discovery" ("discoverStrongProviderBackend cfg backendSpec" `isInfixOf` reverseSource)
             assertBool "Incus destroy bypasses retained ownership" ("runRetainedProviderDelete backend" `isInfixOf` reverseSource)
@@ -464,15 +656,9 @@ tests =
         , testCase "the Direct reservation settles exactly before CUDA and package consumers" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
             let bootstrapSource =
-                    maybe
-                        ""
-                        (`drop` commandsSource)
-                        (substringOffset "runDirectProviderReservation ::" commandsSource)
+                    (fromMaybe "" (declarationSlice "runDirectProviderReservation" commandsSource))
                 adopterSource =
-                    maybe
-                        ""
-                        (`drop` commandsSource)
-                        (substringOffset "runExactDirectProvider ::" commandsSource)
+                    (fromMaybe "" (declarationSlice "runExactDirectProvider" commandsSource))
                 exactCallsite =
                     [ "stepExecutionPreparedGate execution"
                     , "mkDirectHostBackendSpec cfg canonicalRoot (T.unpack image)"
@@ -481,13 +667,10 @@ tests =
                     , "withPreparedProviderProvision execution"
                     , "runProviderProvisionCall backend preparedProvision"
                     , "settleProviderProvision Nothing preparedProvision provisionCall"
-                    , "withPreparedProviderReady execution"
-                    , "runProviderReadyCall backend preparedReady"
-                    , "settleProviderReady preparedReady readyCall"
-                    , "carryCreatedRunningProviderSettlement execution advance \"demo-direct-provider-v1\""
-                    , "registerRunningProviderDependencyPackage"
+                    , "withPreparedProviderReadinessSuccessor execution planned managed \"demo-direct-provider-v1\""
+                    , "runDemoProviderReadiness backend execution scopeCommitment \"demo-direct-provider-v1\""
                     ]
-                positions = traverse (`substringOffset` adopterSource) exactCallsite
+                positions = traverse (`substringOffset` unwords (words adopterSource)) (map (unwords . words) exactCallsite)
             case positions of
                 Nothing -> assertFailure "the exact Direct provider callsite lost a required lifecycle stage"
                 Just offsets ->
@@ -498,10 +681,10 @@ tests =
                 "the Direct build action does not receive its exact StepExecution"
                 ("changed (runDirectProviderReservation description cfg)" `isInfixOf` commandsSource)
             assertBool
-                "Direct reservation is not settled before CUDA mutation"
-                ( case (substringOffset "runExactDirectProvider parentCfg cfgAfterDocker execution root image" bootstrapSource, substringOffset "runEnsure EnsureCuda.reconciler" bootstrapSource) of
-                    (Just exactOffset, Just cudaOffset) -> exactOffset < cudaOffset
-                    _ -> False
+                "Direct reservation does not settle in its own step apart from the CUDA step"
+                ( "runExactDirectProvider parentCfg cfgAfterDocker execution root image" `isInfixOf` bootstrapSource
+                    && not ("EnsureCuda" `isInfixOf` bootstrapSource)
+                    && "runEnsure EnsureCuda.reconciler" `isInfixOf` fromMaybe "" (declarationSlice "runDirectHostBootstrap" commandsSource)
                 )
             assertBool
                 "the Direct package route is no longer the fixed invocation-local readiness route"
@@ -511,11 +694,9 @@ tests =
                 (not ("withNodeResourceOfKind execution ProviderResourceKind \"" `isInfixOf` adopterSource))
         , testCase "copy-source keeps the exact writable share lexical before VM descent" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
-            let adopterSource =
-                    maybe
-                        ""
-                        (`drop` commandsSource)
-                        (substringOffset "runExactVmShare ::" commandsSource)
+            let fromShare =
+                    (fromMaybe "" (declarationSlice "runExactVmShare" commandsSource))
+                adopterSource = maybe fromShare (`take` fromShare) (substringOffset "runExactVmProvider ::" fromShare)
                 exactCallsite =
                     [ "stepExecutionPreparedGate execution"
                     , "mkProviderShareSpec (hpsHostPath durableShare) (hpsGuestPath durableShare)"
@@ -529,7 +710,7 @@ tests =
                     , "reconcileNodeGuestAlias"
                     , "carryProviderShareSettlement execution managedShare \"demo-provider-share-v1\""
                     ]
-                positions = traverse (`substringOffset` adopterSource) exactCallsite
+                positions = traverse (`substringOffset` unwords (words adopterSource)) (map (unwords . words) exactCallsite)
             case positions of
                 Nothing -> assertFailure "the exact copy-source adopter lost a required lexical stage"
                 Just offsets ->
@@ -548,11 +729,21 @@ tests =
             assertBool
                 "the managed share was written into a cross-node carrier"
                 (not ("carryManagedResource" `isInfixOf` adopterSource))
+            let normalizedAdopter = unwords (words adopterSource)
+                carriage = "carryProviderShareSettlement"
+                afterCarriage = drop 1 (breakOnAll carriage normalizedAdopter)
+            assertBool "the adopter does not carry the share settlement exactly once" (length afterCarriage == 1)
+            case afterCarriage of
+                [rest] -> do
+                    let registration = substringOffset "registerProviderShareDependencyPackage" rest
+                        route = substringOffset "\"runtime://provider-share/demo-vm-share-readiness\"" rest
+                    case (registration, route) of
+                        (Just registered, Just routed) ->
+                            assertBool "the share registration does not name its readiness route" (registered < routed)
+                        _ -> assertFailure "the share registration after carriage is missing or has no readiness route"
+                _ -> pure ()
             let chainSource =
-                    maybe
-                        ""
-                        (`drop` commandsSource)
-                        (substringOffset "demoVmBackedStackAt ::" commandsSource)
+                    (fromMaybe "" (declarationSlice "demoVmBackedStackAt" commandsSource))
             assertBool
                 "the pristine guest binary is not installed before the shipped alias transaction"
                 ( case (substringOffset "runVmBootstrap cfg" chainSource, substringOffset "runCopySource root shareDescription aliasDescription cfg" chainSource) of
@@ -565,7 +756,7 @@ tests =
                     `isInfixOf` chainSource
                 )
             let copySourceTail =
-                    maybe "" (`drop` commandsSource) (substringOffset "runCopySource ::" commandsSource)
+                    fromMaybe "" (declarationSlice "runCopySource" commandsSource)
                 copySourceBody =
                     maybe copySourceTail (`take` copySourceTail) (substringOffset "runExactVmShare ::" copySourceTail)
             assertBool
@@ -574,6 +765,16 @@ tests =
                     (Just shareOffset, Just witnessOffset) -> shareOffset < witnessOffset
                     _ -> False
                 )
+        , testCase "copy-source settles every VM provider's durable alias through the exact route alone" $ do
+            commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
+            start <- maybe (assertFailure "copy-source declaration is absent") pure (substringOffset "runCopySource ::" commandsSource)
+            let copySourceTail = drop start commandsSource
+            end <- maybe (assertFailure "provider-witness declaration is absent") pure (substringOffset "mintVmProviderWitness ::" copySourceTail)
+            let body = take end copySourceTail
+            length (filter (isPrefixOf "runExactVmShare") (tails body)) @?= 1
+            assertBool "copy-source has a common VM route" (not ("providerKind" `isInfixOf` body))
+            forM_ ["reconcileShippedDurableAlias", "reconcileDurableShare"] $ \retired ->
+                assertBool ("copy-source retained " <> retired) (not (retired `isInfixOf` commandsSource))
         , testCase "the guest alias settles inside the managed copy-source continuation" $ do
             mapM_
                 ( \substrate -> do
@@ -588,7 +789,7 @@ tests =
                 [Substrate LinuxCpu Amd64, Substrate AppleSilicon Arm64, Substrate WindowsCpu Amd64, Substrate WindowsGpu Amd64]
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
             let adopterSource =
-                    maybe "" (`drop` commandsSource) (substringOffset "runExactVmShare ::" commandsSource)
+                    fromMaybe "" (declarationSlice "runExactVmShare" commandsSource)
             assertBool
                 "copy-source no longer declares its exact guest-alias projection"
                 ("\"core:deploy-vm/core:copy-source/guest-alias\"" `isInfixOf` commandsSource)
@@ -615,27 +816,19 @@ tests =
                 )
             assertBool
                 "Harness teardown restores descendants without chmodding the virtiofs mountpoint before giving back the guest alias"
-                ( "case clusterProfileRunKey (clusterProfileOf projectCfg) of" `isInfixOf` commandsSource
-                    && "Just _ ->" `isInfixOf` commandsSource
-                    && "sudo find " `isInfixOf` commandsSource
-                    && "shellQuoteArg (durableDockerHostPath ++ \"/\")" `isInfixOf` commandsSource
-                    && "-mindepth 1 ! -type l -exec chmod a+rwX -- {} +" `isInfixOf` commandsSource
+                ( guestShareRestoreCommand "/var/tmp/demo data"
+                    == "sudo find '/var/tmp/demo data/' -mindepth 1 ! -type l -exec chmod a+rwX -- {} +"
+                    && "guestShareRestoreCommand durableDockerHostPath" `isInfixOf` commandsSource
                     && not ("sudo chmod -R a+rwX" `isInfixOf` commandsSource)
                 )
-            assertBool
-                "Incus share readiness accepts a writable underlying directory before virtiofs is mounted"
-                ( "ProviderIncus ->" `isInfixOf` commandsSource
-                    && "findmnt -n -o FSTYPE --mountpoint" `isInfixOf` commandsSource
-                    && "= virtiofs" `isInfixOf` commandsSource
-                )
             let readinessSource =
-                    maybe "" (`drop` commandsSource) (substringOffset "awaitDurableShareMounted ::" commandsSource)
+                    fromMaybe "" (declarationSlice "awaitDurableShareMounted" commandsSource)
             assertBool
                 "share readiness can be forged by a writable guest-local directory"
                 ( all
                     (`isInfixOf` readinessSource)
                     [ "TIO.writeFile hostProbe nonce"
-                    , "cat "
+                    , "shareReadinessCommand (providerKind provider)"
                     , "guestProbe"
                     , "guestReturn"
                     , "TIO.readFile hostReturn"
@@ -646,6 +839,7 @@ tests =
             assertBool
                 "share readiness retained the old guest-writable-only success path"
                 (not ("_ -> \"test -d \" ++ q ++ \" && test -w \" ++ q" `isInfixOf` readinessSource))
+            -- The per-provider command is asserted by value in "the share readiness command is asserted per provider".
         , testCase "the host daemon's two lifecycle claims are protected-store entries" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
             -- The run-ownership module records, in its own header, that it
@@ -697,7 +891,7 @@ tests =
                 "the demo registry plan is not projected from the exact runtime exposure"
                 ( "demoRegistryPlan = registryPlanFromExposure . resolvedHostExposure" `isInfixOf` commandsSource
                     && "registryConfigYaml plan" `isInfixOf` commandsSource
-                    && "observedRuntimeIdentity = exposureRuntimeIdentity exposure" `isInfixOf` commandsSource
+                    && "blobRouteObservation plan resolved" `isInfixOf` commandsSource
                     && "settleBlobRoute plan observation" `isInfixOf` commandsSource
                 )
             objectStoreClusterEndpoint @?= "object-store.default.svc:9000"
@@ -731,7 +925,7 @@ tests =
                     , "deploy-accelerator-daemon"
                     ]
             assertBool "direct chain names nvkind" ("nvkind" `isInfixOf` renderChainPlan plan)
-        , testCase "validated direct context keeps nvkind even if the inner host detects CPU" $ do
+        , testCase "validated direct context selects nvkind; ordinary container selects kind" $ do
             let directCtx = Context.deriveLinuxGpuContainerContext (context hostCfg) "/workspace/demo"
                 vmCtx = Context.deriveVMContextWithProvider Context.IncusVMProvider (context hostCfg) "/vm/demo"
                 ordinaryCtx = Context.deriveContainerContext vmCtx "/workspace/demo"
@@ -802,8 +996,11 @@ tests =
                 forM_ admitted $ \plan -> do
                     route <- maybe (assertFailure "missing VM descent") pure (frameDescent "host-orchestrator-0" plan)
                     let rootPath = canonicalProjectRootPath root
-                    case [ declared | step <- NonEmpty.toList (stepPlanSteps plan), stepKindName (stepKind step) == "copy-source"
-                                    , declared <- Step.stepShareProbeDescriptions step ] of
+                    case [ declared
+                         | step <- NonEmpty.toList (stepPlanSteps plan)
+                         , stepKindName (stepKind step) == "copy-source"
+                         , declared <- Step.stepShareProbeDescriptions step
+                         ] of
                         [declared@(Step.ShareProbeDescription host guest)] -> do
                             host @?= profileDataPath (clusterProfileOf hostCfg) rootPath
                             share <- either assertFailure pure (admitDemoShareDescription hostCfg route rootPath (Just declared))
@@ -911,6 +1108,21 @@ tests =
                     isLeft (admitDemoDirectProviderDescription substrate (Just (Step.DirectProviderProbe (canonicalProjectRootPath root) "foreign")))
                 assertBool "a missing Direct description was accepted" $
                     isLeft (admitDemoDirectProviderDescription substrate Nothing)
+                step <- case filter (elem expected . Step.stepProviderProbeDescriptions) (NonEmpty.toList (stepPlanSteps plan)) of
+                    [providerStep] -> pure providerStep
+                    _ -> assertFailure "the Direct provider step is missing"
+                let keys = NonEmpty.singleton "core:deploy-vm"
+                case Step.stepEffectPreflight step (HostConfig substrate mempty) keys of
+                    Just (Left _) -> pure ()
+                    _ -> assertFailure "preflight accepted a missing Docker executable"
+                executable <- getExecutablePath >>= either assertFailure pure . mkAbsExe
+                let host = HostConfig substrate (fromList [(Docker, executable)])
+                    rootPath = canonicalProjectRootPath root
+                    image = demoBaseImageFor substrate
+                spec <- either (assertFailure . show) pure (mkDirectHostBackendSpec host rootPath image)
+                digest <- either (assertFailure . show) pure (withResolvedProviderBinding host spec providerProvisionCallDigest)
+                Step.stepEffectPreflight step host keys
+                    @?= Just (Right [("core:deploy-vm", "ReservationOutcomeUnknown", digest)])
         , testCase "the exact forward-child projector covers VM, container, Direct, and Harness scopes" $ do
             withDemoRoot $ \root -> do
                 let project parent child cfg lift =
@@ -927,6 +1139,10 @@ tests =
                     (containerPath, containerCfg, _containerPlan) <- project "vm-orchestrator-1" "vm-project-container-2" vmCfg containerLift
                     containerPath @?= "/workspace/demo"
                     Context.currentFrame (context containerCfg) @?= "vm-project-container-2"
+                    -- A lift for another edge must not be accepted for the container edge.
+                    case demoForwardChildPlan vmCfg (ParentFrameId "vm-orchestrator-1") (ChildFrameId "vm-project-container-2") vmLift of
+                        Left refusalText -> assertBool ("refused for another reason: " ++ refusalText) ("VM-to-container lift differs from the canonical projected child" `isInfixOf` refusalText)
+                        Right _ -> assertFailure "a perturbed container lift was accepted for vm-orchestrator-1 -> vm-project-container-2"
                     pure vmLift
 
                 directRootPlan <- pure (expectPlan (demoChainFor (Substrate LinuxGpu Amd64) root hostCfg))
@@ -942,9 +1158,14 @@ tests =
                 (_, projectedHarness, _) <- project "host-orchestrator-0" "vm-project-container-1" harnessCfg harnessLift
                 clusterProfileOf projectedHarness @?= fixtureHarnessProfile "run-42"
 
-                assertBool "a foreign child edge was projected" (isLeft (demoForwardChildPlan hostCfg (ParentFrameId "host-orchestrator-0") (ChildFrameId "foreign") directLift))
+                let refusedWith reason attempt = case attempt of
+                        Left refusalText -> assertBool ("refused for another reason: " ++ refusalText) (reason `isInfixOf` refusalText)
+                        Right _ -> assertFailure ("the edge was projected; expected a refusal containing " ++ show reason)
+                refusedWith "unsupported parent/child frame, kind, or provider route" (demoForwardChildPlan hostCfg (ParentFrameId "host-orchestrator-0") (ChildFrameId "foreign") directLift)
                 forM_ vmLifts $ \vmLift ->
-                    assertBool "a VM lift was accepted for the Direct child" (isLeft (demoForwardChildPlan hostCfg (ParentFrameId "host-orchestrator-0") (ChildFrameId "vm-project-container-1") vmLift))
+                    case demoForwardChildPlan hostCfg (ParentFrameId "host-orchestrator-0") (ChildFrameId "vm-project-container-1") vmLift of
+                        Left refusalText -> assertBool ("a VM lift for the Direct child was refused for another reason: " ++ refusalText) ("demo forward child: " `isPrefixOf` refusalText)
+                        Right _ -> assertFailure "a VM lift was accepted for the Direct child"
         , testCase "the provider/cluster join accepts only one exact immediate parent" $ do
             let parents frame
                     | frame == "cluster" = Just "provider"
@@ -953,13 +1174,15 @@ tests =
                     | otherwise = Nothing
             demoDirectParentJoin ["provider"] ["cluster"] parents
                 @?= Right ("provider", "cluster")
-            assertBool "an absent provider was accepted" (isLeft (demoDirectParentJoin [] ["cluster"] parents))
-            assertBool "duplicate providers were accepted" (isLeft (demoDirectParentJoin ["provider", "sibling"] ["cluster"] parents))
-            assertBool "an absent cluster was accepted" (isLeft (demoDirectParentJoin ["provider"] [] parents))
-            assertBool "duplicate clusters were accepted" (isLeft (demoDirectParentJoin ["provider"] ["cluster", "sibling"] parents))
-            assertBool "an ancestor provider was accepted" (isLeft (demoDirectParentJoin ["host"] ["cluster"] parents))
-            assertBool "a sibling provider was accepted" (isLeft (demoDirectParentJoin ["sibling"] ["cluster"] parents))
-            assertBool "a root cluster without a parent was accepted" (isLeft (demoDirectParentJoin ["provider"] ["root"] parents))
+            demoDirectParentJoin [] ["cluster"] parents @?= Left "demo plan join: no provider resource was authored"
+            demoDirectParentJoin ["provider", "sibling"] ["cluster"] parents @?= Left "demo plan join: multiple provider resources were authored"
+            demoDirectParentJoin ["provider"] [] parents @?= Left "demo plan join: no cluster resource was authored"
+            demoDirectParentJoin ["provider"] ["cluster", "sibling"] parents @?= Left "demo plan join: multiple cluster resources were authored"
+            let refusedAsNotImmediate attempt =
+                    either (isPrefixOf "demo plan join: provider frame ") (const False) attempt
+            assertBool "an ancestor provider was not refused as a non-immediate parent" (refusedAsNotImmediate (demoDirectParentJoin ["host"] ["cluster"] parents))
+            assertBool "a sibling provider was not refused as a non-immediate parent" (refusedAsNotImmediate (demoDirectParentJoin ["sibling"] ["cluster"] parents))
+            demoDirectParentJoin ["provider"] ["root"] parents @?= Left "demo plan join: the cluster frame has no immediate parent"
         , testCase "VM and Direct operations partition by closed identity in exact order" $ do
             vmPlans <- demoPlanOnHost (Substrate LinuxCpu Amd64)
             directPlan <- withDemoRoot (\root -> pure (expectPlan (demoChainFor (Substrate LinuxGpu Amd64) root hostCfg)))
@@ -1003,8 +1226,16 @@ tests =
                 "demo config vocabulary contains a host-port field"
                 ( all
                     (not . (`isInfixOf` configSource))
-                    ["hostPort ::", "hostPort ::", "localPort ::", "publishedPort ::"]
+                    ["hostPort ::", "hostPorts ::", "localPort ::", "publishedPort ::"]
                 )
+            assertBool
+                "the semantic exposure targets repeat a NodePort literal beside its shared definition"
+                ( "(\"registry\", registryNodePort)" `isInfixOf` configSource
+                    && "(\"object-store\", objectStoreNodePort)" `isInfixOf` configSource
+                    && not ("(\"registry\", 30500)" `isInfixOf` configSource)
+                    && not ("(\"object-store\", 30900)" `isInfixOf` configSource)
+                )
+            (registryNodePort, objectStoreNodePort) @?= (30500, 30900)
             -- the durable production root is never the harness run's state
             assertBool
                 "the harness run's state is its own generation"
@@ -1055,7 +1286,7 @@ tests =
                     , ("service.accelerator.targetPort", "8081")
                     , ("service.accelerator.nodePort", "30081")
                     ]
-            let customWebConfig = WebServiceConfig (validPort 9090) (validPort 9091)
+            let customWebConfig = WebServiceConfig (PublicPort (validPort 9090)) (AcceleratorPort (validPort 9091))
                 customPorts =
                     hostCfg
                         { webServiceConfig = customWebConfig
@@ -1068,7 +1299,7 @@ tests =
                     , ("service.accelerator.targetPort", "9091")
                     ]
             assertBool "invalid configured ports cannot be constructed before Helm" $
-                case mkPort 0 of
+                case portFromNatural 0 of
                     Left err -> "between 1 and 65535" `isInfixOf` err
                     Right _ -> False
         , testCase "service ConfigMaps derive the actual parent topology and frame" $ do
@@ -1105,15 +1336,24 @@ tests =
             assertBool "service activation changed its admitted frame" ("cluster-service-3" `T.isInfixOf` serviceWire && not ("cluster-service-4" `T.isInfixOf` serviceWire))
         , testCase "durable-readback declares restart-spanning lifecycle-free readback" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
-            let casesTail = maybe "" (`drop` commandsSource) (substringOffset "demoCases =" commandsSource)
+            let casesTail = fromMaybe "" (declarationSlice "demoCases" commandsSource)
                 cases = maybe casesTail (`take` casesTail) (substringOffset "literalCaseId ::" casesTail)
-                assertionTail = maybe "" (`drop` commandsSource) (substringOffset "assertDurableReadback ::" commandsSource)
+                assertionTail = fromMaybe "" (declarationSlice "assertDurableReadback" commandsSource)
                 assertion = maybe assertionTail (`take` assertionTail) (substringOffset "demoProjectImage ::" assertionTail)
                 onceCases = length (filter (isInfixOf "AssertOnce") (lines cases))
             assertBool "durable-readback must span the Harness restart" ("Case (literalCaseId \"durable-readback\") AssertAcrossRestart" `isInfixOf` cases)
             onceCases @?= 4
-            assertBool "the first assertion phase must POST the marker" ("BeforeRestart ->" `isInfixOf` assertion && "-X POST" `isInfixOf` assertion)
-            assertBool "the second assertion phase must read the same marker" ("AfterRestart -> \"\"" `isInfixOf` assertion && "hostbootstrap-destroy-up-v1" `isInfixOf` assertion)
+            let before = durableReadbackProbes BeforeRestart "n" "/root"
+                after = durableReadbackProbes AfterRestart "n" "/root"
+                postArgs probe = case probe of
+                    RawCmd "docker" arguments -> arguments
+                    _ -> []
+            assertBool "the first assertion phase must POST the marker" (any (("-X" `elem`) . postArgs) (durableMarkerWrite before) && any (("http://n:30080/api/durable/marker" `elem`) . postArgs) (durableMarkerWrite before))
+            assertBool "the second assertion phase must only read" (null (durableMarkerWrite after))
+            assertBool "both phases read the same service URL" (postArgs (durableMarkerRead before) == postArgs (durableMarkerRead after) && "http://n:30080/api/durable/marker" `elem` postArgs (durableMarkerRead after))
+            durableMarkerFile after @?= "/root/web/marker"
+            durableMarker @?= "hostbootstrap-destroy-up-v1"
+            assertBool "the readback still runs through an interpreter" (not ("RawCmd \"bash\"" `isInfixOf` assertion))
             assertBool "project-owned assertion code must not invoke lifecycle" (not ("[\"project\", \"destroy\"]" `isInfixOf` assertion || "[\"project\", \"up\"]" `isInfixOf` assertion))
         , testCase "chart and kind configs consume the placement-specific exposure" $ do
             serviceTemplate <- readFile ("chart" ++ "/templates/service.yaml")
@@ -1136,7 +1376,7 @@ tests =
             assertBool "the chart consumes the exact planned image identity" (".Values.image.identity" `isInfixOf` deploymentTemplate)
             assertBool "web pod mounts the kind-node durable host path" ("path: /var/lib/hostbootstrap-demo-data/web" `isInfixOf` deploymentTemplate && "type: DirectoryOrCreate" `isInfixOf` deploymentTemplate && "mountPath: /var/lib/hostbootstrap-demo-data/web" `isInfixOf` deploymentTemplate)
             assertBool "web pod mounts the immutable activation and shared authority roots" (all (`isInfixOf` deploymentTemplate) ["/var/lib/hostbootstrap-demo-data/activation/revisions", "/run/hostbootstrap/activation/revisions", "/var/lib/hostbootstrap-demo-data/service-authority", "/run/hostbootstrap/authority"])
-            assertBool "web pod receives the activation coordinates and measured pod UID" (all (`isInfixOf` deploymentTemplate) ["HOSTBOOTSTRAP_SERVICE_ACTIVATION", "HOSTBOOTSTRAP_ACTIVATION_KEY", "HOSTBOOTSTRAP_AUTHORITY_STORE", "HOSTBOOTSTRAP_POD_UID", "fieldPath: metadata.uid"])
+            assertBool "web pod receives the activation coordinates and measured pod UID" (all (`isInfixOf` deploymentTemplate) ["HOSTBOOTSTRAP_SERVICE_ACTIVATION", "HOSTBOOTSTRAP_ACTIVATION_KEY", "HOSTBOOTSTRAP_AUTHORITY_STORE", "HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT", "HOSTBOOTSTRAP_POD_UID", "fieldPath: metadata.uid"])
             assertBool "web pod reads the controller's actual restart count" ("containerStatuses" `isInfixOf` deploymentTemplate && "restartCount" `isInfixOf` deploymentTemplate && not ("HOSTBOOTSTRAP_CONTAINER_RESTART_COUNT\n              value: \"0\"" `isInfixOf` deploymentTemplate))
             assertBool "the runtime identity reader has only pod-get authority" (all (`isInfixOf` runtimeRbac) ["kind: ServiceAccount", "resources: [\"pods\"]", "verbs: [\"get\"]"] && not ("list" `isInfixOf` runtimeRbac || "watch" `isInfixOf` runtimeRbac))
             assertBool "the service config is owned by the chart transaction" staticConfigMap
@@ -1386,10 +1626,10 @@ tests =
             assertBool "daemon measures its Kubernetes restart-qualified instance under the stable chart RBAC identity" ("HOSTBOOTSTRAP_POD_UID" `isInfixOf` gpuManifest && "HOSTBOOTSTRAP_CONTAINER_RESTART_COUNT" `isInfixOf` gpuManifest && "serviceAccountName: hostbootstrap-demo-runtime" `isInfixOf` gpuManifest)
         , testCase "accelerator topology rejects process-local HA routing" $ do
             validateAcceleratorReplicaCount 1 @?= Right ()
-            assertBool "more than one web pod is unsupported" $
-                case validateAcceleratorReplicaCount 2 of
-                    Left _ -> True
-                    Right _ -> False
+            forM_ [(0, "haReplicas=0"), (2, "haReplicas=2")] $ \(count, fragment) ->
+                case validateAcceleratorReplicaCount count of
+                    Left refusal -> assertBool ("the refusal omits " ++ fragment ++ ": " ++ refusal) (fragment `isInfixOf` refusal)
+                    Right () -> assertFailure ("replica count " ++ show count ++ " was accepted")
         , testCase "linux-cpu runs the accelerator daemon as an in-cluster pod (no host hook)" $ do
             admitted <- demoPlanOnHost (Substrate LinuxCpu Amd64)
             forM_ admitted $ \plan -> do
@@ -1499,7 +1739,7 @@ tests =
                 let daemonDirectory = root </> ".build" </> "accelerator-daemon"
                 createDirectoryIfMissing True daemonDirectory
                 writeFile (daemonDirectory </> "hostbootstrap-demo.accelerator.pid") "1234\n"
-                assertHostTeardownRefused root Nothing
+                assertHostTeardownRefused "PID remains" root Nothing
         , testCase "host teardown refuses the current daemon owner without obsolete claims or PID" $
             withCommandsTempDirectory $ \root -> do
                 (store, key) <- openTeardownDaemonStore root
@@ -1510,12 +1750,18 @@ tests =
                 doesFileExist (daemonDirectory </> "hostbootstrap-demo.accelerator.pid") >>= (@?= False)
                 doesDirectoryExist (daemonDirectory </> "hostbootstrap-demo.accelerator.owner") >>= (@?= False)
                 doesDirectoryExist (daemonDirectory </> "hostbootstrap-demo.accelerator.operation") >>= (@?= False)
-                assertHostTeardownRefused root Nothing
+                assertHostTeardownRefusedAs ["ownership remains"] root Nothing
         , testCase "host teardown refuses a held daemon lifecycle entry and accepts its release" $
             withCommandsTempDirectory $ \root -> do
                 (store, _) <- openTeardownDaemonStore root
                 held <- withProtectedEntry store $ \_ -> do
-                    assertHostTeardownRefused root Nothing
+                    -- The holder is this very thread, so the entry is not re-entrant.
+                    assertHostTeardownRefused "cannot inspect host accelerator daemon" root Nothing
+                    -- Another thread meets a held entry as a live lifecycle operation.
+                    outcome <- newEmptyMVar
+                    _ <- forkIO (try (assertHostTeardownRefused "lifecycle operation remains active" root Nothing) >>= putMVar outcome)
+                    seen <- timeout 10000000 (takeMVar outcome)
+                    maybe (assertFailure "the cross-thread teardown check did not finish") (either (\failure -> assertFailure (show (failure :: SomeException))) pure) seen
                     pure (Right ())
                 either (assertFailure . show) pure held
                 verifyHarnessHostArtifacts root Nothing
@@ -1536,7 +1782,7 @@ tests =
                     compareAndSwapProtectedRecord session key ExpectAbsent "retained-wall-receipt"
                 version <- either (assertFailure . show) pure claimed
                 doesFileExist (root </> ".hostbootstrap" </> "global-wall.record") >>= (@?= False)
-                assertHostTeardownRefused root (Just root)
+                assertHostTeardownRefusedAs ["global WSL2 wall ownership remains"] root (Just root)
                 removed <- withProtectedEntry store $ \session ->
                     compareAndDeleteProtectedRecord session key (ExpectVersion version)
                 either (assertFailure . show) pure removed
@@ -1545,7 +1791,7 @@ tests =
             withCommandsTempDirectory $ \root -> do
                 (store, _) <- openTeardownWallStore root
                 held <- withProtectedEntry store $ \_ -> do
-                    assertHostTeardownRefused root (Just root)
+                    assertHostTeardownRefused "cannot inspect global WSL2 wall" root (Just root)
                     pure (Right ())
                 either (assertFailure . show) pure held
                 verifyHarnessHostArtifacts root (Just root)
@@ -1555,11 +1801,11 @@ tests =
                     wallDirectory = root </> ".hostbootstrap"
                 createDirectoryIfMissing True daemonDirectory
                 writeFile (daemonDirectory </> ".claims") "not a store directory"
-                assertHostTeardownRefused root Nothing
+                assertHostTeardownRefused "cannot inspect" root Nothing
                 removeFile (daemonDirectory </> ".claims")
                 createDirectory wallDirectory
                 writeFile (wallDirectory </> "global-wall") "not a store directory"
-                assertHostTeardownRefused root (Just root)
+                assertHostTeardownRefused "cannot inspect the global WSL2 wall" root (Just root)
         , testCase "host accelerator pid read releases the file before teardown removal" $ do
             tmp <- getTemporaryDirectory
             (pidPath, handle) <- openTempFile tmp "hostbootstrap-accelerator.pid"
@@ -1573,9 +1819,10 @@ tests =
             (pidPath, handle) <- openTempFile tmp "hostbootstrap-accelerator-invalid.pid"
             hPutStr handle "1234junk\n"
             hClose handle
-            parsed <- try (readHostAcceleratorDaemonPid pidPath) :: IO (Either SomeException String)
-            assertBool "an invalid pid must not be truncated into another process id" (either (const True) (const False) parsed)
-            removeFile pidPath
+            parsed <- try (readHostAcceleratorDaemonPid pidPath `finally` removeFile pidPath) :: IO (Either IOException String)
+            case parsed of
+                Left failure -> assertBool ("the refusal does not name the invalid pid file: " ++ show failure) ("invalid pid file" `isInfixOf` show failure)
+                Right pid -> assertFailure ("an invalid pid was truncated into another process id: " ++ pid)
         , testCase "host daemon teardown requires executable identity before a forced stop" $ do
             let exe = "C:\\repo\\.build\\accelerator-daemon\\hostbootstrap-demo"
                 validWindows = map toUpperAscii exe ++ "\r\n\"" ++ map toUpperAscii exe ++ "\" service run\r\n"
@@ -1602,13 +1849,12 @@ tests =
             let (digest, schemas) =
                     withProductionProjectCodec @ProjectConfig @() $ \baseCodec ->
                         withFinalizedServiceRegistry
-                            ProductionScope
                             baseCodec
                             demoServices
                             (\codec registry -> (projectCodecSpecDigest codec, serviceRoleSchemaFamilies registry))
             assertBool "finalized digest is populated" (not (T.null digest))
             assertBool "Production family is named" ("service schema family Production:" `T.isInfixOf` schemas)
-            assertBool "Harness family is named separately" ("service schema family Harness:" `T.isInfixOf` schemas)
+            assertBool "only the registry's own family is rendered" (not ("service schema family Harness:" `T.isInfixOf` schemas))
             assertBool "Web role fields are reflected" ("servedMessage" `T.isInfixOf` schemas && "webParameters" `T.isInfixOf` schemas)
             assertBool "Accelerator role fields are reflected" ("acceleratorParameters" `T.isInfixOf` schemas)
             -- The source root the accelerator handler needs is a field of its own
@@ -1644,7 +1890,6 @@ tests =
                 selectedWire cfg =
                     withProductionProjectCodec @ProjectConfig @() $ \baseCodec ->
                         withFinalizedServiceRegistry
-                            ProductionScope
                             baseCodec
                             demoServices
                             ( \_ registry ->
@@ -1694,7 +1939,6 @@ tests =
                 declaredFor cfg =
                     withProductionProjectCodec @ProjectConfig @() $ \baseCodec ->
                         withFinalizedServiceRegistry
-                            ProductionScope
                             baseCodec
                             demoServices
                             ( \_ registry ->
@@ -1732,7 +1976,6 @@ tests =
                         Context.ClusterService
             withProductionProjectCodec @ProjectConfig @() $ \baseCodec ->
                 withFinalizedServiceRegistry
-                    ProductionScope
                     baseCodec
                     demoServices
                     ( \codec registry -> do
@@ -1758,7 +2001,7 @@ tests =
                                     @?= roleCodecSpecDigest roleCodec
                                 frameworkSpecDigest fullValidation
                                     @?= roleCodecSpecDigest roleCodec
-                                fullValidation @?= roleValidation {frameworkWireKind = FullProjectWire}
+                                fullValidation @?= roleValidation{frameworkWireKind = FullProjectWire}
                                 accepted <- decodeRoleWire roleCodec Dhall.defaultInputSettings rendered
                                 role <- either (assertFailure . ("matching role wire was rejected: " ++)) pure accepted
                                 roleFrameworkValidation role @?= roleValidation
@@ -1766,17 +2009,17 @@ tests =
                                         renderRoleWire roleCodec $
                                             role
                                                 { roleFrameworkValidation =
-                                                    roleValidation {frameworkSpecDigest = "ffffffffffffffff"}
+                                                    roleValidation{frameworkSpecDigest = "ffffffffffffffff"}
                                                 }
                                     changedScope =
                                         renderRoleWire roleCodec $
                                             role
                                                 { roleFrameworkValidation =
-                                                    roleValidation {frameworkScopeKind = HarnessScope}
+                                                    roleValidation{frameworkScopeKind = HarnessScope}
                                                 }
                                     fullWire =
                                         renderRoleWire roleCodec $
-                                            role {roleFrameworkValidation = fullValidation}
+                                            role{roleFrameworkValidation = fullValidation}
                                 assertBool "the digest mutation did not change the wire" (changedDigest /= rendered)
                                 assertBool "the scope mutation did not change the wire" (changedScope /= rendered)
                                 assertBool "the full-project validation did not change the wire" (fullWire /= rendered)
@@ -1797,7 +2040,7 @@ tests =
             dockerfileSource <- readFile "docker/Dockerfile"
             dockerIgnoreSource <- readFile "../.dockerignore"
             coreCommandSource <- readFile "../core/hostbootstrap-core/src/HostBootstrap/Command.hs"
-            let coordinatorTail = maybe "" (`drop` commandsSource) (substringOffset "runAuthenticatedDirectImageBuild ::" commandsSource)
+            let coordinatorTail = fromMaybe "" (declarationSlice "runAuthenticatedDirectImageBuild" commandsSource)
                 coordinator = maybe coordinatorTail (`take` coordinatorTail) (substringOffset "copyBuildTree ::" coordinatorTail)
                 coordinatorStages =
                     [ "copyStyleContract repoRoot staged"
@@ -1850,9 +2093,41 @@ tests =
             assertBool "the exact VM build context omits the core source" ("copyBuildTree (repoRoot </> \"core\" </> \"hostbootstrap-core\")" `isInfixOf` commandsSource)
             assertBool "the VM Docker build does not enter the transferred context" ("shellQuoteArg guestBuildContext" `isInfixOf` commandsSource)
             assertBool "the VM builder digest still adds a non-canonical sha256 prefix" (not ("remoteDigest = \"sha256:\"" `isInfixOf` commandsSource))
+        , testCase "the demo's harness safety check refuses a running production cluster and admits a clean host" $
+            withCommandsTempDirectory $ \root -> do
+                let substrate = Substrate LinuxGpu Amd64
+                    productionPlan = resolvePlanWithDriver "hostbootstrap-demo" root Production NvkindDriver
+                    fakeDocker :: String -> IO HostConfig
+                    fakeDocker listing = do
+                        let path = root </> "docker"
+                        writeFile path ("#!/bin/sh\nprintf '%s\\n' " ++ show listing ++ "\n")
+                        perms <- getPermissions path
+                        setPermissions path (setOwnerExecutable True perms)
+                        exe <- either (assertFailure . show) pure (mkAbsExe path)
+                        pure (HostConfig substrate (fromList [(Docker, exe)]))
+                running <- fakeDocker (concat (take 1 (clusterNodeNames productionPlan)))
+                demoTestSafetyWith running root
+                    >>= (@?= Left "a production cluster is already running; refusing to touch production state")
+                clean <- fakeDocker "unrelated-container"
+                demoTestSafetyWith clean root >>= (@?= Right ())
+        , testCase "the share readiness command is asserted per provider" $ do
+            let command kind = shareReadinessCommand kind "/mnt/share" "/mnt/share/.host-probe" "/mnt/share/.guest-return" "nonce-1"
+                identity =
+                    "test -d '/mnt/share' && test -w '/mnt/share' && test \"$(cat '/mnt/share/.host-probe')\" = 'nonce-1'"
+                        ++ " && printf %s 'nonce-1' > '/mnt/share/.guest-return'"
+            command ProviderLima @?= identity
+            command ProviderWsl2 @?= identity
+            command ProviderIncus @?= identity ++ " && test \"$(findmnt -n -o FSTYPE --mountpoint '/mnt/share')\" = virtiofs"
+        , testCase "the build binding carries the pinned runtime specification digest on both routes" $ do
+            let binding = demoImageBuildBinding "config" "build" "source" "coordinator" "builder"
+            -- A golden, independent of how the digest is derived: a change to the runtime
+            -- specification must be a deliberate edit of this value, not a silent drift.
+            buildSpecDigest binding @?= buildSpecDigestFromText "b15dfb85d20e43c7"
+            buildBuilderDigest (demoImageBuildBinding "config" "build" "source" "coordinator" "other")
+                @?= builderDigestFromText "other"
         , testCase "image-build grants name the finalized Production runtime specification" $
             withProductionProjectCodec @ProjectConfig @() $ \baseCodec ->
-                withFinalizedServiceRegistry ProductionScope baseCodec demoServices $ \codec _registry ->
+                withFinalizedServiceRegistry baseCodec demoServices $ \codec _registry ->
                     demoImageBuildSpecDigest @?= projectCodecSpecDigest codec
         , testGroup "checked activation DATA" checkedActivationTests
         ]
@@ -1872,13 +2147,18 @@ openTeardownWallStore root = do
     key <- either (assertFailure . show) pure (mkRecordKey "wall.hostbootstrap-global.active")
     pure (store, key)
 
-assertHostTeardownRefused :: FilePath -> Maybe FilePath -> IO ()
-assertHostTeardownRefused root windowsHome = do
-    result <- timeout 5000000 (try (verifyHarnessHostArtifacts root windowsHome) :: IO (Either ExitCode ()))
+assertHostTeardownRefused :: String -> FilePath -> Maybe FilePath -> IO ()
+assertHostTeardownRefused expected = assertHostTeardownRefusedAs [expected]
+
+-- | Like 'assertHostTeardownRefused', for a case whose reason is any of several named refusals.
+assertHostTeardownRefusedAs :: [String] -> FilePath -> Maybe FilePath -> IO ()
+assertHostTeardownRefusedAs expected root windowsHome = do
+    result <- timeout 5000000 (harnessHostArtifactsRefusal root windowsHome)
     case result of
         Nothing -> assertFailure "host teardown waited on a live lifecycle entry instead of refusing it"
         Just (Right ()) -> assertFailure "host teardown accepted retained or unobservable host state"
-        Just (Left failure) -> failure @?= ExitFailure 1
+        Just (Left (HostTeardownRefusal reason)) ->
+            assertBool ("host teardown refused for another reason: " ++ reason) (any (`isInfixOf` reason) expected)
 
 withCommandsTempDirectory :: (FilePath -> IO a) -> IO a
 withCommandsTempDirectory = bracket create removePathForcibly
@@ -1912,14 +2192,23 @@ checkedActivationTests :: [TestTree]
 checkedActivationTests =
     [ testCase "the activation adopter source checks every input before signing or installation" $ do
         commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
-        start <- maybe (assertFailure "the activation adopter signature is absent") pure
-            (substringOffset "prepareDemoServiceActivationFor ::" commandsSource)
+        start <-
+            maybe
+                (assertFailure "the activation adopter signature is absent")
+                pure
+                (substringOffset "prepareDemoServiceActivationFor ::" commandsSource)
         let tailSource = drop start commandsSource
-        end <- maybe (assertFailure "the activation adopter boundary is absent") pure
-            (substringOffset "exactProjectBinaryDigest ::" tailSource)
+        end <-
+            maybe
+                (assertFailure "the activation adopter boundary is absent")
+                pure
+                (substringOffset "exactProjectBinaryDigest ::" tailSource)
         let body = unwords (words (take end tailSource))
-        constructionStart <- maybe (assertFailure "the checked manifest binding is absent") pure
-            (substringOffset "manifest <-" body)
+        constructionStart <-
+            maybe
+                (assertFailure "the checked manifest binding is absent")
+                pure
+                (substringOffset "manifest <-" body)
         let construction = drop constructionStart body
             fields =
                 [ "manifestInputScope = \"Production\""
@@ -1937,37 +2226,55 @@ checkedActivationTests =
                 ]
             stages =
                 [ "manifest <- either (die . activationErrorMessage) pure ( activationManifest ( ActivationManifestInput"
-                ] ++ fields ++
-                [ "signature <- stepExecutionSignActivationManifest execution (renderActivationManifest manifest) >>= either (die . T.unpack) pure"
-                , "installed <- installRelayedServiceActivationRevision verification (adoptRelayedActivationGrant signature) activationRoot manifest roleWire BS.empty"
-                , "revision <- either (die . serviceActivationErrorMessage) pure installed"
                 ]
-        positions <- maybe (assertFailure "the activation adopter lost a checked input or consuming stage") pure
-            (traverse (`substringOffset` construction) stages)
-        assertBool "checked activation construction and consumers are out of order"
+                    ++ fields
+                    ++ [ "signature <- stepExecutionSignActivationManifest execution (renderActivationManifest manifest) >>= either (die . T.unpack) pure"
+                       , "installed <- installRelayedServiceActivationRevision verification (adoptRelayedActivationGrant signature) activationRoot manifest roleWire BS.empty"
+                       , "revision <- either (die . serviceActivationErrorMessage) pure installed"
+                       ]
+        positions <-
+            maybe
+                (assertFailure "the activation adopter lost a checked input or consuming stage")
+                pure
+                (traverse (`substringOffset` construction) stages)
+        assertBool
+            "checked activation construction and consumers are out of order"
             (and (zipWith (<) positions (drop 1 positions)))
         length fields @?= 12
-        assertBool "the checked input's complete twelve expressions changed"
+        assertBool
+            "the checked input's complete twelve expressions changed"
             (("{ " ++ intercalate " , " fields ++ " }") `isInfixOf` construction)
         forM_ ["ActivationManifest", "fromRight", "fromMaybe", "error", "undefined"] $ \fallback ->
-            assertBool ("the activation adopter contains a raw fallback: " ++ fallback)
+            assertBool
+                ("the activation adopter contains a raw fallback: " ++ fallback)
                 (fallback `notElem` words construction)
         length (filter (== "activationManifest") (words construction)) @?= 1
-    , testCase "finalized service projection feeds checked activation DATA and an exact rollout refusal" $
-        forM_
+    , testCase "finalized service projection feeds checked activation DATA and an exact rollout refusal"
+        $ forM_
             [ (Context.ClusterService, "web", ["network-listen", "durable-store"])
             , (Context.Daemon, "accelerator", ["network-listen", "process"])
-            ] $ \(kind, expectedService, expectedEffects) -> do
-                let projectCfg = projectConfigForRole
-                        "hostbootstrap-demo" "hostbootstrap-demo" "/srv" "docker/Dockerfile"
-                        demoDefaultResources demoDefaultDeployConfig demoDefaultMessage kind
-                    (serviceCfgWire, expectedFrame) = renderActivationConfig projectCfg
-                withProductionProjectCodec @ProjectConfig @() $ \baseCodec ->
-                    withFinalizedServiceRegistry ProductionScope baseCodec demoServices $ \codec registry -> do
-                        serviceCfg <- decodeProjectCodecWithSettings codec Dhall.defaultInputSettings serviceCfgWire
-                        let selected = withSelectedServiceProgram
+            ]
+        $ \(kind, expectedService, expectedEffects) -> do
+            let projectCfg =
+                    projectConfigForRole
+                        "hostbootstrap-demo"
+                        "hostbootstrap-demo"
+                        "/srv"
+                        "docker/Dockerfile"
+                        demoDefaultResources
+                        demoDefaultDeployConfig
+                        demoDefaultMessage
+                        kind
+                (serviceCfgWire, expectedFrame) = renderActivationConfig projectCfg
+            withProductionProjectCodec @ProjectConfig @() $ \baseCodec ->
+                withFinalizedServiceRegistry baseCodec demoServices $ \codec registry -> do
+                    serviceCfg <- decodeProjectCodecWithSettings codec Dhall.defaultInputSettings serviceCfgWire
+                    let selected =
+                            withSelectedServiceProgram
                                 "verified-config-DATA"
-                                (inspectLocalContext (context serviceCfg)) serviceCfg registry
+                                (inspectLocalContext (context serviceCfg))
+                                serviceCfg
+                                registry
                                 ( \identity roleCodec request effects roleResources _backend _program ->
                                     ( T.pack (serviceIdText identity)
                                     , renderValidatedServiceRequest roleCodec request
@@ -1975,9 +2282,10 @@ checkedActivationTests =
                                     , rolePlanDraftDigest (serviceRolePlanDraft roleResources)
                                     )
                                 )
-                        (serviceName, roleWireText, effects, roleDigest) <- either assertFailure pure selected
-                        let roleWire = TextEncoding.encodeUtf8 roleWireText
-                            input = ActivationManifestInput
+                    (serviceName, roleWireText, effects, roleDigest) <- either assertFailure pure selected
+                    let roleWire = TextEncoding.encodeUtf8 roleWireText
+                        input =
+                            ActivationManifestInput
                                 { manifestInputScope = "Production"
                                 , manifestInputPlanDigest = "demo-plan-DATA"
                                 , manifestInputSpecDigest = projectCodecSpecDigest codec
@@ -1991,13 +2299,13 @@ checkedActivationTests =
                                 , manifestInputPermittedEffects = effects
                                 , manifestInputSecretChannel = "/run/hostbootstrap/activation/secret.bundle"
                                 }
-                        manifest <- either (assertFailure . show) pure (activationManifest input)
-                        manifestService manifest @?= expectedService
-                        manifestFrame manifest @?= expectedFrame
-                        manifestPermittedEffects manifest @?= expectedEffects
-                        manifestConfigDigest manifest @?= childConfigDigest roleWire
-                        manifestRolePlanDigest manifest @?= roleDigest
-                        activationManifestFromWire (renderActivationManifest manifest) @?= Right manifest
-                        activationManifest input{manifestInputRevision = ""}
-                            @?= Left (ActivationManifestInvalid "the rollout revision is empty")
+                    manifest <- either (assertFailure . show) pure (activationManifest input)
+                    manifestService manifest @?= expectedService
+                    manifestFrame manifest @?= expectedFrame
+                    manifestPermittedEffects manifest @?= expectedEffects
+                    manifestConfigDigest manifest @?= childConfigDigest roleWire
+                    manifestRolePlanDigest manifest @?= roleDigest
+                    activationManifestFromWire (renderActivationManifest manifest) @?= Right manifest
+                    activationManifest input{manifestInputRevision = ""}
+                        @?= Left (ActivationManifestInvalid "the rollout revision is empty")
     ]

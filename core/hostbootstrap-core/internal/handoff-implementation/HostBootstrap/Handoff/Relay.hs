@@ -166,8 +166,8 @@ import HostBootstrap.Handoff (
     recoveryResponseFromFields,
     recoveryWireGrantSignature,
     registerAdmittedHandoffEdge,
-    registerRecoverableAdmittedHandoffEdgeKernel,
     registerFailedUpRecoverableHandoffEdgeKernel,
+    registerRecoverableAdmittedHandoffEdgeKernel,
     relayBinding,
     renderAuthenticatedRootScope,
     renderHandoffBinding,
@@ -182,9 +182,9 @@ import HostBootstrap.Handoff (
     requestedRecoveryParentFrame,
     rootBrokerRoute,
     signAuthenticatedRootScopeKernel,
+    signFailedUpRecoveryWireKernel,
     signRecoveryChildPackageBindingKernel,
     signRecoveryWireKernel,
-    signFailedUpRecoveryWireKernel,
     signRootedLifecycleResponseKernel,
     signRootedPayloadBindingKernel,
     takeHandoffFrame,
@@ -712,17 +712,23 @@ relayedBrokerLinkKernel edge =
             whileReceivedEdgeOpen edge (relayRecoveryFields edge (currentFrame : downstream) fields)
         , linkLifecycleAcknowledgementRaw =
             \downstream lifecycleRequest respond -> mask $ \restore ->
-                whileReceivedEdgeOpen edge (relayLifecycleAcknowledgement
+                whileReceivedEdgeOpen
                     edge
-                    (currentFrame : downstream)
-                    lifecycleRequest
-                    (restore . respond))
+                    ( relayLifecycleAcknowledgement
+                        edge
+                        (currentFrame : downstream)
+                        lifecycleRequest
+                        (restore . respond)
+                    )
         , linkRootedLifecycleRaw =
             \downstream exactRequest ->
-                whileReceivedRootedOpen edge (relayRootedLifecycle
+                whileReceivedRootedOpen
                     edge
-                    (currentFrame : downstream)
-                    exactRequest)
+                    ( relayRootedLifecycle
+                        edge
+                        (currentFrame : downstream)
+                        exactRequest
+                    )
         , linkProviderDependencyRaw = \fields ->
             whileReceivedEdgeOpen edge (relayProviderDependency edge fields)
         , linkProviderDependencyPackage = Nothing
@@ -986,7 +992,9 @@ withRootedPostOpenResponseKernel broker session family request body use =
             else case postOpenNonce (Just family) request of
                 Left failure -> pure (Left failure)
                 Right nonce ->
-                    signAndUse broker request
+                    signAndUse
+                        broker
+                        request
                         ( do
                             digest <- Rooted.mkRequestDigest (childConfigDigest request)
                             checkedSession <- Rooted.mkLifecycleSession token
@@ -1056,42 +1064,67 @@ postOpenNonce family request = do
         decoded
         (const outside)
         (\_ _ _ _ nonce _ -> nextNode nonce)
-        (\_ _ _ _ nonce _ _ -> settlement nonce)
+        (\_ _ _ _ nonce _ body -> settleNode nonce body)
         (\_ _ _ _ nonce _ _ -> settlement nonce)
         (\_ _ _ _ nonce _ -> completion nonce)
         (\_ _ _ _ nonce _ -> receipt nonce)
   where
-    nextNode nonce = require (case family of
-        Nothing -> True
-        Just Descend -> True
-        Just Refused -> True
-        Just Settled -> False
-        Just FrameComplete -> False
-        Just ReceiptRecorded -> False) nonce
-    settlement nonce = require (case family of
-        Nothing -> False
-        Just Descend -> False
-        Just Settled -> True
-        Just FrameComplete -> False
-        Just ReceiptRecorded -> False
-        Just Refused -> True
-        ) nonce
-    completion nonce = require (case family of
-        Nothing -> False
-        Just Descend -> False
-        Just Settled -> False
-        Just FrameComplete -> True
-        Just ReceiptRecorded -> False
-        Just Refused -> True
-        ) nonce
-    receipt nonce = require (case family of
-        Nothing -> False
-        Just Descend -> False
-        Just Settled -> False
-        Just FrameComplete -> False
-        Just ReceiptRecorded -> True
-        Just Refused -> True
-        ) nonce
+    nextNode nonce =
+        require
+            ( case family of
+                Nothing -> True
+                Just Descend -> True
+                Just Refused -> True
+                Just Settled -> False
+                Just FrameComplete -> False
+                Just ReceiptRecorded -> False
+            )
+            nonce
+    settleNode nonce body = do
+        successor <- either (Left . responseFailure) Right (Rooted.readRootedEffectSuccessorBodyKernel body)
+        case successor of
+            Nothing -> settlement nonce
+            Just _ ->
+                require
+                    ( case family of
+                        Nothing -> True
+                        Just Refused -> True
+                        _ -> False
+                    )
+                    nonce
+    settlement nonce =
+        require
+            ( case family of
+                Nothing -> False
+                Just Descend -> False
+                Just Settled -> True
+                Just FrameComplete -> False
+                Just ReceiptRecorded -> False
+                Just Refused -> True
+            )
+            nonce
+    completion nonce =
+        require
+            ( case family of
+                Nothing -> False
+                Just Descend -> False
+                Just Settled -> False
+                Just FrameComplete -> True
+                Just ReceiptRecorded -> False
+                Just Refused -> True
+            )
+            nonce
+    receipt nonce =
+        require
+            ( case family of
+                Nothing -> False
+                Just Descend -> False
+                Just Settled -> False
+                Just FrameComplete -> False
+                Just ReceiptRecorded -> True
+                Just Refused -> True
+            )
+            nonce
     require paired nonce
         | paired = Right nonce
         | otherwise = outside
@@ -2784,12 +2817,21 @@ serveProviderDependencyPackage link channel request message =
                         Right fields -> transmit channel ProviderDependencyPackageTag request fields
         fields -> refuse channel request (RelayMalformedMessage ProviderDependencyPackageTag (length fields))
 
--- | Adopt a pending acknowledgement and record its disposition only after the
--- exact acknowledgement has been transmitted to the child.
+{- | Adopt a pending acknowledgement and record its disposition only after the
+exact acknowledgement has been transmitted to the child.
+-}
 pendingLifecycleAcknowledgementThroughLink ::
-    BrokerLink scope brokerGeneration -> HandoffChannel -> Word64 ->
-    HandoffOffer scope brokerGeneration -> HandoffChallenge -> ByteString -> ByteString ->
-    ByteString -> IO () -> (Bool -> IO (Either RelayError ())) -> IO (Either RelayError ())
+    BrokerLink scope brokerGeneration ->
+    HandoffChannel ->
+    Word64 ->
+    HandoffOffer scope brokerGeneration ->
+    HandoffChallenge ->
+    ByteString ->
+    ByteString ->
+    ByteString ->
+    IO () ->
+    (Bool -> IO (Either RelayError ())) ->
+    IO (Either RelayError ())
 pendingLifecycleAcknowledgementThroughLink link channel request offer challenge report acknowledgement storedAcknowledgement markAttempt recordDisposition = do
     adoptedStage <- newMVar (Nothing :: Maybe Bool)
     let keep fresh = modifyMVar_ adoptedStage (\_ -> pure (Just fresh)) >> pure (Right ())
@@ -2889,8 +2931,16 @@ runLifecycleTerminal link channel request offer challenge report terminal =
                 -- transmission never leaves a recorded disposition behind.
                 pending storedAcknowledgement =
                     pendingLifecycleAcknowledgementThroughLink
-                        link channel request offer challenge report acknowledgement storedAcknowledgement
-                        markAttempt recordDisposition
+                        link
+                        channel
+                        request
+                        offer
+                        challenge
+                        report
+                        acknowledgement
+                        storedAcknowledgement
+                        markAttempt
+                        recordDisposition
 
                 alreadyAdopted storedAcknowledgement =
                     sendAcknowledgement storedAcknowledgement (recordDisposition False)
@@ -3308,8 +3358,9 @@ await channel request expected = do
         Left failure -> refuse channel request failure
         Right outcome -> pure outcome
 
--- | Classify the actual control frame without choosing a refusal transport.
--- Outer failures need a local refusal; inner failures came from the peer.
+{- | Classify the actual control frame without choosing a refusal transport.
+Outer failures need a local refusal; inner failures came from the peer.
+-}
 classifyAwaited ::
     Word64 ->
     ProtocolTag ->
@@ -3339,17 +3390,22 @@ awaitReceived edge expected = do
         Left failure -> refuseReceived edge failure
         Right outcome -> pure outcome
 
--- | Close the admitted route only after its terminal refusal was sent.
--- Keep the initiating error even when notification fails; local validation
--- without a send never reaches this boundary.
+{- | Close the admitted route only after its terminal refusal was sent.
+Keep the initiating error even when notification fails; local validation
+without a send never reaches this boundary.
+-}
 refuseReceived :: ReceivedEdge scope brokerGeneration -> RelayError -> IO (Either RelayError result)
 refuseReceived edge failure = mask $ \_ -> do
     open <- receivedEdgeProgressOpen edge
     if not open
         then pure (Left failure)
         else do
-            sent <- transmit (receivedEdgeChannel edge) RefusedTag (receivedEdgeRequestId edge)
-                [refusalCode failure, refusalDetail failure]
+            sent <-
+                transmit
+                    (receivedEdgeChannel edge)
+                    RefusedTag
+                    (receivedEdgeRequestId edge)
+                    [refusalCode failure, refusalDetail failure]
             case sent of
                 Right () -> stopReceivedEdgeAnnouncement edge
                 Left _ -> pure ()

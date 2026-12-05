@@ -113,8 +113,10 @@ unproducedAuthorityErrorConstructors sources = do
     declarations = [fields | "data" : "AuthorityError" : "=" : fields <- blocks]
     values = [tokens | tokens@(name : rest) <- blocks, valueName name, name /= "authorityErrorMessage", take 1 rest /= ["::"]]
     valueName name = case name of
-        first : _ -> (isLower first || first == '_') && name `notElem`
-            ["module", "import", "data", "newtype", "type", "class", "instance", "deriving", "foreign", "default", "infix", "infixl", "infixr", "pattern"]
+        first : _ ->
+            (isLower first || first == '_')
+                && name
+                    `notElem` ["module", "import", "data", "newtype", "type", "class", "instance", "deriving", "foreign", "default", "infix", "infixl", "infixr", "pattern"]
         [] -> False
     constructor (name : fields)
         | isModuleSegment name && all isModuleSegment fields = Right (name, length fields)
@@ -122,23 +124,29 @@ unproducedAuthorityErrorConstructors sources = do
     splitAlternatives tokens = case break (== "|") tokens of
         (alternative, _ : rest) -> alternative : splitAlternatives rest
         (alternative, []) -> [alternative]
-    produces name arity tokens = expressionWitness name arity tokens
-        || (name == "AuthorityUnknownVerb" && arity == 1 && tokens == verbParser)
-    verbParser = haskellTokens $ unlines
-        [ "parseProjectVerb raw = case raw of"
-        , "  \"up\" -> Right (SomeProjectVerb ProjectUp)"
-        , "  \"down\" -> Right (SomeProjectVerb ProjectDown)"
-        , "  \"destroy\" -> Right (SomeProjectVerb ProjectDestroy)"
-        , "  _ -> Left (AuthorityUnknownVerb raw)"
-        ]
+    produces name arity tokens =
+        expressionWitness name arity tokens
+            || (name == "AuthorityUnknownVerb" && arity == 1 && tokens == verbParser)
+    verbParser =
+        haskellTokens $
+            unlines
+                [ "parseProjectVerb raw = case raw of"
+                , "  \"up\" -> Right (SomeProjectVerb ProjectUp)"
+                , "  \"down\" -> Right (SomeProjectVerb ProjectDown)"
+                , "  \"destroy\" -> Right (SomeProjectVerb ProjectDestroy)"
+                , "  _ -> Left (AuthorityUnknownVerb raw)"
+                ]
 
 expressionWitness :: String -> Int -> [String] -> Bool
 expressionWitness name arity = scan
   where
     scan (anchor : "pure" : "(" : "Left" : "(" : constructor : remaining)
-        | anchor `elem` ["=", "->"], constructor == name
+        | anchor `elem` ["=", "->"]
+        , constructor == name
         , Just (arguments, ")" : _) <- balancedTokens ")" remaining
-        , Just count <- argumentCount arguments, count == arity = True
+        , Just count <- argumentCount arguments
+        , count == arity =
+            True
     scan (_ : remaining) = scan remaining
     scan [] = False
     argumentCount [] = Just 0
@@ -147,7 +155,8 @@ expressionWitness name arity = scan
             (_, rest) <- balancedTokens closing remaining
             (1 +) <$> argumentCount rest
         | first : _ <- opening
-        , isAlphaNum first || first `elem` "_\"'" = (1 +) <$> argumentCount remaining
+        , isAlphaNum first || first `elem` "_\"'" =
+            (1 +) <$> argumentCount remaining
     argumentCount _ = Nothing
 
 -- The opening delimiter has already been consumed. Literals are lexer tokens,
@@ -156,9 +165,10 @@ balancedTokens :: String -> [String] -> Maybe ([String], [String])
 balancedTokens closing = go [closing] []
   where
     go (expected : stack) reversed (token : remaining)
-        | token == expected = if null stack
-            then Just (reverse reversed, remaining)
-            else go stack (token : reversed) remaining
+        | token == expected =
+            if null stack
+                then Just (reverse reversed, remaining)
+                else go stack (token : reversed) remaining
         | Just next <- lookup token [("(", ")"), ("[", "]"), ("{", "}")] =
             go (next : expected : stack) (token : reversed) remaining
         | token `notElem` [")", "]", "}"] = go (expected : stack) (token : reversed) remaining
@@ -185,8 +195,9 @@ sourceTextBlocks = map unlines . blocks . lines . maskHaskellComments
     blocks (line : remaining)
         | all isSpace line = blocks remaining
         | indentation line /= 0 = blocks remaining
-        | otherwise = let (body, rest) = continuation (balance 0 line) remaining
-                       in (line : body) : blocks rest
+        | otherwise =
+            let (body, rest) = continuation (balance 0 line) remaining
+             in (line : body) : blocks rest
     continuation _depth [] = ([], [])
     continuation depth pending@(line : remaining)
         | all isSpace line || indentation line > 0 || depth > 0 =
@@ -291,18 +302,20 @@ componentStanzas description =
 
 -- | Effective source directories of every library, including private units.
 librarySourceDirs :: String -> [FilePath]
-librarySourceDirs description = sort . nub $
-    [ normalise directory
-    | component <- componentStanzas description
-    , stanzaKind (componentHeader component) == "library"
-    , directory <- componentSourceDirs component
-    ]
+librarySourceDirs description =
+    sort . nub $
+        [ normalise directory
+        | component <- componentStanzas description
+        , stanzaKind (componentHeader component) == "library"
+        , directory <- componentSourceDirs component
+        ]
 
 -- | Resolve one module's unique physical home, independent of its library unit.
 libraryModulePath :: FilePath -> String -> String -> IO FilePath
 libraryModulePath packageRoot description moduleName = do
-    candidates <- filterM doesFileExist . sort . nub $
-        [normalise (packageRoot </> directory </> moduleSourcePath moduleName) | directory <- librarySourceDirs description]
+    candidates <-
+        filterM doesFileExist . sort . nub $
+            [normalise (packageRoot </> directory </> moduleSourcePath moduleName) | directory <- librarySourceDirs description]
     case candidates of
         [path] -> do
             source <- readFile path
@@ -312,12 +325,16 @@ libraryModulePath packageRoot description moduleName = do
         [] -> assertFailure ("library module source missing: " <> moduleName)
         paths -> assertFailure ("library module source ambiguous: " <> moduleName <> " " <> show paths)
 
--- | Every physical library source once, retaining its declared module identity.
--- Overlapping stanzas can share roots; two different files cannot own one name.
+{- | Every physical library source once, retaining its declared module identity.
+Overlapping stanzas can share roots; two different files cannot own one name.
+-}
 readLibrarySources :: FilePath -> String -> IO [(String, FilePath, String)]
 readLibrarySources packageRoot description = do
-    paths <- sort . nub . map normalise . concat <$> traverse
-        (listHaskellSources . (packageRoot </>)) (librarySourceDirs description)
+    paths <-
+        sort . nub . map normalise . concat
+            <$> traverse
+                (listHaskellSources . (packageRoot </>))
+                (librarySourceDirs description)
     sources <- traverse readSource paths
     let grouped = groupBy (\left right -> sourceName left == sourceName right) (sortOn sourceName sources)
         ambiguous = [[path | (_, path, _) <- group] | group <- grouped, length group > 1]
@@ -332,8 +349,9 @@ readLibrarySources packageRoot description = do
             Just name -> pure (name, path, source)
             Nothing -> assertFailure ("library source has no module declaration: " <> path)
 
--- | Registered Main modules and their named implementation owners, excluding unrelated private and DATA units.
--- This component-scoped registration inventory is not an independent physical-file census.
+{- | Registered Main modules and their named implementation owners, excluding unrelated private and DATA units.
+This component-scoped registration inventory is not an independent physical-file census.
+-}
 mainImplementationSources :: FilePath -> String -> IO [(String, FilePath, String)]
 mainImplementationSources packageRoot description = do
     registrations <- either assertFailure pure (mainImplementationOwners description)
@@ -345,10 +363,10 @@ mainImplementationSources packageRoot description = do
             _ -> assertFailure ("implementation owner component is missing or ambiguous: " <> owner)
         case [path | (observed, path, _) <- inventory, observed == name] of
             [path] ->
-                if normalise path `elem`
-                    [ normalise (packageRoot </> directory </> moduleSourcePath name)
-                    | directory <- componentSourceDirs component
-                    ]
+                if normalise path
+                    `elem` [ normalise (packageRoot </> directory </> moduleSourcePath name)
+                           | directory <- componentSourceDirs component
+                           ]
                     then pure ()
                     else assertFailure ("implementation module source is outside its owner's roots: " <> name <> " (" <> owner <> "): " <> path)
             [] -> assertFailure ("implementation module source missing: " <> name)
@@ -359,14 +377,20 @@ mainImplementationSources packageRoot description = do
 mainImplementationOwners :: String -> Either String [(String, String)]
 mainImplementationOwners description = do
     mainBody <- maybe (Left "the main library stanza is absent") Right (mainLibraryStanza description)
-    let owners = ("library", mainBody) : concatMap namedOwner
-            ["library handoff-implementation-internal", "library handoff-completion-internal", "library failed-up-internal"]
+    let owners =
+            ("library", mainBody)
+                : concatMap
+                    namedOwner
+                    ["library handoff-implementation-internal", "library handoff-completion-internal", "library failed-up-internal"]
         namedOwner name = maybe [] (\body -> [(name, body)]) (namedStanza name description)
-    registrations <- concat <$> traverse
-        ( \(owner, body) -> do
-            names <- moduleFieldsWithCommon description ["exposed-modules", "other-modules"] body
-            pure [(name, owner) | name <- nub names]
-        ) owners
+    registrations <-
+        concat
+            <$> traverse
+                ( \(owner, body) -> do
+                    names <- moduleFieldsWithCommon description ["exposed-modules", "other-modules"] body
+                    pure [(name, owner) | name <- nub names]
+                )
+                owners
     let names = map fst registrations
         duplicates = sort [name | name <- nub names, length (filter (== name) names) > 1]
     if null duplicates
@@ -396,18 +420,22 @@ moduleFieldsWithCommon description fields = go [] Nothing
     go visited commonName body = do
         forM_ ["exposed-modules", "reexported-modules"] $ \field ->
             case commonName of
-                Just name | not (null (fieldValues field body)) ->
-                    Left ("library module field " <> field <> " appears in common stanza: " <> name)
+                Just name
+                    | not (null (fieldValues field body)) ->
+                        Left ("library module field " <> field <> " appears in common stanza: " <> name)
                 _ -> Right ()
         local <- concat <$> traverse (`bareModuleField` body) fields
-        imported <- concat <$> traverse
-            ( \name ->
-                if name `elem` visited
-                    then Left ("cyclic common stanza in module fields: " <> name)
-                    else case namedStanza ("common " <> name) description of
-                        Nothing -> Left ("common stanza for module fields is absent: " <> name)
-                        Just common -> go (name : visited) (Just name) common
-            ) (fieldValues "import" body)
+        imported <-
+            concat
+                <$> traverse
+                    ( \name ->
+                        if name `elem` visited
+                            then Left ("cyclic common stanza in module fields: " <> name)
+                            else case namedStanza ("common " <> name) description of
+                                Nothing -> Left ("common stanza for module fields is absent: " <> name)
+                                Just common -> go (name : visited) (Just name) common
+                    )
+                    (fieldValues "import" body)
         pure (local <> imported)
 
 bareModuleField :: String -> String -> Either String [String]
@@ -441,10 +469,14 @@ transitiveHostBootstrapImports inventory root = walk [(Nothing, root)] []
         case [(path, source) | (observed, path, source) <- inventory, observed == name] of
             [source] -> Right source
             [] -> Left ("HostBootstrap module missing: " <> name <> provenance origin)
-            sources -> Left
-                ( "HostBootstrap module ambiguous: " <> name <> provenance origin
-                    <> "; candidates: " <> show (sort (map fst sources))
-                )
+            sources ->
+                Left
+                    ( "HostBootstrap module ambiguous: "
+                        <> name
+                        <> provenance origin
+                        <> "; candidates: "
+                        <> show (sort (map fst sources))
+                    )
     provenance Nothing = " (root)"
     provenance (Just (importer, path)) = " imported by " <> importer <> " (" <> path <> ")"
 
@@ -601,7 +633,16 @@ trim :: String -> String
 trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 
 normalizeWhitespace :: String -> String
-normalizeWhitespace = unwords . words
+normalizeWhitespace = tightenBrackets . unwords . words
+
+{- | Drop the space a formatter puts just inside a bracket, so a pinned fragment matches a source however the
+formatter wraps it: @( case x@ and @(case x@ are the same fragment, as are @x )@ and @x)@.
+-}
+tightenBrackets :: String -> String
+tightenBrackets (opening : ' ' : rest) | opening `elem` "([" = opening : tightenBrackets rest
+tightenBrackets (' ' : closing : rest) | closing `elem` ")]" = closing : tightenBrackets rest
+tightenBrackets (character : rest) = character : tightenBrackets rest
+tightenBrackets [] = []
 
 {- | Render a source path as a repo-relative path with canonical @\/@ separators.
 
@@ -658,8 +699,9 @@ firstPartyImportItems = collect . haskellTokens
                             names <- importItems tokens
                             pure (names, afterClose)
                         Nothing -> Left ("unbalanced first-party import list: " <> name)
-                    decorator : _ | decorator `elem` ["qualified", "as", "hiding"] ->
-                        Left ("unsupported first-party import decorators: " <> name)
+                    decorator : _
+                        | decorator `elem` ["qualified", "as", "hiding"] ->
+                            Left ("unsupported first-party import decorators: " <> name)
                     _ -> Right ([], afterName)
                 ((name, items) :) <$> collect rest
         Just (_, afterName) -> collect afterName
@@ -682,11 +724,12 @@ firstPartyImportItems = collect . haskellTokens
     child [name] | plainIdentifier name = Right name
     child tokens = Left ("unsupported first-party import child: " <> show tokens)
 
--- | Names in genuine top-level definition positions, independent of exports.
---
--- Imports, signatures alone, role annotations, instance implementations and
--- expression/pattern/type occurrences cannot manufacture definitions. The
--- closed declaration grammar covers this tree and refuses unfamiliar shapes.
+{- | Names in genuine top-level definition positions, independent of exports.
+
+Imports, signatures alone, role annotations, instance implementations and
+expression/pattern/type occurrences cannot manufacture definitions. The
+closed declaration grammar covers this tree and refuses unfamiliar shapes.
+-}
 haskellDefinitionNames :: String -> Either String [String]
 haskellDefinitionNames source = sort . nub . concat <$> traverse declaration blocks
   where
@@ -695,11 +738,12 @@ haskellDefinitionNames source = sort . nub . concat <$> traverse declaration blo
     cppLines (line : remaining) = case dropWhile isSpace line of
         '#' : _ -> directive line remaining
         _ -> line : cppLines remaining
-    directive line remaining = "" : case reverse (dropWhile isSpace (reverse line)) of
-        continued | "\\" `isSuffixOf` continued -> case remaining of
-            next : rest -> directive next rest
-            [] -> []
-        _ -> cppLines remaining
+    directive line remaining =
+        "" : case reverse (dropWhile isSpace (reverse line)) of
+            continued | "\\" `isSuffixOf` continued -> case remaining of
+                next : rest -> directive next rest
+                [] -> []
+            _ -> cppLines remaining
     declaration block = case haskellTokens block of
         [] -> Right []
         "{" : "-#" : _ -> Right []
@@ -887,10 +931,11 @@ plainIdentifier :: String -> Bool
 plainIdentifier name = isModuleSegment name || valueIdentifier name
 
 valueIdentifier :: String -> Bool
-valueIdentifier (first : remaining) = (isLower first || first == '_')
-    && all (\character -> isAlphaNum character || character `elem` "_'") remaining
-    && (first : remaining) `notElem`
-        ["_", "case", "class", "data", "default", "deriving", "do", "else", "foreign", "if", "import", "in", "infix", "infixl", "infixr", "let", "module", "newtype", "of", "then", "type", "where", "pattern", "forall"]
+valueIdentifier (first : remaining) =
+    (isLower first || first == '_')
+        && all (\character -> isAlphaNum character || character `elem` "_'") remaining
+        && (first : remaining)
+            `notElem` ["_", "case", "class", "data", "default", "deriving", "do", "else", "foreign", "if", "import", "in", "infix", "infixl", "infixr", "let", "module", "newtype", "of", "then", "type", "where", "pattern", "forall"]
 valueIdentifier [] = False
 
 -- Delimiters inside balanced groups do not separate declarations or fields.
@@ -922,8 +967,9 @@ commaNames accepts tokens = do
     one [name] | accepts name = Right name
     one group = Left ("unsupported declaration binder list: " <> show group)
 
--- | Ordered labels of one uniquely named, single-constructor record declaration.
--- Other declaration shapes refuse rather than yielding a partial field inventory.
+{- | Ordered labels of one uniquely named, single-constructor record declaration.
+Other declaration shapes refuse rather than yielding a partial field inventory.
+-}
 recordFieldNames :: String -> String -> Either String [String]
 recordFieldNames wanted source =
     case declarations of
@@ -1187,7 +1233,6 @@ isModuleSegment segment =
                 && all (\character -> isAlphaNum character || character == '_' || character == '\'') remaining
         [] -> False
 
-
 {- | Physical ownership computation homes, checked with lexical identifiers and
 prefix-definition clauses. Ordinary stat metadata is not ownership identity:
 the kernel encoder is confined to its vocabulary definition and declared rows.
@@ -1219,35 +1264,44 @@ ownershipComputationViolations = fmap concat . traverse check
                 , ("renderOriginRecord", object)
                 , ("parseOriginRecord", object)
                 ]
-        definitions <- fmap concat $ traverse
-            (\(name, home) ->
-                case haskellDefinitionClauseTokens name source of
-                    Right _ -> Right [at ("shared definition outside its home: " <> name) | path /= home]
-                    Left reason
-                        | reason == "value definition missing: " <> name -> Right []
-                        | otherwise -> Left (at reason))
-            declaredHomes
+        definitions <-
+            fmap concat $
+                traverse
+                    ( \(name, home) ->
+                        case haskellDefinitionClauseTokens name source of
+                            Right _ -> Right [at ("shared definition outside its home: " <> name) | path /= home]
+                            Left reason
+                                | reason == "value definition missing: " <> name -> Right []
+                                | otherwise -> Left (at reason)
+                    )
+                    declaredHomes
         let identity =
-                [at "kernel identity encoding outside the declared rows/vocabulary"
-                | present "mkKernelObjectIdentity", not (elem path [object, posix, windows, shipped])]
+                [ at "kernel identity encoding outside the declared rows/vocabulary"
+                | present "mkKernelObjectIdentity"
+                , not (elem path [object, posix, windows, shipped])
+                ]
             linking =
-                [at "no-replace link outside the declared primitive sites"
+                [ at "no-replace link outside the declared primitive sites"
                 | any present ["createLink", "createHardLink", "rawCreateHardLinkW", "CreateHardLinkW"]
                     || any (elem "CreateHardLinkW" . words) (foreignImports source)
                     || any (elem "link" . words) (foreignImports source)
                     || any (elem "linkat" . words) (foreignImports source)
-                , not (elem path [posix, windows, shipped, config])]
+                , not (elem path [posix, windows, shipped, config])
+                ]
             codec =
-                [at "origin record codec outside Object/Tape"
-                | any present ["renderOriginRecord", "parseOriginRecord"], not (elem path [object, tape])]
+                [ at "origin record codec outside Object/Tape"
+                | any present ["renderOriginRecord", "parseOriginRecord"]
+                , not (elem path [object, tape])
+                ]
             acts =
-                [at ("identity-conditional act copied into " <> name)
+                [ at ("identity-conditional act copied into " <> name)
                 | block <- sourceTextBlocks (unlines (filter (not . isPrefixOf "#" . dropWhile isSpace) (lines source)))
                 , body@(name : _) <- [haskellTokens block]
                 , valueIdentifier name
                 , path /= primitive
                 , applies "rowObserveIdentity" body
-                , any (\mutation -> applies mutation body) ["rowRemoveObject", "rowLinkNoReplace"]]
+                , any (\mutation -> applies mutation body) ["rowRemoveObject", "rowLinkNoReplace"]
+                ]
         pure (definitions <> identity <> linking <> codec <> acts)
 
     -- A row field declaration is not an invocation of its selector.

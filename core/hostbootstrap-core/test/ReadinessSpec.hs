@@ -29,7 +29,7 @@ import HostBootstrap.Step (
     mkStepPlan,
  )
 import HostBootstrap.Substrate (Arch (Arm64), Substrate (..), SubstrateName (LinuxCpu))
-import PrepareFixture (gateFor)
+import PrepareFixture (reservationGateFor)
 import qualified SourceGuard
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -278,8 +278,8 @@ runDependencyProbe observation =
         shareKey <- requireOperationKey "core:copy-source" projectPlan
         let plan = projectPlan
             digest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
-        providerGate <- gateFor digest "core:deploy-vm"
-        shareGate <- gateFor digest "core:copy-source"
+        providerGate <- reservationGateFor digest "core:deploy-vm" "provider:create"
+        shareGate <- reservationGateFor digest "core:copy-source" "share:mount"
         case ProjectPlan.withPlannedResourceOfKind
             projectPlan
             ProjectPlan.ProviderResourceKind

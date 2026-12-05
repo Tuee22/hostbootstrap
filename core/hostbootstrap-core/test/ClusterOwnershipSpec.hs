@@ -26,7 +26,7 @@ import HostBootstrap.Cluster.Ownership hiding (reconcileOwnedCluster)
 import qualified HostBootstrap.Cluster.Ownership as Ownership
 import HostBootstrap.Cluster.Report (
     ClusterPresence (ClusterAbsent, ClusterPresent),
-    ClusterReportFault (ClusterCommandUnrun, ClusterCommandExited),
+    ClusterReportFault (ClusterCommandExited, ClusterCommandUnrun),
     clusterReportFaultMessage,
  )
 import HostBootstrap.Cluster.Resume (
@@ -36,20 +36,20 @@ import HostBootstrap.Cluster.Resume (
  )
 import HostBootstrap.Handoff (childConfigDigest)
 import HostBootstrap.HostConfig (HostConfig (..))
-import HostBootstrap.HostTool (HostTool (Docker, Kind, Kubectl, Helm, Nvkind), mkAbsExe)
+import HostBootstrap.HostTool (HostTool (Docker, Helm, Kind, Kubectl, Nvkind), mkAbsExe)
+import HostBootstrap.Ownership.Object (ObjectIdentity, ObjectKind (OwnedDirectory, ReportedObject), Origin (OriginAbsent, OriginPresent), OwnershipFault (OwnershipMalformed, OwnershipProbeFailed), mkObjectIdentity, originRecord, ownershipFaultMessage)
 import HostBootstrap.Ownership.Tape (RecordSubject (..), forgetRecord, publishFreshRecord, recordTape)
-import HostBootstrap.Ownership.Object (ObjectIdentity, ObjectKind (ReportedObject, OwnedDirectory), originRecord, Origin (OriginAbsent, OriginPresent), OwnershipFault (OwnershipProbeFailed, OwnershipMalformed), mkObjectIdentity, ownershipFaultMessage)
 import HostBootstrap.Protected (
     Expectation (ExpectAbsent),
     ProtectedError (ProtectedInvalid),
-    protectedErrorMessage,
     ProtectedRecord (protectedRecordBytes),
     ProtectedSession,
     RecordKey,
     compareAndSwapProtectedRecord,
-    readProtectedRecord,
     listProtectedRecords,
     openProtectedStore,
+    protectedErrorMessage,
+    readProtectedRecord,
     recordKeyText,
     withProtectedEntry,
  )
@@ -112,14 +112,20 @@ objectTests =
         let name = replicate 89 'a'
             subject = owned{ownedClusterName = name, ownedClusterControlPlane = name <> "-control-plane"}
         fmap (Text.length . recordKeyText) (ownedNodeRecordKey subject (name <> "-worke")) @?= Right 200
-        ownedNodeRecordKey subject (name <> "-worker") @?= Left (ProtectedInvalid
-            "a record key must be at most 200 ASCII bytes (observed 201, namespace cluster)")
+        ownedNodeRecordKey subject (name <> "-worker")
+            @?= Left
+                ( ProtectedInvalid
+                    "a record key must be at most 200 ASCII bytes (observed 201, namespace cluster)"
+                )
     , testCase "a long standard worker address is refused at 221 encoded bytes" $ do
         let name = replicate 99 'a'
             subject = owned{ownedClusterName = name, ownedClusterControlPlane = name <> "-control-plane"}
         fmap (Text.length . recordKeyText) (ownedClusterRecordKey subject) @?= Right 107
-        ownedNodeRecordKey subject (name <> "-worker") @?= Left (ProtectedInvalid
-            "a record key must be at most 200 ASCII bytes (observed 221, namespace cluster)")
+        ownedNodeRecordKey subject (name <> "-worker")
+            @?= Left
+                ( ProtectedInvalid
+                    "a record key must be at most 200 ASCII bytes (observed 221, namespace cluster)"
+                )
     , testCase "the cluster's record lives under its own declared name" $
         fmap recordKeyText (ownedClusterRecordKey owned) @?= Right ("cluster." <> Text.pack clusterName)
     , testCase "a node's record is discoverable from the cluster's own key" $
@@ -128,20 +134,25 @@ objectTests =
     , testCase "case and tuple variants keep independent cluster and node records" $
         withSystemTempDirectory "hostbootstrap-cluster-record-names" $ \root -> do
             let subjects =
-                    [ ("Build", "Build_worker"), ("build", "build_worker")
-                    , ("a_b", "a_b_worker"), ("aB", "aB_worker")
-                    , ("a.b", "c"), ("a", "b.c")
-                    , ("a.node.b", "c"), ("a", "b.node.c")
+                    [ ("Build", "Build_worker")
+                    , ("build", "build_worker")
+                    , ("a_b", "a_b_worker")
+                    , ("aB", "aB_worker")
+                    , ("a.b", "c")
+                    , ("a", "b.c")
+                    , ("a.node.b", "c")
+                    , ("a", "b.node.c")
                     ]
-                keyResults = Map.elems . Map.fromList . concat $
-                    [ [ ((("cluster" :: String), name, ""), ownedClusterRecordKey subject)
-                      , (("node", name, node), ownedNodeRecordKey subject node)
-                      ]
-                    | (name, node) <- subjects
-                    , let subject = owned{ownedClusterName = name}
-                    ]
-                -- Deduplicate only identical source identities, never their
-                -- encoded answers: a collision must remain visible.
+                keyResults =
+                    Map.elems . Map.fromList . concat $
+                        [ [ ((("cluster" :: String), name, ""), ownedClusterRecordKey subject)
+                          , (("node", name, node), ownedNodeRecordKey subject node)
+                          ]
+                        | (name, node) <- subjects
+                        , let subject = owned{ownedClusterName = name}
+                        ]
+            -- Deduplicate only identical source identities, never their
+            -- encoded answers: a collision must remain visible.
             keys <- traverse (either (assertFailure . show) pure) keyResults
             Map.size (Map.fromList [(Text.toLower (recordKeyText key), ()) | key <- keys]) @?= length keys
             store <- openProtectedStore root >>= either (assertFailure . show) pure
@@ -184,7 +195,8 @@ objectTests =
             , (ClusterOwnershipKubeconfig "denied", "cluster kubeconfig: denied")
             , (ClusterOwnershipConfig "digest differs", "cluster config: digest differs")
             , (ClusterOwnershipBudget "too small", "cluster budget: too small")
-            ] $ \(fault, expected) -> clusterOwnershipFaultMessage fault @?= expected
+            ]
+            $ \(fault, expected) -> clusterOwnershipFaultMessage fault @?= expected
     ]
 
 -- ---------------------------------------------------------------------------
@@ -575,8 +587,14 @@ releaseTests =
                 refused @?= Left (ClusterOwnershipReport (ClusterCommandExited 1 "the cluster client died after the create it performed"))
                 before <- recordSnapshots session
                 outcome <- releaseRetainedOwnedCluster config session key (ownedAt root)
-                outcome @?= Left (ClusterOwnershipClause (OwnershipProbeFailed "release the owned cluster"
-                    ("the cluster " <> Text.pack clusterName <> " was created and never bound, so no identity authorizes removing it")))
+                outcome
+                    @?= Left
+                        ( ClusterOwnershipClause
+                            ( OwnershipProbeFailed
+                                "release the owned cluster"
+                                ("the cluster " <> Text.pack clusterName <> " was created and never bound, so no identity authorizes removing it")
+                            )
+                        )
                 recordSnapshots session >>= (@?= before)
                 FakeCluster.recordedClusterMutations root >>= (@?= ["create"])
     , testCase "retained release refuses a non-reported record before any delete" $
@@ -720,7 +738,7 @@ releaseTests =
                     @?= Just (FakeCluster.ClusterNode FakeCluster.replacementIdentity True [])
                 records <- remainingRecords session
                 workerKey <- either (assertFailure . show) pure (ownedNodeRecordKey (ownedAt root) worker)
-                sortOn recordKeyText records @?= sortOn recordKeyText [key,workerKey]
+                sortOn recordKeyText records @?= sortOn recordKeyText [key, workerKey]
                 protectedImage session >>= (@?= beforeImage)
                 readProtectedRecord session key >>= (@?= beforeOrigin)
     ]
@@ -832,9 +850,12 @@ fixtureControlPlaneIdentity = either (error . show) id (mkObjectIdentity (Bytes.
 recordSnapshots :: ProtectedSession session -> IO [(RecordKey, Maybe ProtectedRecord)]
 recordSnapshots session = do
     keys <- remainingRecords session
-    traverse (\key -> do
-        value <- readProtectedRecord session key >>= either (assertFailure . show) pure
-        pure (key, value)) keys
+    traverse
+        ( \key -> do
+            value <- readProtectedRecord session key >>= either (assertFailure . show) pure
+            pure (key, value)
+        )
+        keys
 
 -- Exact fixture values are compatibility expectations, not provider observations.
 fixtureIdentityFor :: String -> ObjectIdentity
@@ -844,9 +865,17 @@ fixtureReplacementIdentity :: ObjectIdentity
 fixtureReplacementIdentity = either (error . show) id (mkObjectIdentity (Bytes.pack FakeCluster.replacementIdentity))
 
 expectedReentryFault :: ClusterOwnershipFault
-expectedReentryFault = ClusterOwnershipClause (OwnershipProbeFailed "re-enter the owned cluster"
-    ("the driver names no cluster " <> Text.pack clusterName <> ", so this record's clauses cannot be re-entered"))
+expectedReentryFault =
+    ClusterOwnershipClause
+        ( OwnershipProbeFailed
+            "re-enter the owned cluster"
+            ("the driver names no cluster " <> Text.pack clusterName <> ", so this record's clauses cannot be re-entered")
+        )
 
 expectedUnboundReleaseFault :: ClusterOwnershipFault
-expectedUnboundReleaseFault = ClusterOwnershipClause (OwnershipProbeFailed "release the owned cluster"
-    ("the cluster " <> Text.pack clusterName <> " was created and never bound, so no identity authorizes removing it"))
+expectedUnboundReleaseFault =
+    ClusterOwnershipClause
+        ( OwnershipProbeFailed
+            "release the owned cluster"
+            ("the cluster " <> Text.pack clusterName <> " was created and never bound, so no identity authorizes removing it")
+        )

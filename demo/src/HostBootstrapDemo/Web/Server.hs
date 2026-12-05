@@ -17,6 +17,7 @@ module HostBootstrapDemo.Web.Server (
     newAcceleratorHub,
     acceleratorDaemonConnected,
     acceleratorDispatch,
+    parseAcceleratorAddRequest,
     runLinkedListeners,
     indexHtml,
 )
@@ -32,6 +33,7 @@ import qualified Data.ByteString.Lazy as LBS
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import HostBootstrapDemo.Accelerator.Protocol (
     AcceleratorMessage (..),
     AcceleratorResponse (..),
@@ -39,7 +41,7 @@ import HostBootstrapDemo.Accelerator.Protocol (
     decodeAcceleratorMessage,
     encodeAcceleratorMessage,
  )
-import HostBootstrapDemo.Config (WebServiceConfig (WebServiceConfig), maxAcceleratorRequestTimeoutSeconds, portNat)
+import HostBootstrapDemo.Config (AcceleratorPort (..), PublicPort (..), WebServiceConfig (WebServiceConfig), maxAcceleratorRequestTimeoutSeconds, portNumber)
 import HostBootstrapDemo.Web.Api (
     AcceleratorAddFailure (..),
     AcceleratorAddRequest,
@@ -297,7 +299,7 @@ clearPeerIfCurrent hub peer =
 
 parseAcceleratorAddRequest :: Request -> Either AcceleratorAddFailure AcceleratorAddRequest
 parseAcceleratorAddRequest req = do
-    rid <- Right (T.pack (maybe "web-ui" BS8.unpack (lookupQuery "requestId")))
+    rid <- maybe (Right "web-ui") requestIdOf (lookupQuery "requestId")
     leftRaw <- required "left" rid
     rightRaw <- required "right" rid
     leftVal <- number "left" rid leftRaw
@@ -311,11 +313,18 @@ parseAcceleratorAddRequest req = do
             (Left (acceleratorBadRequest rid ("missing query parameter: " <> T.pack (BS8.unpack key))))
             Right
             (lookupQuery key)
-    number key rid raw =
-        maybe
-            (Left (acceleratorBadRequest rid ("invalid numeric query parameter: " <> T.pack (BS8.unpack key))))
+    -- The id is UTF-8 on the wire (the SPA percent-encodes it), so an invalid byte sequence is
+    -- refused rather than mangled by a Latin-1 widening.
+    requestIdOf raw =
+        either
+            (const (Left (acceleratorBadRequest "web-ui" "requestId is not valid UTF-8")))
             Right
-            (readMaybe (BS8.unpack raw))
+            (TE.decodeUtf8' raw)
+    -- A finite 'Float' only: NaN, infinity, and a literal that overflows to infinity are refused.
+    number key rid raw =
+        case readMaybe (BS8.unpack raw) of
+            Just value | not (isNaN value || isInfinite value) -> Right (value :: Float)
+            _ -> Left (acceleratorBadRequest rid ("invalid numeric query parameter: " <> T.pack (BS8.unpack key)))
 
 {- | The SPA shell: a minimal HTML document that mounts the @esbuild@ bundle the
 @web bridge@ + @spago build@ + @esbuild@ steps produce (served from @/app.js@).
@@ -350,23 +359,21 @@ serveWebWithConfig msg (WebServiceConfig publicPort' acceleratorPort') = do
     durableRootExists <- doesDirectoryExist durableRoot
     unless durableRootExists $
         ioError (userError ("service run: durable root is not a directory: " ++ durableRoot))
-    let publicPort = fromIntegral (portNat publicPort')
-        acceleratorPort = fromIntegral (portNat acceleratorPort')
     hub <- newAcceleratorHub
-    putStrLn ("web serve: public HTTP on http://0.0.0.0:" ++ show publicPort ++ "; daemon ingress on ws://0.0.0.0:" ++ show acceleratorPort ++ "/api/accelerator/daemon; message=" ++ T.unpack msg)
-    runLinkedListeners publicPort (app msg hub) acceleratorPort (acceleratorIngressApp hub)
+    putStrLn ("web serve: public HTTP on http://0.0.0.0:" ++ show (portNumber (publicPortValue publicPort')) ++ "; daemon ingress on ws://0.0.0.0:" ++ show (portNumber (acceleratorPortValue acceleratorPort')) ++ "/api/accelerator/daemon; message=" ++ T.unpack msg)
+    runLinkedListeners publicPort' (app msg hub) acceleratorPort' (acceleratorIngressApp hub)
 
 {- | Run both listeners as one service lifetime. A bind/runtime failure in either
 listener terminates the other and fails the handler, so Kubernetes can never
 keep a public-ready pod whose private accelerator ingress died silently.
 -}
-runLinkedListeners :: Int -> Application -> Int -> Application -> IO ()
-runLinkedListeners publicPort publicApp acceleratorPort ingressApp =
+runLinkedListeners :: PublicPort -> Application -> AcceleratorPort -> Application -> IO ()
+runLinkedListeners publicRole publicApp acceleratorRole ingressApp =
     mask $ \restore -> do
         finished <- newEmptyMVar
-        publicThread <- forkFinally (run publicPort publicApp) (\outcome -> putMVar finished ("public", outcome))
+        publicThread <- forkFinally (run (portNumber (publicPortValue publicRole)) publicApp) (\outcome -> putMVar finished ("public", outcome))
         ingressThread <-
-            forkFinally (run acceleratorPort ingressApp) (\outcome -> putMVar finished ("accelerator", outcome))
+            forkFinally (run (portNumber (acceleratorPortValue acceleratorRole)) ingressApp) (\outcome -> putMVar finished ("accelerator", outcome))
                 `onException` killThread publicThread
         let stop = killThread publicThread >> killThread ingressThread
         (label, outcome) <- restore (takeMVar finished) `finally` stop

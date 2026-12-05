@@ -40,8 +40,8 @@ import qualified GuestBootstrapSpec
 import qualified HandoffSpec
 import qualified HarnessSpec
 import HostBootstrap.CLI (interpretFrameTransaction)
-import HostBootstrap.Ensure.Colima.Backend.Runner (runShippedCommandEntry, shippedCommandEntryArguments)
 import HostBootstrap.Effect.Run (runWorkingDirectoryEntry, workingDirectoryEntryArguments)
+import HostBootstrap.Ensure.Colima.Backend.Runner (runShippedCommandEntry, shippedCommandEntryArguments)
 import HostBootstrap.Handoff.Transaction (classifyFrameChild, frameInterpreter, runFrameChildEntry)
 import HostBootstrap.Identity.Install (provisionInstalledIdentity)
 import HostBootstrap.Substrate.Provider (RawProviderOutcome (RawProviderFailure))
@@ -53,8 +53,8 @@ import qualified LifecycleSpec
 import qualified LiftContextSpec
 import qualified LiftSpec
 import qualified LimaSpec
-import qualified OwnershipObjectSpec
 import qualified OwnershipManifestSpec
+import qualified OwnershipObjectSpec
 import qualified OwnershipPosixSpec
 import qualified OwnershipShippedSpec
 import qualified OwnershipSpec
@@ -212,6 +212,8 @@ runTestSuite args = do
             RecursiveLifecycleSpec.runAdoptedInterruptionProbe readyPath
         -- A separate process attempting the protected store's exclusive entry,
         -- so cross-process exclusion is proved with the production primitive.
+        ["--hostbootstrap-role-receipt-kill-probe", readyPath] ->
+            RoleLifecycleSpec.runRoleReceiptKillProbe readyPath
         ["--hostbootstrap-protected-entry-probe", storeRoot] ->
             AuthoritySpec.runEntryProbe storeRoot
         ["--hostbootstrap-command-reservation-probe", storeRoot, epochWord, planDigest, frameKey] ->
@@ -251,6 +253,8 @@ runTestSuite args = do
         -- in-process exception still runs every finalizer.
         ["--hostbootstrap-harness-abandon-probe", stateRoot, readyPath] ->
             HarnessSpec.runHarnessAbandonProbe stateRoot readyPath
+        ["--hostbootstrap-harness-bound-abandon-probe", stateRoot, readyPath] ->
+            HarnessSpec.runHarnessBoundAbandonProbe stateRoot readyPath
         -- A provider-shaped child that remains alive after its parent leaves a
         -- run-liveness extent. It must not inherit the lock descriptor.
         ["--hostbootstrap-liveness-inheritance-probe"] ->

@@ -52,4 +52,3 @@ data ColimaWallSettlementObservation
     = ColimaWallSettlementApplied Word64
     | ColimaWallSettlementAlreadyExact Word64
     deriving (Eq, Show)
-

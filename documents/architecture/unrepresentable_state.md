@@ -36,16 +36,6 @@ states the runtime boundary and its real-file preservation/retry evidence.
 
 The method below is the target every boundary is held to. These boundaries fall short of it in the tree:
 
-- **One `PreparedGate` producer is public.** The production mints are `withPreparedGate` in
-  `HostBootstrap.Lifecycle.Session` and the frame executor's local reification in
-  `HostBootstrap.Lifecycle.FrameExecutor`, through the distinct package-private `mintRoutedPreparedGate`. The third
-  producer, `recordDurableUnknown`, has no production caller and is exported unchecked from the public
-  `HostBootstrap.Lifecycle.Prepared`. Any holder of a `ProtectedSession` can call it with a record key,
-  phase text, plan digest, operation key, session, fence, and attempt of its own choosing, so a gate proves
-  that some compare-and-swap landed, not that journal admission recorded that operation's durable Unknown.
-  The [recursive lifecycle command phase](../../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md) owns
-  this gap, because the producer's remaining callers and its compile-fail boundary live in files that phase
-  and the providers phase introduce.
 - **A Windows host reaps only the direct child.** On Windows both the stop and the kill step of
   `HostBootstrap.Effect.ChildGroup` call `terminateProcess` on the launched child, so the recursive
   process bracket ends that child but neither signals a group nor reaps its descendants, and the fixed grace
@@ -338,19 +328,17 @@ digest predicate; `requestDigestText` is its total eliminator. Its constructor s
 third monomorphic scalar is inert DATA, with `Eq` and `Show` and no signing, session or command
 authority. It remains distinct from the payload and child-config roles even when their text is equal.
 
-The six post-open unsigned response builders for `Prepared`, `Descend`, `Settled`,
-`FrameComplete`, `ReceiptRecorded` and `Refused` accept `RequestDigest` in their request slot,
-as does the private opaque-response builder. Canonical reconstruction smart-wraps the digest after
+The unsigned response builders for `Opened`, `Prepared`, `Descend`, `Settled`,
+`FrameComplete`, `ReceiptRecorded` and `Refused` accept `RequestDigest` in their request slot.
+The private opaque-response builder uses the same role. Canonical reconstruction smart-wraps the digest after
 its existing raw validation. Relay's prepared and post-open response callers wrap the SHA of the
 exact existing rendered request after each caller's attached-session and post-open checks, inside
 the existing validation result. Prepared also retains its grant fold. Signing, callback timing and
 IO order retain their contracts.
 The relay's non-Prepared post-open response selector is the closed `PostOpenFamily` sum. Each constructor
 renders its existing wire label, and request pairing still rejects a response that does not match the request.
-`Opened`, raw common validators, response DATA shapes, descriptive folds and request pairing keep
-their `Text` contracts. Nonce-only `OpenFrame` and the five post-open request builders retain their
-separate input contracts. Scalar construction checks format and role; the Relay caller supplies
-the exact-request provenance.
+Nonce-only `OpenFrame` keeps its own input shape. Scalar construction checks format and role.
+The root Opened and Relay callers supply the exact-request provenance.
 
 `LifecycleSession` separately brands the session input of the same six post-open response builders
 and their private opaque helper. `mkLifecycleSession` reuses the existing `response session`
@@ -363,9 +351,8 @@ existing 64-character ASCII token by hashing the framed identity, and attach/adv
 Relay's two response callers construct `RequestDigest` first, then check that retained token with
 `mkLifecycleSession`, inside the existing validation result after each caller's attached-session
 and post-open checks; Prepared also retains its grant fold. Canonical decoding wraps the session
-after its existing raw validation. Response shapes, raw common validators, `Opened`, descriptive
-folds, request pairing and request builders retain their existing `Text` contracts. The session
-input role changes no producer authority, error priority, callback timing or IO order.
+after its existing raw validation. The Opened and post-open request builders also take a checked
+session.
 
 `LifecycleStage` is a fifth inert scalar, distinct from `LifecycleSession`. Its hidden constructor
 is reached through `mkLifecycleStage`, which reuses the existing `response stage` check: nonempty
@@ -378,9 +365,8 @@ validation result, `RequestDigest` is constructed first, `LifecycleSession` seco
 `LifecycleStage` third, after the caller's attached-session/post-open checks and Prepared's grant
 fold where applicable. Prepared uses its existing `prepared` literal; generic responses use their
 existing closed family selection, preserving that operation's separate refusal of Prepared.
-The ignored stored-session stage supplies neither value. `Opened`, common validators, DATA shapes,
-descriptive folds, pairing and request builders retain their `Text` contracts. Error priority,
-callback timing and IO order keep their existing scope.
+The Opened and post-open request builders also take a checked stage. FrameExecutor wraps the
+verified coordinates it retained before constructing the request.
 
 `LifecycleOrdinal` is the sixth inert scalar. Its hidden constructor is reached through
 `mkLifecycleOrdinal`, which accepts `Word64` values from 1 through `maxBound`; zero retains
@@ -395,11 +381,11 @@ reconstruction wraps it only after the existing raw ordinal width/nonzero valida
 and RequestDigest/Session/Stage checks. The generic caller selects its response family before any
 ordinal construction; only selected arms or their opaque helper wrap the successor. Its unchanged
 wildcard therefore keeps the generic-family refusal first, even when the successor is zero.
-These input checks leave `Opened`, common validators, DATA shapes, descriptive folds, callbacks,
-request pairing and request-builder ordinal values as `Word64`, with their existing IO order.
+The Opened and post-open request builders also take a checked ordinal. The wire retains its
+canonical eight-byte ordinal and its zero refusal.
 
-`PredecessorDigest` is the seventh inert scalar, used only for `ReceiptRecorded`'s final
-completed-response commitment input. `mkPredecessorDigest` applies the existing `completed response`
+`PredecessorDigest` is the seventh inert scalar. It appears in each post-open request and in
+`ReceiptRecorded`'s completed-response commitment input. `mkPredecessorDigest` applies the existing `completed response`
 predicate for exactly 64 lowercase hexadecimal characters; `predecessorDigestText` eliminates
 the accepted text exactly. Its hidden constructor and monomorphic `Eq`/`Show` DATA grant no
 authority and do not establish the relationship to a request predecessor.
@@ -410,8 +396,13 @@ checkedOrdinal, preserving wrapped-zero refusal before malformed completion. Oth
 and refusal inputs retain `ByteString` contracts. The existing terminal-report publication supplies
 the SHA of the actual signed `FrameComplete`; the unchanged pair verifier compares the receipt's
 completed commitment with `ReceiptConfirm`'s predecessor. These provenance and pairing checks
-are separate from scalar format admission. Raw request predecessors, descriptive callbacks/folds,
-DATA and `Opened` keep their existing contracts and authority boundaries.
+are separate from scalar format admission. The post-open decoder validates the existing raw
+predecessor bytes before wrapping them for reconstruction. The checked builder types preserve
+the canonical wire. The checked descriptive folds carry each role after decoding. The process route
+selects a verified Opened response through the typed fold, and the child renders receipt completion
+bytes from the checked predecessor digest. The rooted node and receipt owners compare checked session,
+ordinal and predecessor roles to the retained frame coordinates. A successor request also compares
+the checked stage. Numeric succession uses the ordinal reader.
 
 ## Activation manifest construction
 
@@ -721,7 +712,7 @@ version, and variant frames, not the fields of the Haskell constructor.
 | The interrupted-transaction seam (§ NN) | The private `lifecycle-transaction-internal` unit exposes only `Session.Testing`'s coordinator DATA vocabulary, which mints no authority. `Lifecycle.Transaction` is hidden in that unit's `other-modules`; its distinct production copy is hidden in `handoff-implementation-internal`, which imports neither DATA unit. The rendered bytes are still the coordinator's own | Required controls: `ForgeTransactionPermitFromDescriptor.hs` for public hidden-package refusal and testing-unit DATA access; `ImportTransactionRunnerFromTestingUnit.hs` for testing-unit hidden-module refusal; `SessionSpec` stanza guard |
 | Provider-wall admission and settlement (§ EE) | journal-derived `ProviderWallReservation`; nominal backend-produced `ProviderWallSettlementPermit`; journal-bound provider start completed only by a hidden owning adapter | `CallerFenceProviderWallReservation.hs`, `CrossPartitionProviderWallReservation.hs`, `ForgeProviderWallSettlementPermit.hs`, `RawObservationProviderWallSettlement.hs`, `ImportBudgetInternal.hs`, `ImportColimaSettlementInternal.hs`, `ForgePreparedProviderStart.hs`, `ImportProviderStartInternal.hs`, `CoerceProviderWallSettlementPermitRoles.hs`, `CoercePreparedProviderStartRoles.hs` |
 | Storage-wall settlement | The private `StorageWallSettlementPermit` joins the exact prepared call, journal lineage, and live provider wall; the applied proof retains that wall epoch. Storage tokens come from the production provider sizing renderers. Raw storage observations cannot be constructed through the public budget facade | `RawStorageWallObservation.hs` |
-| Exact direct-Colima ownership (§ EE/§ HH) | opaque `PreparedColimaWallCall`, backend-minted `ColimaWallObservation`, `LiveColimaWall`, `ColimaCleanupAuthority`, and journal-bound `PreparedColimaCleanupCall`; private resolver/backend/settlement constructors and mutation arguments on the `HostBootstrap.Ensure.Colima` facade. The owning driver and raw observation constructors are confined to the private `colima-ownership-internal` library; public mutations use the sealed facade | `CrossPlanColimaConsumer.hs`, `ForgeColimaAuthorities.hs`, `CoerceColimaAuthorityRoles.hs`, `ImportColimaOwnership.hs`, `ImportColimaObservation.hs`, `ImportColimaBackendRunner.hs`, `ImportColimaResolverOverride.hs`, `ImportColimaResolverTesting.hs`, `ImportColimaResolverInstall.hs`, `ImportColimaSettlementInternal.hs`, `OpenColimaOwnershipBackend.hs`, `OpenPreparedColimaMutationArgs.hs`, `ColimaAcquireCallAsCleanupGate.hs`, `WrongColimaCleanupPhase.hs` |
+| Exact direct-Colima ownership (§ EE/§ HH) | opaque `PreparedColimaWallCall`, backend-minted `ColimaWallObservation`, `LiveColimaWall`, `ColimaCleanupAuthority`, and journal-bound `PreparedColimaCleanupCall`; private resolver/backend/settlement constructors and mutation arguments on the `HostBootstrap.Ensure.Colima` facade. The owning driver and raw observation constructors are confined to the private `colima-ownership-internal` library; public mutations use the sealed facade | `CrossPlanColimaConsumer.hs`, `ForgeColimaAuthorities.hs`, `CoerceColimaAuthorityRoles.hs`, `ImportColimaOwnership.hs`, `ImportColimaObservation.hs`, `ImportColimaBackendRunner.hs`, `ImportColimaResolverTesting.hs`, `ImportColimaResolverInstall.hs`, `ImportColimaSettlementInternal.hs`, `OpenColimaOwnershipBackend.hs`, `OpenPreparedColimaMutationArgs.hs`, `ColimaAcquireCallAsCleanupGate.hs`, `WrongColimaCleanupPhase.hs` |
 | Installed and broker identity (§ X) | `InstalledProjectIdentity`, `BrokerEpoch` | `EscapeInstalledProjectIdentity.hs`, `ForgeInstalledProjectIdentity.hs`, `CoerceInstalledProjectIdentity.hs`, `CoerceBrokerEpoch.hs` |
 | Indexed project mode (§ EE/§ HH) | Private-constructor, three-role-nominal `ProjectModeLease projectId mode brokerGeneration`; empty Production/Harness type tags and a private runtime wire sum. Only the protected scope-specific transitions mint a lease; the generic mutation kernel is not public | `ForgeProjectModeLease.hs` imports the real constructor; `CoerceProjectModeLease.hs`, `CoerceHarnessModeRun.hs`, `OpenGenericProjectModeMutation.hs` |
 | Indexed journal values (§ EE/§ HH) | Nominal scope and plan roles on `ProjectPermit`, `ClosingProjectPermit`, `ClosedProjectPermit`, `OperationSession` and `OperationAdvance`; the advance's result remains representational. These roles hold value non-coercibility, not runtime authentication of the generic producer's plan text | `CoerceProjectPermitScope.hs`, `CoerceProjectPermitPlan.hs`, `CoerceClosingProjectPermitScope.hs`, `CoerceClosingProjectPermitPlan.hs`, `CoerceClosedProjectPermitScope.hs`, `CoerceClosedProjectPermitPlan.hs`, `CoerceOperationSessionScope.hs`, `CoerceOperationSessionPlan.hs`, `CoerceOperationAdvanceScope.hs`, `CoerceOperationAdvancePlan.hs`; positive payload control in `CompileFailSpec` |

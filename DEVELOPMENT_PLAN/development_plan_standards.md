@@ -1562,7 +1562,7 @@ The exact current config-precondition matrix is:
 - the activation route: `service run` reads the absolute platform coordinates
   `HOSTBOOTSTRAP_SERVICE_ACTIVATION` (one immutable installed activation revision),
   `HOSTBOOTSTRAP_ACTIVATION_KEY` (the independently installed verification key), and
-  `HOSTBOOTSTRAP_AUTHORITY_STORE` (the protected store), plus its measured instance, and never the sibling
+  `HOSTBOOTSTRAP_AUTHORITY_STORE` (the protected store), `HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT` (the durable-root directory), plus its measured instance, and never the sibling
   project config. A missing, relative, or ambiguous coordinate exits 1 before verification (§ AA).
 
 Existing-frame commands fail
@@ -2477,15 +2477,11 @@ exporting a constructor “for tests” defeats the boundary. The `Capability` t
 is not authority: it is a descriptive, Dhall-decodable claim a context makes about its frame, exported with
 its constructors, and it grants nothing.
 
-**What runs today.** Open authority boundaries include the following. The production `PreparedGate` producers are `withPreparedGate` in
-`HostBootstrap.Lifecycle.Session` and `gateFor` in `HostBootstrap.Lifecycle.FrameExecutor`, both through
-the package-private `mintPreparedGate`. The public `HostBootstrap.Lifecycle.Prepared` also exports
-`recordDurableUnknown`, a public `PreparedGate` producer no library module calls, and the public library
-re-exports `HostBootstrap.Protected`, so any consumer can open a store, enter `withProtectedEntry`, and mint
-a gate under a plan digest, operation key, session, fence, and attempt of its own choosing; Sprint 17.72 of
-the [recursive lifecycle command phase](phase-17-recursive-lifecycle-command.md) owes making
-`recordDurableUnknown` package-private, because its callers and its compile-fail boundary live in files that
-phase and the providers phase introduce. `HostBootstrap.Ensure.Colima.Ownership` lives in the private `colima-ownership-internal`
+**What runs today.** The production `PreparedGate` producers are `withPreparedGate` in
+`HostBootstrap.Lifecycle.Session` and `gateFor` in `HostBootstrap.Lifecycle.FrameExecutor`. The journal
+checks the guarded entry and re-reads the committed operation. The frame verifies the signed package
+against its admitted node. The lower-level `recordDurableUnknown` writer lives in the Cabal-private
+`HostBootstrap.Lifecycle.Prepared.Fixture` module used by test suites. `HostBootstrap.Ensure.Colima.Ownership` lives in the private `colima-ownership-internal`
 sublibrary. Its interpreter-taking entry points and observation constructors are unavailable to public
 consumers; the public Colima adapter supplies the trusted resolver. Sprint 16.29a of the
 [cluster-lifecycle, budgets, and cordoning phase](phase-16-cluster-lifecycle-and-cordoning.md) validates
@@ -2968,8 +2964,7 @@ version, and only then returns a root-signed exact prepared grant naming the res
 the catalog-selected target node/dependencies. The storeless executor independently reconstructs that target
 node and exact-matches every coordinate. Only an allowlisted hidden consumer may then reify the
 `PreparedGate`, and only from that authenticated proof of the same root compare-and-swap; receipt of bytes or
-knowledge of the coordinates is not another gate origin. (The public `recordDurableUnknown` producer named
-under **What runs today** above is the gap in this rule.) The executor runs the plan-owned local probes and
+knowledge of the coordinates is not another gate origin. The executor runs the plan-owned local probes and
 prepared backend adapter and returns its exact observation. The root alone validates that observation,
 settles the frame journal, and yields the successor Open-session, Open-project operation state, and matching
 revision-permit authority at one fresh journal version. The

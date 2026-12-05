@@ -10,13 +10,13 @@ import Foreign.Ptr (Ptr)
 #if !defined(mingw32_HOST_OS)
 import Foreign.Ptr (nullPtr)
 #endif
-import Expect (expectRight)
-import HostBootstrap.Ownership.Object (OwnershipFault (..), mkObjectIdentity)
-import HostBootstrap.Wsl2.Registration
 import Data.Either (isLeft)
 import Data.List (isInfixOf, isPrefixOf)
+import Expect (expectRight)
 import HostBootstrap.DocValidator (findRepoRoot)
+import HostBootstrap.Ownership.Object (OwnershipFault (..), mkObjectIdentity)
 import HostBootstrap.Wsl2
+import HostBootstrap.Wsl2.Registration
 import qualified SourceGuard
 #if defined(mingw32_HOST_OS)
 import Control.Exception (bracket, finally)
@@ -68,20 +68,25 @@ registrationCases =
     , testCase "an unrelated WSL1 registration cannot become the requested instance" $
         classifyWslRegistration registryName [registryEntry{rawWslName = "unrelated", rawWslVersion = 1}] @?= Right Nothing
     , testCase "duplicate names refuse instead of choosing a registration" $
-        assertRegistrationMalformed "multiple WSL registrations match the requested name"
+        assertRegistrationMalformed
+            "multiple WSL registrations match the requested name"
             (classifyWslRegistration registryName [registryEntry, registryEntry{rawWslIdentifier = registryOtherGuid}])
     , testCase "case aliases cannot hide a duplicate name" $
-        assertRegistrationMalformed "multiple WSL registrations match the requested name"
+        assertRegistrationMalformed
+            "multiple WSL registrations match the requested name"
             (classifyWslRegistration registryName [registryEntry, registryEntry{rawWslName = "HOSTBOOTSTRAP-FIXTURE"}])
     , testCase "a case-only alias refuses instead of reporting absence" $
-        assertRegistrationMalformed "a WSL registration differs in case from the requested name"
+        assertRegistrationMalformed
+            "a WSL registration differs in case from the requested name"
             (classifyWslRegistration registryName [registryEntry{rawWslName = "HOSTBOOTSTRAP-FIXTURE"}])
     , testCase "the registration count is bounded before selecting a candidate" $
-        assertRegistrationMalformed "the WSL registry exceeds 1024 registrations"
+        assertRegistrationMalformed
+            "the WSL registry exceeds 1024 registrations"
             (classifyWslRegistration registryName (replicate 1025 registryEntry))
     ]
         <> [ testCase ("requested name refuses " <> label) $
-                assertRegistrationMalformed "the requested WSL name is not bounded, non-empty text"
+                assertRegistrationMalformed
+                    "the requested WSL name is not bounded, non-empty text"
                     (classifyWslRegistration wanted [])
            | (label, wanted) <- [("empty", ""), ("NUL", "vm\0"), ("format controls", "vm\x202e"), ("overlong", replicate 257 'a')]
            ]
@@ -131,7 +136,8 @@ assertRegistrationMalformed reason outcome = case outcome of
 nativeRegistrationCases :: [TestTree]
 nativeRegistrationCases =
     [ testCase "an empty native key observes no registration" $
-        withRegistryFixture $ \pointer _ -> readWslRegistrationKey pointer >>= (@?= Right [])
+        withRegistryFixture $
+            \pointer _ -> readWslRegistrationKey pointer >>= (@?= Right [])
     , testCase "Unicode values cross the real native registry API" $
         withRegistryFixture $ \pointer _ -> do
             let entry = registryEntry{rawWslName = "hostbootstrap-\x03bb", rawWslInstallPath = "C:\\Users\\\x00c5\\WSL\\\x1f642"}
@@ -146,7 +152,8 @@ nativeRegistrationCases =
             writeNativeRegistration pointer registryEntry{rawWslIdentifier = registryOtherGuid}
             observed <- expectRight =<< readWslRegistrationKey pointer
             length observed @?= 2
-            assertRegistrationMalformed "multiple WSL registrations match the requested name"
+            assertRegistrationMalformed
+                "multiple WSL registrations match the requested name"
                 (classifyWslRegistration registryName observed)
     , testCase "a missing native value cannot become absence" $
         withRegistryFixture $ \pointer _ -> do
@@ -184,14 +191,19 @@ nativeRegistrationCases =
         source <- providerSource ("Wsl2" </> "Registration.hs")
         SourceGuard.countHaskellTokenSequence
             (SourceGuard.haskellTokens "Registry.regOpenKeyEx Registry.hKEY_CURRENT_USER \"Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Lxss\" Registry.kEY_READ")
-            source @?= 1
+            source
+            @?= 1
         forMImports source
     ]
 
 forMImports :: String -> IO ()
 forMImports source =
-    mapM_ (\name -> assertBool ("the registration observer imported " <> name)
-        (notElem name (SourceGuard.haskellImports source)))
+    mapM_
+        ( \name ->
+            assertBool
+                ("the registration observer imported " <> name)
+                (notElem name (SourceGuard.haskellImports source))
+        )
         ["System.Process", "System.Environment", "HostBootstrap.Effect.Interpreter"]
 
 assertRegistryProbe :: Text.Text -> Either OwnershipFault value -> IO ()
@@ -314,7 +326,6 @@ lifecycleCases =
         wslShutdownArgs @?= ["--shutdown"]
     , testCase "quiet WSL name lists strip UTF-16 NUL padding" $ do
         wslListDistros (utf16ish "hostbootstrap-demo-vm\nUbuntu\n") @?= ["hostbootstrap-demo-vm", "Ubuntu"]
-
     ]
 
 providerBoundaryCases :: [TestTree]

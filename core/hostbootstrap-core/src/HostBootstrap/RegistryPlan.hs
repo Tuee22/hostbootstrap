@@ -52,20 +52,38 @@ module HostBootstrap.RegistryPlan (
 
     -- * Rendering
     renderStorageRedirect,
+    renderStorageStoreEndpoint,
 
     -- * Readiness
-    BlobRouteObservation (..),
+    BlobRouteObservation,
+    observedProbe,
+    observedService,
+    observedPort,
+    observedRuntimeIdentity,
+    observedStatus,
+    observedRedirect,
+    observedRevision,
+    blobRouteObservation,
+    clusterBlobRouteObservation,
     BlobProbe (..),
     ReadyBlobRoute,
     readyBlobRouteRevision,
+    readyBlobRouteFor,
     settleBlobRoute,
     RegistryPlanError (..),
 )
 where
 
+import Data.Char (isDigit)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
+import HostBootstrap.Cluster.Backend (
+    ResolvedExposure,
+    resolvedExposureHostPort,
+    resolvedExposureRuntimeIdentity,
+    resolvedExposureService,
+ )
 import HostBootstrap.Network (
     Endpoint,
     Exposure,
@@ -73,6 +91,7 @@ import HostBootstrap.Network (
     NetworkScope (..),
     Port,
     Reachability,
+    RuntimeIdentity,
     clientScope,
     endpointAuthority,
     exposureEndpoint,
@@ -84,7 +103,7 @@ import HostBootstrap.Network (
  )
 
 data RegistryPlanError
-    = -- | the plan revision must be strictly positive and generative
+    = -- | the plan revision must be strictly positive
       InvalidRegistryRevision Word64
     | -- | the observation does not match the planned delivery
       BlobRouteMismatch Text Text
@@ -92,6 +111,10 @@ data RegistryPlanError
       BlobRouteStaleRevision Word64 Word64
     | -- | the probe proves the process is up, not that a blob can be fetched
       BlobRouteNotABlobProbe
+    | -- | the probe's answer was not a status followed by an optional redirect URL
+      BlobRouteUnreadable Text
+    | -- | a route witness was settled for a different plan; names the first differing field
+      BlobRouteStalePlan Text
     deriving (Eq, Show)
 
 {- | How the registry answers a blob request, indexed by the scope of the client
@@ -247,6 +270,15 @@ renderStorageRedirect plan =
             ]
         RedirectBlobs _ _ -> []
 
+{- | The storage driver's store address, rendered from the plan's own store endpoint so the
+configuration cannot name a store the plan does not.
+-}
+renderStorageStoreEndpoint :: RegistryPlan client store lifecycleScope planId clusterId service -> [Text]
+renderStorageStoreEndpoint plan =
+    [ "  s3:"
+    , "    regionendpoint: http://" <> endpointAuthority (planStore plan)
+    ]
+
 {- | What a probe actually asked for. @/v2/@ answering proves the registry
 process is listening; only a blob request proves the delivery path works.
 -}
@@ -257,27 +289,137 @@ data BlobProbe
       BlobHeadProbe Text
     deriving (Eq, Show)
 
--- | One observation of a blob request against the planned registry.
+{- | One observation of a blob request against the planned registry.
+
+The constructor is private. 'blobRouteObservation' is the only producer: it takes the
+service, dialled port, and runtime identity from a 'ResolvedExposure' that a relay
+inspection minted, and only the status and the @Location@ authority from the probe's
+answer.
+-}
 data BlobRouteObservation = BlobRouteObservation
     { observedProbe :: BlobProbe
     , observedService :: Text
     , observedPort :: Port
     -- ^ the published port the probe actually dialled
-    , observedRuntimeIdentity :: Maybe (Text, Word64, Text)
+    , observedRuntimeIdentity :: Maybe RuntimeIdentity
     , observedStatus :: Int
-    , observedRedirect :: Maybe (Text, NetworkScope)
-    {- ^ the @Location@ authority and the scope it resolves in, when the
-    registry issued a redirect
+    , observedRedirect :: Maybe Text
+    {- ^ the @Location@ authority, when the registry issued a redirect; the store's
+    scope follows from equality with the planned store and the plan's witness
     -}
     , observedRevision :: Word64
     }
     deriving (Eq, Show)
 
-{- | Proof that this exact plan revision's blob route works from this exact
-client. It cannot be reused across a replacement revision.
+{- | Build the observation of one probe from an inspection and the probe's answer.
+
+The answer is @curl -w "%{http_code} %{redirect_url}"@: a three-digit status and, for a
+redirect, the @Location@ URL, whose authority is recorded. The inspection must be the one
+run for this probe, not the one the plan was built from, so a different relay, generation,
+or operation answering on the dialled port is refused by 'settleBlobRoute'.
+-}
+blobRouteObservation ::
+    RegistryPlan client store lifecycleScope planId clusterId service ->
+    ResolvedExposure resolvedScope resolvedPlanId resolvedClusterId resolvedService ->
+    BlobProbe ->
+    Text ->
+    Either RegistryPlanError BlobRouteObservation
+blobRouteObservation plan resolved =
+    observationFrom
+        plan
+        (resolvedExposureService resolved)
+        (resolvedExposureHostPort resolved)
+        (Just (resolvedExposureRuntimeIdentity resolved))
+
+{- | The observation for an in-cluster plan, whose exposure is a Service name with no relay
+to inspect. Its service and port are the plan's own, because nothing at runtime resolves
+them, and it carries no runtime identity, matching 'exposureRuntimeIdentity'.
+-}
+clusterBlobRouteObservation ::
+    RegistryPlan client store lifecycleScope planId clusterId service ->
+    BlobProbe ->
+    Text ->
+    Either RegistryPlanError BlobRouteObservation
+clusterBlobRouteObservation plan =
+    observationFrom
+        plan
+        (exposureService (planExposure plan))
+        (exposurePort (planExposure plan))
+        Nothing
+
+observationFrom ::
+    RegistryPlan client store lifecycleScope planId clusterId service ->
+    Text ->
+    Port ->
+    Maybe RuntimeIdentity ->
+    BlobProbe ->
+    Text ->
+    Either RegistryPlanError BlobRouteObservation
+observationFrom plan service port identity probe answer =
+    case Text.words answer of
+        (statusText : rest)
+            | Text.length statusText == 3
+            , Text.all isDigit statusText
+            , Just status <- readStatus statusText
+            , Just redirect <- redirectAuthority rest ->
+                Right
+                    BlobRouteObservation
+                        { observedProbe = probe
+                        , observedService = service
+                        , observedPort = port
+                        , observedRuntimeIdentity = identity
+                        , observedStatus = status
+                        , observedRedirect = redirect
+                        , observedRevision = planRevision plan
+                        }
+        _ -> Left (BlobRouteUnreadable answer)
+  where
+    readStatus text = case reads (Text.unpack text) of
+        [(value, "")] -> Just value
+        _ -> Nothing
+    redirectAuthority [] = Just Nothing
+    redirectAuthority [url] = Just <$> urlAuthority url
+    redirectAuthority _ = Nothing
+    urlAuthority url =
+        case Text.stripPrefix "http://" url of
+            Just remainder -> nonEmpty (Text.takeWhile (/= '/') remainder)
+            Nothing -> case Text.stripPrefix "https://" url of
+                Just remainder -> nonEmpty (Text.takeWhile (/= '/') remainder)
+                Nothing -> Nothing
+    nonEmpty text = if Text.null text then Nothing else Just text
+
+{- | What a route witness was settled for: the plan's revision, store authority, delivery,
+service, published port, and the exposure's runtime identity (relay, cluster generation,
+ownership operation; absent for an in-cluster exposure).
+-}
+data PlanIdentity = PlanIdentity
+    { identityRevision :: Word64
+    , identityStore :: Text
+    , identityDelivery :: DeliveryStrategy
+    , identityService :: Text
+    , identityPort :: Port
+    , identityRuntime :: Maybe RuntimeIdentity
+    }
+    deriving (Eq, Show)
+
+planIdentity :: RegistryPlan client store lifecycleScope planId clusterId service -> PlanIdentity
+planIdentity plan =
+    PlanIdentity
+        { identityRevision = planRevision plan
+        , identityStore = endpointAuthority (planStore plan)
+        , identityDelivery = blobDeliveryStrategy (planDelivery plan)
+        , identityService = exposureService (planExposure plan)
+        , identityPort = exposurePort (planExposure plan)
+        , identityRuntime = exposureRuntimeIdentity (planExposure plan)
+        }
+
+{- | Proof that this exact plan's blob route works from this exact client. It names
+the plan it was settled for, so a replacement plan that keeps the revision but
+changes the store or the exposure's runtime identity does not accept it
+('readyBlobRouteFor').
 -}
 newtype ReadyBlobRoute (client :: NetworkScope) (store :: NetworkScope) lifecycleScope planId clusterId service
-    = ReadyBlobRoute Word64
+    = ReadyBlobRoute PlanIdentity
 
 type role ReadyBlobRoute nominal nominal nominal nominal nominal nominal
 
@@ -286,7 +428,29 @@ deriving instance Eq (ReadyBlobRoute client store lifecycleScope planId clusterI
 deriving instance Show (ReadyBlobRoute client store lifecycleScope planId clusterId service)
 
 readyBlobRouteRevision :: ReadyBlobRoute client store lifecycleScope planId clusterId service -> Word64
-readyBlobRouteRevision (ReadyBlobRoute revision) = revision
+readyBlobRouteRevision (ReadyBlobRoute identity) = identityRevision identity
+
+{- | Accept a witness only against the plan it was settled for. Any other plan is
+refused with 'BlobRouteStalePlan' naming the first differing field.
+-}
+readyBlobRouteFor ::
+    RegistryPlan client store lifecycleScope planId clusterId service ->
+    ReadyBlobRoute client store lifecycleScope planId clusterId service ->
+    Either RegistryPlanError ()
+readyBlobRouteFor plan (ReadyBlobRoute settled) =
+    case [name | (name, differs) <- checks, differs] of
+        [] -> Right ()
+        name : _ -> Left (BlobRouteStalePlan name)
+  where
+    current = planIdentity plan
+    checks =
+        [ ("revision", identityRevision settled /= identityRevision current)
+        , ("store", identityStore settled /= identityStore current)
+        , ("delivery", identityDelivery settled /= identityDelivery current)
+        , ("service", identityService settled /= identityService current)
+        , ("port", identityPort settled /= identityPort current)
+        , ("runtime identity", identityRuntime settled /= identityRuntime current)
+        ]
 
 {- | Settle an observation into a route witness.
 
@@ -331,24 +495,22 @@ settleBlobRoute plan observation =
             (ProxyBlobs, Nothing)
                 | successful -> ready
                 | otherwise -> mismatch "a served blob" statusText
-            (ProxyBlobs, Just (authority, _)) ->
+            (ProxyBlobs, Just authority) ->
                 mismatch
                     "a served blob with no Location"
                     ("a redirect to " <> authority)
-            (RedirectBlobs planned scope, Just (authority, observedScope))
+            (RedirectBlobs planned _, Just authority)
+                | not redirectStatus -> mismatch ("a redirect to " <> planned) statusText
                 | planned /= authority ->
                     mismatch
                         ("a redirect to " <> planned)
                         ("a redirect to " <> authority)
-                | scope /= observedScope ->
-                    mismatch
-                        ("a redirect resolving in " <> Text.pack (show scope))
-                        ("a redirect resolving in " <> Text.pack (show observedScope))
                 | otherwise -> ready
             (RedirectBlobs planned _, Nothing) ->
                 mismatch ("a redirect to " <> planned) statusText
 
     successful = observedStatus observation >= 200 && observedStatus observation < 300
+    redirectStatus = observedStatus observation >= 300 && observedStatus observation < 400
     statusText = "status " <> Text.pack (show (observedStatus observation))
-    ready = Right (ReadyBlobRoute (planRevision plan))
+    ready = Right (ReadyBlobRoute (planIdentity plan))
     mismatch expected actual = Left (BlobRouteMismatch expected actual)

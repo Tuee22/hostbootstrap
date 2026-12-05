@@ -233,20 +233,25 @@ through each package's `common warnings` stanza.
 | `checkReadmeRefs` | The root `README.md` mentions both `documents/` and `DEVELOPMENT_PLAN/`. | root `README.md` |
 | `checkLinks` | Every relative link target resolves to a file or a directory. Skipped: links inside fenced blocks; external targets (`http://`, `https://`, `mailto:`); pure `#fragment` links; root-absolute targets starting with `/`; and targets containing `...`, `<`, `>` or a space. | `documents/`, every Markdown file under `DEVELOPMENT_PLAN/`, and the root documents |
 | `checkLinkAnchors` | A cross-document link's `#fragment` names a heading of its `.md` target, under `headingSlug`. A same-page `#fragment` link is not checked, and a link to a missing or non-Markdown target is left to `checkLinks`. | the same files as `checkLinks` |
-| `checkIdentifierResolution` | The leading token of each inline code span, when it is shaped `CapWords`, `camelCase` or dotted, appears as a word of the source corpus, or (dotted) as a module name or with its last component a word, or is in `identifierAllowlist`. | inline code spans outside fenced blocks, in `documents/` only |
+| `checkIdentifierResolution` | The leading token of each inline code span, when it is shaped `CapWords`, `camelCase`, `snake_case`, dotted, or a long option such as `--project-root`, is a declaration in the source corpus, a module name or a trailing run of one, or is in `identifierAllowlist`. | inline code spans outside fenced blocks, in `documents/` and the governed root documents |
+| `checkIdentifierAllowlistLive` | Every `identifierAllowlist` entry is the leading token of an inline code span in some page `checkIdentifierResolution` reads, so an entry that excuses nothing is deleted. | the same pages |
+| `checkFencedHaskell` | No fenced `haskell` or `hs` block, including one inside a `>` blockquote, holds a declaration line (`data`, `newtype`, `type`, `class` or `instance`, or `name ::`). The owning module, linked, is the signature reference; a usage block with no declaration passes. | every Markdown file under `documents/` |
+| `checkUtf8Encoding` | Every governed file is valid UTF-8; a file that is not is one violation naming it, and every other read decodes without consulting the locale and folds CRLF to LF. | every governed document |
 | `checkRootDocStatus` | A line that both references a phase by number (a `phase-NN-` link, or "Phase" followed by the number) and names `Done`, `Active` or `Planned` agrees with that phase's row in [the plan index](../DEVELOPMENT_PLAN/README.md). A status claim with no numbered reference is not seen. | the three root documents |
 | `checkEntryDocAgreement` | `AGENTS.md` and `CLAUDE.md` have the same number of lines, and each `CLAUDE.md` line equals its `AGENTS.md` line after the declared `audienceMapping` replacements. | `AGENTS.md`, `CLAUDE.md` |
-| `checkArchitectureDrift` | Two rules. The modules the architecture removed do not exist, and the forbidden boundary names do not appear in the modules that once carried them; each refusal names the phase document to rewrite and its rationale anchor. And no line carries the word "phase" or "sprint" followed by a space and a digit. | the named source modules; then `documents/` and every `.hs` and `.py` file under `driftSourceRoots` — `src`, `internal`, `app`, `test` and `provider-live` of `hostbootstrap-core`, the demo's `src`, `app` and `test`, `hostbootstrap/` and `tests/` — except `DocValidatorSpec.hs`, the one name in `driftCitationExemptions` |
+| `checkArchitectureDrift` | Two rules. The modules the architecture removed do not exist, and the forbidden boundary names do not appear in the modules that once carried them; each refusal names the phase document to rewrite and its rationale anchor. And no line carries the word "phase" or "sprint" followed by a space and a digit; in a source file only its documentation comments are read (Haskell line and nested block comments, Python comments and docstrings), so a term application or a runtime literal that spells the words is not a citation. | the named source modules; then `documents/` and every `.hs` and `.py` file under `driftSourceRoots` — `src`, `internal`, `app`, `test` and `provider-live` of `hostbootstrap-core`, the demo's `src`, `app` and `test`, `hostbootstrap/` and `tests/` — except `DocValidatorSpec.hs`, the one name in `driftCitationExemptions` |
 
-`checkIdentifierResolution` answers a narrower question than "does this name exist". Its corpus is every
-word, comments and string literals included, of the `.hs`, `.py`, `.dhall`, `.purs` and `.cabal` files
-under `corpusRoots`: the source, internal, app, test, provider-live and Dhall trees of
-`hostbootstrap-core`, the demo's source, app, test and web-source trees, `hostbootstrap/`, and `tests/`.
-A resolved name is one somebody has written somewhere in those trees; it is not proved declared or
-exported, so a name the validator's own forbidden lists spell resolves. A span that starts with `--`, or
-whose leading token is lowercase, `snake_case` or kebab-case, is not a candidate, so command-line flags
-and lowercase function names are not resolved. What it cannot resolve is compared against
-`identifierAllowlist` — reviewed, grouped by reason, and deliberately small — rather than skipped.
+`checkIdentifierResolution` asks whether a name is declared, not whether somebody wrote it. Its corpus is the
+declarations of the `.hs`, `.py`, `.dhall` and `.cabal` files under `corpusRoots` (the source, internal, app, test,
+provider-live and Dhall trees of `hostbootstrap-core`, the demo's source, app, test and web-source trees,
+`hostbootstrap/`, and `tests/`): Haskell module names, names left of `::`, `data`, `newtype`, `type`, `class` and
+`pattern` heads, constructors, record fields and bindings; Python `def`, `class` and assignments; Dhall bindings, fields
+and union alternatives; and Cabal component names. Comments and string literals contribute nothing, a file declares its own
+name, and `DocValidator.hs` and `DocValidatorSpec.hs` are left out by name because they carry the allowlist and the
+invented fixture names. A long option resolves against the `long "..."` and `"--..."` literals the parsers register, and a
+`snake_case` name against the declarations. What it cannot resolve is compared against `identifierAllowlist` — reviewed,
+grouped by reason, and kept to names that belong to other systems, status words, parameters named as concepts, and the
+like — rather than skipped.
 
 ### Checks over the development plan
 
@@ -275,6 +280,7 @@ otherwise.
 | `checkImplementationPaths` | Every path a sprint's `**Implementation**` field cites exists from the repository root; a globbed citation is a scope and is not resolved (§ D). |
 | `checkGateEvidence` | A `Done` phase records at least one `**Gate evidence**` row, and every row has the form date ; host ; backticked command ; `pass` ; covers value. A self-verifying phase covers `in-gate`; a deferred phase covers a SHA-256 digest, names `**Evidence covers**` paths, and the digest measured over those paths today equals the recorded one (§ II). A covers path that is missing, unlistable, or contributes no files is refused. |
 | `checkGateEvidenceLegs` | When a phase records evidence, every command leg its `**Gate**` names appears in some evidence row, compared on non-flag tokens as a subsequence. A leg is one `&&`-separated part of a backticked span whose first word is `cabal`, `poetry`, `hostbootstrap`, `python`, `python3` or `docker` (§ G). |
+| `checkValidationCitations` | A backticked suite, case, binding, Python test or source path in a `Done` sprint's `#### Validation` resolves: a `...Spec` to a test file, `...Spec.binding` and a `...Case` to a top-level binding, a `test_...` name to a Python test or module, and a path ending `.hs` or `.py` from the repository root. An Active or Planned sprint's Validation is not read. | `phase-NN-*.md` |
 | `checkLegacyLedger` | Each row of [the legacy ledger](../DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md) names exactly one deleting phase in its `Deleted by` cell, and that phase document exists (§ I). Reads the ledger. |
 | `checkContractOwnership` | Every lettered section beneath `## hostbootstrap-Specific Contracts` carries an `**Owning phase**:` line linking one phase document. Reads the plan standard. |
 
@@ -317,47 +323,17 @@ These rules of this standard are not read by any check. A green validator says n
 | `**Referenced by**:` is reciprocal | deliberately not a rule (above) |
 | One canonical home per topic, declarative present tense, no chronology, a narrower sense of a glossary term is declared | needs a judgement about the prose |
 | A page past roughly 300 lines asks whether it should split | advisory ([Brevity](#brevity)) |
-| No fenced `haskell` block restates declarations | owed (see [Current Status](#current-status)) |
 
 ## Current Status
 
-The checks in the two tables above are implemented and run in every `cabal test all` from `core/`. The
-following parts of the documentation and plan doctrine are stated but not yet checked, and the
-[documentation reconciliation phase](../DEVELOPMENT_PLAN/phase-25-documentation-reconciliation.md) owes
-each of them:
+The checks in the tables above are implemented and run in every `cabal test all` from `core/`. One part of the
+documentation and plan doctrine is stated but not yet checked, and the
+[documentation reconciliation phase](../DEVELOPMENT_PLAN/phase-25-documentation-reconciliation.md) owes it:
 
-- **identifier resolution beyond `documents/`, against declarations.** `checkIdentifierResolution` reads
-  only `documents/`, so a backticked name in `DEVELOPMENT_PLAN/` or a root document is never resolved,
-  and it resolves against a word corpus rather than against the exact declarations of the tree;
-- **resolution of cited test cases.** No check confirms that a spec or test case a sprint's
-  `#### Validation` cites exists in the suites;
-- **gate legs for every declared command.** `checkGateEvidenceLegs` compares only legs whose first word
-  is one of its six recognized commands, so a leg run through any other command — a project binary, for
-  example — is not compared against the evidence row;
-- **the fenced-`haskell` ban** in [Content Rules](#content-rules), which no check enforces;
-- **anchor resolution at its full reach.** `checkLinkAnchors` does not check a same-page `#fragment`,
-  counts a `#`-prefixed line inside a fenced block as a heading, drops underscores from a slug where
-  the GitHub renderer keeps them, and gives a repeated heading no `-1`, `-2` suffix;
-- **the plan-doctrine checks without gaps.** `checkSprintStructure` passes an `Active` sprint that has no
-  `#### Remaining Work` section at all, and a sprint whose body has no `**Status**` field, so its title
-  tag is its only status. The phase header block ends only at a literal `## ` line, so a phase with no
-  header `**Status**` can take its first sprint's. `checkGateEvidence` takes its evidence rows and
-  `**Evidence covers**` from anywhere in the document rather than from the header block.
-  `checkRemainingWorkOrdering` reads only links, so a later phase cited in prose inside a Remaining Work
-  section passes. `checkContractOwnership` passes a plan standard whose contracts heading is renamed or
-  holds no lettered section. `checkLegacyLedger` skips a row with too few cells. `checkSubstrateBudget` refuses a
-  comma-separated declaration such as `linux-cpu, nvidia` that the plan standard permits;
-- **one verdict on every host.** Path resolution in `checkLinks`, `checkLinkAnchors`,
-  `checkImplementationPaths` and the ledger check inherits the host filesystem's case rule, so a link
-  whose case differs from the file passes on a case-insensitive host. Files are decoded under the
-  process locale and its native newline mode rather than as strict UTF-8 with any trailing carriage
-  return stripped, and `checkReadmeRefs` reads lazily. `checkRootDocStatus` pairs every phase a line
-  references with every status word on it, so a line naming two phases can report a false disagreement;
-- **negative fixtures for the deferred-evidence rules** of `checkGateEvidence`: an `in-gate` row on a
-  deferred phase, a digest row on a self-verifying one, a deferred `Done` phase naming no
-  `**Evidence covers**` paths; and likewise fixtures for
-  `checkDonePhaseRemainingWork`, `checkActivePhaseOwnsRemainingWork`, and the drift guard's reading of
-  the test roots, whose fixture writes numeric citations only under `documents/` and the source tree.
+- **identifier resolution over the plan documents.** `checkIdentifierResolution` reads `documents/` and the governed
+  root documents, so a backticked name in `DEVELOPMENT_PLAN/` is not resolved against the declaration corpus. Reading the
+  plan this way refuses several hundred citations, mostly validator and test names in `Done` sprints, so the phase settles
+  how a `Done` sprint cites a case before the reach widens.
 
 The active-phase work check reads complete sprint labels, including the suffix of a split sprint.
 An active split cannot be cited through its done parent, and an undefined sibling is reported by its

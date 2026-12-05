@@ -9,7 +9,7 @@ cross-family confirmation belongs to the
 [host-portability acceptance phase](phase-29-host-portability-acceptance.md)), composed with
 the bare core binary's `hostbootstrap test run cluster-live` on linux-cpu
 **Gate kind**: deferred
-**Gate evidence**: 2026-11-23 ; x86_64 Ubuntu 24.04.3 on dedicated C:-backed VirtualBox, Docker 29.1.3, Kind 0.32.0, Kubernetes 1.36.1, GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all -j2 --test-show-details=direct --test-option=--hide-successes` from `core/`, composed with installed bare core `hostbootstrap test run cluster-live` on 2026-11-22 ; pass ; covers 55bd230e5a14258ccadcba02e6cc31bccf151f4be01a39163916942688ccc122
+**Gate evidence**: 2026-12-04 ; native Ubuntu 24.04 x86_64 (Linux 7.0.0-44), GHC 9.12.4, Cabal 3.16.1.0, Docker 29.10.1, Kind 0.32.0 ; `cabal test all` from `core/` (5881 tests passed, rerun after the network-scope leaf-library move) and `hostbootstrap test run cluster-live` (the bare core binary, 1 of 1 passed) ; pass ; covers 025191e0fea71307f87579020408eb304cc8fe60b7d096035bf718ab3f42818e
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Cluster` `core/hostbootstrap-core/internal/cluster-ownership` `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs` `core/hostbootstrap-core/internal/colima-backend` `core/hostbootstrap-core/internal/cluster-backend` `core/hostbootstrap-core/internal/cluster-exposure` `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Dependency/Internal.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs` `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs` `core/hostbootstrap-core/internal/reconcile-error` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal/effect-command` `core/hostbootstrap-core/internal/colima-ownership` `core/hostbootstrap-core/internal/wall-observation` `core/hostbootstrap-core/internal/provider-start`
 
 > **Purpose**: Bring a cluster up inside a declared resource budget, cordon what the project may consume, and
@@ -10650,7 +10650,7 @@ On 2026-11-12, the current bare binary passed `hostbootstrap test run cluster-li
 SSD-backed `hostbootstrap-linux-ssd` WSL2 instance, including read-only status and wrong-generation refusals.
 Kind had no clusters and Docker had no containers afterward; Docker and containerd were stopped. The core
 gate initially ran 5,362 cases in 1,020.77 seconds and failed one handoff test-mixin inventory, which is
-updated for `TestFinalizedSpec`. The core gate rerun passed all 5,362 tests in 1,031.22 seconds. The covered-path digest is
+updated for the finalized-spec test fixture. The core gate rerun passed all 5,362 tests in 1,031.22 seconds. The covered-path digest is
 `a0a7d349711c3ef0d350cc32bf98de1ba3e6e0534d6c2fb9c6bb24a0b1ecf381`.
 
 #### Remaining Work
@@ -11416,6 +11416,37 @@ retirement refusal, Kubernetes client/server v1.36.1, and retirement. Immediatel
 was empty and `kind get clusters` reported no clusters. The covered-source digest was remeasured after the
 core gate over the same 44 files as `55bd230e5a14258ccadcba02e6cc31bccf151f4be01a39163916942688ccc122`,
 matching the checkpoint taken before the live run.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.109: Refresh evidence after the repository-wide formatter pass [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Restore the completion evidence that the repository-wide `fourmolu` pass of 2026-12-03 expired: it rewrote
+whitespace in files this phase's `**Evidence covers**` set names. This is evidence expiry under § C, not a
+design-error reopening. Sprints 16.92 to 16.108 recorded earlier evidence refreshes; their text was lost on
+2026-12-03 in a plan-file editing error and is not reconstructed here.
+
+#### Deliverables
+
+- Rerun this phase's declared gate on the reformatted tree and re-record `**Gate evidence**` with the new
+  `**Evidence covers**` digest.
+
+#### Validation
+
+On 2026-12-03, after the repository-wide `fourmolu` pass and the test-pin updates it required, the static leg passed:
+`cabal test all` from `core/` ran 5,863 tests in 2,157 s (with `demo/` 178 tests, `check_code` clean, and `test_all` at
+100% coverage), and the bare core binary's `hostbootstrap test run cluster-live` passed 1 of 1 against a Kind cluster on
+this host's Docker 29.10.1 (Kind 0.32.0, Kubernetes 1.36.1), ending with the read-only status observations and no
+residual cluster. The `**Gate evidence**` row carries the new `**Evidence covers**` digest.
 
 #### Remaining Work
 

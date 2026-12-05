@@ -3,7 +3,6 @@
 
 module ReconcileSpec (tests) where
 
-import qualified TestDependency
 import Control.Monad (forM, forM_)
 import Data.Bits (shiftR)
 import qualified Data.ByteString as ByteString
@@ -22,8 +21,6 @@ import qualified HostBootstrap.Config.Vocab as Vocab
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.Incus (IncusVM (..))
-import qualified HostBootstrap.Readiness as Readiness
-import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import qualified HostBootstrap.Lifecycle.Execution as Execution
 import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (
     carriedResourceGeneration,
@@ -31,8 +28,10 @@ import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (
     carriedResourceObservationVersion,
     carriedResourceOwnershipOperation,
     carriedResourceSettlement,
+    mintTransferredCarriedResource,
     newResourceCarrierCore,
     newStepRuntimeCore,
+    pushCarriedResource,
     readCarriedResources,
  )
 import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateJournalVersion)
@@ -69,6 +68,8 @@ import HostBootstrap.ProjectPlan (
     withPlannedEdge,
     withPlannedResourceOfKind,
  )
+import qualified HostBootstrap.Readiness as Readiness
+import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import HostBootstrap.Reconcile
 import HostBootstrap.Step
 import HostBootstrap.Substrate (
@@ -76,12 +77,14 @@ import HostBootstrap.Substrate (
     Substrate (..),
     SubstrateName (LinuxCpu),
  )
-import PrepareFixture (gateFor, gateForValues)
+import PrepareFixture (bindFixtureGate, gateFor, gateForEffect, gateForValues, managedPhaseGateFor, reservationGateFor)
 import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
 import System.FilePath (takeDirectory, (</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import qualified TestDependency
+import qualified TestPreparedGate as PreparedEffect
 import Unsafe.Coerce (unsafeCoerce)
 
 tests :: TestTree
@@ -191,8 +194,12 @@ tests =
             chartPreparationSummary True False >>= (@?= Right ("core:deploy-chart", ["core:deploy-kind"]))
         , testCase "a GPU-plugin readiness probe cannot satisfy a cluster-API edge" $ do
             calls <- newIORef (0 :: Int)
-            outcome <- chartPreparationWithTaggedProbe (Just ProbeKernel.GpuPluginKind)
-                (modifyIORef' calls (+ 1) >> pure (Right 8)) False (\_ _ -> ())
+            outcome <-
+                chartPreparationWithTaggedProbe
+                    (Just ProbeKernel.GpuPluginKind)
+                    (modifyIORef' calls (+ 1) >> pure (Right 8))
+                    False
+                    (\_ _ -> ())
             case outcome of
                 Left (Conflict _) -> pure ()
                 other -> assertFailure ("expected readiness-kind conflict, got " ++ show other)
@@ -353,7 +360,8 @@ assertPlanExecutionPackageBoundary =
         forM_
             [ "import qualified HostBootstrap.Lifecycle.Plan as Plan"
             , "import {-# SOURCE #-} qualified HostBootstrap.Lifecycle.Plan as Plan"
-            ] $ \actualImport ->
+            ]
+            $ \actualImport ->
                 SourceGuard.importsModule planModule actualImport @?= True
         SourceGuard.importsModule planModule "-- import HostBootstrap.Lifecycle.Plan\ntext = \"import HostBootstrap.Lifecycle.Plan\"" @?= False
         executionPackageSites [(internalModule, internalFixture), (reconcileModule, reconcileFixture)] @?= Right expectedSites
@@ -367,9 +375,13 @@ assertPlanExecutionPackageBoundary =
             @?= Right [("Extra", "extra", 1)]
         assertBool "the recursive forward frame uses its plan-indexed opener" ("withOpenedFrameExecutorForPlanKernel" `elem` SourceGuard.haskellTokens child)
         SourceGuard.countHaskellTokenSequence
-            (SourceGuard.haskellTokens "(ExecutionNode, Step, PlannedStep scope planId configId (cfg scope))") child @?= 1
+            (SourceGuard.haskellTokens "(ExecutionNode, Step, PlannedStep scope planId configId (cfg scope))")
+            child
+            @?= 1
         SourceGuard.countHaskellTokenSequence
-            (SourceGuard.haskellTokens "stepExecutionFor plan host stepRuntime planned") child @?= 1
+            (SourceGuard.haskellTokens "stepExecutionFor plan host stepRuntime planned")
+            child
+            @?= 1
 
 -- DEVELOPMENT_PLAN/rationale.md#reconciliation-guards-inspect-actual-producers
 -- Imports, exports and signatures cannot stand in for a real producer body.
@@ -497,7 +509,8 @@ assertDescriptorFrameBoundary = do
                 ]
     Fixture.withFixtureProjectPlanPair
         (graph "first-frame" firstCallbacks)
-        (graph "second-frame" secondCallbacks) $ \firstPlan secondPlan ->
+        (graph "second-frame" secondCallbacks)
+        $ \firstPlan secondPlan ->
             case (NonEmpty.toList (forward firstPlan), NonEmpty.toList (forward secondPlan)) of
                 ([first], [second]) -> do
                     let firstSnapshot = renderSnapshot firstPlan
@@ -588,7 +601,7 @@ assertTypedCarrierPrefixBoundary =
                 let earlyExecution = stepExecutionFor plan exactExecutionHostConfig earlyRuntime earlyNode
                     clusterExecution = stepExecutionFor plan exactExecutionHostConfig clusterRuntime clusterNode
                     operationKey = Text.pack (operationKeyText (plannedStepOperationKey clusterNode))
-                gate <- gateFor (Execution.stepExecutionPlanDigest clusterExecution) operationKey
+                gate <- reservationGateFor (Execution.stepExecutionPlanDigest clusterExecution) operationKey "cluster:create"
                 -- Resolve through the plan: narrowing through the early node
                 -- would refuse before the carried-resource opener under test.
                 case withPlannedResourceOfKind plan ClusterResourceKind (plannedStepOperationKey clusterNode) $ \planned -> do
@@ -602,7 +615,7 @@ assertTypedCarrierPrefixBoundary =
                                             withReconcileResult
                                                 reconciled
                                                 ( \managed receipt _ ->
-                                                    Right (carryManagedResourceSettlement clusterExecution managed receipt "provisioned" "cluster-adapter-1")
+                                                    Right (carryManagedResourceSettlement clusterExecution managed receipt "cluster-adapter-1")
                                                 )
                                                 (\_ _ -> Left (Failure (FailureDetail "typed carrier fixture" "unexpected foreign resource" DoNotRetry)))
                     carry <- either (assertFailure . show) pure acquireAndCarry
@@ -650,7 +663,7 @@ assertExactResourceCarrier =
                 runtime <- ExecutionCore.newStepRuntimeCore carrier
                 let execution = stepExecutionFor plan exactExecutionHostConfig runtime node
                     operationKey = Text.pack (operationKeyText (plannedStepOperationKey node))
-                gate <- gateFor (Execution.stepExecutionPlanDigest execution) operationKey
+                gate <- reservationGateFor (Execution.stepExecutionPlanDigest execution) operationKey "cluster:create"
                 let acquireAndCarry =
                         joinReconcile $
                             withNodeResourceOfKind execution ClusterResourceKind operationKey $ \planned ->
@@ -669,7 +682,6 @@ assertExactResourceCarrier =
                                                                 execution
                                                                 managed
                                                                 receipt
-                                                                "provisioned"
                                                                 "cluster-adapter-1"
                                                             )
                                                     )
@@ -714,6 +726,17 @@ assertExactResourceCarrier =
                 case missing of
                     Left (Failure _) -> pure ()
                     other -> assertFailure ("expected fresh-carrier ownership refusal, got " ++ show other)
+                emptyCarrier <- ExecutionCore.newResourceCarrierCore
+                emptyRuntime <- ExecutionCore.newStepRuntimeCore emptyCarrier
+                let emptyExecution = stepExecutionFor plan exactExecutionHostConfig emptyRuntime node
+                ExecutionCore.pushCarriedResource emptyCarrier (ExecutionCore.mintTransferredCarriedResource operationKey 5 7 "")
+                emptied <- withCarriedManagedResourceReceipt emptyExecution operationKey (\_ _ -> ())
+                case emptied of
+                    Left (Failure (FailureDetail _ detail _)) ->
+                        assertBool
+                            ("the empty operation is named: " ++ Text.unpack detail)
+                            ("the carried ownership operation is empty" `Text.isPrefixOf` detail)
+                    other -> assertFailure ("expected empty-operation ownership refusal, got " ++ show other)
             nodes -> fail ("expected one exact carrier node, got " ++ show (length nodes))
 
 assertDependencySettlementBoundary :: IO ()
@@ -737,22 +760,35 @@ assertDependencySettlementBoundary =
                         , validateOwnershipReceipt handle receipt
                         )
                     expectedSummary = (key, 5, 7, operation, Right ())
+                    expectedConflict =
+                        Left
+                            ( Conflict
+                                ( ConflictDetail
+                                    key
+                                    "this node's own operation or a declared projected operation"
+                                    "a resource outside this node's settlement view"
+                                    "carry settlement only for a resource owned by this node"
+                                )
+                            )
                 Execution.stepExecutionDependencyKeys dependentExecution @?= [key]
-                gate <- gateFor (Execution.stepExecutionPlanDigest dependencyExecution) key
+                gate <- reservationGateFor (Execution.stepExecutionPlanDigest dependencyExecution) key "cluster:create"
                 either (assertFailure . show) id $
                     withNodeResourceOfKind dependencyExecution ClusterResourceKind key $ \planned ->
                         either (assertFailure . show) id $
                             withNodeObservedResource dependencyExecution planned 5 7 $ \observed -> do
-                                descriptor <- either (assertFailure . show) pure $
-                                    plannedNodeOperation dependencyExecution planned observed "cluster:create"
+                                descriptor <-
+                                    either (assertFailure . show) pure $
+                                        plannedNodeOperation dependencyExecution planned observed "cluster:create"
                                 either (assertFailure . show) id $
                                     withPreparedZeroDependencyOperation descriptor gate $ \prepared sealed -> do
-                                        result <- either (assertFailure . show) pure $
-                                            completeReconcile observed prepared sealed (BackendCreated 5)
-                                        withReconcileResult result
+                                        result <-
+                                            either (assertFailure . show) pure $
+                                                completeReconcile observed prepared sealed (BackendCreated 5)
+                                        withReconcileResult
+                                            result
                                             ( \managed receipt change -> do
                                                 change @?= Changed Created
-                                                carryManagedResourceSettlement dependencyExecution managed receipt "provisioned" "cluster-adapter-1"
+                                                carryManagedResourceSettlement dependencyExecution managed receipt "cluster-adapter-1"
                                                     >>= either (assertFailure . show) pure
                                                 before <- ExecutionCore.readCarriedResources carrier
                                                 case before of
@@ -761,44 +797,90 @@ assertDependencySettlementBoundary =
                                                         case ExecutionCore.carriedResourceSettlement entry of
                                                             Just (frame, Nothing, bytes) -> do
                                                                 frame @?= Execution.stepExecutionFrame dependencyExecution
-                                                                verified <- either (assertFailure . show) pure $
-                                                                    verifyResourceRecordBundle plan planned 5 operation 7 "provisioned" "cluster-adapter-1" bytes
-                                                                withVerifiedResourceRecordBundle verified
+                                                                verified <-
+                                                                    either (assertFailure . show) pure $
+                                                                        verifyResourceRecordBundle plan planned 5 operation 7 "provisioned" "cluster-adapter-1" bytes
+                                                                withVerifiedResourceRecordBundle
+                                                                    verified
                                                                     (\owned -> validateOwnershipReceipt managed owned @?= Right ())
                                                                     (\_ _ _ _ _ _ _ -> assertFailure "the dependency settlement is released")
                                                             other -> assertFailure ("expected the actual owned dependency settlement, got " ++ show other)
                                                     other -> assertFailure ("expected one carried dependency, got " ++ show other)
                                                 withCarriedManagedResourceReceipt dependentExecution key summary
                                                     >>= (@?= Right expectedSummary)
+                                                withCarriedManagedResource dependentExecution key resourceHandleKey
+                                                    >>= (@?= Right key)
+                                                withCarriedManagedResourceOfKind dependentExecution planned resourceHandleKey
+                                                    >>= (@?= Right key)
+                                                transition <- either (assertFailure . show) pure (planMarkReady managed)
+                                                phaseDescriptor <-
+                                                    either (assertFailure . show) pure $
+                                                        plannedNodePhaseOperation dependencyExecution planned managed receipt transition "cluster:ready"
+                                                phaseGate <-
+                                                    managedPhaseGateFor
+                                                        (Execution.stepExecutionPlanDigest dependencyExecution)
+                                                        key
+                                                        "provisioned"
+                                                        "ready"
+                                                        "cluster:ready"
+                                                advanced <-
+                                                    withPreparedPhaseTransition
+                                                        managed
+                                                        receipt
+                                                        transition
+                                                        phaseDescriptor
+                                                        emptyDependencySnapshot
+                                                        phaseGate
+                                                        (\preparedAdvance -> completePreparedPhaseTransition preparedAdvance 5)
+                                                advance <- either (assertFailure . show) pure (joinReconcile advanced)
                                                 attempted <-
-                                                    withCarriedManagedResourceReceipt dependentExecution key $ \dependency dependencyReceipt -> do
+                                                    withCarriedManagedResourceReceipt dependentExecution key $ \_ _ -> do
                                                         modifyIORef' callbacks (+ 1)
-                                                        carryManagedResourcePhaseSettlement
-                                                            dependentExecution dependency dependencyReceipt "provisioned" "ready" "cluster-adapter-1"
+                                                        carryManagedResourcePhaseSettlement dependentExecution advance ""
                                                 executed <- traverse id attempted
-                                                executed @?= Right
-                                                    ( Left
-                                                        ( Conflict
-                                                            ( ConflictDetail
-                                                                key
-                                                                "this node's own operation or a declared projected operation"
-                                                                "a resource outside this node's settlement view"
-                                                                "carry settlement only for a resource owned by this node"
-                                                            )
-                                                        )
-                                                    )
+                                                executed @?= Right expectedConflict
                                                 readIORef callbacks >>= (@?= 1)
+                                                carryReleasedResourceSettlement dependentExecution managed receipt ""
+                                                    >>= (@?= expectedConflict)
                                                 ExecutionCore.readCarriedResources carrier >>= (@?= before)
                                                 withCarriedManagedResourceReceipt dependentExecution key summary
                                                     >>= (@?= Right expectedSummary)
+                                                carryReleasedResourceSettlement dependencyExecution managed receipt "cluster-adapter-1"
+                                                    >>= (@?= Right ())
+                                                after <- ExecutionCore.readCarriedResources carrier
+                                                case (before, after) of
+                                                    ([owned], [released]) -> case ExecutionCore.carriedResourceSettlement released of
+                                                        Just (frame, Just predecessor, bytes) -> do
+                                                            frame @?= Execution.stepExecutionFrame dependencyExecution
+                                                            fmap (\(_, _, prior) -> prior) (ExecutionCore.carriedResourceSettlement owned)
+                                                                @?= Just predecessor
+                                                            verified <-
+                                                                either (assertFailure . show) pure $
+                                                                    verifyResourceRecordBundle plan planned 5 operation 8 "provisioned" "cluster-adapter-1" bytes
+                                                            withVerifiedResourceRecordBundle
+                                                                verified
+                                                                (\_ -> assertFailure "released settlement disclosed an ownership receipt")
+                                                                ( \releasedKey generation releasedOperation version phase adapter retained ->
+                                                                    (releasedKey, generation, releasedOperation, version, phase, adapter, retained)
+                                                                        @?= (key, 5, operation, 8, "provisioned", "cluster-adapter-1", bytes)
+                                                                )
+                                                        other -> assertFailure ("expected a released settlement with a predecessor, got " ++ show other)
+                                                    _ -> assertFailure "release did not replace the single carried dependency"
+                                                assertUnavailable =<< withCarriedManagedResource dependentExecution key resourceHandleKey
+                                                assertUnavailable =<< withCarriedManagedResourceOfKind dependentExecution planned resourceHandleKey
+                                                assertUnavailable =<< withCarriedManagedResourceReceipt dependentExecution key (\handle _ -> resourceHandleKey handle)
                                             )
                                             (\_ _ -> assertFailure "the prepared dependency did not become managed")
             other -> assertFailure ("expected a dependency and its dependent node, got " ++ show (length other))
   where
-    fixturePlan = planFrom
-        [ deployKindStep "dependency" exactExecutionFrame (const (pure StepChanged))
-        , projectStep (either error id (projectStepId "dependent")) PreserveOnReverse "dependent" exactExecutionFrame (const (pure StepChanged))
-        ]
+    assertUnavailable (Left (Failure _)) = pure ()
+    assertUnavailable other = assertFailure ("expected released dependency refusal, got " ++ show other)
+
+    fixturePlan =
+        planFrom
+            [ deployKindStep "dependency" exactExecutionFrame (const (pure StepChanged))
+            , projectStep (either error id (projectStepId "dependent")) PreserveOnReverse "dependent" exactExecutionFrame (const (pure StepChanged))
+            ]
 
 assertProjectedAliasSettlement :: IO ()
 assertProjectedAliasSettlement =
@@ -815,9 +897,9 @@ assertProjectedAliasSettlement =
                     aliasOperation = aliasKey <> ":alias:create"
                     phase = "provisioned"
                     adapter = "guest-alias-adapter-1"
-                providerGate <- gateFor digest (Text.pack (operationKeyText (plannedStepOperationKey providerNode)))
-                shareGate <- gateFor digest (Text.pack (operationKeyText (plannedStepOperationKey shareNode)))
-                aliasGate <- gateFor digest aliasKey
+                providerGate <- reservationGateFor digest (Text.pack (operationKeyText (plannedStepOperationKey providerNode))) "provider:create"
+                shareGate <- reservationGateFor digest (Text.pack (operationKeyText (plannedStepOperationKey shareNode))) "share:mount"
+                aliasGate <- reservationGateFor digest aliasKey "alias:create"
                 either (assertFailure . show) id $
                     withNodeResourceOfKind execution ProviderResourceKind "core:deploy-vm" $ \provider ->
                         either (assertFailure . show) id $
@@ -826,38 +908,50 @@ assertProjectedAliasSettlement =
                                     withManagedProvider providerGate plan provider $ \managedProvider ->
                                         either (assertFailure . show) id $
                                             withNodeObservedResource execution share 11 13 $ \observedShare -> do
-                                                descriptor <- either (assertFailure . show) pure $
-                                                    plannedNodeOperation execution share observedShare "share:mount"
-                                                sharePrepared <- withPreparedOperation descriptor
-                                                    ( withDependencySnapshotEntry managedProvider
+                                                descriptor <-
+                                                    either (assertFailure . show) pure $
+                                                        plannedNodeOperation execution share observedShare "share:mount"
+                                                sharePrepared <- withPreparedOperation
+                                                    descriptor
+                                                    ( withDependencySnapshotEntry
+                                                        managedProvider
                                                         (TestDependency.dependencyProbeWithKind ProbeKernel.ProviderRespondingKind (modifyIORef' providerProbes (+ 1) >> pure (Right 7)))
                                                         emptyDependencySnapshot
                                                     )
-                                                    shareGate $ \prepared sealed -> do
-                                                        reconciled <- either (assertFailure . show) pure $
-                                                            completeReconcile observedShare prepared sealed (BackendCreated 11)
-                                                        withReconcileResult reconciled
+                                                    shareGate
+                                                    $ \prepared sealed -> do
+                                                        reconciled <-
+                                                            either (assertFailure . show) pure $
+                                                                completeReconcile observedShare prepared sealed (BackendCreated 11)
+                                                        withReconcileResult
+                                                            reconciled
                                                             ( \managedShare _ shareChange -> do
                                                                 shareChange @?= Changed Created
                                                                 either (assertFailure . show) id $
                                                                     withNodeGuestAliasProjection execution provider share $ \alias edge ->
                                                                         either (assertFailure . show) id $
                                                                             withNodeObservedResource execution alias 307 1 $ \observedAlias -> do
-                                                                                aliasDescriptor <- either (assertFailure . show) pure $
-                                                                                    plannedGuestAliasOperation alias edge observedAlias "alias:create"
-                                                                                aliasPrepared <- withPreparedOperation aliasDescriptor
-                                                                                    ( withDependencySnapshotEntry managedShare
+                                                                                aliasDescriptor <-
+                                                                                    either (assertFailure . show) pure $
+                                                                                        plannedGuestAliasOperation alias edge observedAlias "alias:create"
+                                                                                aliasPrepared <- withPreparedOperation
+                                                                                    aliasDescriptor
+                                                                                    ( withDependencySnapshotEntry
+                                                                                        managedShare
                                                                                         (TestDependency.dependencyProbeWithKind ProbeKernel.DurableShareKind (modifyIORef' shareProbes (+ 1) >> pure (Right 13)))
                                                                                         emptyDependencySnapshot
                                                                                     )
-                                                                                    aliasGate $ \aliasPreparedOperation aliasSealed -> do
-                                                                                        aliasResult <- either (assertFailure . show) pure $
-                                                                                            completeReconcile observedAlias aliasPreparedOperation aliasSealed (BackendCreated 307)
-                                                                                        withReconcileResult aliasResult
+                                                                                    aliasGate
+                                                                                    $ \aliasPreparedOperation aliasSealed -> do
+                                                                                        aliasResult <-
+                                                                                            either (assertFailure . show) pure $
+                                                                                                completeReconcile observedAlias aliasPreparedOperation aliasSealed (BackendCreated 307)
+                                                                                        withReconcileResult
+                                                                                            aliasResult
                                                                                             ( \managedAlias receipt aliasChange -> do
                                                                                                 aliasChange @?= Changed Created
                                                                                                 ownershipReceiptOperationKey receipt @?= aliasOperation
-                                                                                                carryManagedResourceSettlement execution managedAlias receipt phase adapter
+                                                                                                carryManagedResourceSettlement execution managedAlias receipt adapter
                                                                                                     >>= either (assertFailure . show) pure
                                                                                                 carried <- ExecutionCore.readCarriedResources carrier
                                                                                                 case carried of
@@ -871,12 +965,15 @@ assertProjectedAliasSettlement =
                                                                                                                 assertBool "the declaring frame is empty" (not (Text.null frame))
                                                                                                                 frame @?= Execution.stepExecutionFrame execution
                                                                                                                 frame @?= plannedResourceFrame alias
-                                                                                                                expected <- either (assertFailure . show) pure $
-                                                                                                                    renderResourceRecordBundle plan alias 307 aliasOperation 1 phase adapter True
+                                                                                                                expected <-
+                                                                                                                    either (assertFailure . show) pure $
+                                                                                                                        renderResourceRecordBundle plan alias 307 aliasOperation 1 phase adapter True
                                                                                                                 bytes @?= expected
-                                                                                                                verified <- either (assertFailure . show) pure $
-                                                                                                                    verifyResourceRecordBundle plan alias 307 aliasOperation 1 phase adapter bytes
-                                                                                                                withVerifiedResourceRecordBundle verified
+                                                                                                                verified <-
+                                                                                                                    either (assertFailure . show) pure $
+                                                                                                                        verifyResourceRecordBundle plan alias 307 aliasOperation 1 phase adapter bytes
+                                                                                                                withVerifiedResourceRecordBundle
+                                                                                                                    verified
                                                                                                                     (\owned -> validateOwnershipReceipt managedAlias owned @?= Right ())
                                                                                                                     (\_ _ _ _ _ _ _ -> assertFailure "the projected alias settlement is released")
                                                                                                             other -> assertFailure ("expected a canonical local projection settlement, got " ++ show other)
@@ -915,8 +1012,12 @@ chartPreparationWithTaggedProbe kind probe wrongGate consume =
     Fixture.withFixtureProjectPlan chartPreparationPlan $ \plan ->
         case NonEmpty.toList (forward plan) of
             [clusterNode, chartNode] -> do
-                clusterGate <- gateFor (stablePlanSnapshotDigest (renderSnapshot plan)) "core:deploy-kind"
-                chartGate <- gateFor (stablePlanSnapshotDigest (renderSnapshot plan)) (if wrongGate then "core:deploy-kind" else "core:deploy-chart")
+                clusterGate <- reservationGateFor (stablePlanSnapshotDigest (renderSnapshot plan)) "core:deploy-kind" "cluster-call"
+                let digest = stablePlanSnapshotDigest (renderSnapshot plan)
+                chartGate <-
+                    if wrongGate
+                        then gateFor digest "core:deploy-kind"
+                        else reservationGateFor digest "core:deploy-chart" "chart-call"
                 let projected =
                         withPlannedResourceOfKind plan ClusterResourceKind (plannedStepOperationKey clusterNode) $ \cluster ->
                             withChartWorkloadResource plan (plannedStepOperationKey chartNode) $ \chart ->
@@ -927,18 +1028,33 @@ chartPreparationWithTaggedProbe kind probe wrongGate consume =
                                         withReconcileResult
                                             created
                                             ( \managed _ _ ->
-                                                let prepareChart selected = withPreparedChartWorkloadOperation
-                                                        chart managed selected "chart-call" chartGate
-                                                        (\keys handle _ _ -> consume keys (resourceHandleKey handle))
+                                                let prepareChart selected =
+                                                        withPreparedChartWorkloadOperation
+                                                            chart
+                                                            managed
+                                                            selected
+                                                            "chart-call"
+                                                            chartGate
+                                                            (\keys handle _ _ -> consume keys (resourceHandleKey handle))
                                                  in Right
-                                                    ( case kind of
-                                                        Nothing -> prepareChart (TestDependency.dependencyProbeWithKind ProbeKernel.ClusterApiKind probe)
-                                                        Just _ -> ProbeKernel.withBackendProbe ProbeKernel.GpuPluginProbe cluster
-                                                            (\_ -> error "a wrong-kind probe must not run")
-                                                            (\gpuProbe -> prepareChart
-                                                                (Readiness.planDependencyProbe Readiness.vmBootPoll "gpu" managed gpuProbe
-                                                                    (error "a wrong-kind probe must not need host configuration")))
-                                                    )
+                                                        ( case kind of
+                                                            Nothing -> prepareChart (TestDependency.dependencyProbeWithKind ProbeKernel.ClusterApiKind probe)
+                                                            Just _ ->
+                                                                ProbeKernel.withBackendProbe
+                                                                    ProbeKernel.GpuPluginProbe
+                                                                    cluster
+                                                                    (\_ -> error "a wrong-kind probe must not run")
+                                                                    ( \gpuProbe ->
+                                                                        prepareChart
+                                                                            ( Readiness.planDependencyProbe
+                                                                                Readiness.vmBootPoll
+                                                                                "gpu"
+                                                                                managed
+                                                                                gpuProbe
+                                                                                (error "a wrong-kind probe must not need host configuration")
+                                                                            )
+                                                                    )
+                                                        )
                                             )
                                             (\_ _ -> Left (Failure (FailureDetail "chart fixture" "cluster became foreign" DoNotRetry)))
                 case projected of
@@ -1290,12 +1406,12 @@ reconcileObservationSummary openGate observation =
                                     (\_ _ -> error "created resource must not be foreign")
 
 createdSummary :: IO (Either ReconcileError (ChangeView, Word))
-createdSummary = createdSummaryWithGate (\digest -> gateFor digest "core:deploy-kind")
+createdSummary = createdSummaryWithGate (\digest -> reservationGateFor digest "core:deploy-kind" "call:one")
 
 foreignSummary :: IO (Either ReconcileError String)
 foreignSummary =
     withTestResource testPlan ClusterResourceKind "core:deploy-kind" $ \plan planned -> do
-        gate <- gateFor (admittedPlanDigest plan) "core:deploy-kind"
+        gate <- reservationGateFor (admittedPlanDigest plan) "core:deploy-kind" "call:one"
         pure $
             joinReconcile $
                 withObservedPlannedResource plan planned 7 3 $ \handle -> do
@@ -1320,7 +1436,9 @@ adoptionSummary = adoptionObservationSummary (BackendRepaired 7)
 adoptionObservationSummary :: BackendReconcileObservation -> IO (Either ReconcileError ChangeView)
 adoptionObservationSummary backendObservation =
     withTestResource testPlan ClusterResourceKind "core:deploy-kind" $ \plan planned -> do
-        gate <- gateFor (admittedPlanDigest plan) "core:deploy-kind"
+        let publish = gateForEffect (admittedPlanDigest plan) "core:deploy-kind"
+        gate <- publish "ReservationOutcomeUnknown" "call:observe-foreign"
+        adoptionGate <- publish "AdoptionOutcomeUnknown" "call:adopt"
         pure $
             joinReconcile $
                 withObservedPlannedResource plan planned 7 3 $ \handle -> do
@@ -1337,15 +1455,18 @@ adoptionObservationSummary backendObservation =
                                 foreignResult
                                 (\_ _ _ -> Left (Failure (FailureDetail "test adoption" "expected foreign observation" DoNotRetry)))
                                 ( \unmanaged observation ->
-                                    withVerifiedForeignOrigin unmanaged observation $ \origin ->
+                                    withVerifiedForeignOrigin unmanaged observation $ \origin -> do
+                                        adoption <- plannedAdoptionOperation plan planned unmanaged origin "call:adopt"
                                         joinReconcile $
-                                            withAdoptionAuthority plan planned unmanaged origin "vm:adopt" $ \authority -> do
-                                                adopted <- completeAdoption unmanaged origin authority backendObservation
-                                                pure $
-                                                    withReconcileResult
-                                                        adopted
-                                                        (\_ _ change -> change)
-                                                        (\_ _ -> error "adoption must return managed ownership")
+                                            withPreparedZeroDependencyOperation adoption adoptionGate $ \_ _ ->
+                                                joinReconcile $
+                                                    withAdoptionAuthority plan planned unmanaged origin "vm:adopt" $ \authority -> do
+                                                        adopted <- completeAdoption unmanaged origin authority backendObservation
+                                                        pure $
+                                                            withReconcileResult
+                                                                adopted
+                                                                (\_ _ change -> change)
+                                                                (\_ _ -> error "adoption must return managed ownership")
                                 )
 
 assertJournalFrameMismatch :: IO ()
@@ -1395,7 +1516,7 @@ unchangedSummary = unchangedSummaryFor Committed "core:deploy-kind:call:one"
 unchangedSummaryFor :: PersistedJournalPhase -> Text.Text -> IO (Either ReconcileError ChangeView)
 unchangedSummaryFor phase operation =
     withTestResource testPlan ClusterResourceKind "core:deploy-kind" $ \plan planned -> do
-        gate <- gateFor (admittedPlanDigest plan) "core:deploy-kind"
+        gate <- reservationGateFor (admittedPlanDigest plan) "core:deploy-kind" "call:one"
         let semanticOperation = if phase == AdoptionCommitted then "adopt" else "acquire"
         pure $
             joinReconcile $
@@ -1426,8 +1547,8 @@ unchangedSummaryFor phase operation =
 phaseSummary :: Word64 -> IO (Either ReconcileError Word)
 phaseSummary observedGeneration =
     withTestResource testPlan ClusterResourceKind "core:deploy-kind" $ \plan planned -> do
-        gate <- gateFor (admittedPlanDigest plan) "core:deploy-kind"
-        phaseGate <- gateFor (admittedPlanDigest plan) "core:deploy-kind"
+        gate <- reservationGateFor (admittedPlanDigest plan) "core:deploy-kind" "call:one"
+        phaseGate <- managedPhaseGateFor (admittedPlanDigest plan) "core:deploy-kind" "provisioned" "ready" "cluster:ready"
         joinIO $
             joinReconcile $
                 withObservedPlannedResource plan planned 3 4 $ \handle -> do
@@ -1496,7 +1617,7 @@ backendObservationCases =
   where
     reconcileCase label observation expected =
         testCase label $
-            reconcileObservationSummary (\digest -> gateFor digest "core:deploy-kind") observation
+            reconcileObservationSummary (\digest -> reservationGateFor digest "core:deploy-kind" "call:one") observation
                 >>= (@?= expected)
     adoptionCase label observation expected =
         testCase label (adoptionObservationSummary observation >>= (@?= expected))
@@ -1538,7 +1659,7 @@ adoptionOriginCases =
 adoptionAuthoritySummary :: Word64 -> Word64 -> Text.Text -> IO (Either ReconcileError ())
 adoptionAuthoritySummary originGeneration originVersion operation =
     withTestResource testPlan ClusterResourceKind "core:deploy-kind" $ \plan planned -> do
-        gate <- gateFor (admittedPlanDigest plan) "core:deploy-kind"
+        gate <- reservationGateFor (admittedPlanDigest plan) "core:deploy-kind" "call:observe-foreign"
         pure $
             withForeignResource gate plan planned 7 3 $ \target _ ->
                 withForeignResource gate plan planned originGeneration originVersion $ \source observation ->
@@ -1632,7 +1753,7 @@ receiptGenerationSummary ::
     IO (Either ReconcileError (Either ReconcileError (), Either ReconcileError ()))
 receiptGenerationSummary receiptGeneration =
     withTestResource testPlan ClusterResourceKind "core:deploy-kind" $ \plan planned -> do
-        gate <- gateFor (admittedPlanDigest plan) "core:deploy-kind"
+        gate <- reservationGateFor (admittedPlanDigest plan) "core:deploy-kind" "call:one"
         pure $
             withCreatedResource gate plan planned 7 3 $ \managed _ ->
                 withDurableReceipt plan planned receiptGeneration $ \receipt ->
@@ -1645,7 +1766,7 @@ receiptKeySummary ::
     IO (Either ReconcileError (Either ReconcileError (), Either ReconcileError ()))
 receiptKeySummary =
     withTestResource dependentTestPlan ProviderResourceKind "core:deploy-vm" $ \plan provider -> do
-        gate <- gateFor (admittedPlanDigest plan) "core:deploy-vm"
+        gate <- reservationGateFor (admittedPlanDigest plan) "core:deploy-vm" "call:one"
         case find
             ((== "core:copy-source") . operationKeyText . plannedStepOperationKey)
             (NonEmpty.toList (forward plan)) of
@@ -1810,10 +1931,10 @@ providerForceDestroyChecks =
     withTestResource dependentTestPlan ProviderResourceKind "core:deploy-vm" $ \plan planned -> do
         let planDigest = stablePlanSnapshotDigest (renderSnapshot plan)
             operationKey = "core:deploy-vm"
-        createGate <- gateFor planDigest operationKey
-        bootGate <- gateFor planDigest operationKey
-        replacementGate <- gateFor planDigest operationKey
-        destroyGate <- gateFor planDigest operationKey
+        createGate <- reservationGateFor planDigest operationKey "provider:create"
+        bootGate <- managedPhaseGateFor planDigest operationKey "provisioned" "running" "provider:boot"
+        replacementGate <- reservationGateFor planDigest operationKey "provider:replacement"
+        destroyGate <- managedPhaseGateFor planDigest operationKey "running" "destroyed-force" "provider:destroy-force"
         joinIO $
             joinReconcile $
                 withObservedProjectResource plan planned 7 3 $ \observed -> do
@@ -1948,7 +2069,10 @@ assertDeclaredProviderDependency =
                 carrier <- ExecutionCore.newResourceCarrierCore
                 runtime <- ExecutionCore.newStepRuntimeCore carrier
                 let execution = stepExecutionFor admitted exactExecutionHostConfig runtime shareNode
-                withNodeResourceOfKind execution ProviderResourceKind "project:direct-provider"
+                withNodeResourceOfKind
+                    execution
+                    ProviderResourceKind
+                    "project:direct-provider"
                     (\provider -> (plannedResourceKey provider, plannedResourceFrame provider))
                     @?= Right ("project:direct-provider", "guest")
                 case withNodeResourceOfKind execution DurableShareResourceKind "project:direct-provider" (const ()) of
@@ -1967,12 +2091,13 @@ assertDeclaredProviderDependency =
                     Right action -> action
             nodes -> assertFailure ("expected provider and share nodes, got " <> show (length nodes))
   where
-    plan = planFrom
-        [ descendsVia localContext $
-            declaresProviderResource providerResourceAtImmediateChild $
-                projectStep (either error id (projectStepId "direct-provider")) ProjectManagedReverse "provider" exactExecutionFrame (const (pure StepChanged))
-        , copySourceStep "share" (StepFrame "guest" "Guest") (const (pure StepChanged))
-        ]
+    plan =
+        planFrom
+            [ descendsVia localContext $
+                declaresProviderResource providerResourceAtImmediateChild $
+                    projectStep (either error id (projectStepId "direct-provider")) ProjectManagedReverse "provider" exactExecutionFrame (const (pure StepChanged))
+            , copySourceStep "share" (StepFrame "guest" "Guest") (const (pure StepChanged))
+            ]
 
 {- | A plan shaped like the worked demo's: a project-owned @ensure@ fragment that
 carries no plan resource, then the provider, then the durable share.
@@ -2069,8 +2194,9 @@ freshSnapshotPreparationCases =
         (probes, callbacks) @?= (1, 1)
     , testCase "fresh preparation takes the empty-edge branch without probing an unused snapshot member" $
         withTestResource projectPrefixedPlan ProviderResourceKind "core:deploy-vm" $ \plan planned -> do
-            managedGate <- gateFor (admittedPlanDigest plan) "core:deploy-vm"
-            gate <- gateFor (admittedPlanDigest plan) "core:deploy-vm"
+            managedGate <- reservationGateFor (admittedPlanDigest plan) "core:deploy-vm" "provider:create"
+            recorded <- gateFor (admittedPlanDigest plan) "core:deploy-vm"
+            let gate = bindFixtureGate "ReservationOutcomeUnknown" "provider:empty-snapshot" recorded
             preparedGateJournalVersion gate @?= 1
             probes <- newIORef (0 :: Int)
             callbacks <- newIORef (0 :: Int)
@@ -2111,10 +2237,18 @@ freshSnapshotPreparationCases =
     , testCase "provider network readiness cannot satisfy a provider responding edge" $ do
         result <- withFreshShareFixture $ \digest _observed descriptor provider managed -> do
             gate <- freshShareGate digest
-            ProbeKernel.withBackendProbe ProbeKernel.ProviderNetworkProbe provider
-                (\_ -> error "a wrong-kind provider probe must not run") $ \networkProbe -> do
-                    let probe = Readiness.planDependencyProbe Readiness.vmBootPoll "network" managed networkProbe
-                            (error "a wrong-kind provider probe must not need host configuration")
+            ProbeKernel.withBackendProbe
+                ProbeKernel.ProviderNetworkProbe
+                provider
+                (\_ -> error "a wrong-kind provider probe must not run")
+                $ \networkProbe -> do
+                    let probe =
+                            Readiness.planDependencyProbe
+                                Readiness.vmBootPoll
+                                "network"
+                                managed
+                                networkProbe
+                                (error "a wrong-kind provider probe must not need host configuration")
                         snapshot = withDependencySnapshotEntry managed probe emptyDependencySnapshot
                     outcome <- withPreparedOperation descriptor snapshot gate (\_ _ -> ())
                     case outcome of
@@ -2157,6 +2291,40 @@ freshSnapshotPreparationCases =
                         "a prepare gate recorded for core:copy-source"
                         "a prepare gate recorded for core:deploy-vm"
                         "record this operation's unknown phase before preparing it"
+                    )
+                )
+        (probes, callbacks) @?= (0, 0)
+    , testCase "a gate recorded under another call digest cannot prepare" $ do
+        (_, outcome, probes, callbacks) <-
+            freshPreparationSummary
+                (\digest -> gateForEffect digest "core:copy-source" "ReservationOutcomeUnknown" "share:other")
+                FreshMemberPresent
+                (Right 17)
+        outcome
+            @?= Left
+                ( Conflict
+                    ( ConflictDetail
+                        "core:copy-source"
+                        "call digest share:mount"
+                        "call digest share:other"
+                        "prepare the exact planned call digest"
+                    )
+                )
+        (probes, callbacks) @?= (0, 0)
+    , testCase "an unbound gate cannot prepare or probe an otherwise exact operation" $ do
+        (_, outcome, probes, callbacks) <-
+            freshPreparationSummary
+                (\digest -> gateFor digest "core:copy-source")
+                FreshMemberPresent
+                (Right 17)
+        outcome
+            @?= Left
+                ( Conflict
+                    ( ConflictDetail
+                        "core:copy-source"
+                        "ReservationOutcomeUnknown"
+                        "gate without an effect binding"
+                        "record the exact planned effect and call digest before preparing"
                     )
                 )
         (probes, callbacks) @?= (0, 0)
@@ -2221,7 +2389,7 @@ freshSnapshotPreparationCases =
 data FreshSnapshotMembers = FreshMemberPresent | FreshMemberMissing | FreshMemberDuplicated
 
 freshShareGate :: Text.Text -> IO PreparedGate
-freshShareGate digest = gateFor digest "core:copy-source"
+freshShareGate digest = reservationGateFor digest "core:copy-source" "share:mount"
 
 freshPreparationSummary ::
     (Text.Text -> IO PreparedGate) ->
@@ -2231,9 +2399,9 @@ freshPreparationSummary ::
 freshPreparationSummary openGate members answer = do
     result <- withFreshShareFixture $ \digest observed descriptor _provider managedProvider -> do
         gate <- openGate digest
-        -- Every supplied gate is a real fresh-store CAS, including refusals
-        -- with caller-selected attempts. No caller supplies a journal version.
-        preparedGateJournalVersion gate @?= 1
+        assertBool
+            "the gate has a journal version from a protected write"
+            (preparedGateJournalVersion gate > 0)
         probes <- newIORef (0 :: Int)
         callbacks <- newIORef (0 :: Int)
         let probe = TestDependency.dependencyProbeWithKind ProbeKernel.ProviderRespondingKind (modifyIORef' probes (+ 1) >> pure answer)
@@ -2278,7 +2446,7 @@ withFreshShareFixture ::
     IO (Either ReconcileError result)
 withFreshShareFixture consume =
     withTestResource projectPrefixedPlan ProviderResourceKind "core:deploy-vm" $ \plan provider -> do
-        providerGate <- gateFor (admittedPlanDigest plan) "core:deploy-vm"
+        providerGate <- reservationGateFor (admittedPlanDigest plan) "core:deploy-vm" "provider:create"
         case find
             ((== "core:copy-source") . Text.pack . operationKeyText . plannedStepOperationKey)
             (NonEmpty.toList (forward plan)) of
@@ -2354,6 +2522,60 @@ zeroDependencyPreparationCases =
         zeroOperationRefusal
             (\digest -> gateForValues digest "core:deploy-kind" "session-1" 5 0)
             (const (Failure (FailureDetail "prepare operation" "attempt must be positive" DoNotRetry)))
+    , testCase "a gate recorded for an acquisition cannot prepare a destroy of the same resource" $
+        withTestResource dependentTestPlan ProviderResourceKind "core:deploy-vm" $ \plan planned -> do
+            let digest = admittedPlanDigest plan
+                publish = gateForEffect digest "core:deploy-vm"
+                phaseGate = managedPhaseGateFor digest "core:deploy-vm"
+            provisionGate <- publish "ReservationOutcomeUnknown" "call:one"
+            bootGate <- phaseGate "provisioned" "running" "provider:boot"
+            stopGate <- phaseGate "running" "stopped" "provider:stop"
+            acquisitionGate <- publish "ReservationOutcomeUnknown" "provider:destroy"
+            unqualifiedGate <- publish "PhaseEffectOutcomeUnknown" "provider:destroy"
+            PreparedEffect.GateUnknownPhase wrongSource <-
+                either (assertFailure . Text.unpack) pure $
+                    PreparedEffect.managedPhaseUnknown "running" "destroyed"
+            PreparedEffect.GateUnknownPhase wrongTarget <-
+                either (assertFailure . Text.unpack) pure $
+                    PreparedEffect.managedPhaseUnknown "stopped" "running"
+            PreparedEffect.GateUnknownPhase exactPair <-
+                either (assertFailure . Text.unpack) pure $
+                    PreparedEffect.managedPhaseUnknown "stopped" "destroyed"
+            wrongSourceGate <- publish wrongSource "provider:destroy"
+            wrongTargetGate <- publish wrongTarget "provider:destroy"
+            destroyGate <- publish exactPair "provider:destroy"
+            let transition = withCreatedResource provisionGate plan planned 7 3 $ \provisioned receipt -> do
+                    boot <- planProviderBoot provisioned
+                    bootDescriptor <- plannedProjectPhaseOperation plan planned provisioned receipt boot "provider:boot"
+                    joinReconcile $
+                        withPreparedZeroDependencyPhaseTransition provisioned receipt boot bootDescriptor bootGate $ \preparedBoot -> do
+                            runningAdvance <- completePreparedPhaseTransition preparedBoot 7
+                            withPhaseAdvance runningAdvance $ \running runningReceipt _ -> do
+                                stop <- planStop running
+                                stopDescriptor <- plannedProjectPhaseOperation plan planned running runningReceipt stop "provider:stop"
+                                joinReconcile $
+                                    withPreparedZeroDependencyPhaseTransition running runningReceipt stop stopDescriptor stopGate $ \preparedStop -> do
+                                        stoppedAdvance <- completePreparedPhaseTransition preparedStop 7
+                                        withPhaseAdvance stoppedAdvance $ \stopped stoppedReceipt _ -> do
+                                            destroy <- planDestroy stopped
+                                            descriptor <- plannedProjectPhaseOperation plan planned stopped stoppedReceipt destroy "provider:destroy"
+                                            pure $ \gate -> withPreparedPhaseTransition stopped stoppedReceipt destroy descriptor emptyDependencySnapshot gate (const ())
+            prepare <- either (assertFailure . show) pure transition
+            let mismatch observed =
+                    Left
+                        ( Conflict
+                            ( ConflictDetail
+                                "core:deploy-vm"
+                                "PhaseEffectOutcomeUnknown (stopped -> destroyed)"
+                                observed
+                                "prepare the unknown phase for the exact planned effect"
+                            )
+                        )
+            prepare acquisitionGate >>= (@?= mismatch "ReservationOutcomeUnknown")
+            prepare unqualifiedGate >>= (@?= mismatch "PhaseEffectOutcomeUnknown")
+            prepare wrongSourceGate >>= (@?= mismatch "PhaseEffectOutcomeUnknown (running -> destroyed)")
+            prepare wrongTargetGate >>= (@?= mismatch "PhaseEffectOutcomeUnknown (stopped -> running)")
+            prepare destroyGate >>= (@?= Right ())
     , testCase "the zero phase entry completes force destroy from the managed running handle" $
         zeroPhaseDestroySummary >>= (@?= Right (7, "core:deploy-vm:call:one"))
     , testCase "dependent phases retain generic preparation and refuse the zero phase entry" $
@@ -2363,7 +2585,7 @@ zeroDependencyPreparationCases =
 zeroOperationUnchangedSummary :: IO (Either ReconcileError ChangeView)
 zeroOperationUnchangedSummary =
     withTestResource testPlan ClusterResourceKind "core:deploy-kind" $ \plan planned -> do
-        gate <- gateFor (admittedPlanDigest plan) "core:deploy-kind"
+        gate <- reservationGateFor (admittedPlanDigest plan) "core:deploy-kind" "call:one"
         pure $
             joinReconcile $
                 withObservedPlannedResource plan planned 7 3 $ \handle -> do
@@ -2422,7 +2644,7 @@ zeroDependencyConflict =
 zeroBranchOnDependentOperation :: IO ()
 zeroBranchOnDependentOperation =
     withTestResource projectPrefixedPlan DurableShareResourceKind "core:copy-source" $ \plan planned -> do
-        gate <- gateFor (admittedPlanDigest plan) "core:copy-source"
+        gate <- reservationGateFor (admittedPlanDigest plan) "core:copy-source" "share:mount"
         delivered <- newIORef (0 :: Int)
         let outcome =
                 joinReconcile $
@@ -2435,9 +2657,10 @@ zeroBranchOnDependentOperation =
 zeroPhaseDestroySummary :: IO (Either ReconcileError (Word64, Text.Text))
 zeroPhaseDestroySummary =
     withTestResource dependentTestPlan ProviderResourceKind "core:deploy-vm" $ \plan planned -> do
-        createGate <- gateFor (admittedPlanDigest plan) "core:deploy-vm"
-        bootGate <- gateFor (admittedPlanDigest plan) "core:deploy-vm"
-        destroyGate <- gateFor (admittedPlanDigest plan) "core:deploy-vm"
+        let digest = admittedPlanDigest plan
+        createGate <- reservationGateFor digest "core:deploy-vm" "call:one"
+        bootGate <- managedPhaseGateFor digest "core:deploy-vm" "provisioned" "running" "provider:boot"
+        destroyGate <- managedPhaseGateFor digest "core:deploy-vm" "running" "destroyed-force" "provider:destroy-force"
         joinIO $
             withCreatedResource createGate plan planned 7 3 $ \provisioned receipt -> do
                 boot <- planProviderBoot provisioned
@@ -2460,9 +2683,10 @@ zeroPhaseDestroySummary =
 zeroPhaseDependencyRefusal :: IO ()
 zeroPhaseDependencyRefusal =
     withTestResource projectPrefixedPlan ProviderResourceKind "core:deploy-vm" $ \plan provider -> do
-        providerGate <- gateFor (admittedPlanDigest plan) "core:deploy-vm"
-        shareGate <- gateFor (admittedPlanDigest plan) "core:copy-source"
-        phaseGate <- gateFor (admittedPlanDigest plan) "core:copy-source"
+        let digest = admittedPlanDigest plan
+        providerGate <- reservationGateFor digest "core:deploy-vm" "provider:create"
+        shareGate <- reservationGateFor digest "core:copy-source" "share:mount"
+        phaseGate <- managedPhaseGateFor digest "core:copy-source" "provisioned" "ready" "share:ready"
         probes <- newIORef (0 :: Int)
         delivered <- newIORef (0 :: Int)
         case find
@@ -2580,7 +2804,7 @@ zeroPhaseDependencyRefusal =
 missingDependencyPreparation :: IO (Either ReconcileError ())
 missingDependencyPreparation =
     withTestResource dependentTestPlan DurableShareResourceKind "core:copy-source" $ \plan planned -> do
-        gate <- gateFor (admittedPlanDigest plan) "core:copy-source"
+        gate <- reservationGateFor (admittedPlanDigest plan) "core:copy-source" "share:mount"
         callbacks <- newIORef (0 :: Int)
         prepared <-
             joinIO $

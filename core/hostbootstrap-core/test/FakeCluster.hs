@@ -46,6 +46,10 @@ module FakeCluster (
     armHelmMalformed,
     armHelmCleanupMalformed,
     armRolloutRefusal,
+    armHelmLegacyInstall,
+    armHelmUninstallFails,
+    armHelmStatusStuck,
+    armHelmStatusError,
     armCreateRefusal,
     armDeleteRefusal,
     armDeleteThenRefusal,
@@ -65,7 +69,7 @@ import Control.Concurrent (threadDelay)
 import Control.Exception (bracket_)
 import Control.Monad (forM_, unless, when)
 import qualified Data.ByteString as ByteString
-import Data.List (isInfixOf, intercalate, isPrefixOf, isSuffixOf, stripPrefix)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, stripPrefix)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import System.Directory (copyFile, copyPermissions, createDirectoryIfMissing, doesFileExist, listDirectory, removeFile)
@@ -90,8 +94,9 @@ withFakeClusterClient :: FilePath -> IO result -> IO result
 withFakeClusterClient root =
     bracket_ (setEnv fakeClusterVariable root) (unsetEnv fakeClusterVariable)
 
--- | Place distinct tool-named copies in this fixture's own temporary directory.
--- The returned template selects that directory and the host executable suffix.
+{- | Place distinct tool-named copies in this fixture's own temporary directory.
+The returned template selects that directory and the host executable suffix.
+-}
 prepareFixtureExecutables :: FilePath -> IO FilePath
 prepareFixtureExecutables root = do
     executable <- getExecutablePath
@@ -188,11 +193,15 @@ really refuse.
 armApiUnready :: FilePath -> IO ()
 armApiUnready root = writeFile (apiUnreadyPath root) "once\n"
 
-armHelmNoChanges, armHelmMalformed, armHelmCleanupMalformed, armRolloutRefusal :: FilePath -> IO ()
+armHelmNoChanges, armHelmMalformed, armHelmCleanupMalformed, armRolloutRefusal, armHelmLegacyInstall, armHelmUninstallFails, armHelmStatusStuck, armHelmStatusError :: FilePath -> IO ()
 armHelmNoChanges root = writeFile (root </> "helm-no-changes") "once\n"
 armHelmMalformed root = writeFile (root </> "helm-malformed") "once\n"
 armHelmCleanupMalformed root = writeFile (root </> "helm-cleanup-malformed") "once\n"
 armRolloutRefusal root = writeFile (root </> "rollout-refusal") "once\n"
+armHelmLegacyInstall root = writeFile (root </> "helm-legacy-install") "once\n"
+armHelmUninstallFails root = writeFile (root </> "helm-uninstall-fails") "always\n"
+armHelmStatusStuck root = writeFile (root </> "helm-status-stuck") "always\n"
+armHelmStatusError root = writeFile (root </> "helm-status-error") "always\n"
 
 apiUnreadyPath :: FilePath -> FilePath
 apiUnreadyPath root = root </> "api-unready"
@@ -227,7 +236,6 @@ armRelayStoppedOnCreate root = writeFile (root </> "relay-start-stopped") "once\
 
 armBareRelayBlock :: FilePath -> IO ()
 armBareRelayBlock root = writeFile (root </> "bare-relay-block") "armed\n"
-
 
 consumeRelayArm :: FilePath -> String -> IO Bool
 consumeRelayArm root name = do
@@ -320,8 +328,9 @@ runFakeClusterClient :: FilePath -> [String] -> IO ()
 runFakeClusterClient root argv = do
     actual <- takeBaseName <$> getExecutablePath
     case fixtureToolFamily argv of
-        Just expected | actual /= expected ->
-            refuse ("fixture wrong tool: expected " <> expected <> ", got " <> actual)
+        Just expected
+            | actual /= expected ->
+                refuse ("fixture wrong tool: expected " <> expected <> ", got " <> actual)
         _ -> serveFakeClusterClient root argv
 
 -- | Classification of this fixture's own supported vector families.
@@ -342,7 +351,9 @@ fixtureToolFamily _ = Nothing
 serveFakeClusterClient :: FilePath -> [String] -> IO ()
 serveFakeClusterClient root ("--quiet" : arguments) =
     -- Fixture compatibility only; this supplies no provider execution evidence.
-    bracket_ (setEnv "HOSTBOOTSTRAP_FAKE_CLUSTER_QUIET" "1") (unsetEnv "HOSTBOOTSTRAP_FAKE_CLUSTER_QUIET")
+    bracket_
+        (setEnv "HOSTBOOTSTRAP_FAKE_CLUSTER_QUIET" "1")
+        (unsetEnv "HOSTBOOTSTRAP_FAKE_CLUSTER_QUIET")
         (serveFakeClusterClient root arguments)
 serveFakeClusterClient root argv = case argv of
     -- The cluster driver
@@ -490,11 +501,19 @@ serveFakeClusterClient root argv = case argv of
     ["--kubeconfig", _kubeconfig, "upgrade", "--install", release, _artifact, "--namespace", _namespace, "--create-namespace=false", "--values", "-", "--set-string", _image, "--rollback-on-failure", "--wait"] -> do
         let noChanges = root </> "helm-no-changes"
             malformed = root </> "helm-malformed"
+            legacy = root </> "helm-legacy-install"
             installed = root </> ("helm-release-" <> release)
         ifM
             (doesFileExist noChanges)
             (removeFile noChanges >> emitLine "no changes")
             ( ifM
+                (doesFileExist legacy)
+                ( do
+                    removeFile legacy
+                    writeFile installed "installed\n"
+                    emitLine ("Release \"" <> release <> "\" has been installed")
+                )
+                ( ifM
                 (doesFileExist malformed)
                 ( do
                     removeFile malformed
@@ -517,6 +536,7 @@ serveFakeClusterClient root argv = case argv of
                             emitLine "REVISION: 1"
                             emitLine "DESCRIPTION: Install complete"
                 )
+                )
             )
     ["--kubeconfig", _kubeconfig, "get", target, "--namespace", namespace, "-o", "jsonpath={.metadata.uid} {.metadata.resourceVersion}"] -> do
         let answer = root </> ("cluster-object-" <> namespace <> "-" <> map (\character -> if character == '/' then '-' else character) target)
@@ -534,15 +554,23 @@ serveFakeClusterClient root argv = case argv of
         ifM
             (doesFileExist malformed)
             (removeFile malformed >> emitLine "unfamiliar uninstall success")
-            ( do
+            ( ifM
+                (doesFileExist (root </> "helm-uninstall-fails"))
+                (refuse "Error: uninstall failed: the cluster is unreachable")
+                ( do
                 present <- doesFileExist installed
                 if present
                     then removeFile installed >> emitLine ("release \"" <> release <> "\" uninstalled")
                     else refuse ("release " <> release <> " not found")
+                )
             )
     ["--kubeconfig", _kubeconfig, "status", release, "--namespace", _namespace] -> do
         present <- doesFileExist (root </> ("helm-release-" <> release))
-        if present then emitLine "deployed" else refuse ("release " <> release <> " not found")
+        stuck <- doesFileExist (root </> "helm-status-stuck")
+        failing <- doesFileExist (root </> "helm-status-error")
+        if failing
+            then refuse "Error: Kubernetes cluster unreachable: connection refused"
+            else if present || stuck then emitLine "deployed" else refuse ("release " <> release <> " not found")
     _ -> refuse ("the cluster fixture does not recognize " <> show argv)
 
 createRelay :: FilePath -> [String] -> IO ()

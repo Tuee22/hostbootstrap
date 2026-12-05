@@ -9,7 +9,7 @@
 #
 # Two families are absent from this list on purpose. `Unused LANGUAGE pragma`
 # and `Use fewer imports` name real defects rather than a spelling preference,
-# and the sources were corrected instead of configured — except in the six
+# and the sources were corrected instead of configured — except in the nine
 # modules named at the bottom of this file, where hlint reports a duplicate
 # import that only a preprocessor branch it does not evaluate keeps apart.
 #
@@ -103,7 +103,7 @@
 - ignore: {name: Use zipWith}
 
 # --- Imports hlint cannot see are conditional -------------------------------
-# hlint does not evaluate CPP, so in these six modules it reads the two halves
+# hlint does not evaluate CPP, so in these nine modules it reads the two halves
 # of an `#if`/`#else` as one scope and reports a duplicate import of a module
 # that is imported exactly once on each platform. Merging the two would import
 # a Windows-absent name on Windows, so the finding is refused here rather than
@@ -111,6 +111,9 @@
 - ignore:
     name: Use fewer imports
     within:
+      - HostBootstrap.Command.Child
+      - HostBootstrap.Effect.ChildGroup
+      - HostBootstrap.Effect.Run
       - HostBootstrap.Registry
       - HostBootstrap.Ownership.Posix
       - HostBootstrap.Ownership.Shipped

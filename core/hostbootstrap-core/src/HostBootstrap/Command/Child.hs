@@ -22,6 +22,7 @@ where
 import Control.Concurrent (myThreadId, throwTo)
 import Control.Exception (AsyncException (UserInterrupt), bracket)
 #endif
+import Control.Concurrent.MVar (modifyMVarMasked, newMVar, readMVar)
 import Control.Exception (displayException, fromException)
 import Control.Exception.Safe (tryAny)
 import Crypto.Random (getRandomBytes)
@@ -61,6 +62,7 @@ import qualified HostBootstrap.Context as Context
 import HostBootstrap.Handoff (
     AuthenticatedConfigPayload,
     ProjectVerificationKey,
+    childConfigDigest,
     frameWire,
     handoffBrokerGeneration,
     handoffChildFrame,
@@ -68,10 +70,10 @@ import HostBootstrap.Handoff (
     handoffInstalledProject,
     handoffPlanRevision,
     handoffStoreIdentity,
+    harnessScopeCapsuleRun,
     installedVerificationKey,
     renderAuthenticatedRootScope,
     renderRootedLifecycleResponse,
-    takeHandoffFrame,
     verifiedHandoffBinding,
     withVerifiedRootedLifecycleResponse,
  )
@@ -109,15 +111,18 @@ import HostBootstrap.Handoff.Relay (
  )
 import HostBootstrap.Handoff.Rooted (
     RecoveryObservationRequest (..),
+    RootedNodeObservation (..),
+    RootedProjectedObservation (..),
     RootedRecoveryObservation (..),
     RootedRecoveryResult (..),
     isRecoveryObservationRequestKernel,
+    predecessorDigestText,
     readRecoveryObservationRequestKernel,
-    renderRootedRecoveryObservationKernel,
-    RootedNodeObservation (..), RootedProjectedObservation (..),
     readRootedNodeObservationKernel,
+    renderRootedEffectSuccessorBodyKernel,
     renderRootedNodeObservationKernel,
-    withRootedLifecycleResponseKernel,
+    renderRootedRecoveryObservationKernel,
+    withCheckedRootedLifecycleResponseKernel,
  )
 import HostBootstrap.Handoff.Runtime (RecursiveHandoffRuntime)
 import HostBootstrap.Harness (SafetyRefusal (SafetyRefusal))
@@ -127,15 +132,16 @@ import HostBootstrap.Lifecycle.Execution.Internal (
     ResourceCarrier,
     carriedResourceKey,
     carriedResourceSettlement,
+    installStepEffectSuccessorKernel,
     newResourceCarrier,
-    readCarriedResources,
-    stepRuntimeOpenGates, stepRuntimeTakenGates,
     newStepRuntime,
     openStepRuntimeGate,
+    readCarriedResources,
     replaceStepRuntimeActivationSigningService,
     setStepRuntimeOwnGate,
+    stepRuntimeOpenGates,
+    stepRuntimeTakenGates,
  )
-import HostBootstrap.Lifecycle.Prepared.Internal (PreparedGate, preparedGateOperation)
 import HostBootstrap.Lifecycle.FrameExecutor (
     FrameExecutor,
     FrameRequest (..),
@@ -144,9 +150,24 @@ import HostBootstrap.Lifecycle.FrameExecutor (
     withFrameExecutorRequestKernel,
     withOpenedFrameExecutorForPlanKernel,
     withOpenedReverseFrameExecutorKernel,
+    withVerifiedFramePreparedGatesKernel,
  )
 import HostBootstrap.Lifecycle.Plan (PlannedStep, plannedStepStepKernel)
 import qualified HostBootstrap.Lifecycle.Plan as LifecyclePlan
+import HostBootstrap.Lifecycle.Prepared.Internal (
+    GateCallDigest (GateCallDigest),
+    GateOperationKey (GateOperationKey),
+    GateUnknownPhase (GateUnknownPhase),
+    PreparedGate,
+    effectBindingPendingPhase,
+    preparedGateAttempt,
+    preparedGateEffect,
+    preparedGateFence,
+    preparedGateJournalVersion,
+    preparedGateOperation,
+    preparedGateSupersessionGeneration,
+    renderEffectProposalsKernel,
+ )
 import HostBootstrap.Lift.Context (
     LiftContext,
     LiftLayer (ViaContainer),
@@ -291,22 +312,9 @@ runHarnessRecovery key production descent sendReport =
 harnessConfigAuthorityFromEdge ::
     ReceivedEdge (Harness projectId runId) brokerGeneration ->
     Either Text (HarnessConfigAuthority projectId runId)
-harnessConfigAuthorityFromEdge edge = do
-    fields <- takeFrames 7 (renderAuthenticatedRootScope (receivedEdgeAuthenticatedRootScope edge))
-    case fields of
-        [_domain, _version, _project, "harness", runBytes, _keyDigest, _signature] ->
-            case TextEncoding.decodeUtf8' runBytes of
-                Left _ -> Left "the authenticated Harness scope run is not UTF-8"
-                Right runName -> Right (mintAuthenticatedHarnessConfigAuthority runName)
-        _ -> Left "the authenticated Harness scope capsule differs"
-  where
-    takeFrames :: Int -> ByteString -> Either Text [ByteString]
-    takeFrames 0 trailing
-        | ByteString.null trailing = Right []
-        | otherwise = Left "the authenticated Harness scope capsule has trailing bytes"
-    takeFrames count raw = do
-        (field, trailing) <- either (Left . Text.pack . handoffErrorMessage) Right (takeHandoffFrame raw)
-        (field :) <$> takeFrames (count - 1) trailing
+harnessConfigAuthorityFromEdge edge =
+    mintAuthenticatedHarnessConfigAuthority
+        <$> harnessScopeCapsuleRun (renderAuthenticatedRootScope (receivedEdgeAuthenticatedRootScope edge))
 
 runProductionRecovery ::
     (ProjectCfg cfg) =>
@@ -349,28 +357,28 @@ runScopedRecovery key finalized descent sendReport =
                 if packageAdapter /= adapter
                     then pure (Left "reverse child: the verified adapter differs from its package")
                     else case TextEncoding.decodeUtf8' childConfig of
-                      -- A lenient decode would replace invalid bytes before the codec saw them.
-                      Left _ -> pure (Left "reverse child: the child config is not UTF-8")
-                      Right configText -> do
-                        decoded <-
-                            tryAny
-                                ( decodeProjectCodecWithSettings
-                                    (finalizedProjectCodec finalized)
-                                    Dhall.defaultInputSettings
-                                    configText
-                                )
-                        case decoded of
-                            Left _ -> pure (Left "reverse child: the installed codec rejected the child config")
-                            Right value
-                                | renderScopedProjectConfigBytes (finalizedProjectCodec finalized) value /= childConfig ->
-                                    pure (Left "reverse child: the child config is not canonical")
-                                | otherwise -> do
-                                    admitted <-
-                                        withValidatedConfig
-                                            (finalizedProjectCodec finalized)
-                                            value
-                                            (\_wire config -> admitReverse key finalized edge verb adapter config sendReport)
-                                    pure $ either (Left . Text.pack) id admitted
+                        -- A lenient decode would replace invalid bytes before the codec saw them.
+                        Left _ -> pure (Left "reverse child: the child config is not UTF-8")
+                        Right configText -> do
+                            decoded <-
+                                tryAny
+                                    ( decodeProjectCodecWithSettings
+                                        (finalizedProjectCodec finalized)
+                                        Dhall.defaultInputSettings
+                                        configText
+                                    )
+                            case decoded of
+                                Left _ -> pure (Left "reverse child: the installed codec rejected the child config")
+                                Right value
+                                    | renderScopedProjectConfigBytes (finalizedProjectCodec finalized) value /= childConfig ->
+                                        pure (Left "reverse child: the child config is not canonical")
+                                    | otherwise -> do
+                                        admitted <-
+                                            withValidatedConfig
+                                                (finalizedProjectCodec finalized)
+                                                value
+                                                (\_wire config -> admitReverse key finalized edge verb adapter config sendReport)
+                                        pure $ either (Left . Text.pack) id admitted
 
 {- | Interpret the shipped recovery-observation act in an operation's own frame.
 
@@ -389,9 +397,10 @@ interpretShippedRecoveryObservation ::
     IO (Maybe (Either Text ByteString))
 interpretShippedRecoveryObservation finalized raw
     | not (isRecoveryObservationRequestKernel raw) = pure Nothing
-    | otherwise = Just <$> case readRecoveryObservationRequestKernel raw of
-        Left failure -> pure (Left ("recovery observation: " <> failure))
-        Right request -> observe request
+    | otherwise =
+        Just <$> case readRecoveryObservationRequestKernel raw of
+            Left failure -> pure (Left ("recovery observation: " <> failure))
+            Right request -> observe request
   where
     observe request@(RecoveryObservationRequest _ _ _ _ _ _ _ _ _ _ _ childConfig) =
         case TextEncoding.decodeUtf8' childConfig of
@@ -802,25 +811,32 @@ drive key runtime link host finalized config plan current carrier planDigest loc
         Nothing -> True
         Just _ -> False
     frameName = Context.currentFrame (cfgContext (validatedConfigValue config))
-    requestNext = sendExecutorRequest executor FrameNextNode $ \exactRequest signed ->
+    requestNext = case nextRequestFamily of
+        Left failure -> pure (Left failure)
+        Right family -> sendExecutorRequest executor family receiveNext
+
+    nextRequestFamily = case drop (length completed) local of
+        (_, _, planned) : _ ->
+            case LifecyclePlan.preflightDeclaredPlannedStepKernel planned host of
+                Nothing -> Right FrameNextNode
+                Just proposed -> do
+                    effect <- proposed
+                    pure (LifecyclePlan.withPlannedEffectProposalKernel effect (\_ _ -> FrameNextNodeEffect))
+        [] -> Right FrameNextNode
+
+    receiveNext exactRequest signed =
         case responseView key exactRequest signed of
             Left failure -> pure (Left failure)
             Right ("prepared", nodeBytes) ->
                 case TextEncoding.decodeUtf8' nodeBytes of
                     Left _ -> pure (Left "forward child: Prepared names a non-UTF-8 operation")
                     Right operation ->
-                        withExecutedFrameNodeKernel executor key exactRequest signed (runLocal operation) $ \observation ->
-                            withAdvancedFrameExecutorKernel executor key exactRequest signed $ \prepared ->
-                                sendExecutorRequest prepared (FrameSettleNode observation) $ \settleRequest settled ->
-                                    case responseView key settleRequest settled of
-                                        Right ("settled", _) ->
-                                            withAdvancedFrameExecutorKernel prepared key settleRequest settled $ \advanced ->
-                                                case nodeObservationFailure observation of
-                                                    Left failure -> pure (Left failure)
-                                                    Right observedFailure ->
-                                                        drive key runtime link host finalized config plan current carrier planDigest local (operation : completed) descended observedFailure advanced sendReport
-                                        Right (family, _) -> unexpected "settle-node" family
-                                        Left failure -> pure (Left failure)
+                        withVerifiedFramePreparedGatesKernel executor key exactRequest signed Nothing $ \packages ->
+                            withAdvancedFrameExecutorKernel executor key exactRequest signed $ \prepared -> do
+                                continuation <- newMVar (prepared, packages)
+                                withExecutedFrameNodeKernel executor key exactRequest signed (runLocal operation continuation) $ \observation -> do
+                                    (latest, _) <- readMVar continuation
+                                    settleLocal latest operation observation
             Right ("descend", body) ->
                 withAdvancedFrameExecutorKernel executor key exactRequest signed $ \descending -> do
                     nested <- runNested body
@@ -843,27 +859,93 @@ drive key runtime link host finalized config plan current carrier planDigest loc
                     sendExecutorRequest completedFrame FrameReceiptConfirm $ \receiptRequest receipt ->
                         case responseView key receiptRequest receipt of
                             Right ("receipt-recorded", _) ->
-                                sendReport report >>= \sent -> pure $
-                                    either (Left . Text.pack . receiverErrorMessage) (const (maybe (Right ()) Left failed)) sent
+                                sendReport report >>= \sent ->
+                                    pure $
+                                        either (Left . Text.pack . receiverErrorMessage) (const (maybe (Right ()) Left failed)) sent
                             Right (family, _) -> unexpected "receipt-confirm" family
                             Left failure -> pure (Left failure)
             Right ("refused", detail) -> pure (Left ("forward child: root refused CloseFrame: " <> decode detail))
             Right (family, _) -> unexpected "close-frame" family
             Left failure -> pure (Left failure)
 
-    sendExecutorRequest activeExecutor family continuation = do
+    settleLocal prepared operation observation =
+        sendExecutorRequest prepared (FrameSettleNode observation) $ \settleRequest settled ->
+            case responseView key settleRequest settled of
+                Right ("settled", _) ->
+                    withAdvancedFrameExecutorKernel prepared key settleRequest settled $ \advanced ->
+                        case nodeObservationFailure observation of
+                            Left failure -> pure (Left failure)
+                            Right observedFailure ->
+                                drive key runtime link host finalized config plan current carrier planDigest local (operation : completed) descended observedFailure advanced sendReport
+                Right (family, _) -> unexpected "settle-node" family
+                Left failure -> pure (Left failure)
+
+    sendExecutorRequest ::
+        FrameExecutor requestScope requestPlan requestGeneration requestCatalog requestFrame requestSession VerbUp ->
+        FrameRequest ->
+        (ByteString -> ByteString -> IO (Either Text result)) ->
+        IO (Either Text result)
+    sendExecutorRequest activeExecutor family continue = do
         nonce <- freshNonce
         withFrameExecutorRequestKernel activeExecutor family nonce $ \exactRequest -> do
             answered <- carryRaw key link exactRequest
-            either (pure . Left) (continuation exactRequest) answered
+            either (pure . Left) (continue exactRequest) answered
 
-    runLocal operation node own projected runtimeCarrier _predecessor =
+    prepareSuccessor resources continuation prior phase digest =
+        modifyMVarMasked continuation $ \state@(prepared, retained) ->
+            case [package | (gate, package) <- retained, gate == prior] of
+                [package] -> do
+                    let operation = preparedGateOperation prior
+                    observationResource <- case preparedGateEffect prior of
+                        Just (GateUnknownPhase currentPhase, _)
+                            | currentPhase == effectBindingPendingPhase ->
+                                pure (Right Nothing)
+                        _ -> (\carried -> settlementFor carried operation) <$> readCarriedResources resources
+                    let successorBody = do
+                            settlement <- observationResource
+                            observation <-
+                                renderRootedNodeObservationKernel
+                                    (RootedNodeObservation operation True "" [RootedProjectedObservation operation True settlement])
+                            proposal <- renderEffectProposalsKernel [(GateOperationKey operation, GateUnknownPhase phase, GateCallDigest digest)]
+                            renderRootedEffectSuccessorBodyKernel (childConfigDigest package) observation proposal
+                    advanced <- case successorBody of
+                        Left failure -> pure (Left failure)
+                        Right body ->
+                            sendExecutorRequest prepared (FrameSettleNode body) $ \request response ->
+                                withVerifiedFramePreparedGatesKernel prepared key request response (Just retained) $ \updated ->
+                                    case [gate | (gate, _) <- updated, preparedGateOperation gate == operation] of
+                                        [successor]
+                                            | preparedGateFence successor == preparedGateFence prior
+                                            , preparedGateSupersessionGeneration successor == preparedGateSupersessionGeneration prior
+                                            , preparedGateAttempt successor > preparedGateAttempt prior
+                                            , preparedGateJournalVersion successor > preparedGateJournalVersion prior ->
+                                                withAdvancedFrameExecutorKernel prepared key request response $ \next ->
+                                                    pure (Right (next, updated, successor))
+                                        _ -> pure (Left "forward child: the signed successor does not advance the live gate")
+                    pure $ case advanced of
+                        Left failure -> (state, Left failure)
+                        Right (next, updated, successor) -> ((next, updated), Right successor)
+                _ -> pure (state, Left "forward child: the effect successor has a stale gate")
+
+    settlementFor resources operation =
+        case filter ((== operation) . carriedResourceKey) resources of
+            [] -> Right Nothing
+            [resource] -> case carriedResourceSettlement resource of
+                Nothing -> Left "forward child: managed resource has no durable settlement"
+                Just value -> Right (Just value)
+            _ -> Left "forward child: duplicate carried resource settlement"
+
+    runLocal operation continuation node own projected runtimeCarrier _predecessor =
         case [(step, planned) | (candidate, step, planned) <- local, candidate == node] of
             [(step, planned)] -> do
                 stepRuntime <- newStepRuntime runtimeCarrier
                 setStepRuntimeOwnGate stepRuntime own
                 mapM_ (openStepRuntimeGate stepRuntime) projected
-                result <- tryAny (runStep step (stepExecutionFor plan host stepRuntime planned))
+                let execution =
+                        installStepEffectSuccessorKernel
+                            (prepareSuccessor runtimeCarrier continuation)
+                            (stepExecutionFor plan host stepRuntime planned)
+                result <- tryAny (runStep step execution)
                 let (succeeded, detail) = case result of
                         Right observed -> (observationSucceeded observed, observationDetail observed)
                         Left exception -> case fromException exception of
@@ -872,22 +954,15 @@ drive key runtime link host finalized config plan current carrier planDigest loc
                 taken <- stepRuntimeTakenGates stepRuntime
                 available <- stepRuntimeOpenGates stepRuntime
                 resources <- readCarriedResources runtimeCarrier
-                let settlementFor resourceKey =
-                        case filter ((== resourceKey) . carriedResourceKey) resources of
-                            [] -> Right Nothing
-                            [resource] -> case carriedResourceSettlement resource of
-                                Nothing -> Left "forward child: managed resource has no durable settlement"
-                                Just value -> Right (Just value)
-                            _ -> Left "forward child: duplicate carried resource settlement"
-                    evidence projectionKey =
+                let evidence projectionKey =
                         let takenMatches = filter ((== projectionKey) . preparedGateOperation) taken
                             availableMatches = filter ((== projectionKey) . preparedGateOperation) available
                          in case (takenMatches, availableMatches) of
-                                ([_], []) -> RootedProjectedObservation projectionKey True <$> settlementFor projectionKey
+                                ([_], []) -> RootedProjectedObservation projectionKey True <$> settlementFor resources projectionKey
                                 ([], [_]) -> Right (RootedProjectedObservation projectionKey False Nothing)
                                 _ -> Left "forward child: projected gate state does not match the node"
                 pure $ do
-                    ownSettlement <- settlementFor operation
+                    ownSettlement <- settlementFor resources operation
                     projectedEvidence <- traverse evidence (executionNodeProjectedKeys node)
                     let ownEvidence = RootedProjectedObservation operation True ownSettlement
                     renderRootedNodeObservationKernel
@@ -967,14 +1042,14 @@ responseView :: ProjectVerificationKey -> ByteString -> ByteString -> Either Tex
 responseView key request signed = do
     response <- either (Left . Text.pack . handoffErrorMessage) Right (withVerifiedRootedLifecycleResponse key request signed id)
     pure
-        ( withRootedLifecycleResponseKernel
+        ( withCheckedRootedLifecycleResponseKernel
             response
             (\_ _ _ _ _ _ -> ("opened", ByteString.empty))
             (\_ _ _ _ _ _ node _ _ _ _ -> ("prepared", node))
             (\_ _ _ _ _ _ body _ -> ("descend", body))
             (\_ _ _ _ _ _ body _ -> ("settled", body))
             (\_ _ _ _ _ _ body _ -> ("frame-complete", body))
-            (\_ _ _ _ _ _ completion _ -> ("receipt-recorded", TextEncoding.encodeUtf8 completion))
+            (\_ _ _ _ _ _ completion _ -> ("receipt-recorded", TextEncoding.encodeUtf8 (predecessorDigestText completion)))
             (\_ _ _ _ _ _ detail _ -> ("refused", TextEncoding.encodeUtf8 detail))
         )
 

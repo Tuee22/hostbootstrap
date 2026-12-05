@@ -45,14 +45,14 @@ import HostBootstrap.Effect.Interpreter (interpretHostCommand)
 import HostBootstrap.Effect.Run (CapturedRun (capturedExit, capturedStderr, capturedStdout))
 import HostBootstrap.Effect.Vocabulary (hostCommand)
 import HostBootstrap.Handoff.Transaction (withFrameChildTransaction)
-import HostBootstrap.HostTool (HostTool (Kubectl))
-import System.Directory (doesFileExist)
-import System.Exit (ExitCode (ExitSuccess))
 import HostBootstrap.HostConfig (HostConfig, buildHostConfig)
+import HostBootstrap.HostTool (HostTool (Kubectl))
 import HostBootstrap.Lift (LiftContext, SelfRef)
 import HostBootstrap.Network.Port (mkPort)
 import HostBootstrap.Substrate (detect)
 import HostBootstrap.Substrate.Provider (ProviderCapability, providerCapabilityLiftContext)
+import System.Directory (doesFileExist)
+import System.Exit (ExitCode (ExitSuccess))
 import qualified System.FilePath.Posix as Posix
 import Text.Read (readMaybe)
 
@@ -206,8 +206,9 @@ decodeField label bytes = case TextEncoding.decodeUtf8' bytes of
 -- ---------------------------------------------------------------------------
 -- Read-only cluster object observation
 
--- | The closed set of objects a root may observe in a cluster frame: a workload,
--- or a namespace, whose UID identifies the cluster that created it.
+{- | The closed set of objects a root may observe in a cluster frame: a workload,
+or a namespace, whose UID identifies the cluster that created it.
+-}
 data ClusterObjectKind = ClusterDeployment | ClusterStatefulSet | ClusterNamespace
     deriving (Eq, Show)
 
@@ -251,11 +252,12 @@ decodeShippedClusterObjectRequest raw
                 stateDirectory <- Text.unpack <$> decodeObjectField "state directory" stateBytes
                 cluster <- Text.unpack <$> decodeObjectField "cluster name" clusterBytes
                 namespace <- decodeObjectField "namespace" namespaceBytes
-                kind <- decodeObjectField "kind" kindBytes >>= \case
-                    "deployment" -> Right ClusterDeployment
-                    "statefulset" -> Right ClusterStatefulSet
-                    "namespace" -> Right ClusterNamespace
-                    _ -> Left "the cluster object kind is outside the closed set"
+                kind <-
+                    decodeObjectField "kind" kindBytes >>= \case
+                        "deployment" -> Right ClusterDeployment
+                        "statefulset" -> Right ClusterStatefulSet
+                        "namespace" -> Right ClusterNamespace
+                        _ -> Left "the cluster object kind is outside the closed set"
                 name <- decodeObjectField "name" nameBytes
                 validateObjectRequest stateDirectory cluster namespace name
                 Right (stateDirectory, cluster, namespace, kind, name)
@@ -288,18 +290,29 @@ observeClusterObject cfg stateDirectory cluster namespace kind name =
             if not present
                 then pure (Left "the cluster kubeconfig is absent")
                 else do
-                    answer <- interpretHostCommand cfg (hostCommand Kubectl
-                        [ "--kubeconfig", kubeconfig, "get", Text.unpack (kindText kind <> "/" <> name)
-                        , "--namespace", Text.unpack namespace
-                        , "-o", "jsonpath={.metadata.uid} {.metadata.resourceVersion}"
-                        ])
+                    answer <-
+                        interpretHostCommand
+                            cfg
+                            ( hostCommand
+                                Kubectl
+                                [ "--kubeconfig"
+                                , kubeconfig
+                                , "get"
+                                , Text.unpack (kindText kind <> "/" <> name)
+                                , "--namespace"
+                                , Text.unpack namespace
+                                , "-o"
+                                , "jsonpath={.metadata.uid} {.metadata.resourceVersion}"
+                                ]
+                            )
                     pure $ case answer of
                         Left failure -> Left (Text.take 512 (Text.pack failure))
                         Right captured
                             | capturedExit captured /= ExitSuccess -> Left "the cluster object is absent or the query failed"
                             | not (null (capturedStderr captured)) -> Left "the cluster object query answered on its diagnostic stream"
                             | [uid, version] <- words (capturedStdout captured)
-                            , validObjectToken (Text.pack uid), validObjectToken (Text.pack version) ->
+                            , validObjectToken (Text.pack uid)
+                            , validObjectToken (Text.pack version) ->
                                 Right (ClusterObjectIdentity (Text.pack uid) (Text.pack version))
                             | otherwise -> Left "the cluster object identity is not one bounded line"
 
@@ -335,9 +348,10 @@ validateObjectRequest stateDirectory cluster namespace name = do
     validateRequest stateDirectory cluster "object"
     if not (validKubernetesName namespace)
         then Left "the cluster object namespace is not a DNS label"
-        else if not (validKubernetesName name)
-            then Left "the cluster object name is not a DNS label"
-            else Right ()
+        else
+            if not (validKubernetesName name)
+                then Left "the cluster object name is not a DNS label"
+                else Right ()
 
 validKubernetesName :: Text -> Bool
 validKubernetesName value =
@@ -349,7 +363,8 @@ validKubernetesName value =
 
 validObjectToken :: Text -> Bool
 validObjectToken value =
-    not (Text.null value) && Text.length value <= 128
+    not (Text.null value)
+        && Text.length value <= 128
         && Text.all (\character -> character > ' ' && character < '\DEL') value
 
 decodeObjectField :: Text -> ByteString -> Either Text Text

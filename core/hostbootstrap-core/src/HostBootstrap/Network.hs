@@ -48,6 +48,7 @@ module HostBootstrap.Network (
     reachabilityClientScope,
     reachabilityEndpointScope,
     reachableFrom,
+    decideReachability,
 
     -- * Ports
     Port,
@@ -60,6 +61,10 @@ module HostBootstrap.Network (
     exposurePort,
     exposureService,
     exposureRuntimeIdentity,
+    RelayIdentity (..),
+    ClusterGeneration (..),
+    OwnershipOperation (..),
+    RuntimeIdentity (..),
     resolvedHostExposure,
     resolvedVmExposure,
     clusterServiceExposure,
@@ -69,48 +74,23 @@ module HostBootstrap.Network (
 )
 where
 
-import Data.Char (isSpace)
+import Data.Char (isDigit, isSpace)
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import Data.Word (Word64)
 import HostBootstrap.Cluster.Backend (
+    ClusterGeneration (..),
+    OwnershipOperation (..),
+    RelayIdentity (..),
     ResolvedExposure,
-    resolvedExposureClusterGeneration,
+    RuntimeIdentity (..),
     resolvedExposureHostPort,
     resolvedExposureListenAddress,
-    resolvedExposureOwnershipOperation,
-    resolvedExposureRelayIdentity,
+    resolvedExposureRuntimeIdentity,
     resolvedExposureService,
  )
 import HostBootstrap.Network.Port (Port, mkPort, portNumber)
-
-{- | Where a network name resolves. The three scopes the composition chain
-actually crosses (§ U): the metal host, a provider VM guest, and the inside of
-the cluster.
--}
-data NetworkScope
-    = -- | resolvable on the machine running the project binary
-      HostLocal
-    | -- | resolvable inside the provider VM guest
-      VmLocal
-    | -- | resolvable only from inside the cluster network
-      ClusterOnly
-    deriving (Eq, Show)
-
--- | A term-level tag for a scope, so a value can report its own index.
-data ScopeName (scope :: NetworkScope) where
-    HostLocalName :: ScopeName 'HostLocal
-    VmLocalName :: ScopeName 'VmLocal
-    ClusterOnlyName :: ScopeName 'ClusterOnly
-
-deriving instance Eq (ScopeName scope)
-
-deriving instance Show (ScopeName scope)
-
-scopeNameOf :: ScopeName scope -> NetworkScope
-scopeNameOf HostLocalName = HostLocal
-scopeNameOf VmLocalName = VmLocal
-scopeNameOf ClusterOnlyName = ClusterOnly
+import HostBootstrap.Network.Scope (NetworkScope (..), ScopeName (..), scopeNameOf)
 
 data NetworkError
     = -- | the authority text is empty, whitespace-bearing, or scheme-bearing
@@ -139,25 +119,29 @@ endpointScope (Endpoint name _) = scopeNameOf name
 
 mkEndpoint :: ScopeName scope -> Text -> Either NetworkError (Endpoint scope)
 mkEndpoint name authority
-    | Text.null trimmed =
-        Left (InvalidEndpointAuthority authority "an endpoint authority must not be empty")
-    | Text.any isSpace trimmed =
-        Left (InvalidEndpointAuthority authority "an endpoint authority must not contain whitespace")
-    | "://" `Text.isInfixOf` trimmed =
-        Left
-            ( InvalidEndpointAuthority
-                authority
-                "an endpoint authority is host:port, not a URL with a scheme"
-            )
-    | "/" `Text.isInfixOf` trimmed =
-        Left
-            ( InvalidEndpointAuthority
-                authority
-                "an endpoint authority carries no path"
-            )
-    | otherwise = Right (Endpoint name trimmed)
+    | Text.null authority =
+        invalid "an endpoint authority must not be empty"
+    | Text.strip authority /= authority =
+        invalid "an endpoint authority must not carry surrounding whitespace"
+    | Text.any isSpace authority =
+        invalid "an endpoint authority must not contain whitespace"
+    | "://" `Text.isInfixOf` authority =
+        invalid "an endpoint authority is host:port, not a URL with a scheme"
+    | "/" `Text.isInfixOf` authority =
+        invalid "an endpoint authority carries no path"
+    | otherwise = case Text.splitOn ":" authority of
+        [host] -> nonEmptyHost host
+        [host, port] -> nonEmptyHost host >> admittedPort port
+        _ -> invalid "an endpoint authority has at most one colon, before its port"
   where
-    trimmed = Text.strip authority
+    invalid = Left . InvalidEndpointAuthority authority
+    nonEmptyHost host
+        | Text.null host = invalid "an endpoint authority must name a host"
+        | otherwise = Right (Endpoint name authority)
+    admittedPort port
+        | Text.null port || not (Text.all isDigit port) = invalid "an endpoint port must be decimal digits"
+        | Just _ <- mkPort (read (Text.unpack port)) = Right (Endpoint name authority)
+        | otherwise = invalid "an endpoint port must be within 1..65535"
 
 -- | An in-cluster address, e.g. a @.svc@ Service DNS name.
 clusterOnlyEndpoint :: Text -> Either NetworkError (Endpoint 'ClusterOnly)
@@ -189,12 +173,13 @@ clusterOnlyClient = NetworkClient ClusterOnlyName
 {- | The closed relation "a client in @client@ can reach an endpoint in
 @endpoint@".
 
-Every legal pair is a constructor and there are no others. The absent case is
-the point of the module: there is no @HostReachesCluster@, because a host-local
-client genuinely cannot resolve an in-cluster Service name. A cluster client can
-reach a host-published port (through the node's loopback mapping), and a VM
-client can reach both its own guest addresses and the cluster it hosts, but
-never the reverse of the forbidden pair.
+Every legal pair is a constructor and there are no others: 'HostReachesHost',
+'VmReachesVm', 'VmReachesCluster', and 'ClusterReachesCluster'. The five absent
+pairs are the point of the module: host to cluster, host to VM, VM to host,
+cluster to host, and cluster to VM are all unreachable. In particular there is no
+@HostReachesCluster@, because a host-local client genuinely cannot resolve an
+in-cluster Service name, and no constructor lets a cluster client reach a
+host-local endpoint.
 -}
 data Reachability (client :: NetworkScope) (endpoint :: NetworkScope) where
     HostReachesHost :: Reachability 'HostLocal 'HostLocal
@@ -218,15 +203,33 @@ reachabilityEndpointScope VmReachesVm = VmLocal
 reachabilityEndpointScope VmReachesCluster = ClusterOnly
 reachabilityEndpointScope ClusterReachesCluster = ClusterOnly
 
+{- | The decision behind the relation: a witness for each of the four legal pairs and
+'Nothing' for the five absent ones. All nine clauses are written out with no
+wildcard, so adding a scope is a compile error here rather than a silent
+'Nothing'.
+-}
+decideReachability :: ScopeName client -> ScopeName endpoint -> Maybe (Reachability client endpoint)
+decideReachability HostLocalName HostLocalName = Just HostReachesHost
+decideReachability HostLocalName VmLocalName = Nothing
+decideReachability HostLocalName ClusterOnlyName = Nothing
+decideReachability VmLocalName HostLocalName = Nothing
+decideReachability VmLocalName VmLocalName = Just VmReachesVm
+decideReachability VmLocalName ClusterOnlyName = Just VmReachesCluster
+decideReachability ClusterOnlyName HostLocalName = Nothing
+decideReachability ClusterOnlyName VmLocalName = Nothing
+decideReachability ClusterOnlyName ClusterOnlyName = Just ClusterReachesCluster
+
 {- | The term-level view of the same relation, for rendering and diagnostics.
-It agrees with the GADT by construction: every 'True' pair has a constructor.
+It is defined through 'decideReachability', so the two views cannot drift.
 -}
 reachableFrom :: NetworkScope -> NetworkScope -> Bool
-reachableFrom HostLocal HostLocal = True
-reachableFrom VmLocal VmLocal = True
-reachableFrom VmLocal ClusterOnly = True
-reachableFrom ClusterOnly ClusterOnly = True
-reachableFrom _ _ = False
+reachableFrom client endpoint =
+    withScopeName client $ \c -> withScopeName endpoint $ \e -> isJust (decideReachability c e)
+
+withScopeName :: NetworkScope -> (forall scope. ScopeName scope -> result) -> result
+withScopeName HostLocal use = use HostLocalName
+withScopeName VmLocal use = use VmLocalName
+withScopeName ClusterOnly use = use ClusterOnlyName
 
 {- | A published endpoint plus the port it is published on. An exposure is how a
 scope is *made* reachable; it does not by itself grant reachability from another
@@ -237,9 +240,7 @@ data Exposure (network :: NetworkScope) lifecycleScope planId clusterId service 
         Endpoint network ->
         Port ->
         Text ->
-        Text ->
-        Word64 ->
-        Text ->
+        RuntimeIdentity ->
         Exposure network lifecycleScope planId clusterId service
     ClusterServiceExposure ::
         Endpoint 'ClusterOnly ->
@@ -256,15 +257,15 @@ instance Show (Exposure network lifecycleScope planId clusterId service) where
         "Exposure " ++ show (exposureEndpoint exposure) ++ " " ++ show (exposurePort exposure)
 
 exposureEndpoint :: Exposure network lifecycleScope planId clusterId service -> Endpoint network
-exposureEndpoint (ResolvedLocalExposure endpoint _ _ _ _ _) = endpoint
+exposureEndpoint (ResolvedLocalExposure endpoint _ _ _) = endpoint
 exposureEndpoint (ClusterServiceExposure endpoint _ _) = endpoint
 
 exposurePort :: Exposure network lifecycleScope planId clusterId service -> Port
-exposurePort (ResolvedLocalExposure _ port _ _ _ _) = port
+exposurePort (ResolvedLocalExposure _ port _ _) = port
 exposurePort (ClusterServiceExposure _ port _) = port
 
 exposureService :: Exposure network lifecycleScope planId clusterId service -> Text
-exposureService (ResolvedLocalExposure _ _ service _ _ _) = service
+exposureService (ResolvedLocalExposure _ _ service _) = service
 exposureService (ClusterServiceExposure _ _ service) = service
 
 {- | The runtime identity retained by a local exposure. Cluster-only service
@@ -272,9 +273,8 @@ addresses need no relay and therefore return 'Nothing'.
 -}
 exposureRuntimeIdentity ::
     Exposure network lifecycleScope planId clusterId service ->
-    Maybe (Text, Word64, Text)
-exposureRuntimeIdentity (ResolvedLocalExposure _ _ _ relay generation operation) =
-    Just (relay, generation, operation)
+    Maybe RuntimeIdentity
+exposureRuntimeIdentity (ResolvedLocalExposure _ _ _ identity) = Just identity
 exposureRuntimeIdentity (ClusterServiceExposure _ _ _) = Nothing
 
 resolvedHostExposure ::
@@ -302,9 +302,7 @@ resolvedLocalExposure network resolved =
         )
         (resolvedExposureHostPort resolved)
         (resolvedExposureService resolved)
-        (resolvedExposureRelayIdentity resolved)
-        (resolvedExposureClusterGeneration resolved)
-        (resolvedExposureOwnershipOperation resolved)
+        (resolvedExposureRuntimeIdentity resolved)
 
 -- | An in-cluster Service exposure.
 clusterServiceExposure ::

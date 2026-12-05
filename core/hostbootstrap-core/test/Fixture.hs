@@ -42,6 +42,9 @@ module Fixture (
     initArgsFor,
     projectInit,
     fixtureExecutableName,
+    checkedRootedRequest,
+    checkedRootedBodyRequest,
+    checkedRootedOpened,
     withFixtureInstalledProject,
     withFixtureProjectRoot,
     withFixtureProjectPlan,
@@ -65,15 +68,18 @@ module Fixture (
 where
 
 import Control.Monad (foldM, forM_, unless, when)
+import Data.ByteString (ByteString)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
+import Data.Word (Word64)
 import Dhall (FromDhall, ToDhall)
 import Expect (expectRight)
 import GHC.Generics (Generic)
 import HostBootstrap.Authority (InstalledProjectIdentity, VerbUp)
 import qualified HostBootstrap.Authority as Authority
 import qualified HostBootstrap.Authority.ProjectPlan as ProjectAuthority
+import qualified HostBootstrap.CLI as CLI
 import HostBootstrap.Cluster.Budget (BudgetCfg (..))
 import HostBootstrap.Config.Class (
     ConfigAssembly,
@@ -101,22 +107,23 @@ import HostBootstrap.Dhall.Gen (
     renderValue,
     requireCodecWitness,
  )
+import qualified HostBootstrap.Handoff.Rooted as Rooted
 import HostBootstrap.Harness (VariantId, mkTestMatrix, mkVariantId, runWithOwnedRun, variantDraft)
 import HostBootstrap.Harness.Ownership (
+    DataParent (..),
+    SiblingDirectory (..),
     protectedProjectRunOwnership,
     withOwnedHarnessRoot,
  )
-import qualified HostBootstrap.CLI as CLI
 import qualified HostBootstrap.Lifecycle.Context as LifecycleContext
 import HostBootstrap.Lifecycle.Mode (
     AcquisitionJournal,
     LifecycleCursor,
     LifecycleProfile,
-    ProductionRoot,
     ProductionInvocationClose (..),
-    completeProductionInvocation,
+    ProductionRoot,
     closeCompletedProductionInvocation,
-    mkInvocationCloseKey,
+    completeProductionInvocation,
     harnessActiveMode,
     harnessRootAuthority,
     harnessRootHarnessAuthority,
@@ -124,13 +131,14 @@ import HostBootstrap.Lifecycle.Mode (
     harnessRootRunId,
     harnessRootUnboundLease,
     lifecycleCursorFrame,
+    mkInvocationCloseKey,
     productionActiveMode,
     productionRootAuthority,
     productionRootModeLease,
     productionRootUnboundLease,
-    withHarnessLifecycleProfile,
     withAcquisitionJournal,
     withExecuteLifecycleCursor,
+    withHarnessLifecycleProfile,
     withLifecycleCursor,
     withProductionLifecycleProfile,
     withProductionRoot,
@@ -196,8 +204,8 @@ withFixtureHarnessAuthority use =
                         ( protectedProjectRunOwnership
                             project
                             canonicalRoot
-                            root
-                            (root </> ".test_data")
+                            (SiblingDirectory root)
+                            (DataParent (root </> ".test_data"))
                         )
                         ( \owned ->
                             withOwnedHarnessRoot owned $ \_store _project harnessRoot _closeControl ->
@@ -294,37 +302,51 @@ withFixtureRootChainEvidenceScope build use =
                     let rootAuthority = productionRootAuthority production
                         unbound = productionRootUnboundLease production
                         graph = build store (StepFrame (T.unpack frameId) "Host orchestrator")
-                    profileAction <- expectRight =<< withProductionLifecycleProfile
-                        (Authority.rootScopeAuthority rootAuthority)
-                        (productionActiveMode (productionRootModeLease production))
-                        unbound
-                        ( \profile -> withProductionProjectCodec @ProjectConfig $ \codec -> do
-                            validated <- withValidatedConfig codec value $ \_wire config -> do
-                                drafts <- expectRight (planDraftsFromValidatedBuilder root config (\_ _ -> Right graph))
-                                planAction <- expectRight $ withProjectPlan profile root config drafts $ \plan -> do
-                                    persisted <- withPersistedPlanSnapshot rootAuthority unbound plan $ \verified bound binding lease _ -> do
-                                        contextual <- LifecycleContext.withValidatedLifecycleContext root store plan exactContext $ \lifecycleContext -> do
-                                            frameAction <- expectRight $ withCurrentFrame plan exactContext $ \_ frame _ -> do
-                                                unless (projectFrameId frame == frameId) (fail "the public root frame changed its semantic identity")
-                                                journaled <- withAcquisitionJournal rootAuthority lease bound binding plan $ \journal -> do
-                                                    cursored <- withLifecycleCursor journal frame Authority.ProjectUp Authority.Prepare $ \prepareCursor -> do
-                                                        executed <- withExecuteLifecycleCursor prepareCursor $ \cursor -> do
-                                                            -- The public frame openers have equal checked semantic
-                                                            -- identity and fresh skolems. Align only that phantom;
-                                                            -- the real root gate revalidates every retained value.
-                                                            let aligned = alignFixtureRootCursorFrame cursor
-                                                            authority <- expectRight =<< ProjectAuthority.authorizeRootProject
-                                                                rootAuthority Authority.ProjectUp verified bound binding lease plan journal aligned lifecycleContext project
-                                                            use store root profile codec value plan journal authority aligned
-                                                        expectRight executed
-                                                    expectRight cursored
-                                                expectRight journaled
-                                            frameAction
-                                        expectRight contextual
-                                    expectRight persisted
-                                planAction
-                            expectRight validated
-                        )
+                    profileAction <-
+                        expectRight
+                            =<< withProductionLifecycleProfile
+                                (Authority.rootScopeAuthority rootAuthority)
+                                (productionActiveMode (productionRootModeLease production))
+                                unbound
+                                ( \profile -> withProductionProjectCodec @ProjectConfig $ \codec -> do
+                                    validated <- withValidatedConfig codec value $ \_wire config -> do
+                                        drafts <- expectRight (planDraftsFromValidatedBuilder root config (\_ _ -> Right graph))
+                                        planAction <- expectRight $ withProjectPlan profile root config drafts $ \plan -> do
+                                            persisted <- withPersistedPlanSnapshot rootAuthority unbound plan $ \verified bound binding lease _ -> do
+                                                contextual <- LifecycleContext.withValidatedLifecycleContext root store plan exactContext $ \lifecycleContext -> do
+                                                    frameAction <- expectRight $ withCurrentFrame plan exactContext $ \_ frame _ -> do
+                                                        unless (projectFrameId frame == frameId) (fail "the public root frame changed its semantic identity")
+                                                        journaled <- withAcquisitionJournal rootAuthority lease bound binding plan $ \journal -> do
+                                                            cursored <- withLifecycleCursor journal frame Authority.ProjectUp Authority.Prepare $ \prepareCursor -> do
+                                                                executed <- withExecuteLifecycleCursor prepareCursor $ \cursor -> do
+                                                                    -- The public frame openers have equal checked semantic
+                                                                    -- identity and fresh skolems. Align only that phantom;
+                                                                    -- the real root gate revalidates every retained value.
+                                                                    let aligned = alignFixtureRootCursorFrame cursor
+                                                                    authority <-
+                                                                        expectRight
+                                                                            =<< ProjectAuthority.authorizeRootProject
+                                                                                rootAuthority
+                                                                                Authority.ProjectUp
+                                                                                verified
+                                                                                bound
+                                                                                binding
+                                                                                lease
+                                                                                plan
+                                                                                journal
+                                                                                aligned
+                                                                                lifecycleContext
+                                                                                project
+                                                                    use store root profile codec value plan journal authority aligned
+                                                                expectRight executed
+                                                            expectRight cursored
+                                                        expectRight journaled
+                                                    frameAction
+                                                expectRight contextual
+                                            expectRight persisted
+                                        planAction
+                                    expectRight validated
+                                )
                     result <- profileAction
                     pure (Right result)
                 expectRight opened
@@ -361,48 +383,62 @@ withFixtureRootChainPasses passes build use =
                         let rootAuthority = productionRootAuthority production
                             unbound = productionRootUnboundLease production
                             graph = build store (StepFrame (T.unpack frameId) "Host orchestrator")
-                        profileAction <- expectRight =<< withProductionLifecycleProfile
-                            (Authority.rootScopeAuthority rootAuthority)
-                            (productionActiveMode (productionRootModeLease production))
-                            unbound
-                            ( \profile -> withProductionProjectCodec @ProjectConfig $ \codec -> do
-                                validated <- withValidatedConfig codec value $ \_wire config -> do
-                                    drafts <- expectRight (planDraftsFromValidatedBuilder root config (\_ _ -> Right graph))
-                                    planAction <- expectRight $ withProjectPlan profile root config drafts $ \plan -> do
-                                        persisted <- withPersistedPlanSnapshot rootAuthority unbound plan $ \verified bound binding lease _ -> do
-                                            contextual <- LifecycleContext.withValidatedLifecycleContext root store plan exactContext $ \lifecycleContext -> do
-                                                frameAction <- expectRight $ withCurrentFrame plan exactContext $ \_ frame _ -> do
-                                                    unless (projectFrameId frame == frameId) (fail "the public root frame changed its semantic identity")
-                                                    journaled <- withAcquisitionJournal rootAuthority lease bound binding plan $ \journal -> do
-                                                        cursored <- withLifecycleCursor journal frame Authority.ProjectUp Authority.Prepare $ \prepareCursor -> do
-                                                            executed <- withExecuteLifecycleCursor prepareCursor $ \cursor -> do
-                                                                -- The public frame openers have equal checked semantic
-                                                                -- identity and fresh skolems. Align only that phantom;
-                                                                -- the real root gate revalidates every retained value.
-                                                                let aligned = alignFixtureRootCursorFrame cursor
-                                                                authority <- expectRight =<< ProjectAuthority.authorizeRootProject
-                                                                    rootAuthority Authority.ProjectUp verified bound binding lease plan journal aligned lifecycleContext project
-                                                                use store plan authority aligned
-                                                                checked <- withProtectedEntry store $ \session ->
-                                                                    Right <$> verifyAllSessionsClosed session (stablePlanSnapshotDigest (renderSnapshot plan))
-                                                                closed <- expectRight checked >>= expectRight
-                                                                completed <- expectRight (completeProductionInvocation lease closed)
-                                                                key <- expectRight (mkInvocationCloseKey ("fixture-chain-pass-" <> T.pack (show pass)))
-                                                                ended <- withProtectedEntry store $ \session ->
-                                                                    Right <$> closeCompletedProductionInvocation session project (productionRootModeLease production) completed key
-                                                                closure <- expectRight ended >>= expectRight
-                                                                case closure of
-                                                                    ProductionInvocationCloseCommitted _ -> pure ()
-                                                                    ProductionInvocationCloseUnknown _ -> fail "the fixture invocation close was not acknowledged"
-                                                            expectRight executed
-                                                        expectRight cursored
-                                                    expectRight journaled
-                                                frameAction
-                                            expectRight contextual
-                                        expectRight persisted
-                                    planAction
-                                expectRight validated
-                            )
+                        profileAction <-
+                            expectRight
+                                =<< withProductionLifecycleProfile
+                                    (Authority.rootScopeAuthority rootAuthority)
+                                    (productionActiveMode (productionRootModeLease production))
+                                    unbound
+                                    ( \profile -> withProductionProjectCodec @ProjectConfig $ \codec -> do
+                                        validated <- withValidatedConfig codec value $ \_wire config -> do
+                                            drafts <- expectRight (planDraftsFromValidatedBuilder root config (\_ _ -> Right graph))
+                                            planAction <- expectRight $ withProjectPlan profile root config drafts $ \plan -> do
+                                                persisted <- withPersistedPlanSnapshot rootAuthority unbound plan $ \verified bound binding lease _ -> do
+                                                    contextual <- LifecycleContext.withValidatedLifecycleContext root store plan exactContext $ \lifecycleContext -> do
+                                                        frameAction <- expectRight $ withCurrentFrame plan exactContext $ \_ frame _ -> do
+                                                            unless (projectFrameId frame == frameId) (fail "the public root frame changed its semantic identity")
+                                                            journaled <- withAcquisitionJournal rootAuthority lease bound binding plan $ \journal -> do
+                                                                cursored <- withLifecycleCursor journal frame Authority.ProjectUp Authority.Prepare $ \prepareCursor -> do
+                                                                    executed <- withExecuteLifecycleCursor prepareCursor $ \cursor -> do
+                                                                        -- The public frame openers have equal checked semantic
+                                                                        -- identity and fresh skolems. Align only that phantom;
+                                                                        -- the real root gate revalidates every retained value.
+                                                                        let aligned = alignFixtureRootCursorFrame cursor
+                                                                        authority <-
+                                                                            expectRight
+                                                                                =<< ProjectAuthority.authorizeRootProject
+                                                                                    rootAuthority
+                                                                                    Authority.ProjectUp
+                                                                                    verified
+                                                                                    bound
+                                                                                    binding
+                                                                                    lease
+                                                                                    plan
+                                                                                    journal
+                                                                                    aligned
+                                                                                    lifecycleContext
+                                                                                    project
+                                                                        use store plan authority aligned
+                                                                        checked <- withProtectedEntry store $ \session ->
+                                                                            Right <$> verifyAllSessionsClosed session (stablePlanSnapshotDigest (renderSnapshot plan))
+                                                                        closed <- expectRight checked >>= expectRight
+                                                                        completed <- expectRight (completeProductionInvocation lease closed)
+                                                                        key <- expectRight (mkInvocationCloseKey ("fixture-chain-pass-" <> T.pack (show pass)))
+                                                                        ended <- withProtectedEntry store $ \session ->
+                                                                            Right <$> closeCompletedProductionInvocation session project (productionRootModeLease production) completed key
+                                                                        closure <- expectRight ended >>= expectRight
+                                                                        case closure of
+                                                                            ProductionInvocationCloseCommitted _ -> pure ()
+                                                                            ProductionInvocationCloseUnknown _ -> fail "the fixture invocation close was not acknowledged"
+                                                                    expectRight executed
+                                                                expectRight cursored
+                                                            expectRight journaled
+                                                        frameAction
+                                                    expectRight contextual
+                                                expectRight persisted
+                                            planAction
+                                        expectRight validated
+                                    )
                         result <- profileAction
                         pure (Right result)
                     expectRight opened
@@ -438,10 +474,12 @@ withFixtureRootChainEvidenceVariants build use =
             alternateValue = value{context = renameFixtureRootFrame alternateFrameId rootContext}
             rootStep = contextInitStep "entry policy root" (StepFrame (T.unpack rootFrameId) "Host orchestrator") (const (pure StepChanged))
             alternateGraph = build store (StepFrame (T.unpack alternateFrameId) "Host orchestrator")
-        childGraph <- expectRight $ mkStepPlan
-            [ descendsVia localContext rootStep
-            , ensureStep "entry-policy-child" "entry policy child" (StepFrame (T.unpack childFrameId) "Harness") (const (pure StepChanged))
-            ]
+        childGraph <-
+            expectRight $
+                mkStepPlan
+                    [ descendsVia localContext rootStep
+                    , ensureStep "entry-policy-child" "entry policy child" (StepFrame (T.unpack childFrameId) "Harness") (const (pure StepChanged))
+                    ]
         childValidated <- withValidatedConfig codec childValue $ \_ childConfig -> do
             childDrafts <- expectRight (planDraftsFromValidatedBuilder root childConfig (\_ _ -> Right childGraph))
             childPlanAction <- expectRight $ withProjectPlan profile root childConfig childDrafts $ \childPlan -> do
@@ -536,14 +574,17 @@ withFixtureProjectPlanPair firstGraph secondGraph use =
                                                     Context.HostOrchestrator
                                         validated <-
                                             withValidatedConfig codec value $ \_wire config -> do
-                                                firstDrafts <- either (fail . show) pure $
-                                                    planDraftsFromValidatedBuilder root config (\_ _ -> Right firstGraph)
-                                                secondDrafts <- either (fail . show) pure $
-                                                    planDraftsFromValidatedBuilder root config (\_ _ -> Right secondGraph)
+                                                firstDrafts <-
+                                                    either (fail . show) pure $
+                                                        planDraftsFromValidatedBuilder root config (\_ _ -> Right firstGraph)
+                                                secondDrafts <-
+                                                    either (fail . show) pure $
+                                                        planDraftsFromValidatedBuilder root config (\_ _ -> Right secondGraph)
                                                 firstAction <- either (fail . show) pure $
                                                     withProjectPlan profile root config firstDrafts $ \first -> do
-                                                        secondAction <- either (fail . show) pure $
-                                                            withProjectPlan profile root config secondDrafts (use first)
+                                                        secondAction <-
+                                                            either (fail . show) pure $
+                                                                withProjectPlan profile root config secondDrafts (use first)
                                                         secondAction
                                                 firstAction
                                         either fail pure validated
@@ -572,29 +613,32 @@ withFixtureProjectPlanConfigPair firstTransform secondTransform stepPlan use =
         withFixtureInstalledProject $ \project -> do
             rooted <- withCanonicalProjectRoot (directory </> "fixture.dhall") "." $ \root -> do
                 opened <- withProductionRoot store project Authority.ProjectUp $ \production -> do
-                    profileAction <- expectRight =<< withProductionLifecycleProfile
-                        (Authority.rootScopeAuthority (productionRootAuthority production))
-                        (productionActiveMode (productionRootModeLease production))
-                        (productionRootUnboundLease production)
-                        ( \profile -> withProductionProjectCodec @ProjectConfig $ \codec -> do
-                            let base = defaultProjectConfig
-                                    (Authority.installedProjectName project)
-                                    (T.pack (canonicalProjectRootPath root))
-                                    Context.HostOrchestrator
-                                firstValue = firstTransform base
-                                secondValue = secondTransform base
-                            firstValidated <- withValidatedConfig codec firstValue $ \_ firstConfig -> do
-                                firstDrafts <- expectRight (planDraftsFromValidatedBuilder root firstConfig (\_ _ -> Right stepPlan))
-                                firstAction <- expectRight $ withProjectPlan profile root firstConfig firstDrafts $ \firstPlan -> do
-                                    secondValidated <- withValidatedConfig codec secondValue $ \_ secondConfig -> do
-                                        secondDrafts <- expectRight (planDraftsFromValidatedBuilder root secondConfig (\_ _ -> Right stepPlan))
-                                        secondAction <- expectRight $ withProjectPlan profile root secondConfig secondDrafts $ \secondPlan ->
-                                            use firstPlan firstValue secondPlan secondValue
-                                        secondAction
-                                    expectRight secondValidated
-                                firstAction
-                            expectRight firstValidated
-                        )
+                    profileAction <-
+                        expectRight
+                            =<< withProductionLifecycleProfile
+                                (Authority.rootScopeAuthority (productionRootAuthority production))
+                                (productionActiveMode (productionRootModeLease production))
+                                (productionRootUnboundLease production)
+                                ( \profile -> withProductionProjectCodec @ProjectConfig $ \codec -> do
+                                    let base =
+                                            defaultProjectConfig
+                                                (Authority.installedProjectName project)
+                                                (T.pack (canonicalProjectRootPath root))
+                                                Context.HostOrchestrator
+                                        firstValue = firstTransform base
+                                        secondValue = secondTransform base
+                                    firstValidated <- withValidatedConfig codec firstValue $ \_ firstConfig -> do
+                                        firstDrafts <- expectRight (planDraftsFromValidatedBuilder root firstConfig (\_ _ -> Right stepPlan))
+                                        firstAction <- expectRight $ withProjectPlan profile root firstConfig firstDrafts $ \firstPlan -> do
+                                            secondValidated <- withValidatedConfig codec secondValue $ \_ secondConfig -> do
+                                                secondDrafts <- expectRight (planDraftsFromValidatedBuilder root secondConfig (\_ _ -> Right stepPlan))
+                                                secondAction <- expectRight $ withProjectPlan profile root secondConfig secondDrafts $ \secondPlan ->
+                                                    use firstPlan firstValue secondPlan secondValue
+                                                secondAction
+                                            expectRight secondValidated
+                                        firstAction
+                                    expectRight firstValidated
+                                )
                     result <- profileAction
                     pure (Right result)
                 expectRight opened
@@ -694,8 +738,8 @@ withFixtureHarnessProjectPlanConfig transform stepPlan use =
                         ( protectedProjectRunOwnership
                             project
                             ownershipRoot
-                            directory
-                            (directory </> ".test_data")
+                            (SiblingDirectory directory)
+                            (DataParent (directory </> ".test_data"))
                         )
                         ( \owned ->
                             withOwnedHarnessRoot owned $ \_store _ownedProject harnessRoot _closeControl -> do
@@ -713,11 +757,12 @@ withFixtureHarnessProjectPlanConfig transform stepPlan use =
                                                     withHarnessProjectCodec @ProjectConfig
                                                         (V.harnessConfigAuthority authority)
                                                         ( \codec -> do
-                                                            let value = transform $
-                                                                    defaultProjectConfig
-                                                                        (Authority.installedProjectName project)
-                                                                        (T.pack (canonicalProjectRootPath runRoot))
-                                                                        Context.TestHarness
+                                                            let value =
+                                                                    transform $
+                                                                        defaultProjectConfig
+                                                                            (Authority.installedProjectName project)
+                                                                            (T.pack (canonicalProjectRootPath runRoot))
+                                                                            Context.TestHarness
                                                             validated <-
                                                                 withValidatedConfig codec value $ \_wire config -> do
                                                                     drafts <-
@@ -1384,3 +1429,50 @@ quotePosix value = "'" <> concatMap quote value <> "'"
     quote '\'' = "'\\''"
     quote character = [character]
 #endif
+
+-- | Lift the scalar inputs used by transport fixtures through the real checked coordinates.
+checkedRootedRequest ::
+    ([Text] -> Rooted.LifecycleSession -> Rooted.LifecycleStage -> Rooted.LifecycleOrdinal -> ByteString -> Rooted.PredecessorDigest -> Either Text result) ->
+    [Text] ->
+    Text ->
+    Text ->
+    Word64 ->
+    ByteString ->
+    Text ->
+    Either Text result
+checkedRootedRequest build path session stage ordinal nonce previous = do
+    checkedSession <- Rooted.mkLifecycleSession session
+    checkedStage <- Rooted.mkLifecycleStage stage
+    checkedOrdinal <- Rooted.mkLifecycleOrdinal ordinal
+    checkedPrevious <- Rooted.mkPredecessorDigest previous
+    build path checkedSession checkedStage checkedOrdinal nonce checkedPrevious
+
+checkedRootedBodyRequest ::
+    ([Text] -> Rooted.LifecycleSession -> Rooted.LifecycleStage -> Rooted.LifecycleOrdinal -> ByteString -> Rooted.PredecessorDigest -> ByteString -> Either Text result) ->
+    [Text] ->
+    Text ->
+    Text ->
+    Word64 ->
+    ByteString ->
+    Text ->
+    ByteString ->
+    Either Text result
+checkedRootedBodyRequest build path session stage ordinal nonce previous body =
+    checkedRootedRequest
+        ( \requestPath checkedSession checkedStage checkedOrdinal requestNonce checkedPrevious ->
+            build requestPath checkedSession checkedStage checkedOrdinal requestNonce checkedPrevious body
+        )
+        path
+        session
+        stage
+        ordinal
+        nonce
+        previous
+
+checkedRootedOpened :: Text -> [Text] -> Text -> Text -> Word64 -> Either Text ByteString
+checkedRootedOpened digest path session stage ordinal = do
+    checkedDigest <- Rooted.mkRequestDigest digest
+    checkedSession <- Rooted.mkLifecycleSession session
+    checkedStage <- Rooted.mkLifecycleStage stage
+    checkedOrdinal <- Rooted.mkLifecycleOrdinal ordinal
+    Rooted.rootedOpenedResponseUnsignedKernel checkedDigest path checkedSession checkedStage checkedOrdinal

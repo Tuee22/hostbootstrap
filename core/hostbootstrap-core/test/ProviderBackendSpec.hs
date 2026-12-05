@@ -92,7 +92,7 @@ import qualified HostBootstrap.Substrate.Provider.Ownership as Owned
 import HostBootstrap.Substrate.Provider.Reconcile
 import qualified HostBootstrap.Wsl2 as Wsl2
 import PlatformPath (hostFixturePath)
-import PrepareFixture (assertPackageGateCommitment, gateFor)
+import PrepareFixture (assertPackageGateCommitment, describedGateFor, reservationGateFor)
 import qualified SourceGuard
 import System.Directory
 import System.Environment (getExecutablePath, lookupEnv)
@@ -842,6 +842,43 @@ portableCases =
     , testCase "running-provider registration retains a consumed nonce" (providerRuntimePackageCaseWithRetry True)
     , testCase "provider-share registration retains a consumed nonce" providerShareRegistrationReplayCase
     , testCase "carried provider refuses a fresh native observation mismatch before its continuation" carriedProviderGenerationMismatchCase
+    , testCase "a fresh carrier with no registered share package refuses the carried share opener" $
+        withFakeHost $ \host ->
+            withBackend host $ \backend ->
+                withRunningProviderAndShare host backend $ \_ _ _ execution _ _ _ _ -> do
+                    callbacks <- newIORef (0 :: Int)
+                    outcome <-
+                        withFreshCarriedProviderShareDependency execution "production"
+                            (Execution.stepExecutionOperationKey execution)
+                            "runtime://provider-share/absent" 99 "absent-share"
+                            (\_ _ -> modifyIORef' callbacks (+ 1))
+                    case outcome of
+                        Left (Failure (FailureDetail _ detail _)) ->
+                            assertBool ("expected the absent share package, got " <> Text.unpack detail)
+                                ("the exact provider share package is absent" `Text.isPrefixOf` detail)
+                        other -> assertFailure ("the share opened without a registered package: " <> either show (const "a continuation") other)
+                    readIORef callbacks >>= (@?= 0)
+    , testCase "a fresh carrier with no registered provider package refuses both recovery openers" $
+        withFakeHost $ \host ->
+            withBackend host $ \backend ->
+                withPreparedProviderFixtureCarrier backend 17 $ \_carrier execution _ _ _ -> do
+                    callbacks <- newIORef (0 :: Int)
+                    handle <-
+                        withFreshRunningProviderHandle execution "production"
+                            (providerBackendBinding (underTestBackend backend)) "core:deploy-vm"
+                            "runtime://provider/absent" 99 "absent-handle"
+                            (\_ _ _ -> modifyIORef' callbacks (+ 1))
+                    dependency <-
+                        withFreshCarriedRunningProviderDependency execution "production" "core:deploy-vm"
+                            "runtime://provider/absent" 99 "absent-dependency"
+                            (\_ _ -> modifyIORef' callbacks (+ 1))
+                    let absent label outcome = case outcome of
+                            Left (Failure (FailureDetail _ detail _)) ->
+                                assertBool (label <> ": " <> Text.unpack detail) ("the exact provider package is absent" `Text.isPrefixOf` detail)
+                            other -> assertFailure (label <> " opened without a registered package: " <> either show (const "a continuation") other)
+                    absent "fresh handle" handle
+                    absent "carried dependency" dependency
+                    readIORef callbacks >>= (@?= 0)
     ]
 
 -- Each rejected field has its own Tasty case and exact structured refusal.
@@ -1632,9 +1669,17 @@ retainedClientCases =
             alternate <- expectRight (construct altered state)
             assertBool "a different client kept the same realization fingerprint" (spec /= alternate)
             share <- expectRight (mkProviderShareSpec state "/guest")
-            projected <- expectRight (withResolvedProviderBinding config spec (\binding -> providerShareCallDigest binding share))
-            matched <- discoverStrongProviderBackend config spec (\backend -> pure (providerShareCallDigest (providerBackendBinding backend) share))
+            let callDigests :: ProviderBackendBinding backendId -> (Text.Text, Text.Text, Text.Text)
+                callDigests binding =
+                    ( providerProvisionCallDigest binding
+                    , providerBootCallDigest binding
+                    , providerShareCallDigest binding share
+                    )
+            projected@(provisionDigest, bootDigest, _) <-
+                expectRight (withResolvedProviderBinding config spec callDigests)
+            matched <- discoverStrongProviderBackend config spec (pure . callDigests . providerBackendBinding)
             matched @?= Right projected
+            assertBool "provision and initial readiness must be different calls" (provisionDigest /= bootDigest)
             forM_ [altered, config{hcToolPaths = Map.empty}] $ \substituted -> do
                 let projectedRefusal = withResolvedProviderBinding substituted spec (const ())
                 result <-
@@ -1894,7 +1939,7 @@ providerRuntimePackageCaseWithRetry :: Bool -> IO ()
 providerRuntimePackageCaseWithRetry retryAfterConsumption = withFakeHost $ \host ->
     withBackend host $ \backend ->
         withProvisionedProvider backend $ \execution planned _ provisioned -> do
-            gate <- providerGate execution
+            gate <- readyGateFor execution planned provisioned (providerStartableAfterProvision provisioned)
             result <-
                 resolveEitherIO $
                     withPreparedProviderReady execution planned provisioned (providerStartableAfterProvision provisioned) gate $ \prepared -> do
@@ -1918,6 +1963,20 @@ providerRuntimePackageCaseWithRetry retryAfterConsumption = withFakeHost $ \host
                                             99
                                             "nonce-1"
                                             (const ())
+                                    carriedCallbacks <- newIORef (0 :: Int)
+                                    childRecovery <-
+                                        withFreshCarriedRunningProviderDependency
+                                            execution
+                                            "production"
+                                            "core:deploy-vm"
+                                            "runtime://provider/fresh-readiness"
+                                            99
+                                            "child-nonce-1"
+                                            (\_ _ -> modifyIORef' carriedCallbacks (+ 1))
+                                    case childRecovery of
+                                        Right action -> action
+                                        Left failure -> assertFailure ("the child recovery refused: " <> show failure)
+                                    readIORef carriedCallbacks >>= (@?= 1)
                                     afterUse <- if retryAfterConsumption then register 100 else pure retry
                                     beforeReplay <- recordedGuestInvocations (hostRoot host)
                                     replay <-
@@ -1988,9 +2047,10 @@ providerShareRegistrationReplayCase = withFakeHost $ \host ->
                     managedProviderShareCallDigest managed @?= preparedProviderBindingCallDigest (preparedProviderShareBinding prepared)
                     withProviderShareDependency (underTestBackend backend) prepared managed (const ()) @?= Right ()
                     otherSpec <- expectRight (mkProviderShareSpec (shareRoot host) "/srv/another-share")
+                    otherGate <- shareGateFor backend execution otherSpec
                     substitution <- withPreparedProviderShare execution planned
                         (preparedProviderShareHandle prepared) running (TestDependency.dependencyProbeWithKind ProbeKernel.ProviderRespondingKind (pure (Right 17)))
-                        otherSpec gate $ \otherPrepared ->
+                        otherSpec otherGate $ \otherPrepared ->
                             case withProviderShareDependency (underTestBackend backend) otherPrepared managed (const ()) of
                                 Left (Conflict _) -> pure ()
                                 other -> assertFailure ("a different share declaration was accepted: " <> show other)
@@ -2047,7 +2107,7 @@ carriedProviderGenerationMismatchCase = withFakeHost $ \host ->
             settled <- expectRight (settleProviderProvision Nothing preparedProvision provisionCallResult)
             withProviderProvisionSettlement settled
                 (\provisioned _ -> do
-                    gate <- providerGate execution
+                    gate <- readyGateFor execution planned provisioned (providerStartableAfterProvision provisioned)
                     nested <- resolveEitherIO $
                         withPreparedProviderReady execution planned provisioned
                             (providerStartableAfterProvision provisioned) gate $ \prepared -> do
@@ -2056,7 +2116,25 @@ carriedProviderGenerationMismatchCase = withFakeHost $ \host ->
                                 _ <- registerRunningProviderDependencyPackage
                                     (underTestBackend backend) execution "production" gate prepared advance
                                     "runtime://provider/generation-mismatch" 100 >>= expectRight
+                                uncarriedCallbacks <- newIORef (0 :: Int)
+                                uncarried <- withFreshRunningProviderHandle execution "production"
+                                    (providerBackendBinding (underTestBackend backend)) "core:deploy-vm"
+                                    "runtime://provider/generation-mismatch" 99 "uncarried"
+                                    (\_ _ _ -> modifyIORef' uncarriedCallbacks (+ 1))
+                                case uncarried of
+                                    Left (Failure (FailureDetail _ detail _)) ->
+                                        assertBool ("expected the absent carried settlement, got " <> Text.unpack detail)
+                                            ("no settled managed resource has been carried" `Text.isInfixOf` detail)
+                                    other -> assertFailure ("an unsettled provider reopened: " <> either show (const "a continuation") other)
+                                readIORef uncarriedCallbacks >>= (@?= 0)
                                 carryRunningProviderSettlement execution advance "provider-adapter-1" >>= expectRight
+                                wrongRoute <- withFreshRunningProviderHandle execution "production"
+                                    (providerBackendBinding (underTestBackend backend)) "core:deploy-vm"
+                                    "runtime://provider/another-route" 99 "wrong-route"
+                                    (\_ _ _ -> ())
+                                case wrongRoute of
+                                    Left (Failure _) -> pure ()
+                                    other -> assertFailure ("a different route was accepted: " <> either show (const "a continuation") other)
                                 config <- resolvedHostConfig
                                 nativeReport <- interpretHostCommand config
                                     (ProviderCommand.readInstanceConfigCommand vmName ProviderCommand.providerIdentityConfigKey)
@@ -2545,8 +2623,10 @@ nodeAliasRunCase mode =
             let graph _ frame =
                     either (error . show) id $
                         mkStepPlan
-                            [ deployVMStep "provider for the alias node" frame (nodeAliasProviderAction backend)
-                            , projectsOperation "core:deploy-vm/core:copy-source/guest-alias" $
+                            [ declaresEffectPreflight (nodeAliasProviderPreflight backend) $
+                                deployVMStep "provider for the alias node" frame (nodeAliasProviderAction backend)
+                            , declaresEffectPreflight pendingReconcileEffects $
+                                projectsOperation "core:deploy-vm/core:copy-source/guest-alias" $
                                 copySourceStep "managed guest alias node" frame
                                     (nodeAliasShareAction mode host backend observations probes)
                             ]
@@ -2561,28 +2641,38 @@ nodeAliasRunCase mode =
             readIORef probes >>= (@?= if mode == NodeAliasRerun then 2 else 1)
             getSymbolicLinkTarget (hostRoot host </> "node-alias") >>= (@?= shareRoot host)
 
+nodeAliasProviderPreflight :: ProviderUnderTest backendId -> EffectPreflight
+nodeAliasProviderPreflight backend _ operations =
+    Right [(operation, "ReservationOutcomeUnknown", digest) | operation <- NonEmpty.toList operations]
+  where
+    digest = providerProvisionCallDigest (providerBackendBinding (underTestBackend backend))
+
 nodeAliasProviderAction :: ProviderUnderTest backendId -> Execution.StepExecution scope planId -> IO StepObservation
 nodeAliasProviderAction backend execution = do
     gate <- Execution.stepExecutionPreparedGate execution >>= maybe (assertFailure "the Chain provider gate is absent") pure
+    let binding = providerBackendBinding (underTestBackend backend)
     resolveNested3 $
         withNodeResourceOfKind execution ProviderResourceKind (Execution.stepExecutionOperationKey execution) $ \planned ->
             withNodeObservedResource execution planned (preparedGateFence gate) (preparedGateJournalVersion gate) $ \observed ->
-                withPreparedProviderProvision execution (providerBackendBinding (underTestBackend backend)) planned observed gate $ \prepared -> do
+                withPreparedProviderProvision execution binding planned observed gate $ \prepared -> do
+                    preparedProviderBindingCallDigest (preparedProviderProvisionBinding prepared) @?= providerProvisionCallDigest binding
                     result <- provisionCall backend prepared
                     settled <- expectRight (settleProviderProvision Nothing prepared result)
                     withProviderProvisionSettlement settled
                         ( \managed _ ->
-                            resolveEitherIO $
-                                withPreparedProviderReady execution planned managed (providerStartableAfterProvision managed) gate $ \ready -> do
+                            withPreparedProviderReadinessSuccessor execution planned managed "node-alias-provider-v1"
+                                ( \readyGate ready -> do
+                                    preparedProviderBindingCallDigest (preparedProviderReadyBinding ready) @?= providerBootCallDigest binding
                                     called <- readyCall backend ready
                                     advance <- expectRight (settleProviderReady ready called)
-                                    carryCreatedRunningProviderSettlement execution advance "node-alias-provider-v1" >>= expectRight
+                                    carryRunningProviderSettlement execution advance "node-alias-provider-v1" >>= expectRight
                                     registered <-
                                         registerRunningProviderDependencyPackage
-                                            (underTestBackend backend) execution "production" gate ready advance
+                                            (underTestBackend backend) execution "production" readyGate ready advance
                                             "runtime://provider/node-alias-readiness" 100
                                     void (expectRight registered)
-                                    pure StepChanged
+                                    pure (Right StepChanged)
+                                ) >>= expectRight
                         )
                         (\_ _ _ _ -> assertFailure "the Chain provider unexpectedly stayed foreign")
 
@@ -2621,7 +2711,7 @@ nodeAliasShareAction mode host backend observations probes execution = do
                                                 let runAliasNode =
                                                         Alias.reconcileNodeGuestAlias execution aliasBackend
                                                             plannedProvider running plannedShare managedShare aliasSpec
-                                                            (preparedGateFence gate, preparedGateJournalVersion gate)
+                                                            (preparedGateFence gate, managedProviderShareObservationVersion managedShare)
                                                             shareDependency
                                                 result <- runAliasNode
                                                 results <- if mode == NodeAliasGateOnce then do
@@ -2674,8 +2764,10 @@ nodeAliasRefusalCaseWith mode changeExecution changeProvider changeShare asProvi
             let graph _ frame =
                     either (error . show) id $
                         mkStepPlan
-                            [ deployVMStep "provider for the refusing alias node" frame (nodeAliasProviderAction backend)
-                            , projectsOperation "core:deploy-vm/core:copy-source/guest-alias" $
+                            [ declaresEffectPreflight (nodeAliasProviderPreflight backend) $
+                                deployVMStep "provider for the refusing alias node" frame (nodeAliasProviderAction backend)
+                            , declaresEffectPreflight pendingReconcileEffects $
+                                projectsOperation "core:deploy-vm/core:copy-source/guest-alias" $
                                 copySourceStep "refusing managed guest alias node" frame
                                     (nodeAliasRefusalAction mode changeExecution changeProvider changeShare asProvider host backend observations probes)
                             ]
@@ -2730,20 +2822,21 @@ nodeAliasRefusalAction mode changeExecution changeProvider changeShare asProvide
                                     settled <- expectRight (settleProviderShare Nothing call called)
                                     withProviderShareSettlement settled
                                         ( \managedShare _ -> do
+                                            activeGate <- Execution.stepExecutionPreparedGate execution >>= maybe (assertFailure "the exact share gate is absent") pure
                                             shareDependency <- expectRight (withProviderShareDependency (underTestBackend backend) call managedShare id)
                                             withFixtureAliasBackend (underTestBackend backend) running $ \originalAliasBackend ->
                                                 if mode == "carried-dependency"
                                                     then do
                                                         carryProviderShareSettlement execution managedShare "node-alias-carried" >>= expectRight
                                                         _ <- registerProviderShareDependencyPackage (underTestBackend backend) execution
-                                                            "production" gate call managedShare "runtime://provider-share/alias-carried" 100 >>= expectRight
+                                                            "production" activeGate call managedShare "runtime://provider-share/alias-carried" 100 >>= expectRight
                                                         carried <- withFreshCarriedProviderShareDependency execution "production"
                                                             (Execution.stepExecutionOperationKey execution) "runtime://provider-share/alias-carried"
                                                             0 "alias-carried" $ \_ recovered ->
                                                                 nodeAliasRefusalCall mode changeExecution changeProvider changeShare host observations probes
                                                                     -- The public nominal index already rejects this substitution;
                                                                     -- forge only the phantom to exercise the runtime refusal too.
-                                                                    execution gate plannedProvider plannedShare managedShare (unsafeCoerce recovered) originalAliasBackend running aliasSpec
+                                                                    execution activeGate plannedProvider plannedShare managedShare (unsafeCoerce recovered) originalAliasBackend running aliasSpec
                                                         either (assertFailure . show) id carried
                                                 else if mode == "stale-generation" || mode == "share-origin"
                                                     then do
@@ -2751,12 +2844,12 @@ nodeAliasRefusalAction mode changeExecution changeProvider changeShare asProvide
                                                         managedProviderGeneration replacement @?= 18
                                                         if mode == "stale-generation"
                                                             then nodeAliasRefusalCall mode changeExecution changeProvider changeShare host observations probes
-                                                                execution gate plannedProvider plannedShare managedShare shareDependency originalAliasBackend replacement aliasSpec
+                                                                execution activeGate plannedProvider plannedShare managedShare shareDependency originalAliasBackend replacement aliasSpec
                                                             else withFixtureAliasBackend (underTestBackend backend) replacement $ \replacementAliasBackend ->
                                                                 nodeAliasRefusalCall mode changeExecution changeProvider changeShare host observations probes
-                                                                    execution gate plannedProvider plannedShare managedShare shareDependency replacementAliasBackend replacement aliasSpec
+                                                                    execution activeGate plannedProvider plannedShare managedShare shareDependency replacementAliasBackend replacement aliasSpec
                                                     else nodeAliasRefusalCall mode changeExecution changeProvider changeShare host observations probes
-                                                        execution gate plannedProvider plannedShare managedShare shareDependency originalAliasBackend running aliasSpec
+                                                        execution activeGate plannedProvider plannedShare managedShare shareDependency originalAliasBackend running aliasSpec
                                         )
                                         (\_ _ _ _ -> assertFailure "the refusing Chain share unexpectedly stayed foreign")
                             resolveEitherIO prepared
@@ -2875,7 +2968,7 @@ runAliasAcquisitionCase mode =
                                                 planDigest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
                                             spec <- expectRight (Alias.mkGuestAliasSpec aliasPath target)
                                             let takeAlias prior = do
-                                                    gate <- gateFor planDigest (plannedResourceKey plannedAlias)
+                                                    gate <- reservationGateFor planDigest (plannedResourceKey plannedAlias) (Alias.guestAliasCallDigest running managedShare spec)
                                                     preparation <-
                                                         Alias.withPreparedGuestAliasCall
                                                             aliasBackend running managedShare plannedAlias edge observedAlias
@@ -3143,7 +3236,7 @@ prepareAliasFixture expectation changePlan host shareExecution plannedProvider p
                                 ("provider origin plan=" <> planDigest)
                                 "alias plan=another-alias-plan"
                                 "prepare the alias from the provider origin plan"))
-                gate <- gateFor planDigest (plannedResourceKey alias)
+                gate <- reservationGateFor planDigest (plannedResourceKey alias) (Alias.guestAliasCallDigest currentProvider managedShare spec)
                 probes <- newIORef (0 :: Int)
                 callbacks <- newIORef (0 :: Int)
                 writeFile (FakeProvider.providerCommandsPath (hostRoot host)) ""
@@ -3187,7 +3280,7 @@ fixtureReplacementRunningProvider ::
 fixtureReplacementRunningProvider backend execution planned running = do
     stopped <- stopProvider backend execution planned running >>= expectRight
     deleteProvider backend execution planned stopped >>= expectRight
-    gate <- providerGate execution
+    gate <- provisionGateFor backend execution
     resolveNested2 $
         withNodeObservedResource execution planned 18 8 $ \observed ->
             withPreparedProviderProvision execution (providerBackendBinding (underTestBackend backend)) planned observed gate $ \prepared -> do
@@ -3771,13 +3864,14 @@ unicodeShareBindingCase = withFakeHost $ \host ->
     withBackend host $ \backend ->
         withRunningProviderAndSharePreparationAt "/srv/\x0151"
             (pure ()) (assertFailure . show) host backend $
-                \_ providerExecution _ shareExecution plannedShare running shareGate firstPrepared -> do
+                \_ providerExecution _ shareExecution plannedShare running _ firstPrepared -> do
                     firstCall <- shareCall backend firstPrepared
                     firstSettled <- expectRight (settleProviderShare Nothing firstPrepared firstCall)
                     withProviderShareSettlement firstSettled
                         (\_ _ -> pure ())
                         (\_ _ _ _ -> assertFailure "the first UTF-8 fixture share unexpectedly remained foreign")
                     secondSpec <- expectRight (mkProviderShareSpec (shareRoot host) "/srv/Q")
+                    secondGate <- shareGateFor backend shareExecution secondSpec
                     second <-
                         withFreshRunningProviderHandle
                             providerExecution
@@ -3793,7 +3887,7 @@ unicodeShareBindingCase = withFakeHost $ \host ->
                                         preparedResult <-
                                             withPreparedProviderShare
                                                 shareExecution plannedShare observed freshRunning
-                                                reprobe secondSpec shareGate $ \secondPrepared -> do
+                                                reprobe secondSpec secondGate $ \secondPrepared -> do
                                                     secondCall <- shareCall backend secondPrepared
                                                     secondSettled <- expectRight (settleProviderShare Nothing secondPrepared secondCall)
                                                     withProviderShareSettlement secondSettled
@@ -3854,7 +3948,7 @@ withPreparedProviderFixtureCarrier backend generation consume =
                 runtime <- ExecutionCore.newStepRuntimeCore carrier
                 let execution = stepExecutionFor projectPlan emptyHostConfig runtime providerNode
                     operationKey = Execution.stepExecutionOperationKey execution
-                gate <- providerGate execution
+                gate <- provisionGateFor backend execution
                 resolveNested3 $
                     withNodeResourceOfKind execution ProviderResourceKind operationKey $ \planned ->
                         withNodeObservedResource execution planned generation 7 $ \observed ->
@@ -3889,7 +3983,7 @@ readyProvider ::
     ProviderStartable scope planId backendId providerId phase ->
     IO (Either ReconcileError (ManagedProviderHandle scope planId backendId providerId Running))
 readyProvider backend execution planned managed startable = do
-    gate <- providerGate execution
+    gate <- readyGateFor execution planned managed startable
     resolveEitherIO $
         withPreparedProviderReady execution planned managed startable gate $ \prepared -> do
             call <- readyCall backend prepared
@@ -3919,7 +4013,7 @@ stopProvider ::
     ManagedProviderHandle scope planId backendId providerId Running ->
     IO (Either ReconcileError (ManagedProviderHandle scope planId backendId providerId Stopped))
 stopProvider backend execution planned running = do
-    gate <- providerGate execution
+    gate <- phaseGateFor execution (describeProviderStopEffect execution planned running)
     resolveEitherIO $
         withPreparedProviderStop execution planned running gate $ \prepared -> do
             call <- stopCall backend prepared
@@ -3934,7 +4028,7 @@ deleteProvider ::
     ManagedProviderHandle scope planId backendId providerId Stopped ->
     IO (Either ReconcileError ())
 deleteProvider backend execution planned stopped = do
-    gate <- providerGate execution
+    gate <- phaseGateFor execution (describeProviderDeleteEffect execution planned stopped)
     resolveEitherIO $
         withPreparedProviderDelete execution planned stopped gate $ \prepared -> do
             call <- deleteCall backend prepared
@@ -4032,9 +4126,9 @@ withRunningProviderAndSharePreparationAt guestTarget beforePrepare onPreparation
                     shareExecution = stepExecutionFor projectPlan emptyHostConfig shareRuntime shareNode
                     providerKey = Execution.stepExecutionOperationKey providerExecution
                     shareKey = Execution.stepExecutionOperationKey shareExecution
-                providerGateValue <- providerGate providerExecution
-                shareGateValue <- providerGate shareExecution
+                providerGateValue <- provisionGateFor backend providerExecution
                 shareSpec <- either (assertFailure . show) pure (mkProviderShareSpec (shareRoot host) guestTarget)
+                shareGateValue <- shareGateFor backend shareExecution shareSpec
                 resolveNested3 $
                     withNodeResourceOfKind providerExecution ProviderResourceKind providerKey $ \plannedProvider ->
                         withNodeObservedResource providerExecution plannedProvider 17 7 $ \observedProvider ->
@@ -4043,14 +4137,15 @@ withRunningProviderAndSharePreparationAt guestTarget beforePrepare onPreparation
                                 settled <- either (assertFailure . show) pure (settleProviderProvision Nothing preparedProvision provisioned')
                                 withProviderProvisionSettlement
                                     settled
-                                    ( \provisioned _ ->
+                                    ( \provisioned _ -> do
+                                        readyGate <- readyGateFor providerExecution plannedProvider provisioned (providerStartableAfterProvision provisioned)
                                         resolveEitherIO $
                                             withPreparedProviderReady
                                                 providerExecution
                                                 plannedProvider
                                                 provisioned
                                                 (providerStartableAfterProvision provisioned)
-                                                providerGateValue
+                                                readyGate
                                                 ( \preparedReady -> do
                                                     readied <- readyCall backend preparedReady
                                                     readyAdvance <- either (assertFailure . show) pure (settleProviderReady preparedReady readied)
@@ -4059,7 +4154,7 @@ withRunningProviderAndSharePreparationAt guestTarget beforePrepare onPreparation
                                                             (underTestBackend backend)
                                                             providerExecution
                                                             "production"
-                                                            providerGateValue
+                                                            readyGate
                                                             preparedReady
                                                             readyAdvance
                                                             "runtime://provider/share-preparation"
@@ -4437,8 +4532,29 @@ fixtureLima = hostFixturePath "/usr/bin/limactl"
 fixtureWsl :: FilePath
 fixtureWsl = hostFixturePath "/Windows/System32/wsl.exe"
 
-providerGate :: Execution.StepExecution scope planId -> IO PreparedGate
-providerGate execution = gateFor (Execution.stepExecutionPlanDigest execution) (Execution.stepExecutionOperationKey execution)
+reservationGateForExecution :: Execution.StepExecution scope planId -> Text.Text -> IO PreparedGate
+reservationGateForExecution execution =
+    reservationGateFor (Execution.stepExecutionPlanDigest execution) (Execution.stepExecutionOperationKey execution)
+
+provisionGateFor :: ProviderUnderTest backendId -> Execution.StepExecution scope planId -> IO PreparedGate
+provisionGateFor backend execution =
+    reservationGateForExecution execution (providerProvisionCallDigest (providerBackendBinding (underTestBackend backend)))
+
+shareGateFor :: ProviderUnderTest backendId -> Execution.StepExecution scope planId -> ProviderShareSpec -> IO PreparedGate
+shareGateFor backend execution spec =
+    reservationGateForExecution execution (providerShareCallDigest (providerBackendBinding (underTestBackend backend)) spec)
+
+phaseGateFor :: Execution.StepExecution scope planId -> Either ReconcileError (Text.Text, Text.Text, Text.Text) -> IO PreparedGate
+phaseGateFor execution = describedGateFor (Execution.stepExecutionPlanDigest execution)
+
+readyGateFor ::
+    Execution.StepExecution scope planId ->
+    PlannedResource scope planId providerId ProviderResource providerFrame ->
+    ManagedProviderHandle scope planId backendId providerId fromPhase ->
+    ProviderStartable scope planId backendId providerId fromPhase ->
+    IO PreparedGate
+readyGateFor execution planned managed startable =
+    phaseGateFor execution (describeProviderReadyEffect execution planned managed startable)
 
 providerPlan :: StepPlan
 providerPlan = either (error . show) id (mkStepPlan [deployVMStep "provider" testFrame (const (pure StepChanged))])

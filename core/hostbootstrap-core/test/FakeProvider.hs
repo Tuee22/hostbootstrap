@@ -64,17 +64,17 @@ module FakeProvider (
 import Control.Exception (bracket)
 import Control.Monad (when)
 import Data.Aeson (Value (Object), eitherDecodeStrict', encode, object, withObject, (.:), (.=))
-import qualified Data.Aeson.Types as Aeson
 import qualified Data.Aeson.Key as AesonKey
 import qualified Data.Aeson.KeyMap as AesonMap
-import HostBootstrap.Cluster.Cordon.Foundation (budgetCpu, budgetMemoryBytes, budgetStorageBytes)
-import HostBootstrap.Substrate.Provider.Report (providerSizingBudget, providerReportFaultMessage)
-import qualified Data.ByteString.Lazy as LazyByteString
+import qualified Data.Aeson.Types as Aeson
 import qualified Data.ByteString as ByteString
+import qualified Data.ByteString.Lazy as LazyByteString
 import Data.List (isPrefixOf)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
+import HostBootstrap.Cluster.Cordon.Foundation (budgetCpu, budgetMemoryBytes, budgetStorageBytes)
 import HostBootstrap.Handoff.Transaction (classifyFrameChild)
+import HostBootstrap.Substrate.Provider.Report (providerReportFaultMessage, providerSizingBudget)
 #ifndef mingw32_HOST_OS
 import HostBootstrap.Ownership.Row (hostOwnershipSupported)
 #endif
@@ -89,10 +89,11 @@ import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitWith)
 import System.FilePath ((</>))
 import System.IO (Handle, readFile', stderr, stdout)
-import System.Process (CreateProcess (std_in, std_out, std_err), StdStream (Inherit), proc, waitForProcess, withCreateProcess)
+import System.Process (CreateProcess (std_err, std_in, std_out), StdStream (Inherit), proc, waitForProcess, withCreateProcess)
 
--- | Run the shipped guest argv as a real local child. Inherited protocol
--- pipes preserve the streaming exchange with the production crossing.
+{- | Run the shipped guest argv as a real local child. Inherited protocol
+pipes preserve the streaming exchange with the production crossing.
+-}
 aliasGuest :: GuestHandler
 aliasGuest _root _name _role ["true"] = pure (RawProviderExit ExitSuccess "" "")
 aliasGuest _root _name _role ["findmnt", "-n", "-o", "FSTYPE", "--mountpoint", _] =
@@ -400,8 +401,10 @@ setLimaConfigValue :: FilePath -> String -> String -> Value -> IO ()
 setLimaConfigValue root name field value = do
     current <- readLimaConfig root name
     case current of
-        Object settings -> LazyByteString.writeFile (limaConfigPath root name)
-            (encode (Object (AesonMap.insert (AesonKey.fromString field) value settings)))
+        Object settings ->
+            LazyByteString.writeFile
+                (limaConfigPath root name)
+                (encode (Object (AesonMap.insert (AesonKey.fromString field) value settings)))
         _ -> refuseProviderCommand "the Lima fixture config is not an object"
 
 serveLimaClient :: GuestHandler -> FilePath -> [String] -> IO ()
@@ -423,21 +426,49 @@ serveLimaCommand guest root argv = case argv of
             Nothing -> pure ()
             Just held -> do
                 config <- readLimaConfig root name
-                sizing <- either refuseProviderCommand pure (Aeson.parseEither
-                    (withObject "Lima fixture config" (\settings -> ProviderSizing
-                        <$> settings .: "cpus" <*> settings .: "memory" <*> settings .: "disk")) config)
-                budget <- either (refuseProviderCommand . Text.unpack . providerReportFaultMessage) pure
-                    (providerSizingBudget sizing)
-                LazyByteString.hPut stdout (encode (object
-                    [ "name" .= name, "status" .= instanceRunState held
-                    , "dir" .= limaInstanceDirectory root name
-                    , "cpus" .= budgetCpu budget, "memory" .= budgetMemoryBytes budget
-                    , "disk" .= budgetStorageBytes budget
-                    , "config" .= config, "errors" .= ([] :: [String]) ]))
+                sizing <-
+                    either
+                        refuseProviderCommand
+                        pure
+                        ( Aeson.parseEither
+                            ( withObject
+                                "Lima fixture config"
+                                ( \settings ->
+                                    ProviderSizing
+                                        <$> settings .: "cpus"
+                                        <*> settings .: "memory"
+                                        <*> settings .: "disk"
+                                )
+                            )
+                            config
+                        )
+                budget <-
+                    either
+                        (refuseProviderCommand . Text.unpack . providerReportFaultMessage)
+                        pure
+                        (providerSizingBudget sizing)
+                LazyByteString.hPut
+                    stdout
+                    ( encode
+                        ( object
+                            [ "name" .= name
+                            , "status" .= instanceRunState held
+                            , "dir" .= limaInstanceDirectory root name
+                            , "cpus" .= budgetCpu budget
+                            , "memory" .= budgetMemoryBytes budget
+                            , "disk" .= budgetStorageBytes budget
+                            , "config" .= config
+                            , "errors" .= ([] :: [String])
+                            ]
+                        )
+                    )
         change <- doesFileExist (changeLimaClaimPath root)
         when change $ do
             removeFile (changeLimaClaimPath root)
-            setLimaConfigValue root name "env"
+            setLimaConfigValue
+                root
+                name
+                "env"
                 (object ["HOSTBOOTSTRAP_OWNER" .= ("foreign-owner" :: String)])
     ["--log-level=error", "--tty=false", "create", "--name", name, "-"] -> do
         instances <- readInstances root
@@ -566,9 +597,10 @@ serveProviderCommand guest root role behaviour argv = case argv of
             mapM_ emitLine (map fst (instanceDevices held))
     ["config", "device", "get", name, device, key] ->
         withInstance root name $ \held -> do
-            let value = if device == "root" && key == "size"
-                    then lookup "root.size" (instanceConfig held)
-                    else lookup device (instanceDevices held) >>= lookup key
+            let value =
+                    if device == "root" && key == "size"
+                        then lookup "root.size" (instanceConfig held)
+                        else lookup device (instanceDevices held) >>= lookup key
             maybe (pure ()) emitLine value
             when (key == "path") (replaceIfArmed root "device-read" name)
     ("config" : "device" : "add" : name : device : "disk" : settings) ->
@@ -682,7 +714,8 @@ replaceIfArmedFrom root verb name prior = do
         case retained of
             Nothing -> refuseProviderCommand "the replacement fixture has no prior instance fields"
             Just held ->
-                writeInstances root
+                writeInstances
+                    root
                     ((name, held{instanceIdentity = replacementIdentity}) : filter ((/= name) . fst) instances)
 
 {- | Answer as the guest did, on the streams the provider client answers on.

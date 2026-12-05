@@ -135,6 +135,7 @@ module HostBootstrap.Lifecycle.Session (
     preparedGateJournalVersion,
     withPreparedGate,
     withPreparedGateForEffect,
+    withPreparedGateSuccessorForEffect,
     withStepPreparedGate,
 
     -- * Terminal acknowledgment
@@ -148,6 +149,7 @@ module HostBootstrap.Lifecycle.Session (
     -- * Recovery
     OperationDisposition (..),
     classifyRecordedPhase,
+    isOutcomeUnknownPhase,
     RecoveredSessions,
     recoveredSessionCount,
     recoveredContinuableCount,
@@ -159,6 +161,7 @@ module HostBootstrap.Lifecycle.Session (
     oldPermitsFencedFrom,
     oldPermitsFencedTo,
     oldPermitsFencedOperations,
+    oldPermitsFencedMembers,
     fenceOldPermits,
 
     -- * The session\/operation manifest
@@ -181,6 +184,7 @@ module HostBootstrap.Lifecycle.Session (
     RecoveryVerdict (..),
     recordRecoveryObservation,
     readManifestOperationPhase,
+    readCommittedResourceDispositions,
     sourceSessionCommitment,
 
     -- * The recorded-session interpreter
@@ -219,6 +223,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Char8 as ByteStringChar8
 import Data.List (sort)
+import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -247,6 +252,7 @@ import HostBootstrap.Authority.Kernel (
     CommandStoreIdentity (CommandStoreIdentity),
     commandAuthorityOriginMatchesKernel,
     reserveCommandInvocationKernel,
+    validateAllocatedBrokerEpochKernel,
  )
 import HostBootstrap.Digest (sha256Hex)
 import HostBootstrap.Lifecycle.Execution (
@@ -272,15 +278,19 @@ import HostBootstrap.Lifecycle.Prepared (
 import HostBootstrap.Lifecycle.Prepared.Internal (
     GateAttempt (GateAttempt),
     GateCallDigest (GateCallDigest),
-    GateUnknownPhase (GateUnknownPhase),
-    bindPreparedGateEffect,
-    preparedGateEffect,
     GateFence (GateFence),
     GateJournalVersion (GateJournalVersion),
     GateOperationKey (GateOperationKey),
     GatePlanDigest (GatePlanDigest),
     GateSession (GateSession),
+    GateUnknownPhase (GateUnknownPhase),
+    bindPreparedGateEffect,
+    effectBindingPendingPhase,
+    isConcreteEffectPhase,
+    managedPhaseCoordinates,
+    managedPhaseUnknown,
     mintPreparedGate,
+    preparedGateEffect,
  )
 import HostBootstrap.Lifecycle.ResourceRecord (
     RehydratedOwnershipReceipt,
@@ -306,6 +316,7 @@ import HostBootstrap.Lifecycle.Transaction (
     transactionErrorMessage,
     transactionPermitVersion,
     transactionRecordPayload,
+    transactionRecordStamp,
     transactionRecordVersion,
  )
 import HostBootstrap.ProjectPlan.Frame (
@@ -342,16 +353,16 @@ withRehydratedResourceSet ::
     BrokerEpoch brokerGeneration ->
     VerifiedResourceRecordSet scope planId ->
     (RehydratedResourceSet scope planId brokerGeneration -> result) ->
-    Either SessionError result
-withRehydratedResourceSet session epoch verified consume =
-    either
-        (Left . SessionRecordCorrupt . ("resource rehydration: " <>))
-        (Right . consume)
-        ( rehydrateResourceRecordSetKernel
-            (protectedStoreIdentityText (sessionStoreIdentity session))
-            (brokerEpochWord epoch)
-            verified
-        )
+    IO (Either SessionError result)
+withRehydratedResourceSet session epoch verified consume = do
+    allocated <- validateAllocatedBrokerEpochKernel session epoch
+    case allocated of
+        Left failure -> pure (refused (authorityErrorMessage failure))
+        Right () ->
+            fmap (either refused (Right . consume)) $
+                rehydrateResourceRecordSetKernel session (brokerEpochWord epoch) verified
+  where
+    refused = Left . SessionRecordCorrupt . ("resource rehydration: " <>)
 
 foldRehydratedResourceSet ::
     RehydratedResourceSet scope planId brokerGeneration ->
@@ -533,6 +544,7 @@ older permit therefore cannot authorize a second advance — the compare-and-swa
 against its version fails.
 -}
 type role ProjectPermit nominal nominal
+
 data ProjectPermit scope planId = ProjectPermit Text TransactionPermit
 
 instance Show (ProjectPermit scope planId) where
@@ -545,6 +557,7 @@ resume with it, but no Open-state operation accepts it and therefore it cannot
 reopen the project journal.
 -}
 type role ClosingProjectPermit nominal nominal
+
 newtype ClosingProjectPermit scope planId = ClosingProjectPermit TransactionPermit
 
 instance Show (ClosingProjectPermit scope planId) where
@@ -553,6 +566,7 @@ instance Show (ClosingProjectPermit scope planId) where
 
 -- | Proof that the project journal reached its terminal Closed state.
 type role ClosedProjectPermit nominal nominal
+
 newtype ClosedProjectPermit scope planId = ClosedProjectPermit TransactionPermit
 
 instance Show (ClosedProjectPermit scope planId) where
@@ -583,8 +597,10 @@ recordIdentity :: Text -> Text
 recordIdentity = recordNameIdentity
 
 recordIdentities :: Text -> [RecordKey] -> Either SessionError [Text]
-recordIdentities prefix keys = traverse decode
-    [Text.drop (Text.length prefix) raw | raw <- map recordKeyText keys, prefix `Text.isPrefixOf` raw]
+recordIdentities prefix keys =
+    traverse
+        decode
+        [Text.drop (Text.length prefix) raw | raw <- map recordKeyText keys, prefix `Text.isPrefixOf` raw]
   where
     decode encoded = do
         let identity = recordIdentity encoded
@@ -2231,6 +2247,7 @@ member, which is exactly the state an invocation killed right after opening
 leaves behind.
 -}
 type role VerifiedAllSessionsClosed nominal nominal
+
 data VerifiedAllSessionsClosed scope planId
     = VerifiedAllSessionsClosed Text Int
 
@@ -2281,9 +2298,10 @@ verifyAllSessionsClosed session planDigest = case sessionKeyPrefixFor planDigest
             Right True -> Right (sid : acc)
             Right False -> Right acc
 
--- | Refuse a source manifest containing a session from a later broker generation.
--- The caller supplies the generation authenticated by its source lease. This
--- check grants no recovery or continuation authority.
+{- | Refuse a source manifest containing a session from a later broker generation.
+The caller supplies the generation authenticated by its source lease. This
+check grants no recovery or continuation authority.
+-}
 verifySourceSessionGenerations :: ProtectedSession session -> Text -> Word64 -> IO (Either SessionError ())
 verifySourceSessionGenerations session planDigest sourceGeneration = do
     manifested <- verifySessionManifest session planDigest
@@ -2308,6 +2326,7 @@ sessionIdText (SessionId value) = value
 session Open.
 -}
 type role OperationSession nominal nominal
+
 data OperationSession scope planId = OperationSession
     { sessionRecordId :: SessionId
     , sessionPlanDigest :: Text
@@ -2929,7 +2948,8 @@ readWord raw
             | value >= 0
             , value <= toInteger (maxBound :: Word64)
             , let word = fromInteger value
-            , showWord word == raw -> Just word
+            , showWord word == raw ->
+                Just word
         _ -> Nothing
   where
     asciiDigit character = character >= '0' && character <= '9'
@@ -2990,6 +3010,7 @@ data FencePhase
 
 -- | An observed fence epoch. Only a 'FenceObserved' record produces one.
 type role FenceEpoch nominal nominal
+
 newtype FenceEpoch scope planId = FenceEpoch Word64
 
 instance Show (FenceEpoch scope planId) where
@@ -3035,15 +3056,15 @@ establishInitialFence session permit proposed
                             (fenceRecord FenceIntentRecorded proposed)
                     case intent of
                         Left failure -> pure (Left (SessionStoreFailure failure))
-                        Right version -> settleFence session key version proposed
+                        Right version -> settleFence session key version proposed Nothing
                 Right (Just record) ->
                     case decodeFenceRecord (protectedRecordBytes record) of
                         Nothing -> pure (Left (SessionRecordCorrupt "fence"))
                         -- Resume the persisted proposal, never the caller's.
                         Just (FenceIntentRecorded, persisted) ->
-                            settleFence session key (protectedRecordVersion record) persisted
+                            settleFence session key (protectedRecordVersion record) persisted (decodeFencePrior (protectedRecordBytes record))
                         Just (FenceOutcomeUnknown, persisted) ->
-                            settleFence session key (protectedRecordVersion record) persisted
+                            settleFence session key (protectedRecordVersion record) persisted (decodeFencePrior (protectedRecordBytes record))
                         Just (FenceObserved, persisted) -> pure (Right (FenceEpoch persisted))
   where
     planDigest = projectPermitPlanDigest permit
@@ -3053,14 +3074,16 @@ settleFence ::
     RecordKey ->
     RecordVersion ->
     Word64 ->
+    -- | the last Observed epoch a rotation superseded, kept until the rotation settles
+    Maybe Word64 ->
     IO (Either SessionError (FenceEpoch scope planId))
-settleFence session key version epoch = do
+settleFence session key version epoch prior = do
     unknown <-
         compareAndSwapProtectedRecord
             session
             key
             (ExpectVersion version)
-            (fenceRecord FenceOutcomeUnknown epoch)
+            (fenceRecordWithPrior FenceOutcomeUnknown epoch prior)
     case unknown of
         Left failure -> pure (Left (SessionStoreFailure failure))
         Right nextVersion -> do
@@ -3103,10 +3126,10 @@ rotateFence session permit (FenceEpoch previous) =
                                     session
                                     key
                                     (ExpectVersion (protectedRecordVersion record))
-                                    (fenceRecord FenceIntentRecorded (previous + 1))
+                                    (fenceRecordWithPrior FenceIntentRecorded (previous + 1) (Just previous))
                             case intent of
                                 Left failure -> pure (Left (SessionStoreFailure failure))
-                                Right version -> settleFence session key version (previous + 1)
+                                Right version -> settleFence session key version (previous + 1) (Just previous)
   where
     planDigest = projectPermitPlanDigest permit
 
@@ -3136,7 +3159,18 @@ currentFenceAtDigest session planDigest =
                     Nothing -> Left (SessionRecordCorrupt "fence")
 
 fenceRecord :: FencePhase -> Word64 -> ByteString
-fenceRecord phase epoch = encodeFields [fencePhaseText phase, Text.pack (show epoch)]
+fenceRecord phase epoch = fenceRecordWithPrior phase epoch Nothing
+
+-- | An unsettled rotation also records the Observed epoch it supersedes.
+fenceRecordWithPrior :: FencePhase -> Word64 -> Maybe Word64 -> ByteString
+fenceRecordWithPrior phase epoch prior =
+    encodeFields ([fencePhaseText phase, Text.pack (show epoch)] <> maybe [] (\value -> [Text.pack (show value)]) prior)
+
+-- | The superseded Observed epoch an unsettled rotation recorded, if any.
+decodeFencePrior :: ByteString -> Maybe Word64
+decodeFencePrior raw = case decodeFields raw of
+    [_, _, prior] -> readWord prior
+    _ -> Nothing
 
 fencePhaseText :: FencePhase -> Text
 fencePhaseText FenceIntentRecorded = "FenceIntentRecorded"
@@ -3146,6 +3180,7 @@ fencePhaseText FenceObserved = "FenceObserved"
 decodeFenceRecord :: ByteString -> Maybe (FencePhase, Word64)
 decodeFenceRecord raw = case decodeFields raw of
     [phase, epoch] -> (,) <$> parsePhase phase <*> readWord epoch
+    [phase, epoch, _prior] -> (,) <$> parsePhase phase <*> readWord epoch
     _ -> Nothing
   where
     parsePhase "FenceIntentRecorded" = Just FenceIntentRecorded
@@ -3185,6 +3220,7 @@ data RecordedPhase
     | ReservationRetryFenced
     | Reserved
     | EffectOutcomeUnknown
+    | EffectBindingPending
     | EffectAbsent
     | EffectRetryFenced
     | ObservedManaged
@@ -3260,6 +3296,7 @@ recordedPhaseDisposition phase = case phase of
     ReservationRetryFenced -> Continuable
     Reserved -> Continuable
     EffectOutcomeUnknown -> UnknownDisposition
+    EffectBindingPending -> UnknownDisposition
     EffectAbsent -> FencedRetryable
     EffectRetryFenced -> FencedRetryable
     ObservedManaged -> Settled
@@ -3430,8 +3467,9 @@ epoch after any existing proposal has been settled; @to@ is the epoch the
 prepare gate now demands. Older generations fail the live-epoch comparison.
 -}
 type role OldPermitsFenced nominal nominal
+
 data OldPermitsFenced scope planId
-    = OldPermitsFenced Text Word64 Word64 [Text]
+    = OldPermitsFenced Text Word64 Word64 [(Text, Text)]
 
 instance Show (OldPermitsFenced scope planId) where
     show (OldPermitsFenced plan from to keys) =
@@ -3460,7 +3498,13 @@ oldPermitsFencedTo (OldPermitsFenced _ _ to _) = to
 superseded epoch, in sorted order.
 -}
 oldPermitsFencedOperations :: OldPermitsFenced scope planId -> [Text]
-oldPermitsFencedOperations (OldPermitsFenced _ _ _ keys) = keys
+oldPermitsFencedOperations (OldPermitsFenced _ _ _ members) = map snd members
+
+{- | The same set as @(sessionId, operationKey)@ pairs, so an interpreter can
+check that an operation holding authority was fenced under its own session.
+-}
+oldPermitsFencedMembers :: OldPermitsFenced scope planId -> [(Text, Text)]
+oldPermitsFencedMembers (OldPermitsFenced _ _ _ members) = members
 
 {- | Fence out every permit the abandoned generation could still be holding.
 
@@ -3487,20 +3531,35 @@ fenceOldPermits ::
     ProjectPermit scope planId ->
     IO (Either SessionError (OldPermitsFenced scope planId))
 fenceOldPermits session permit = do
+    -- A resumed interrupted rotation reports the last Observed epoch a delayed
+    -- permit can still carry, not the proposal that never settled.
+    interrupted <- interruptedRotationPrior session planDigest
     settled <- establishInitialFence session permit 1
     case settled of
         Left failure -> pure (Left failure)
-        Right (FenceEpoch from) -> do
-            outstanding <- outstandingOperationKeys session planDigest
+        Right (FenceEpoch settledFrom) -> do
+            let from = maybe settledFrom id interrupted
+            outstanding <- outstandingOperationMembers session planDigest
             case outstanding of
                 Left failure -> pure (Left failure)
                 Right keys -> do
-                    rotated <- rotateFence session permit (FenceEpoch from :: FenceEpoch scope planId)
+                    rotated <- rotateFence session permit (FenceEpoch settledFrom :: FenceEpoch scope planId)
                     pure $ case rotated of
                         Left failure -> Left failure
                         Right (FenceEpoch to) -> Right (OldPermitsFenced planDigest from to keys)
   where
     planDigest = projectPermitPlanDigest permit
+
+interruptedRotationPrior :: ProtectedSession session -> Text -> IO (Maybe Word64)
+interruptedRotationPrior session planDigest = case fenceKey planDigest of
+    Left _ -> pure Nothing
+    Right key -> do
+        observed <- readProtectedRecord session key
+        pure $ case observed of
+            Right (Just record) -> case decodeFenceRecord (protectedRecordBytes record) of
+                Just (phase, _) | phase /= FenceObserved -> decodeFencePrior (protectedRecordBytes record)
+                _ -> Nothing
+            _ -> Nothing
 
 {- | Every operation record of this plan whose recorded phase can still receive
 effect authority, named by its own operation key.
@@ -3509,16 +3568,16 @@ This walks the store's own key space rather than any session's declared
 membership: an operation whose session record was lost is still an outstanding
 permit, and a fence set derived from membership would silently omit it.
 -}
-outstandingOperationKeys ::
+outstandingOperationMembers ::
     ProtectedSession session ->
     Text ->
-    IO (Either SessionError [Text])
-outstandingOperationKeys session planDigest = do
+    IO (Either SessionError [(Text, Text)])
+outstandingOperationMembers session planDigest = do
     enumerated <- enumerateOperationRecords session planDigest
     pure (fmap (sort . outstanding) enumerated)
   where
     outstanding records =
-        [opKey | (disposition, opKey, _) <- records, holdsAuthority disposition]
+        [(sid, opKey) | (disposition, opKey, sid) <- records, holdsAuthority disposition]
 
     holdsAuthority disposition = case disposition of
         Settled -> False
@@ -3534,6 +3593,55 @@ enumerateOperationRecords ::
     Text ->
     IO (Either SessionError [(OperationDisposition, Text, Text)])
 enumerateOperationRecords session planDigest = do
+    observed <- readNamedOperationRecords session planDigest
+    pure (map describe <$> observed)
+  where
+    describe (record, operation, sid) =
+        (classifyRecordedPhase (phaseTextOf (transactionRecordPayload record)), operation, sid)
+
+{- | Read the already committed ownership outcomes in the plan journal.
+Transaction stamps order superseding outcomes across sessions.
+-}
+readCommittedResourceDispositions ::
+    ProtectedSession session ->
+    Text ->
+    IO (Either SessionError (Map.Map Text Bool))
+readCommittedResourceDispositions session planDigest = do
+    coordinator <- ensureCoordinator session planDigest
+    case coordinator of
+        Left failure -> pure (Left failure)
+        Right _ -> do
+            observed <- readNamedOperationRecords session planDigest
+            pure $ observed >>= Map.traverseWithKey settlement . Map.fromListWith newest . committed
+  where
+    committed records =
+        [ (operation, (transactionRecordStamp record, owned, False))
+        | (record, operation, _) <- records
+        , Just owned <- [committedDisposition (phaseTextOf (transactionRecordPayload record))]
+        ]
+    newest a@(stamp, owned, ambiguous) b@(prior, priorOwned, priorAmbiguous) =
+        case compare stamp prior of
+            LT -> b
+            GT -> a
+            EQ -> (stamp, owned, ambiguous || priorAmbiguous || owned /= priorOwned)
+    settlement operation (_, owned, ambiguous)
+        | ambiguous = Left (SessionRecordCorrupt ("ambiguous resource disposition at " <> operation))
+        | otherwise = Right owned
+
+    committedDisposition phase = case decodeRecordedPhase phase of
+        Just Committed -> Just True
+        Just AdoptionCommitted -> Just True
+        Just RepairCommitted -> Just True
+        Just PhaseCommitted -> Just True
+        Just Released -> Just False
+        Just AdoptionReleased -> Just False
+        _ -> Nothing
+
+readNamedOperationRecords ::
+    ProtectedSession session ->
+    Text ->
+    IO (Either SessionError [(TransactionRecord, Text, Text)])
+readNamedOperationRecords session planDigest = do
     listed <- listProtectedRecords session
     case (listed, operationKeyNamespace planDigest) of
         (Left failure, _) -> pure (Left (SessionStoreFailure failure))
@@ -3547,8 +3655,7 @@ enumerateOperationRecords session planDigest = do
         pure $ case observed of
             Left failure -> Left failure
             Right Nothing -> Right acc
-            Right (Just (disposition, opKey, sid)) ->
-                Right ((disposition, opKey, sid) : acc)
+            Right (Just record) -> Right (record : acc)
 
 {- | The @op.\<digest\>.@ prefix every one of this plan's operation records sits
 under.
@@ -3570,7 +3677,7 @@ readOperationRecordAt ::
     ProtectedSession session ->
     Text ->
     Text ->
-    IO (Either SessionError (Maybe (OperationDisposition, Text, Text)))
+    IO (Either SessionError (Maybe (TransactionRecord, Text, Text)))
 readOperationRecordAt session planDigest raw = case keyFor raw of
     Left failure -> pure (Left failure)
     Right key -> do
@@ -3581,7 +3688,7 @@ readOperationRecordAt session planDigest raw = case keyFor raw of
             Right (Just record) -> do
                 let payload = transactionRecordPayload record
                 (sid, opKey) <- identities payload
-                Right (Just (classifyRecordedPhase (phaseTextOf payload), opKey, sid))
+                Right (Just (record, opKey, sid))
   where
     corrupt = SessionRecordCorrupt ("operation ownership at " <> raw)
     identities payload = case decodeFields payload of
@@ -3620,6 +3727,8 @@ a run killed immediately after 'openOperationSession' leaves behind, and a
 manifest that dropped it would let the next admission believe the plan had no
 outstanding session.
 -}
+type role VerifiedSessionManifest nominal nominal
+
 data VerifiedSessionManifest scope planId
     = VerifiedSessionManifest Text [ManifestSession]
 
@@ -3639,9 +3748,10 @@ manifestSessions (VerifiedSessionManifest _ sessions) = sessions
 manifestOperationCount :: VerifiedSessionManifest scope planId -> Int
 manifestOperationCount = sum . map (length . manifestSessionOperations) . manifestSessions
 
--- | Read an operation only if it belongs to the current complete manifest.
--- The phase is descriptive evidence: callers must separately authenticate the
--- session's lineage and hold the authority needed to act on it.
+{- | Read an operation only if it belongs to the current complete manifest.
+The phase is descriptive evidence: callers must separately authenticate the
+session's lineage and hold the authority needed to act on it.
+-}
 readManifestOperationPhase :: ProtectedSession session -> Text -> SessionId -> Text -> IO (Either SessionError (Maybe Text))
 readManifestOperationPhase session planDigest sid operation = do
     observed <- verifySessionManifest session planDigest
@@ -3661,12 +3771,18 @@ readManifestOperationPhase session planDigest sid operation = do
                             Right (Just record) -> Right (Just (phaseTextOf (transactionRecordPayload record)))
             _ -> pure (Left (SessionRecordCorrupt "duplicate manifest session"))
 
--- | Record the exact root-local result while its prepared gate is live.
--- The journal acknowledgement follows this write under the same protected
--- entry; an interrupted write alone is not a settled operation.
+{- | Record the exact root-local result while its prepared gate is live.
+The journal acknowledgement follows this write under the same protected
+entry; an interrupted write alone is not a settled operation.
+-}
 recordRootOperationOutcome ::
-    ProtectedSession session -> OperationSession scope planId -> PreparedGate ->
-    ProjectPermit scope planId -> Text -> Text -> IO (Either SessionError ())
+    ProtectedSession session ->
+    OperationSession scope planId ->
+    PreparedGate ->
+    ProjectPermit scope planId ->
+    Text ->
+    Text ->
+    IO (Either SessionError ())
 recordRootOperationOutcome session sess gate permit kind detail
     | kind `notElem` ["released", "foreign", "refused", "failed"] =
         pure (Left (SessionRecordCorrupt "root operation outcome kind"))
@@ -3689,11 +3805,13 @@ recordRootOperationOutcome session sess gate permit kind detail
                                     Left failure -> Left (SessionStoreFailure failure)
                                     Right (Just record)
                                         | recordVersionWord (protectedRecordVersion record) == 1
-                                        , protectedRecordBytes record == bytes -> Right ()
+                                        , protectedRecordBytes record == bytes ->
+                                            Right ()
                                     _ -> Left (SessionRecordCorrupt "root operation outcome readback")
 
--- | Read a root outcome only when its paired operation has the matching
--- acknowledged phase. A detail row on its own never proves settlement.
+{- | Read a root outcome only when its paired operation has the matching
+acknowledged phase. A detail row on its own never proves settlement.
+-}
 readRootOperationOutcome ::
     ProtectedSession session -> Text -> SessionId -> Text -> IO (Either SessionError (Maybe (Text, Text)))
 readRootOperationOutcome session planDigest sid operation = do
@@ -3856,8 +3974,9 @@ recordRecoveryObservation session (UnresolvedOperation planDigest sid operation 
                         ]
                 pure (() <$ written)
 
--- | Enumerate unresolved records without changing the store or treating an
--- unrecognised spelling as an observed result.
+{- | Enumerate unresolved records without changing the store or treating an
+unrecognised spelling as an observed result.
+-}
 findUnresolvedSessionOperations :: ProtectedSession session -> Text -> IO (Either SessionError [UnresolvedOperation])
 findUnresolvedSessionOperations session planDigest = do
     observed <- verifySessionManifest session planDigest
@@ -3884,8 +4003,9 @@ findUnresolvedSessionOperations session planDigest = do
                             UnknownDisposition -> Right [UnresolvedOperation planDigest sid operation phase (transactionVersionOf record) payload]
                             _ -> Right []
 
--- | Refuse unknown operation phases before a recovery fence can mutate state.
--- This is a preflight only; it grants no recovery or admission authority.
+{- | Refuse unknown operation phases before a recovery fence can mutate state.
+This is a preflight only; it grants no recovery or admission authority.
+-}
 verifyNoUnknownSessionOperations :: ProtectedSession session -> Text -> IO (Either SessionError ())
 verifyNoUnknownSessionOperations session planDigest = do
     unresolved <- findUnresolvedSessionOperations session planDigest
@@ -3895,8 +4015,9 @@ verifyNoUnknownSessionOperations session planDigest = do
             [] -> Right ()
             UnresolvedOperation _ _ operation phase _ _ : _ -> Left (SessionUnclassifiedPhase operation phase)
 
--- | Describe the exact closed source-era sessions and their operation records.
--- This digest is data, not authority; its caller must bind it to a live source.
+{- | Describe the exact closed source-era sessions and their operation records.
+This digest is data, not authority; its caller must bind it to a live source.
+-}
 sourceSessionCommitment :: ProtectedSession session -> Text -> Word64 -> IO (Either SessionError (Int, Text))
 sourceSessionCommitment _ _ 0 = pure (Left (SessionRecordCorrupt "source session generation is invalid"))
 sourceSessionCommitment session planDigest sourceGeneration = do
@@ -3932,7 +4053,8 @@ sourceSessionCommitment session planDigest sourceGeneration = do
                                 , showWord (recordVersionWord (transactionRecordVersion record))
                                 , sha256Hex (transactionRecordPayload record)
                                 , Text.pack (show (length (manifestSessionOperations member)))
-                                ] <> operationFields
+                                ]
+                                    <> operationFields
     operationRow sid operation = case operationKeyFor planDigest sid operation of
         Left failure -> pure (Left failure)
         Right key -> do
@@ -3940,11 +4062,12 @@ sourceSessionCommitment session planDigest sourceGeneration = do
             pure $ case current of
                 Left failure -> Left (transactionFailure failure)
                 Right Nothing -> Left (SessionManifestOrphanOperation operation (sessionIdText sid))
-                Right (Just record) -> Right
-                    [ sha256Hex (TextEncoding.encodeUtf8 operation)
-                    , showWord (recordVersionWord (transactionRecordVersion record))
-                    , sha256Hex (transactionRecordPayload record)
-                    ]
+                Right (Just record) ->
+                    Right
+                        [ sha256Hex (TextEncoding.encodeUtf8 operation)
+                        , showWord (recordVersionWord (transactionRecordVersion record))
+                        , sha256Hex (transactionRecordPayload record)
+                        ]
 
 {- | Verify the manifest, refusing every way the two sets can fail to pair.
 
@@ -4070,6 +4193,8 @@ data RecoveredOperation
 Its constructor is private: it exists only as evidence that every session in the
 manifest was driven to Closed and every one of their operations was handled.
 -}
+type role InterpretedRecovery nominal nominal
+
 data InterpretedRecovery scope planId
     = InterpretedRecovery Text [SessionId] [RecoveredOperation]
 
@@ -4187,10 +4312,27 @@ interpretRecordedSessions session epoch manifest fenced permit
                                 pure (Right (OperationAlreadySettled opKey recorded : operations, current))
                             TerminalDisposition ->
                                 pure (Right (OperationAlreadyTerminal opKey recorded : operations, current))
-                            Continuable ->
-                                abandon member oKey record opKey recorded operations current OperationAbandonedPreCall
-                            FencedRetryable ->
-                                abandon member oKey record opKey recorded operations current OperationAbandonedRetryable
+                            Continuable
+                                | not (fencedUnder member opKey) -> pure (Left (unfenced member opKey))
+                                | otherwise ->
+                                    abandon member oKey record opKey recorded operations current OperationAbandonedPreCall
+                            FencedRetryable
+                                | not (fencedUnder member opKey) -> pure (Left (unfenced member opKey))
+                                | otherwise ->
+                                    abandon member oKey record opKey recorded operations current OperationAbandonedRetryable
+
+    -- An operation that holds authority must be in the set that was fenced for
+    -- its own session; the manifest alone is not evidence that it was.
+    fencedUnder member opKey =
+        (sessionIdText (manifestSessionId member), opKey) `elem` oldPermitsFencedMembers fenced
+
+    unfenced member opKey =
+        SessionRecoveryUnresolved
+            ( opKey
+                <> " in "
+                <> sessionIdText (manifestSessionId member)
+                <> " holds authority but is not in the fenced set"
+            )
 
     abandon member oKey record opKey recorded operations (ProjectPermit _ current) build = case recordedOperationNumbers (transactionRecordPayload record) of
         Nothing -> pure (Left (SessionRecordCorrupt "operation record"))
@@ -4227,6 +4369,17 @@ interpretRecordedSessions session epoch manifest fenced permit
                         -- close; it is a member of the manifest because the set
                         -- is complete, not because it has work outstanding.
                         | not (sessionRecordIsOpen state) -> pure (Right current)
+                        -- The manifest was verified against an earlier read; an
+                        -- operation registered into the session since then makes
+                        -- the rebind overwrite a membership it never interpreted.
+                        | sessionRecordHasExactMembership state
+                            && sort (sessionRecordMembers state) /= sort (manifestSessionOperations member) ->
+                            pure
+                                ( Left
+                                    ( SessionRecoveryUnresolved
+                                        (sessionIdText (manifestSessionId member) <> " changed membership after its manifest was verified")
+                                    )
+                                )
                         | otherwise -> do
                             rebound <-
                                 runTransaction
@@ -4268,6 +4421,8 @@ consumed them — and requiring the interpretation to have covered the manifest
 exactly. A caller cannot verify a manifest, skip the interpreter, and present the
 manifest alone.
 -}
+type role CurrentBrokerSessionAdmission nominal nominal nominal
+
 data CurrentBrokerSessionAdmission scope planId brokerGeneration
     = CurrentBrokerSessionAdmission Text Word64 Int Int
 
@@ -4393,7 +4548,7 @@ withPreparedGate ::
     ) ->
     IO (Either SessionError result)
 withPreparedGate session sess epoch fence opKey unknownPhase permit use =
-    withPreparedGateInternal session sess epoch fence opKey unknownPhase Nothing permit use
+    withPreparedGateInternal session sess epoch fence opKey unknownPhase Nothing Nothing permit use
 
 -- | Bind a nonempty call digest to the phase written by this journal prepare.
 withPreparedGateForEffect ::
@@ -4401,25 +4556,82 @@ withPreparedGateForEffect ::
     OperationSession scope planId ->
     BrokerEpoch brokerGeneration ->
     FenceEpoch scope planId ->
-    Text -> Text -> Text ->
+    Text ->
+    Text ->
+    Text ->
     ProjectPermit scope planId ->
     (PreparedGate -> ProjectPermit scope planId -> IO (Either SessionError result)) ->
     IO (Either SessionError result)
 withPreparedGateForEffect session sess epoch fence opKey unknownPhase callDigest permit use
     | Text.null callDigest || Text.any (== '\t') callDigest =
         pure (Left (SessionPreparedGateMismatch "invalid call digest"))
-    | otherwise = withPreparedGateInternal session sess epoch fence opKey unknownPhase (Just callDigest) permit use
+    | otherwise = withPreparedGateInternal session sess epoch fence opKey unknownPhase (Just callDigest) Nothing permit use
+
+{- | Commit the next effect after the caller has admitted the prior effect's
+observation. The exact live predecessor is replaced in one journal transaction
+under the same fence, so recovery sees either the prior effect or its successor.
+-}
+withPreparedGateSuccessorForEffect ::
+    ProtectedSession session ->
+    OperationSession scope planId ->
+    BrokerEpoch brokerGeneration ->
+    FenceEpoch scope planId ->
+    PreparedGate ->
+    Text ->
+    Text ->
+    ProjectPermit scope planId ->
+    (PreparedGate -> ProjectPermit scope planId -> IO (Either SessionError result)) ->
+    IO (Either SessionError result)
+withPreparedGateSuccessorForEffect session sess epoch fence previous unknownPhase callDigest permit use
+    | preparedGatePlan previous /= sessionPlanDigest sess =
+        pure (Left (SessionPreparedGateMismatch "successor plan"))
+    | preparedGateSession previous /= sessionIdText (sessionRecordId sess) =
+        pure (Left (SessionPreparedGateMismatch "successor session"))
+    | Text.null callDigest || Text.any (== '\t') callDigest =
+        pure (Left (SessionPreparedGateMismatch "invalid call digest"))
+    | unknownPhase == effectBindingPendingPhase =
+        pure (Left (SessionPreparedGateMismatch "a successor requires a concrete effect"))
+    | Just (GateUnknownPhase priorPhase, _) <- preparedGateEffect previous
+    , priorPhase == effectBindingPendingPhase
+    , not (isConcreteEffectPhase unknownPhase) =
+        pure (Left (SessionPreparedGateMismatch "a pending effect requires exact call coordinates"))
+    | Just (GateUnknownPhase priorPhase, GateCallDigest priorDigest) <- preparedGateEffect previous
+    , priorPhase /= unknownPhase
+    , priorDigest /= callDigest =
+        withPreparedGateInternal
+            session
+            sess
+            epoch
+            fence
+            (preparedGateOperation previous)
+            unknownPhase
+            (Just callDigest)
+            (Just previous)
+            permit
+            use
+    | otherwise = pure (Left (SessionPreparedGateMismatch "successor effect must differ from the prepared effect"))
 
 withPreparedGateInternal ::
     ProtectedSession session ->
     OperationSession scope planId ->
     BrokerEpoch brokerGeneration ->
     FenceEpoch scope planId ->
-    Text -> Text -> Maybe Text ->
+    Text ->
+    Text ->
+    Maybe Text ->
+    Maybe PreparedGate ->
     ProjectPermit scope planId ->
     (PreparedGate -> ProjectPermit scope planId -> IO (Either SessionError result)) ->
     IO (Either SessionError result)
-withPreparedGateInternal session sess epoch fence opKey unknownPhase effectDigest (ProjectPermit _ presented) use
+withPreparedGateInternal session sess epoch fence opKey unknownPhase effectDigest previous (ProjectPermit _ presented) use
+    | Left failure <- phaseCoordinates =
+        pure (Left (SessionPreparedGateMismatch failure))
+    | Right (Just _) <- phaseCoordinates
+    , Nothing <- effectDigest =
+        pure (Left (SessionPreparedGateMismatch "managed phase coordinates require a call digest"))
+    | unknownPhase == effectBindingPendingPhase
+    , Nothing <- effectDigest =
+        pure (Left (SessionPreparedGateMismatch "a pending effect requires a declared binding"))
     | brokerEpochWord epoch /= sessionBrokerGeneration sess =
         pure
             ( Left
@@ -4428,7 +4640,15 @@ withPreparedGateInternal session sess epoch fence opKey unknownPhase effectDiges
                     (brokerEpochWord epoch)
                 )
             )
-    | otherwise = withCurrentOpenPermit session plan presented $ do
+    | otherwise = do
+        observedFence <- currentFenceAtDigest session plan
+        case observedFence of
+            Right (FenceEpoch liveEpoch)
+                | liveEpoch /= fenceEpochWord fence ->
+                    pure (Left (SessionFenceSuperseded (fenceEpochWord fence) liveEpoch))
+            _ -> withCurrentOpenPermit session plan presented (prepareRegistered observedFence)
+  where
+    prepareRegistered observedFence = do
         live <- readSessionRecord session plan (sessionRecordId sess)
         case live of
             Left failure -> pure (Left failure)
@@ -4448,15 +4668,17 @@ withPreparedGateInternal session sess epoch fence opKey unknownPhase effectDiges
                         Right names
                             | opKey `notElem` names ->
                                 pure (Left (SessionOperationUnregistered opKey))
-                            | otherwise -> do
-                                observedFence <- currentFenceAtDigest session plan
-                                case observedFence of
-                                    Left failure -> pure (Left failure)
-                                    Right (FenceEpoch liveEpoch)
-                                        | liveEpoch /= fenceEpochWord fence ->
-                                            pure (Left (SessionFenceSuperseded (fenceEpochWord fence) liveEpoch))
-                                        | otherwise -> gateOperation liveEpoch
-  where
+                            | otherwise -> case observedFence of
+                                Left failure -> pure (Left failure)
+                                Right (FenceEpoch liveEpoch) -> gateOperation liveEpoch
+
+    phaseCoordinates = managedPhaseCoordinates (GateUnknownPhase unknownPhase)
+    transitionFields = case phaseCoordinates of
+        Right (Just (fromPhase, toPhase)) -> [fromPhase, toPhase]
+        _ -> []
+    recordedUnknownPhase
+        | null transitionFields = unknownPhase
+        | otherwise = "PhaseEffectOutcomeUnknown"
     plan = sessionPlanDigest sess
 
     gateOperation liveEpoch = case operationKeyFor plan (sessionRecordId sess) opKey of
@@ -4468,12 +4690,23 @@ withPreparedGateInternal session sess epoch fence opKey unknownPhase effectDiges
                 Right Nothing -> pure (Left (SessionOperationUnregistered opKey))
                 Right (Just record) -> do
                     let recorded = phaseTextOf (transactionRecordPayload record)
-                    case classifyRecordedPhase recorded of
-                        UnknownDisposition -> pure (Left (SessionUnclassifiedPhase opKey recorded))
-                        Settled -> pure (Left (SessionOperationSettled opKey recorded))
-                        TerminalDisposition -> pure (Left (SessionOperationTerminal opKey recorded))
-                        FencedRetryable -> checkedAdvance True oKey record liveEpoch
-                        Continuable -> checkedAdvance False oKey record liveEpoch
+                    case previous of
+                        Just gate -> prepareSuccessor liveEpoch oKey record recorded gate
+                        Nothing -> case classifyRecordedPhase recorded of
+                            UnknownDisposition -> pure (Left (SessionUnclassifiedPhase opKey recorded))
+                            Settled -> pure (Left (SessionOperationSettled opKey recorded))
+                            TerminalDisposition -> pure (Left (SessionOperationTerminal opKey recorded))
+                            FencedRetryable -> checkedAdvance True oKey record liveEpoch
+                            Continuable -> checkedAdvance False oKey record liveEpoch
+
+    prepareSuccessor liveEpoch oKey record recorded gate
+        | preparedGateFence gate /= liveEpoch =
+            pure (Left (SessionFenceSuperseded (preparedGateFence gate) liveEpoch))
+        | preparedGateJournalVersion gate /= transactionVersionOf record =
+            pure (Left (SessionStaleJournalVersion (preparedGateJournalVersion gate) (transactionVersionOf record)))
+        | not (isOutcomeUnknownPhase recorded) || not (gateMatchesRecord sess gate (transactionRecordPayload record)) =
+            pure (Left (SessionPreparedGateMismatch "successor predecessor"))
+        | otherwise = checkedAdvance False oKey record liveEpoch
 
     checkedAdvance retryable oKey record liveEpoch =
         case recordedOperationNumbers (transactionRecordPayload record) of
@@ -4487,13 +4720,15 @@ withPreparedGateInternal session sess epoch fence opKey unknownPhase effectDiges
                 | otherwise -> advance oKey record liveEpoch (previousAttempt + 1)
 
     advance oKey record liveEpoch attempt = do
-        let desired =
-                encodeFields $
-                    [ unknownPhase
-                    , sessionIdText (sessionRecordId sess)
-                    , Text.pack (show liveEpoch)
-                    , Text.pack (show attempt)
-                    ] ++ maybe [] pure effectDigest
+        let desiredFields =
+                [ recordedUnknownPhase
+                , sessionIdText (sessionRecordId sess)
+                , Text.pack (show liveEpoch)
+                , Text.pack (show attempt)
+                ]
+                    ++ maybe [] pure effectDigest
+                    ++ transitionFields
+            desired = encodeFields desiredFields
         advanced <-
             runTransaction
                 session
@@ -4511,28 +4746,28 @@ withPreparedGateInternal session sess epoch fence opKey unknownPhase effectDiges
                     Right (Just durable)
                         | transactionRecordPayload durable /= desired ->
                             pure (Left (SessionRecordCorrupt "prepared operation"))
-                        | Just digest <- effectDigest
-                        , decodeFields (transactionRecordPayload durable) /=
-                            [unknownPhase, sessionIdText (sessionRecordId sess), Text.pack (show liveEpoch), Text.pack (show attempt), digest] ->
+                        | Just _ <- effectDigest
+                        , decodeFields (transactionRecordPayload durable) /= desiredFields ->
                             pure (Left (SessionRecordCorrupt "prepared operation effect"))
                         | otherwise ->
                             use
                                 ( bindCommittedEffect (transactionRecordPayload durable) $
-                                  mintPreparedGate
-                                    (GatePlanDigest plan)
-                                    (GateOperationKey opKey)
-                                    (GateSession (sessionIdText (sessionRecordId sess)))
-                                    (GateFence liveEpoch)
-                                    (GateAttempt attempt)
-                                    ( GateJournalVersion
-                                        (recordVersionWord (transactionRecordVersion durable))
-                                    )
+                                    mintPreparedGate
+                                        (GatePlanDigest plan)
+                                        (GateOperationKey opKey)
+                                        (GateSession (sessionIdText (sessionRecordId sess)))
+                                        (GateFence liveEpoch)
+                                        (GateAttempt attempt)
+                                        ( GateJournalVersion
+                                            (recordVersionWord (transactionRecordVersion durable))
+                                        )
                                 )
                                 (ProjectPermit plan next)
 
-    bindCommittedEffect payload gate = case (effectDigest, decodeFields payload) of
-        (Just _, [phase, _, _, _, digest]) ->
-            bindPreparedGateEffect (GateUnknownPhase phase) (GateCallDigest digest) gate
+    bindCommittedEffect payload gate = case decodeFields payload of
+        phase : _ : _ : _ : fields
+            | Just (recordedPhase, digest) <- recordedGateEffect phase fields ->
+                bindPreparedGateEffect recordedPhase digest gate
         _ -> gate
 
 {- | The route from a step's plan-minted execution descriptor to the prepared
@@ -4601,15 +4836,19 @@ recordedOperationNumbers :: ByteString -> Maybe (Word64, Word64)
 recordedOperationNumbers raw = (,) <$> recordedFenceOf raw <*> recordedAttempt raw
 
 isOutcomeUnknownPhase :: Text -> Bool
-isOutcomeUnknownPhase raw = case decodeRecordedPhase raw of
-    Just ReservationOutcomeUnknown -> True
-    Just EffectOutcomeUnknown -> True
-    Just AdoptionOutcomeUnknown -> True
-    Just RepairEffectOutcomeUnknown -> True
-    Just PhaseEffectOutcomeUnknown -> True
-    Just TeardownOutcomeUnknown -> True
-    Just AdoptionTeardownOutcomeUnknown -> True
-    _ -> False
+isOutcomeUnknownPhase raw = case managedPhaseCoordinates (GateUnknownPhase raw) of
+    Right (Just _) -> True
+    Left _ -> False
+    Right Nothing -> case decodeRecordedPhase raw of
+        Just ReservationOutcomeUnknown -> True
+        Just EffectOutcomeUnknown -> True
+        Just EffectBindingPending -> True
+        Just AdoptionOutcomeUnknown -> True
+        Just RepairEffectOutcomeUnknown -> True
+        Just PhaseEffectOutcomeUnknown -> True
+        Just TeardownOutcomeUnknown -> True
+        Just AdoptionTeardownOutcomeUnknown -> True
+        _ -> False
 
 isObservedOutcomePhase :: Text -> Bool
 isObservedOutcomePhase raw = case classifyRecordedPhase raw of
@@ -4627,18 +4866,23 @@ adapter's result, and it yields that result together with the sole successor
 permit — so a caller cannot take the result and keep the old permit.
 -}
 type role OperationAdvance nominal nominal representational
+
 data OperationAdvance scope planId result
     = OperationAdvance result (ProjectPermit scope planId)
 
 instance Show (OperationAdvance scope planId result) where
     show (OperationAdvance _ permit) = "OperationAdvance <result> " <> show permit
 
--- | Recheck a prepared gate under the protected lock before a related resource write.
--- The caller must retain this same protected session through the write and the
--- subsequent acknowledgement; the check does not grant a new effect permit.
+{- | Recheck a prepared gate under the protected lock before a related resource write.
+The caller must retain this same protected session through the write and the
+subsequent acknowledgement; the check does not grant a new effect permit.
+-}
 validatePreparedGateForSettlementKernel ::
-    ProtectedSession session -> OperationSession scope planId -> PreparedGate ->
-    ProjectPermit scope planId -> IO (Either SessionError ())
+    ProtectedSession session ->
+    OperationSession scope planId ->
+    PreparedGate ->
+    ProjectPermit scope planId ->
+    IO (Either SessionError ())
 validatePreparedGateForSettlementKernel session sess gate (ProjectPermit _ presented)
     | preparedGatePlan gate /= plan = pure (Left (SessionPreparedGateMismatch "plan"))
     | preparedGateSession gate /= sessionIdText (sessionRecordId sess) = pure (Left (SessionPreparedGateMismatch "session"))
@@ -4670,8 +4914,9 @@ validatePreparedGateForSettlementKernel session sess gate (ProjectPermit _ prese
                         Left (SessionStaleJournalVersion (preparedGateJournalVersion gate) (transactionVersionOf record))
                     | not (gateMatchesRecord sess gate (transactionRecordPayload record)) ->
                         Left (SessionPreparedGateMismatch "durable operation")
-                    | not (isOutcomeUnknownPhase (phaseTextOf (transactionRecordPayload record))) ->
-                        Left (SessionOutcomePhaseRefused (preparedGateOperation gate) (phaseTextOf (transactionRecordPayload record)) "settlement")
+                    | let phase = phaseTextOf (transactionRecordPayload record)
+                    , phase == effectBindingPendingPhase || not (isOutcomeUnknownPhase phase) ->
+                        Left (SessionOutcomePhaseRefused (preparedGateOperation gate) phase "settlement")
                     | otherwise -> Right ()
 
 {- | Record an operation's observed outcome and mint its advance.
@@ -4735,13 +4980,15 @@ acknowledgeOutcome session sess gate observedPhase result (ProjectPermit _ prese
                                 )
                         | not (gateMatchesRecord sess gate (transactionRecordPayload record)) ->
                             pure (Left (SessionPreparedGateMismatch "durable operation"))
-                        | not (isOutcomeUnknownPhase (phaseTextOf (transactionRecordPayload record)))
-                            || not (isObservedOutcomePhase observedPhase) ->
+                        | let phase = phaseTextOf (transactionRecordPayload record)
+                        , not (isOutcomeUnknownPhase phase)
+                            || not (isObservedOutcomePhase observedPhase)
+                            || (phase == effectBindingPendingPhase && observedPhase /= "StepObservedTerminal") ->
                             pure
                                 ( Left
                                     ( SessionOutcomePhaseRefused
                                         (preparedGateOperation gate)
-                                        (phaseTextOf (transactionRecordPayload record))
+                                        phase
                                         observedPhase
                                     )
                                 )
@@ -4775,15 +5022,25 @@ gateMatchesRecord :: OperationSession scope planId -> PreparedGate -> ByteString
 gateMatchesRecord sess gate raw = case decodeFields raw of
     [_phase, recordedSession, fence, attempt] ->
         preparedGateEffect gate == Nothing && matches recordedSession fence attempt
-    [phase, recordedSession, fence, attempt, digest] ->
-        preparedGateEffect gate == Just (GateUnknownPhase phase, GateCallDigest digest)
-            && matches recordedSession fence attempt
+    phase : recordedSession : fence : attempt : fields
+        | Just effect <- recordedGateEffect phase fields ->
+            preparedGateEffect gate == Just effect && matches recordedSession fence attempt
     _ -> False
   where
     matches recordedSession fence attempt =
         recordedSession == sessionIdText (sessionRecordId sess)
             && readWord fence == Just (preparedGateFence gate)
             && readWord attempt == Just (preparedGateAttempt gate)
+
+recordedGateEffect :: Text -> [Text] -> Maybe (GateUnknownPhase, GateCallDigest)
+recordedGateEffect phase fields = case fields of
+    [digest]
+        | Right Nothing <- managedPhaseCoordinates (GateUnknownPhase phase) ->
+            Just (GateUnknownPhase phase, GateCallDigest digest)
+    [digest, fromPhase, toPhase] | phase == "PhaseEffectOutcomeUnknown" -> do
+        transition <- either (const Nothing) Just (managedPhaseUnknown fromPhase toPhase)
+        pure (transition, GateCallDigest digest)
+    _ -> Nothing
 
 -- | Eliminate an advance: the result is available only with its successor permit.
 withOperationAdvance ::

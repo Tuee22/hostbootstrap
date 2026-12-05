@@ -81,7 +81,7 @@ runOwnershipLockProbe row target readyPath = do
     blockForever = threadDelay 60000000 >> blockForever
 
 -- | Wait for the real child to report its acquired kernel handle.
-awaitOwnershipProbe :: HasCallStack => FilePath -> IO ()
+awaitOwnershipProbe :: (HasCallStack) => FilePath -> IO ()
 awaitOwnershipProbe path = go (600 :: Int)
   where
     go 0 = assertFailure ("the probe never reported holding " <> path)
@@ -113,7 +113,7 @@ expectProbeFailure label outcome = case outcome of
     other -> assertFailure (label <> " must be a probe failure, got " <> show other)
 
 -- | Prove kernel release by terminating and reaping a real handle-holding child.
-assertOwnershipReleaseOnDeath :: HasCallStack => OwnershipRow -> String -> FilePath -> IO ()
+assertOwnershipReleaseOnDeath :: (HasCallStack) => OwnershipRow -> String -> FilePath -> IO ()
 assertOwnershipReleaseOnDeath row probeArgument root = do
     let file = root </> "file"
         readyPath = root </> "ready"
@@ -122,7 +122,7 @@ assertOwnershipReleaseOnDeath row probeArgument root = do
     bracket
         (spawnProcess self [probeArgument, file, readyPath])
         (\probe -> terminateProcess probe >> void (waitForProcess probe))
-        (\_probe -> do
+        ( \_probe -> do
             awaitOwnershipProbe readyPath
             contended <- withOwnershipRow row (\primitives -> fmap (fmap (const ())) (rowOpenExclusive primitives file))
             expectOccupied "open against a live holder" contended

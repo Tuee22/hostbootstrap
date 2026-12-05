@@ -1,7 +1,11 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RoleAnnotations #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeFamilies #-}
 
 {- | Opaque lifecycle/reconciliation state shared by provider implementations.
 
@@ -18,6 +22,7 @@ module HostBootstrap.Reconcile (
     canonicalPlanSnapshotBytes,
     canonicalPlanSnapshotDigest,
     stepExecutionFor,
+    ResourcePhaseName,
     carryManagedResourceSettlement,
     carryManagedResourcePhaseSettlement,
     carryReleasedResourceSettlement,
@@ -61,6 +66,7 @@ module HostBootstrap.Reconcile (
     withObservedPlannedResource,
     withObservedProjectResource,
     withPreparedChartWorkloadOperation,
+    withPreparedStepChartWorkloadOperation,
     OwnershipReceipt,
     ownershipReceiptOperationKey,
     validateOwnershipReceipt,
@@ -90,10 +96,14 @@ module HostBootstrap.Reconcile (
     BackendReconcileObservation (..),
     OperationDescriptor,
     plannedOperation,
+    plannedAdoptionOperation,
     plannedProjectOperation,
     plannedProjectPhaseOperation,
     plannedGuestAliasOperation,
     operationDescriptorDependencies,
+    operationEffectCoordinates,
+    pendingReconcileEffects,
+    withStepExecutionOperationEffect,
     DependencyProbe,
     DependencySnapshot,
     emptyDependencySnapshot,
@@ -128,6 +138,7 @@ module HostBootstrap.Reconcile (
     planRestart,
     planDestroy,
     planProviderForceDestroy,
+    withStepExecutionPhaseSuccessor,
     PreparedPhaseTransition,
     withPreparedPhaseTransition,
     withPreparedZeroDependencyPhaseTransition,
@@ -142,26 +153,33 @@ where
 import Data.ByteString (ByteString)
 import Data.List (find)
 import qualified Data.List.NonEmpty as NonEmpty
+import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
+import GHC.TypeLits (KnownSymbol, Symbol, symbolVal)
 import HostBootstrap.HostConfig (HostConfig)
+import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
+import HostBootstrap.Lifecycle.Execution (withStepExecutionEffectSuccessor)
 import HostBootstrap.Lifecycle.Execution.Internal (
+    CarriedResource,
     ExecutionNode (..),
     PlanExecutionPackage,
     StepExecution,
     StepRuntime,
     carriedResourceGeneration,
+    carriedResourceIsOwned,
     carriedResourceKey,
     carriedResourceObservationVersion,
     carriedResourceOwnershipOperation,
     mintPlanExecutionPackage,
     mintSettledCarriedResource,
     mintStepExecution,
-    pushCarriedResource,
     planExecutionPackageResourceDependencies,
     planExecutionPackageResourceMembers,
+    pushCarriedResource,
     readCarriedResources,
+    requestStepPendingEffectKernel,
     stepExecutionFrame,
     stepExecutionNode,
     stepExecutionOperationKey,
@@ -170,7 +188,6 @@ import HostBootstrap.Lifecycle.Execution.Internal (
     stepExecutionRuntime,
     stepRuntimeCarrier,
  )
-import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import HostBootstrap.Lifecycle.Plan (
     CanonicalPlanSnapshot,
     ChartWorkloadResource,
@@ -183,8 +200,8 @@ import HostBootstrap.Lifecycle.Plan (
     chartWorkloadResourceKeyKernel,
     forwardKernel,
     plannedResourceDependencyKindsKernel,
-    plannedResourceMembersKernel,
     plannedResourceKindKeyKernel,
+    plannedResourceMembersKernel,
     plannedResourcePlanDigestKernel,
     plannedStepOperationKeyKernel,
     projectPlanExecutionTermsKernel,
@@ -200,6 +217,14 @@ import HostBootstrap.Lifecycle.Prepared (
     preparedGateJournalVersion,
     preparedGateOperation,
     preparedGatePlan,
+ )
+import HostBootstrap.Lifecycle.Prepared.Internal (
+    GateCallDigest (GateCallDigest),
+    GateUnknownPhase (GateUnknownPhase),
+    effectBindingPendingPhase,
+    managedPhaseCoordinates,
+    managedPhaseUnknown,
+    preparedGateEffect,
  )
 import HostBootstrap.Lifecycle.ResourceRecord (
     VerifiedResourceRecordBundle,
@@ -227,19 +252,19 @@ import HostBootstrap.ProjectPlan (
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
 import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import HostBootstrap.Reconcile.Error (
-    ReconcileError (..),
     ConflictDetail (..),
+    FailureDetail (..),
+    ReconcileError (..),
+    RecoveryDisposition (..),
     SafetyDetail (..),
     UnsupportedDetail (..),
-    FailureDetail (..),
-    RecoveryDisposition (..),
  )
 import HostBootstrap.Reconcile.ProviderStart.Internal (
+    FreshManagedPhaseAuthority (..),
     ProviderStartBackendResult (..),
     ProviderStartProjectionAuthority (..),
-    FreshManagedPhaseAuthority (..),
  )
-import HostBootstrap.Step (operationKeyText)
+import HostBootstrap.Step (EffectPreflight, operationKeyText)
 
 {- | Project an execution descriptor from an admitted plan and its indexed node.
 
@@ -297,14 +322,23 @@ must be this node's own operation or a declared projection. Chain publishes
 these retained bytes before acknowledging the corresponding journal outcome.
 -}
 carryManagedResourceSettlement ::
+    forall scope planId id resource phase.
+    (KnownSymbol (ResourcePhaseName phase)) =>
     StepExecution scope planId ->
     ResourceHandle scope planId id resource Managed phase ->
     OwnershipReceipt scope planId id resource ->
     Text ->
-    Text ->
     IO (Either ReconcileError ())
-carryManagedResourceSettlement execution handle receipt phase adapter =
-    carryResourceSettlementAt execution handle receipt Nothing (resourceHandleObservationVersion handle) phase adapter True
+carryManagedResourceSettlement execution handle receipt adapter =
+    carryResourceSettlementAt
+        execution
+        handle
+        receipt
+        Nothing
+        (resourceHandleObservationVersion handle)
+        (resourcePhaseText (Proxy :: Proxy phase))
+        adapter
+        True
 
 {- | Carry an already-proved managed phase advance.  The exact predecessor
 bytes travel beside the successor, allowing Chain to compare-and-swap only
@@ -312,14 +346,13 @@ the expected version while preserving receipt identity. Only this node's own
 operation or a declared projection may carry the advance.
 -}
 carryManagedResourcePhaseSettlement ::
+    forall scope planId id resource phase.
+    (KnownSymbol (ResourcePhaseName phase)) =>
     StepExecution scope planId ->
-    ResourceHandle scope planId id resource Managed phase ->
-    OwnershipReceipt scope planId id resource ->
-    Text ->
-    Text ->
+    PhaseAdvance scope planId id resource phase ->
     Text ->
     IO (Either ReconcileError ())
-carryManagedResourcePhaseSettlement execution handle receipt sourcePhase targetPhase adapter
+carryManagedResourcePhaseSettlement execution (PhaseAdvance handle receipt (VerifiedAtPhase sourcePhase _)) adapter
     | resourceHandleObservationVersion handle <= 1 =
         pure (Left (Failure (FailureDetail "carry phase settlement" "predecessor version is unavailable" DoNotRetry)))
     | otherwise = do
@@ -333,7 +366,7 @@ carryManagedResourcePhaseSettlement execution handle receipt sourcePhase targetP
                     receipt
                     (Just expected)
                     (resourceHandleObservationVersion handle)
-                    targetPhase
+                    (resourcePhaseText (Proxy :: Proxy phase))
                     adapter
                     True
 
@@ -343,17 +376,17 @@ negative evidence for the resource. Only this node's own operation or a
 declared projection may carry the release.
 -}
 carryReleasedResourceSettlement ::
+    forall scope planId id resource phase.
+    (KnownSymbol (ResourcePhaseName phase)) =>
     StepExecution scope planId ->
     ResourceHandle scope planId id resource Managed phase ->
     OwnershipReceipt scope planId id resource ->
     Text ->
-    Text ->
-    Text ->
     IO (Either ReconcileError ())
-carryReleasedResourceSettlement execution handle receipt sourcePhase targetPhase adapter
+carryReleasedResourceSettlement execution handle receipt adapter
     | resourceHandleObservationVersion handle == maxBound =
         pure (Left (Failure (FailureDetail "carry released resource" "record version overflow" DoNotRetry)))
-    | otherwise = case settlementBytes execution handle receipt (resourceHandleObservationVersion handle) sourcePhase adapter True of
+    | otherwise = case settlementBytes execution handle receipt (resourceHandleObservationVersion handle) phase adapter True of
         Left failure -> pure (Left failure)
         Right expected ->
             carryResourceSettlementAt
@@ -362,9 +395,11 @@ carryReleasedResourceSettlement execution handle receipt sourcePhase targetPhase
                 receipt
                 (Just expected)
                 (resourceHandleObservationVersion handle + 1)
-                targetPhase
+                phase
                 adapter
                 False
+  where
+    phase = resourcePhaseText (Proxy :: Proxy phase)
 
 carryResourceSettlementAt ::
     StepExecution scope planId ->
@@ -385,7 +420,7 @@ carryResourceSettlementAt execution handle receipt expected version phase adapte
                 OwnershipReceipt _ generation operation -> do
                     pushCarriedResource
                         (stepRuntimeCarrier (stepExecutionRuntime execution))
-                        (mintSettledCarriedResource key generation version frame operation expected bytes)
+                        (mintSettledCarriedResource key generation version frame operation owned expected bytes)
                     pure (Right ())
   where
     key = resourceHandleKey handle
@@ -474,8 +509,8 @@ withCarriedManagedResource execution dependencyKey consume
                 )
             )
     | otherwise = do
-        carried <- readCarriedResources (stepRuntimeCarrier (stepExecutionRuntime execution))
-        pure $ case filter ((== dependencyKey) . carriedResourceKey) carried of
+        carried <- carriedManagedEntries execution dependencyKey
+        pure $ case carried of
             [] ->
                 Left
                     ( Failure
@@ -516,8 +551,8 @@ withCarriedManagedResourceOfKind execution planned consume
                 )
             )
     | otherwise = do
-        carried <- readCarriedResources (stepRuntimeCarrier (stepExecutionRuntime execution))
-        pure $ case filter ((== plannedResourceKey planned) . carriedResourceKey) carried of
+        carried <- carriedManagedEntries execution (plannedResourceKey planned)
+        pure $ case carried of
             [entry] ->
                 Right
                     (consume (ResourceHandle (carriedResourceKey entry) (carriedResourceGeneration entry) (carriedResourceObservationVersion entry)))
@@ -555,8 +590,8 @@ withCarriedManagedResourceReceipt execution dependencyKey consume
                 )
             )
     | otherwise = do
-        carried <- readCarriedResources (stepRuntimeCarrier (stepExecutionRuntime execution))
-        pure $ case filter ((== dependencyKey) . carriedResourceKey) carried of
+        carried <- carriedManagedEntries execution dependencyKey
+        pure $ case carried of
             [] -> missing "no settled managed resource has been carried for the plan dependency"
             [entry]
                 | Text.null (carriedResourceOwnershipOperation entry) -> missing "the carried ownership operation is empty"
@@ -586,6 +621,11 @@ withCarriedManagedResourceReceipt execution dependencyKey consume
                 )
             )
 
+carriedManagedEntries :: StepExecution scope planId -> Text -> IO [CarriedResource]
+carriedManagedEntries execution key = do
+    entries <- readCarriedResources (stepRuntimeCarrier (stepExecutionRuntime execution))
+    pure (filter (\entry -> carriedResourceKey entry == key && carriedResourceIsOwned entry) entries)
+
 data Unclassified
 data Managed
 data Unmanaged
@@ -597,6 +637,20 @@ data Built
 data Running
 data Stopped
 data Destroyed
+
+-- | The canonical stable phase written for each typed resource handle.
+type family ResourcePhaseName phase :: Symbol where
+    ResourcePhaseName Observed = "observed"
+    ResourcePhaseName Provisioned = "provisioned"
+    ResourcePhaseName ReadyPhase = "ready"
+    ResourcePhaseName Staged = "staged"
+    ResourcePhaseName Built = "built"
+    ResourcePhaseName Running = "running"
+    ResourcePhaseName Stopped = "stopped"
+    ResourcePhaseName Destroyed = "destroyed"
+
+resourcePhaseText :: forall phase. (KnownSymbol (ResourcePhaseName phase)) => Proxy phase -> Text
+resourcePhaseText _ = Text.pack (symbolVal (Proxy :: Proxy (ResourcePhaseName phase)))
 
 data ResourceHandle scope planId id resource ownership phase
     = ResourceHandle Text Word64 Word64
@@ -640,6 +694,7 @@ plannedResourcePlanDigest = plannedResourcePlanDigestKernel
 {- | The closed plan-kernel resource-family set used to filter dependency
 descriptors.  Reconciliation consumes it; it cannot extend the relation.
 -}
+
 -- The plan owns family keys; this closed relation supplies each family's
 -- baseline readiness condition without duplicating those keys here.
 resourceEdgeReadinessKind :: Text -> Maybe ProbeKernel.BackendProbeKind
@@ -864,7 +919,7 @@ plannedNodeOperation ::
     Either
         ReconcileError
         (OperationDescriptor scope planId id resource Observed Provisioned)
-plannedNodeOperation = plannedNodeDescriptor
+plannedNodeOperation = plannedNodeDescriptor ReservationEffect
 
 {- | Plan a managed phase operation on __this node's own__ resource.
 
@@ -887,9 +942,10 @@ plannedNodePhaseOperation ::
 plannedNodePhaseOperation execution planned handle receipt transition callDigest = do
     validateOwnershipReceipt handle receipt
     validatePhaseTransitionBinding handle transition
-    plannedNodeDescriptor execution planned handle callDigest
+    plannedNodeDescriptor (managedPhaseEffect transition) execution planned handle callDigest
 
 plannedNodeDescriptor ::
+    OperationJournalEffect ->
     StepExecution scope planId ->
     PlannedResource scope planId id resource frame ->
     ResourceHandle scope planId id resource ownership phase ->
@@ -897,7 +953,7 @@ plannedNodeDescriptor ::
     Either
         ReconcileError
         (OperationDescriptor scope planId id resource fromPhase toPhase)
-plannedNodeDescriptor execution planned handle callDigest
+plannedNodeDescriptor effect execution planned handle callDigest
     | plannedResourcePlanDigest planned /= stepExecutionPlanDigest execution =
         Left
             ( Conflict
@@ -932,7 +988,7 @@ plannedNodeDescriptor execution planned handle callDigest
         Left (Failure (FailureDetail "plan operation" "call digest is empty" DoNotRetry))
     | otherwise = do
         dependencies <- either dependencyProjectionFailure Right (planExecutionPackageResourceDependencies (stepExecutionPackage execution))
-        Right (OperationDescriptor (plannedResourcePlanDigest planned) (plannedResourceKey planned) callDigest (map resourceDependencyKind dependencies))
+        Right (OperationDescriptor (plannedResourcePlanDigest planned) (plannedResourceKey planned) callDigest effect (map resourceDependencyKind dependencies))
 
 {- | Every resource this node may name, in plan order: its dependency prefix
 followed by its own.
@@ -990,7 +1046,42 @@ withPreparedChartWorkloadOperation ::
       result
     ) ->
     IO (Either ReconcileError result)
-withPreparedChartWorkloadOperation chart cluster probe callDigest gate consume
+withPreparedChartWorkloadOperation = withPreparedChartOperation Nothing
+
+-- | Bind a pending chart call through the same step that owns the chart.
+withPreparedStepChartWorkloadOperation ::
+    StepExecution scope planId ->
+    ChartWorkloadResource scope planId chartId chartFrame ->
+    ResourceHandle scope planId clusterId ClusterResource Managed clusterPhase ->
+    DependencyProbe scope planId clusterId ClusterResource readiness ->
+    Text ->
+    PreparedGate ->
+    ( forall operationKey callDigest attempt journalVersion.
+      [Text] ->
+      ResourceHandle scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) Unclassified Observed ->
+      PreparedOperation scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) operationKey callDigest attempt journalVersion ->
+      PreparedPreconditions scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) operationKey callDigest attempt journalVersion ->
+      result
+    ) ->
+    IO (Either ReconcileError result)
+withPreparedStepChartWorkloadOperation execution = withPreparedChartOperation (Just execution)
+
+withPreparedChartOperation ::
+    Maybe (StepExecution scope planId) ->
+    ChartWorkloadResource scope planId chartId chartFrame ->
+    ResourceHandle scope planId clusterId ClusterResource Managed clusterPhase ->
+    DependencyProbe scope planId clusterId ClusterResource readiness ->
+    Text ->
+    PreparedGate ->
+    ( forall operationKey callDigest attempt journalVersion.
+      [Text] ->
+      ResourceHandle scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) Unclassified Observed ->
+      PreparedOperation scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) operationKey callDigest attempt journalVersion ->
+      PreparedPreconditions scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) operationKey callDigest attempt journalVersion ->
+      result
+    ) ->
+    IO (Either ReconcileError result)
+withPreparedChartOperation execution chart cluster probe callDigest gate consume
     | Text.null callDigest = pure (Left (Failure (FailureDetail "prepare chart workload" "call digest must be non-empty" DoNotRetry)))
     | preparedGateFence gate == 0 = pure (Left (Failure (FailureDetail "prepare chart workload" "gate fence must be positive" DoNotRetry)))
     | preparedGateJournalVersion gate == 0 = pure (Left (Failure (FailureDetail "prepare chart workload" "gate journal version must be positive" DoNotRetry)))
@@ -998,12 +1089,18 @@ withPreparedChartWorkloadOperation chart cluster probe callDigest gate consume
         withChartWorkloadResourceDetailsKernel chart $ \_ _ _ _ _ _ _ _ _ _ planDigest clusterKey ->
             if resourceHandleKey cluster /= clusterKey
                 then pure (Left (Conflict (ConflictDetail operationKey clusterKey (resourceHandleKey cluster) "use the chart declaration's exact ready cluster")))
-                else do
-                    let descriptor = OperationDescriptor planDigest operationKey callDigest [(clusterKey, Just ProbeKernel.ClusterApiKind)]
+                else
+                    let descriptor = OperationDescriptor planDigest operationKey callDigest ReservationEffect [(clusterKey, Just ProbeKernel.ClusterApiKind)]
                         snapshot = withDependencySnapshotEntry cluster probe emptyDependencySnapshot
-                        observed = ResourceHandle operationKey (preparedGateFence gate) (preparedGateJournalVersion gate)
-                    withPreparedOperation descriptor snapshot gate $ \prepared exact ->
-                        consume (operationDescriptorDependencies descriptor) observed prepared exact
+                        deliver active =
+                            withPreparedOperation descriptor snapshot active $ \prepared exact ->
+                                let observed = ResourceHandle operationKey (preparedGateFence active) (preparedGateJournalVersion active)
+                                 in consume (operationDescriptorDependencies descriptor) observed prepared exact
+                     in case (execution, preparedGateEffect gate) of
+                            (Just step, Just (GateUnknownPhase phase, _))
+                                | phase == effectBindingPendingPhase ->
+                                    withStepExecutionOperationEffect step descriptor deliver
+                            _ -> deliver gate
   where
     operationKey = chartWorkloadResourceKeyKernel chart
 
@@ -1107,10 +1204,15 @@ freshManagedResourcePhase ::
     Either ReconcileError (ResourceHandle scope planId id resource Managed phase)
 freshManagedResourcePhase FreshManagedPhaseAuthority fresh handle
     | fresh /= resourceHandleGeneration handle =
-        Left (Conflict (ConflictDetail (resourceHandleKey handle)
-            ("generation=" <> Text.pack (show (resourceHandleGeneration handle)))
-            ("fresh generation=" <> Text.pack (show fresh))
-            "reconcile the managed generation before using its dependency"))
+        Left
+            ( Conflict
+                ( ConflictDetail
+                    (resourceHandleKey handle)
+                    ("generation=" <> Text.pack (show (resourceHandleGeneration handle)))
+                    ("fresh generation=" <> Text.pack (show fresh))
+                    "reconcile the managed generation before using its dependency"
+                )
+            )
     | otherwise =
         Right (ResourceHandle (resourceHandleKey handle) fresh (resourceHandleObservationVersion handle))
 
@@ -1346,10 +1448,78 @@ completeAdoption handle (VerifiedForeignOrigin originKey originGeneration origin
                     (Changed Adopted)
                 )
 
+data OperationJournalEffect
+    = ReservationEffect
+    | AdoptionEffect
+    | ManagedPhaseEffect Text Text
+    deriving (Eq)
+
+journalEffectPhase :: OperationJournalEffect -> Text
+journalEffectPhase effect = case effect of
+    ReservationEffect -> "ReservationOutcomeUnknown"
+    AdoptionEffect -> "AdoptionOutcomeUnknown"
+    ManagedPhaseEffect _ _ -> "PhaseEffectOutcomeUnknown"
+
+describeJournalEffect :: OperationJournalEffect -> Text
+describeJournalEffect effect = case effect of
+    ManagedPhaseEffect fromPhase toPhase ->
+        journalEffectPhase effect <> " (" <> fromPhase <> " -> " <> toPhase <> ")"
+    _ -> journalEffectPhase effect
+
+managedPhaseEffect :: PhaseTransition scope planId id resource fromPhase toPhase -> OperationJournalEffect
+managedPhaseEffect (PhaseTransition _ _ fromPhase toPhase) = ManagedPhaseEffect fromPhase toPhase
+
 data OperationDescriptor scope planId id resource fromPhase toPhase
-    = OperationDescriptor Text Text Text [(Text, Maybe ProbeKernel.BackendProbeKind)]
+    = OperationDescriptor Text Text Text OperationJournalEffect [(Text, Maybe ProbeKernel.BackendProbeKind)]
 
 type role OperationDescriptor nominal nominal nominal nominal nominal nominal
+
+-- | The operation key, unknown phase and call digest to publish before preparation.
+operationEffectCoordinates ::
+    OperationDescriptor scope planId id resource fromPhase toPhase ->
+    Either ReconcileError (Text, Text, Text)
+operationEffectCoordinates (OperationDescriptor _ operation digest effect _) =
+    case coordinate of
+        Left detail -> Left (Failure (FailureDetail "describe operation effect" detail DoNotRetry))
+        Right (GateUnknownPhase phase) -> Right (operation, phase, digest)
+  where
+    coordinate = case effect of
+        ManagedPhaseEffect fromPhase toPhase -> managedPhaseUnknown fromPhase toPhase
+        _ -> Right (GateUnknownPhase (journalEffectPhase effect))
+
+-- | Declare that these admitted operations need runtime inputs before preparing.
+pendingReconcileEffects :: EffectPreflight
+pendingReconcileEffects _ operations =
+    Right [(operation, effectBindingPendingPhase, "pending:" <> operation) | operation <- NonEmpty.toList operations]
+
+-- | Bind the descriptor's exact backend call to its live pending step gate.
+withStepExecutionOperationEffect ::
+    StepExecution scope planId ->
+    OperationDescriptor scope planId id resource fromPhase toPhase ->
+    (PreparedGate -> IO (Either ReconcileError result)) ->
+    IO (Either ReconcileError result)
+withStepExecutionOperationEffect execution descriptor@(OperationDescriptor plan operation _ _ _) consume
+    | plan /= stepExecutionPlanDigest execution =
+        pure
+            ( Left
+                ( Conflict
+                    ( ConflictDetail
+                        operation
+                        ("operation from plan " <> plan)
+                        ("step from plan " <> stepExecutionPlanDigest execution)
+                        "prepare through the operation's own plan"
+                    )
+                )
+            )
+    | otherwise = case operationEffectCoordinates descriptor of
+        Left failure -> pure (Left failure)
+        Right (effectOperation, phase, digest) -> do
+            bound <- requestStepPendingEffectKernel execution effectOperation phase digest
+            case bound of
+                Left failure -> pure (Left (refused failure))
+                Right gate -> either (pure . Left) (const (consume gate)) (validatePreparedOperationGate descriptor gate)
+  where
+    refused detail = Failure (FailureDetail "prepare pending operation" detail ReprobeBeforeRetry)
 
 plannedOperation ::
     ProjectPlan scope specDigest planId configId cfg ->
@@ -1377,7 +1547,20 @@ plannedProjectOperation ::
         ReconcileError
         (OperationDescriptor scope planId id resource Observed Provisioned)
 plannedProjectOperation plan =
-    plannedOperationFromGraph plan
+    plannedOperationFromGraph ReservationEffect plan
+
+-- | Derive an adoption effect from the verified foreign origin and the exact plan resource.
+plannedAdoptionOperation ::
+    ProjectPlan scope specDigest planId configId cfg ->
+    PlannedResource scope planId id resource frame ->
+    ResourceHandle scope planId id resource Unmanaged Observed ->
+    VerifiedForeignOrigin scope planId id resource originId ->
+    Text ->
+    Either ReconcileError (OperationDescriptor scope planId id resource Observed Provisioned)
+plannedAdoptionOperation plan planned handle origin callDigest = do
+    descriptor <- withAdoptionAuthority plan planned handle origin (plannedResourceKey planned) $ \_ ->
+        plannedOperationFromGraph AdoptionEffect plan planned handle callDigest
+    descriptor
 
 {- | Produce a managed phase descriptor from the exact admitted project plan.
 
@@ -1400,12 +1583,14 @@ plannedProjectPhaseOperation plan planned handle receipt transition callDigest =
     validateOwnershipReceipt handle receipt
     validatePhaseTransitionBinding handle transition
     plannedOperationFromGraph
+        (managedPhaseEffect transition)
         plan
         planned
         handle
         callDigest
 
 plannedOperationFromGraph ::
+    OperationJournalEffect ->
     ProjectPlan scope specDigest planId configId cfg ->
     PlannedResource scope planId id resource frame ->
     ResourceHandle scope planId id resource ownership phase ->
@@ -1413,7 +1598,7 @@ plannedOperationFromGraph ::
     Either
         ReconcileError
         (OperationDescriptor scope planId id resource fromPhase toPhase)
-plannedOperationFromGraph plan planned handle callDigest
+plannedOperationFromGraph effect plan planned handle callDigest
     | plannedResourceKey planned /= resourceHandleKey handle =
         Left
             ( Conflict
@@ -1432,7 +1617,7 @@ plannedOperationFromGraph plan planned handle callDigest
                 (Failure (FailureDetail "plan operation" "planned target disappeared" DoNotRetry))
         Just step -> do
             dependencies <- either (dependencyProjectionFailure . Text.pack . show) Right (plannedResourceDependencyKindsKernel plan step)
-            Right (OperationDescriptor (plannedResourcePlanDigest planned) (plannedResourceKey planned) callDigest (map resourceDependencyKind dependencies))
+            Right (OperationDescriptor (plannedResourcePlanDigest planned) (plannedResourceKey planned) callDigest effect (map resourceDependencyKind dependencies))
   where
     targetStep =
         find
@@ -1486,6 +1671,7 @@ plannedGuestAliasOperation planned edge handle callDigest
                 (plannedResourcePlanDigest planned)
                 (plannedResourceKey planned)
                 callDigest
+                ReservationEffect
                 [(edgeDependency, Just ProbeKernel.DurableShareKind)]
             )
   where
@@ -1506,7 +1692,7 @@ plannedGuestAliasOperation planned edge handle callDigest
 operationDescriptorDependencies ::
     OperationDescriptor scope planId id resource fromPhase toPhase ->
     [Text]
-operationDescriptorDependencies (OperationDescriptor _ _ _ dependencies) = map fst dependencies
+operationDescriptorDependencies (OperationDescriptor _ _ _ _ dependencies) = map fst dependencies
 
 data DependencyObservation scope planId dependencyId dependency
     = DependencyObservation Text Word64 Word64
@@ -1591,7 +1777,7 @@ this is not a route around the snapshot.
 zeroDependencyPreconditions ::
     OperationDescriptor scope planId id resource fromPhase toPhase ->
     Either ReconcileError (OperationPreconditionSet scope planId id resource)
-zeroDependencyPreconditions (OperationDescriptor planDigestOfOperation operationKey callDigest expectedDependencies)
+zeroDependencyPreconditions (OperationDescriptor planDigestOfOperation operationKey callDigest _ expectedDependencies)
     | null expectedDependencies =
         Right (OperationPreconditionSet planDigestOfOperation operationKey callDigest [])
     | otherwise =
@@ -1621,7 +1807,7 @@ withOperationPreconditions ::
     DependencySnapshot scope planId ->
     IO (Either ReconcileError (OperationPreconditionSet scope planId id resource))
 withOperationPreconditions
-    (OperationDescriptor planDigestOfOperation operationKey callDigest expectedDependencies)
+    (OperationDescriptor planDigestOfOperation operationKey callDigest _ expectedDependencies)
     (DependencySnapshot entries) = go [] expectedDependencies
       where
         go acc [] =
@@ -1773,7 +1959,7 @@ plannedProjectProviderStartOperation ::
         ReconcileError
         (OperationDescriptor scope planId providerResourceId ProviderResource Observed Running)
 plannedProjectProviderStartOperation plan =
-    plannedOperationFromGraph plan
+    plannedOperationFromGraph ReservationEffect plan
 
 {- | Project the prepared journal pair only for a package-private owning
 settlement bridge.  The first argument's module is not exposed by Cabal, so an
@@ -1839,7 +2025,9 @@ broker generation, the open project and current permit, the live Open session,
 registration, the current fence and the recorded phase. It publishes the unknown
 phase transactionally and re-reads the committed record before minting the gate.
 Only the committed journal version comes from the store; the producer checks or
-selects the other coordinates.
+selects the other coordinates. A routed child obtains its gate through @gateFor@
+in @Lifecycle.FrameExecutor.admitFrameNodeGate@, which verifies the signed
+package against the admitted frame, node and requested effect.
 
 Gate identity and coordinates are checked before the owned traversal runs the
 complete ordered dependency probes and jointly returns the matching pair.
@@ -1865,8 +2053,7 @@ withPreparedOperation descriptor snapshot gate consume =
 
 {- | Prepare an operation whose descriptor declares no plan dependencies.
 
-The empty-edge check runs before gate matching. No caller-retained observations
-are accepted and no dependency probe runs on this pure path.
+The gate is checked before verifying the plan's empty dependency set.
 -}
 withPreparedZeroDependencyOperation ::
     OperationDescriptor scope planId id resource fromPhase toPhase ->
@@ -1878,6 +2065,7 @@ withPreparedZeroDependencyOperation ::
     ) ->
     Either ReconcileError result
 withPreparedZeroDependencyOperation descriptor gate consume = do
+    validatePreparedOperationGate descriptor gate
     preconditions <- zeroDependencyPreconditions descriptor
     withMatchedPreparedOperation descriptor preconditions gate consume
 
@@ -1893,7 +2081,7 @@ withMatchedPreparedOperation ::
     ) ->
     Either ReconcileError result
 withMatchedPreparedOperation
-    descriptor@(OperationDescriptor planDigestOfOperation operationKey callDigest expectedDependencies)
+    descriptor@(OperationDescriptor planDigestOfOperation operationKey callDigest _ expectedDependencies)
     (OperationPreconditionSet sealedPlan sealedOperation sealedDigest observations)
     gate
     consume = do
@@ -1963,7 +2151,7 @@ validatePreparedOperationGate ::
     OperationDescriptor scope planId id resource fromPhase toPhase ->
     PreparedGate ->
     Either ReconcileError ()
-validatePreparedOperationGate (OperationDescriptor planDigestOfOperation operationKey _ _) gate
+validatePreparedOperationGate (OperationDescriptor planDigestOfOperation operationKey callDigest effect _) gate
     | preparedGatePlan gate /= planDigestOfOperation =
         Left
             ( Conflict
@@ -1988,7 +2176,50 @@ validatePreparedOperationGate (OperationDescriptor planDigestOfOperation operati
         Left (Failure (FailureDetail "prepare operation" "attempt must be positive" DoNotRetry))
     | preparedGateJournalVersion gate == 0 =
         Left (Failure (FailureDetail "prepare operation" "journal version must be positive" DoNotRetry))
-    | otherwise = Right ()
+    | otherwise = case preparedGateEffect gate of
+        Nothing ->
+            Left
+                ( Conflict
+                    ( ConflictDetail
+                        operationKey
+                        (describeJournalEffect effect)
+                        "gate without an effect binding"
+                        "record the exact planned effect and call digest before preparing"
+                    )
+                )
+        Just (recordedPhase, GateCallDigest recordedDigest)
+            | not (matchesJournalEffect recordedPhase) ->
+                Left
+                    ( Conflict
+                        ( ConflictDetail
+                            operationKey
+                            (describeJournalEffect effect)
+                            (describeRecordedPhase recordedPhase)
+                            "prepare the unknown phase for the exact planned effect"
+                        )
+                    )
+            | recordedDigest /= callDigest ->
+                Left
+                    ( Conflict
+                        ( ConflictDetail
+                            operationKey
+                            ("call digest " <> callDigest)
+                            ("call digest " <> recordedDigest)
+                            "prepare the exact planned call digest"
+                        )
+                    )
+            | otherwise -> Right ()
+  where
+    matchesJournalEffect coordinate@(GateUnknownPhase phase) = case managedPhaseCoordinates coordinate of
+        Right (Just (fromPhase, toPhase)) -> effect == ManagedPhaseEffect fromPhase toPhase
+        Right Nothing -> case effect of
+            ManagedPhaseEffect _ _ -> False
+            _ -> phase == journalEffectPhase effect
+        Left _ -> False
+
+    describeRecordedPhase coordinate@(GateUnknownPhase phase) = case managedPhaseCoordinates coordinate of
+        Right (Just (fromPhase, toPhase)) -> describeJournalEffect (ManagedPhaseEffect fromPhase toPhase)
+        _ -> phase
 
 {- | The private existential packaging of one sealed dependency observation.  It
 never leaves this module, so a caller cannot assemble a heterogeneous dependency
@@ -2415,6 +2646,20 @@ data PhaseTransition scope planId id resource fromPhase toPhase
 
 type role PhaseTransition nominal nominal nominal nominal nominal nominal
 
+-- | Request a successor for this step's own planned managed transition.
+withStepExecutionPhaseSuccessor ::
+    StepExecution scope planId ->
+    PhaseTransition scope planId id resource fromPhase toPhase ->
+    Text ->
+    (PreparedGate -> IO result) ->
+    IO (Either Text result)
+withStepExecutionPhaseSuccessor execution (PhaseTransition operation _ fromPhase toPhase) digest consume
+    | operation /= stepExecutionOperationKey execution =
+        pure (Left "the managed phase transition names a different operation")
+    | otherwise = case managedPhaseUnknown fromPhase toPhase of
+        Left failure -> pure (Left failure)
+        Right (GateUnknownPhase phase) -> withStepExecutionEffectSuccessor execution phase digest consume
+
 namedPhaseTransition ::
     ResourceHandle scope planId id resource Managed fromPhase ->
     Text ->
@@ -2536,7 +2781,7 @@ withPreparedPhaseTransition ::
     ) ->
     IO (Either ReconcileError result)
 withPreparedPhaseTransition handle receipt transition descriptor snapshot gate consume =
-    case validatePreparedPhaseBinding handle receipt transition of
+    case validatePreparedPhaseBinding handle receipt transition descriptor of
         Left failure -> pure (Left failure)
         Right () ->
             withPreparedOperation descriptor snapshot gate $ \prepared sealed ->
@@ -2551,8 +2796,8 @@ withPreparedPhaseTransition handle receipt transition descriptor snapshot gate c
 
 {- | Prepare a managed phase operation with no plan dependencies.
 
-The empty-edge check runs first, followed by the receipt, transition and gate
-checks. No caller-retained precondition set or dependency observation is accepted.
+Gate matching precedes the empty-edge check and the receipt and transition
+checks.
 -}
 withPreparedZeroDependencyPhaseTransition ::
     ResourceHandle scope planId id resource Managed fromPhase ->
@@ -2576,6 +2821,7 @@ withPreparedZeroDependencyPhaseTransition ::
     ) ->
     Either ReconcileError result
 withPreparedZeroDependencyPhaseTransition handle receipt transition descriptor gate consume = do
+    validatePreparedOperationGate descriptor gate
     preconditions <- zeroDependencyPreconditions descriptor
     withMatchedPreparedPhaseTransition handle receipt transition descriptor preconditions gate consume
 
@@ -2603,7 +2849,7 @@ withMatchedPreparedPhaseTransition ::
     ) ->
     Either ReconcileError result
 withMatchedPreparedPhaseTransition handle receipt transition descriptor preconditions gate consume = do
-    validatePreparedPhaseBinding handle receipt transition
+    validatePreparedPhaseBinding handle receipt transition descriptor
     withMatchedPreparedOperation descriptor preconditions gate $ \prepared sealed ->
         consume
             ( PreparedPhaseTransition
@@ -2619,10 +2865,24 @@ validatePreparedPhaseBinding ::
     ResourceHandle scope planId id resource Managed fromPhase ->
     OwnershipReceipt scope planId id resource ->
     PhaseTransition scope planId id resource fromPhase toPhase ->
+    OperationDescriptor scope planId id resource fromPhase toPhase ->
     Either ReconcileError ()
-validatePreparedPhaseBinding handle receipt transition = do
+validatePreparedPhaseBinding handle receipt transition (OperationDescriptor _ operation _ effect _) = do
     validateOwnershipReceipt handle receipt
     validatePhaseTransitionBinding handle transition
+    let requested = managedPhaseEffect transition
+    if requested == effect
+        then Right ()
+        else
+            Left
+                ( Conflict
+                    ( ConflictDetail
+                        operation
+                        (describeJournalEffect effect)
+                        (describeJournalEffect requested)
+                        "plan the descriptor for the same managed transition"
+                    )
+                )
 
 -- | The exact managed predecessor handle retained by a prepared phase call.
 preparedPhaseTransitionHandle ::
@@ -2714,7 +2974,7 @@ verifyPhaseTransition ::
     PhaseTransition scope planId id resource fromPhase toPhase ->
     Word64 ->
     Either ReconcileError (PhaseAdvance scope planId id resource toPhase)
-verifyPhaseTransition handle receipt@(OwnershipReceipt receiptKey receiptGeneration _) transition@(PhaseTransition transitionKey transitionGeneration source target) observedGeneration
+verifyPhaseTransition handle receipt@(OwnershipReceipt receiptKey receiptGeneration _) transition@(PhaseTransition transitionKey transitionGeneration source _) observedGeneration
     | receiptKey /= resourceHandleKey handle =
         Left (Conflict (ConflictDetail (resourceHandleKey handle) "matching ownership receipt" "receipt resource mismatch" "load the matching receipt"))
     | receiptGeneration /= resourceHandleGeneration handle =
@@ -2738,7 +2998,7 @@ verifyPhaseTransition handle receipt@(OwnershipReceipt receiptKey receiptGenerat
                     (resourceHandleObservationVersion handle + 1)
                 )
                 receipt
-                (VerifiedAtPhase (transitionKey <> ":" <> source <> ":" <> target) observedGeneration)
+                (VerifiedAtPhase source observedGeneration)
             )
 
 withPhaseAdvance ::
@@ -2757,4 +3017,3 @@ nullText = (== "")
 
 showText :: (Show value) => value -> Text
 showText = Text.pack . show
-

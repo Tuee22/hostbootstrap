@@ -90,7 +90,6 @@ import HostBootstrap.Config.Schema (
 import HostBootstrap.HostConfig (HostConfig)
 import HostBootstrap.Lifecycle.Execution (StepExecution)
 import HostBootstrap.Lifecycle.Plan (
-    withPreviewPlannedStepsKernel,
     ChartWorkloadResource,
     ClusterResource,
     DerivedTopology,
@@ -144,6 +143,7 @@ import HostBootstrap.Lifecycle.Plan (
     topologyParentFrameKernel,
     withPlannedStepGuestAliasProjectionKernel,
     withPlannedStepResourceOfKindKernel,
+    withPreviewPlannedStepsKernel,
     withProjectChartWorkloadResourceKernel,
     withProjectPlannedEdgeKernel,
     withProjectPlannedResourceOfKindKernel,

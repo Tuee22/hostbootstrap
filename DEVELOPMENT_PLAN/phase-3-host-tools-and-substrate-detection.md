@@ -88,7 +88,7 @@ The sprint closes when these cases exist and pass under `cabal test all` from `c
   link cannot satisfy the launch proof. No case asserts only over the fixture map built through `mustAbs`.
 - `HostToolSpec` (Windows only): `discover Wsl` and `discover Bcdedit` equal the `System32` path built
   from `%SystemRoot%`.
-- `CompileFailSpec`: a registered fixture `test/compile-fail/RelabelAbsExe.hs` that writes
+- `CompileFailSpec`: a registered fixture `core/hostbootstrap-core/test/compile-fail/RelabelAbsExe.hs` that writes
   `relabel e = e { absExePath = "docker" }` is rejected with
   `Not in scope: record field 'absExePath'`.
 
@@ -264,7 +264,7 @@ sprint closes when these cases also exist and pass under `cabal test all` from `
   is already hard.
 - The drift guard scans `core/hostbootstrap-core/internal` as well, fails when any listed source root is
   absent or holds no `.hs` file, and admits exactly the transitional entry named in Remaining Work.
-- `CompileFailSpec`: a registered fixture `test/compile-fail/EscapeDetachedChild.hs` that returns
+- `CompileFailSpec`: a registered fixture `core/hostbootstrap-core/test/compile-fail/EscapeDetachedChild.hs` that returns
   `terminateDetachedChild child` out of the body is rejected with
   "Couldn't match type 'child' with 'escaped'". `CoerceDetachedChildRole.hs` and `CoerceDetachedIORole.hs`
   reject child-extent relabelling with "Couldn't match type 'ChildA' with 'ChildB'".
@@ -352,10 +352,10 @@ on Windows host-native:
 - `ProjectRootSpec`: every refusal case (missing, not-a-directory, `../outside`, `../project-evil`, the
   link redirect, the resolution failure) passes a continuation that sets an `IORef Bool`, and asserts it
   is still `False` after the refusal.
-- `CompileFailSpec`: `test/compile-fail/EscapeCanonicalProjectRoot.hs`
+- `CompileFailSpec`: `core/hostbootstrap-core/test/compile-fail/EscapeCanonicalProjectRoot.hs`
   (`escaped = withCanonicalProjectRoot cfg root pure`) is rejected with
   "Couldn't match type 'rootId' with 'escapedRoot'", and
-  `test/compile-fail/ForgeCanonicalProjectRoot.hs` (`forged = CanonicalProjectRoot "/tmp"`) is rejected
+  `core/hostbootstrap-core/test/compile-fail/ForgeCanonicalProjectRoot.hs` (`forged = CanonicalProjectRoot "/tmp"`) is rejected
   with "Illegal term-level use of the type constructor 'CanonicalProjectRoot'".
 - `CompileFailSpec`: `CoerceCanonicalProjectRootScope.hs` and `CoerceCanonicalHostPathScope.hs` reject
   relabelling with "Couldn't match type 'ScopeA' with 'ScopeB'"; `CoerceCanonicalProjectRootId.hs` and
@@ -599,7 +599,7 @@ when these cases also exist in `EffectSpec` and pass under `cabal test all` from
   vector and exit code, running nothing after it; `BestEffort` echoes the intent once, echoes the skip,
   and still runs a trailing `ReleaseGlobalWslWall`; an unresolved tool gives `EffectCommandUnavailable`; a
   failing command whose diagnostic is on standard output gives a non-empty skip reason.
-- An `EffectSpec` source guard asserts `Effect/Interpreter.hs` names neither `powerShellQuoteArg`,
+- An `EffectSpec` source guard asserts `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Effect/Interpreter.hs` names neither `powerShellQuoteArg`,
   `HostBootstrap.Effect.Quote`, nor `powershell`, so the direct `wsl.exe` launch is the only WSL route.
 
 Dated closing evidence, 2026-10-26: Direct WSL resolution preserves empty, quoted, and typographic arguments; missing WSL refuses by name. Recording effect-policy cases verify fail-fast stopping, one best-effort intent, stderr/stdout/exit fallback reasons including CRLF, and trailing release. The interpreter-text and duplicate-interpreter guards pass.

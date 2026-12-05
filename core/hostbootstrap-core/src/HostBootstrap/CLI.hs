@@ -109,8 +109,8 @@ import HostBootstrap.Dhall.Gen (
     artifactName,
     coreArtifacts,
  )
-import HostBootstrap.Ensure.Colima.Backend.Runner (runShippedCommandEntry, shippedCommandEntryArguments)
 import HostBootstrap.Effect.Run (runWorkingDirectoryEntry, workingDirectoryEntryArguments)
+import HostBootstrap.Ensure.Colima.Backend.Runner (runShippedCommandEntry, shippedCommandEntryArguments)
 import HostBootstrap.Handoff.Transaction (classifyFrameChild, frameInterpreter, runFrameChildEntry)
 import HostBootstrap.Harness (
     TestSuite,
@@ -119,13 +119,13 @@ import HostBootstrap.Harness (
     testSuiteCaseIds,
  )
 import HostBootstrap.Identity.Install (provisionInstalledIdentity)
+import HostBootstrap.Lifecycle.FrameRole (ChildFrameId (..), ParentFrameId (..))
 import HostBootstrap.Lift.Context (LiftContext)
 import HostBootstrap.Ownership.Shipped (interpretShippedOwnership)
 import HostBootstrap.ProjectPlan.Construct (
     FinalizedProjectSpec,
     withFinalizedProjectSpec,
  )
-import HostBootstrap.Lifecycle.FrameRole (ChildFrameId (..), ParentFrameId (..))
 import HostBootstrap.ProjectPlan.Construct.Internal (refuseForwardChildPlan)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot)
 import HostBootstrap.Service (
@@ -566,6 +566,7 @@ runCLI project finalizedSpec testCodec progName projectArtifacts testSuite check
 Child entries share this route. Cluster exposure recognizes its own request
 first; the ownership interpreter answers the remaining bytes.
 -}
+
 {- | The project binary's frame interpreter. The shipped recovery observation runs
 this project's own read-only observers; every other act is the closed core set.
 -}

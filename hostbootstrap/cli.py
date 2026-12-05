@@ -477,6 +477,13 @@ _FORMATTER_UNREADABLE: Final[frozenset[str]] = frozenset(
         "core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Run.hs",
         "core/hostbootstrap-core/test/LifecycleSpec.hs",
         "core/hostbootstrap-core/test/LiftSpec.hs",
+        "core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/ChildGroup.hs",
+        "core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs",
+        "core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected/Publication.hs",
+        "core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs",
+        "core/hostbootstrap-core/test/AuthoritySpec.hs",
+        "core/hostbootstrap-core/test/ProviderBackendSpec.hs",
+        "core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs",
     }
 )
 

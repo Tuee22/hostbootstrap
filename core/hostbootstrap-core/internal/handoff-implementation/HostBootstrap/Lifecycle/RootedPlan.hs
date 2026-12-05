@@ -80,7 +80,7 @@ import HostBootstrap.Lifecycle.Plan (
     topologyFrameOrderKernel,
     topologyKernel,
  )
-import HostBootstrap.Lifecycle.RootedPlan.Internal (ParentFrameId (..), ChildFrameId (..), RawLiftRoute (..), StrippedLiftRoute (..), ConfigDigest (..), PayloadDigest (..), RootedPlanCatalog (..))
+import HostBootstrap.Lifecycle.RootedPlan.Internal (ChildFrameId (..), ConfigDigest (..), ParentFrameId (..), PayloadDigest (..), RawLiftRoute (..), RootedPlanCatalog (..), StrippedLiftRoute (..))
 import HostBootstrap.Lift.Context (LiftContext, liftContextFromLayers, liftLayers)
 import HostBootstrap.ProjectPlan.Construct.Internal (FinalizedProjectSpec)
 import HostBootstrap.ProjectPlan.Frame (
@@ -315,6 +315,7 @@ independently constructible value.  The parent level contributes only its own
 frame identity: the parent plan is what the rechecks are made against, never
 what the continuation receives.
 -}
+
 {- | Each admitted descent's child frame with its route from the root frame,
 root-first.
 

@@ -142,15 +142,12 @@ These gaps between the tree and the contract this page states are open:
 
 The foundational unit is a composable **step**: an action a binary runs and reports inside one execution
 frame. Project fragments declare lists; validation makes one opaque authoring graph, and admission turns
-it into the exact public interpreter input:
-
-```haskell
-addSteps :: (forall scope rootId. CanonicalProjectRoot scope rootId -> cfg scope -> [Step]) -> ProjectSpecBuilder cfg tcfg -> ProjectSpecBuilder cfg tcfg
-mkStepPlan :: [Step] -> Either StepPlanError StepPlan
-forward
-  :: ProjectPlan scope specDigest planId configId cfg
-  -> NonEmpty (PlannedStep scope planId configId (cfg scope))
-```
+it into the exact public interpreter input. `addSteps` appends a fragment that builds a step list from the canonical project
+root and the scope-indexed configuration; `mkStepPlan` validates a step list into one opaque `StepPlan` or a `StepPlanError`;
+and `forward` is the non-empty projection of planned steps that one `ProjectPlan` exposes. Their exact signatures live in
+[`HostBootstrap.CLI`](../../core/hostbootstrap-core/src/HostBootstrap/CLI.hs),
+[`HostBootstrap.Step`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs) and
+[`HostBootstrap.ProjectPlan`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs).
 
 Each constructor starts both implementation and reverse-adapter revisions at one. Attaching a reverse
 effect with `reversedBy` preserves the declared reverse-adapter revision; `reversedByAt` selects its
@@ -990,10 +987,12 @@ exercise. Those dated records, rather than this guide, own test counts and host-
 
 ## Activated service composition
 
-`service run` is the leaf-runtime join, not another project-plan interpreter. The platform supplies three
+`service run` is the leaf-runtime join, not another project-plan interpreter. The platform supplies four
 absolute coordinates: `HOSTBOOTSTRAP_SERVICE_ACTIVATION` names one immutable digest-addressed revision,
 `HOSTBOOTSTRAP_ACTIVATION_KEY` names the independently installed public key, and
-`HOSTBOOTSTRAP_AUTHORITY_STORE` names the protected store whose identity the activation retains. Kubernetes
+`HOSTBOOTSTRAP_AUTHORITY_STORE` names the protected store whose identity the activation retains, and
+`HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT` names the directory under which the engine mints the selected service's own
+durable root. Kubernetes
 also supplies `HOSTBOOTSTRAP_POD_UID` plus `HOSTBOOTSTRAP_CONTAINER_RESTART_COUNT`; a host service supplies
 the mutually exclusive `HOSTBOOTSTRAP_SERVICE_INVOCATION_NONCE`.
 
@@ -1016,14 +1015,32 @@ different request, frame, service, instance, store, effect ceiling, or specifica
 `ProgramServiceHandler payload effects fields` type: it consumes only its selected `RoleParams` and returns
 `ServiceProgram payload service effects ()`. This is the sole definition path. Selection preserves the
 request and program together, and neither the registry nor its selectors expose an unrestricted IO handler.
+Each mutating call (`writeDurable`, `call`, `work`) is sealed in the protected store before it runs, under a
+key derived from the role plan digest, the instance, and the call's ordinal in the program, and moves to `done`
+or `failed` afterwards. A call found in the unknown phase under its own key is resumed rather than reissued:
+a durable write is reprobed against its sealed argument digest, and a `call` or `work` is retried under the same
+key. A call whose arguments differ from the digest sealed under its key refuses, and a call already `done` is not
+reissued because its reply is not retained. `serve` and `readDurable` are not journaled.
+
+Each acquisition is also durable. Before `engineAcquire` the lifecycle publishes a receipt record in the
+protected store in state `unknown`; an acknowledged acquisition moves it to `owned`, a drained release deletes it,
+a failed acquisition withdraws it, and a failed release rewrites it with the failure text. Each transition opens
+its own protected entry, so the store-exclusive entry is never held across a project callback. A receipt's key is
+`role-receipt.<group>.<member>`, with `<group>` a digest of the signed role-plan digest, frame, and service and
+`<member>` a digest of the instance and resource name, so `roleReceiptSet` enumerates every instance's receipts for
+one role plan, frame, and service from the store alone, which is how a successor finds the acquisitions of an
+instance that was killed before Drain.
+
 The effect row bounds which effect families a program may use and which acquired handles it may reach; it
 does not bound the contents of project payloads, so a project's `ListenApp`, `CallRequest`, and
 `WorkRequest` values are bounded only by the project's own types and payload-family backend.
 
 The protected-store entry ends after that admission transaction mints the sealed plan, placement, and one-use
 cursor. The runtime executes the returned lifecycle action only after releasing the global store lock. During
-Serve it retains only the named service/frame liveness lease that the signed effect ceiling requires
-(`placementLeaseRequirement`); a narrower declared row does not change that requirement. Independent web and
+Serve it retains only the named service/frame liveness lease that the declared row's authorization requires
+(`authorizationLeaseRequirement`, recomputed from the declared row after `authorizeServiceEffects` admitted it
+against the signed ceiling); a row declaring no exclusive effect holds no generation lease even when its ceiling
+would permit one, and a row outside the ceiling is refused before Prereq. Independent web and
 accelerator roles can therefore share one authority store and run concurrently without weakening either their
 transactional admissions or their distinct generation leases.
 
@@ -1032,8 +1049,11 @@ the jointly finalized Production registry, and sends the canonical manifest thro
 relay. The root accepts signing only when the manifest names its admitted plan and an exact activation
 placement declared by either a chart workload or an ordinary plan step. The two declaration families share one
 frame namespace and one exact plan-digest/service/effect comparison; neither carries runtime measurements or a
-signing handle. The child installs the returned grant beneath the profile's shared durable root, and the
-workload receives only the immutable revision basename. Kubernetes mounts that revision read-only, mounts the
+signing handle. The child verifies the returned grant against the independently supplied key before it creates anything, then
+installs it beneath the profile's shared durable root: an already-installed revision is verified in place, a
+staging directory never survives a verified publish, a `.installing` file is scratch that is rewritten on every
+attempt, and opening a revision checks its directory name against its manifest digest before reading any other
+member. The workload receives only the immutable revision basename. Kubernetes mounts that revision read-only, mounts the
 separate authority store, supplies pod UID, and reads the matching container restart count through a dedicated
 pod-`get`-only service account before entering `service run`.
 

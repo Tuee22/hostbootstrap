@@ -51,15 +51,16 @@ module HostBootstrap.Service (
 where
 
 import Control.Exception.Safe (tryAny)
+import Control.Monad (void)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import Data.List (group, sort)
+import Data.Proxy (Proxy (..))
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TextEncoding
 import Dhall (FromDhall, ToDhall)
 import qualified Dhall
-import HostBootstrap.Digest (sha256Hex)
 import HostBootstrap.Activation (
     ActivationBroker,
     ActivationError,
@@ -71,19 +72,24 @@ import HostBootstrap.Activation (
     VerifiedRuntimeRoleActivation,
     activationConfigDigest,
     activationErrorMessage,
+    activationFrame,
     activationGrantSignature,
+    activationInstance,
     activationManifestFromWire,
+    activationRolePlanDigest,
     activationSecretDigestFromBytes,
     activationService,
     activationSpecDigest,
     activationVerificationKeyBytes,
     adoptRelayedActivationGrant,
+    instanceIdentityText,
     manifestConfigDigest,
     manifestSecretDigest,
     receivedActivationManifest,
     renderActivationManifest,
     selectedActivationManifest,
     signActivationManifest,
+    verifyActivationGrant,
     verifyRuntimeRoleActivation,
  )
 import HostBootstrap.Config.Class (
@@ -99,6 +105,7 @@ import HostBootstrap.Config.Fields (
  )
 import HostBootstrap.Config.Fields.Internal (
     FrameworkValidation (..),
+    KnownScopeKind (..),
     RoleCodec (..),
     RoleParams (..),
     RuntimeRoleWire (..),
@@ -112,9 +119,15 @@ import HostBootstrap.Dhall.Gen (
     codecSchemaText,
     requireCodecWitness,
  )
+import HostBootstrap.Digest (sha256Hex)
 import HostBootstrap.Protected (
+    Expectation (..),
     ProtectedStore,
+    compareAndSwapProtectedRecord,
+    mkRecordKey,
     protectedErrorMessage,
+    protectedRecordVersion,
+    readProtectedRecord,
     withProtectedEntry,
  )
 import HostBootstrap.RoleLifecycle (
@@ -124,16 +137,21 @@ import HostBootstrap.RoleLifecycle (
     RoleEngine (..),
     RoleExitReport,
     RoleServeOutcome (..),
+    authorizationLeaseRequirement,
     authorizeServiceEffects,
     declaredEffectList,
     readyRoleHandleNames,
     resumeRuntimeRolePlanOpenForRequest,
+    roleFenceGeneration,
     roleLifecycleErrorMessage,
+    rolePlanInstance,
     runRoleLifecycle,
+    settleRoleReceipts,
     verifyRolePlanDraft,
     withRoleLifecycleAdmission,
     withRuntimeRolePlanForRequest,
  )
+import HostBootstrap.Service.Handle.Internal (mintServiceDurableRoot, readyServiceHandles)
 import HostBootstrap.Service.Internal (
     FinalizedServiceDefinition (FinalizedServiceDefinition),
     FinalizedServiceRegistry (FinalizedServiceRegistry),
@@ -147,14 +165,17 @@ import HostBootstrap.Service.Program (
     ServiceBackend,
     ServiceProgram,
     interpretServiceProgramWithReady,
-    readyServiceHandles,
+    serviceCallJournalFenced,
     serviceProgramErrorMessage,
+    settleServiceCallJournal,
  )
 import System.Directory (
     createDirectory,
     createDirectoryIfMissing,
     doesDirectoryExist,
     doesFileExist,
+    removeFile,
+    removePathForcibly,
     renameDirectory,
     renameFile,
  )
@@ -262,7 +283,8 @@ The rank-2 continuation prevents callers from selecting or reusing the fresh
 @specDigest@ identity.
 -}
 withFinalizedServiceRegistry ::
-    ScopeKind ->
+    forall scope initialDigest cfgFamily result.
+    (KnownScopeKind scope) =>
     ProjectCodec scope initialDigest cfgFamily ->
     ServiceRegistry cfgFamily ->
     ( forall specDigest.
@@ -271,16 +293,19 @@ withFinalizedServiceRegistry ::
       result
     ) ->
     result
-withFinalizedServiceRegistry scopeKind codec registry use =
+withFinalizedServiceRegistry codec registry use =
     withFinalizedProjectCodec codec (registryManifest registry) $ \finalCodec ->
         use
             finalCodec
             ( FinalizedServiceRegistry
                 (projectCodecSpecDigest finalCodec)
+                scopeKind
                 (map (finalizeDefinition finalCodec) definitions)
             )
   where
     ServiceRegistry definitions = registry
+    -- The one source of the scope kind: the codec's own scope index.
+    scopeKind = scopeKindOf (Proxy :: Proxy scope)
     finalizeDefinition finalCodec (ServiceDefinition identity project effects run wireCodec) =
         FinalizedServiceDefinition
             identity
@@ -297,42 +322,40 @@ withFinalizedServiceRegistry scopeKind codec registry use =
 finalizedServiceVariantNames ::
     FinalizedServiceRegistry scope specDigest cfg ->
     [String]
-finalizedServiceVariantNames (FinalizedServiceRegistry _ definitions) =
+finalizedServiceVariantNames (FinalizedServiceRegistry _ _ definitions) =
     [serviceIdText identity | FinalizedServiceDefinition identity _ _ _ _ <- definitions]
 
-{- | Render the role-wire schema registry as distinct descriptive Production
-and Harness families. Empty registries have a structured explicit result.
+{- | Render the role-wire schema family the registry actually belongs to: its scope kind is the
+codec's own scope index, so a Production registry renders only the Production family and a
+Harness registry only the Harness family. An empty registry has a structured explicit result.
 -}
 serviceRoleSchemaFamilies ::
     FinalizedServiceRegistry scope specDigest cfg ->
     Text
 serviceRoleSchemaFamilies registry =
-    T.intercalate
-        "\n\n"
-        [ renderFamily "Production"
-        , renderFamily "Harness"
-        ]
+    T.unlines
+        ( ("service schema family " <> family <> ":")
+            : case schemas of
+                [] -> ["  services = []", "  schemas = []"]
+                _ ->
+                    concatMap
+                        ( \(name, schema) ->
+                            [ "  - service: " <> name
+                            , "    wire: ServiceRoleWire"
+                            , "    schema: " <> T.replace "\n" "\n      " schema
+                            ]
+                        )
+                        schemas
+        )
   where
-    renderFamily family =
-        T.unlines
-            ( ("service schema family " <> family <> ":")
-                : case schemas of
-                    [] -> ["  services = []", "  schemas = []"]
-                    _ ->
-                        concatMap
-                            ( \(name, schema) ->
-                                [ "  - service: " <> name
-                                , "    wire: ServiceRoleWire"
-                                , "    schema: " <> T.replace "\n" "\n      " schema
-                                ]
-                            )
-                            schemas
-            )
+    FinalizedServiceRegistry _ kind definitions = registry
+    family = case kind of
+        ProductionScope -> "Production"
+        HarnessScope -> "Harness"
     schemas =
         [ (T.pack (serviceIdText identity), roleCodecSchemaText codec)
         | FinalizedServiceDefinition identity _ _ _ codec <- definitions
         ]
-    FinalizedServiceRegistry _ definitions = registry
 
 {- | Select one program definition and mint its request, backend, and program
 as one existential package.
@@ -357,7 +380,7 @@ withSelectedServiceProgram ::
       result
     ) ->
     Either String result
-withSelectedServiceProgram verifiedDigest contextView cfg (FinalizedServiceRegistry _ definitions) use = do
+withSelectedServiceProgram verifiedDigest contextView cfg (FinalizedServiceRegistry _ _ definitions) use = do
     matches <- traverse project definitions
     case [match | Just match <- matches] of
         [] -> Left ("effective project config selects no registered service" ++ registeredSuffix definitions)
@@ -418,7 +441,7 @@ withDecodedServiceProgram ::
       result
     ) ->
     IO (Either String result)
-withDecodedServiceProgram selectedName verifiedDigest settings wireBytes (FinalizedServiceRegistry _ definitions) use =
+withDecodedServiceProgram selectedName verifiedDigest settings wireBytes (FinalizedServiceRegistry _ _ definitions) use =
     case [definition | definition@(FinalizedServiceDefinition identity _ _ _ _) <- definitions, T.pack (serviceIdText identity) == selectedName] of
         [] -> pure (Left ("activation selects unknown service " ++ T.unpack selectedName ++ registeredSuffix definitions))
         [FinalizedServiceDefinition identity _ effects action codec] ->
@@ -522,6 +545,8 @@ installRelayedServiceActivationRevision verification grant root manifest roleWir
         pure (Left (ServiceActivationInvalid "the manifest config digest does not name the role-wire bytes"))
     | manifestSecretDigest manifest /= activationSecretDigestFromBytes secretBundle =
         pure (Left (ServiceActivationInvalid "the manifest secret digest does not name the private bundle bytes"))
+    | Left failure <- verifyActivationGrant verification manifest grant =
+        pure (Left (ServiceActivationVerification failure))
     | otherwise = do
         let manifestWire = renderActivationManifest manifest
             revision = T.unpack (sha256Hex manifestWire)
@@ -535,14 +560,15 @@ installRelayedServiceActivationRevision verification grant root manifest roleWir
                 , ("role.dhall", roleWire)
                 , ("secret.bundle", secretBundle)
                 ]
-        created <- tryAny (createDirectoryIfMissing True root >> createDirectory staging)
-        case created of
-            Right () -> publish target staging members
-            Left _ -> do
-                targetExists <- doesDirectoryExist target
-                if targetExists
-                    then verifyRevision target members
-                    else do
+        -- An installed target is verified in place before any staging directory exists.
+        targetPresent <- doesDirectoryExist target
+        if targetPresent
+            then removeStaging staging >> verifyRevision target members
+            else do
+                created <- tryAny (createDirectoryIfMissing True root >> createDirectory staging)
+                case created of
+                    Right () -> publish target staging members
+                    Left _ -> do
                         stagingExists <- doesDirectoryExist staging
                         if stagingExists
                             then publish target staging members
@@ -558,7 +584,15 @@ installRelayedServiceActivationRevision verification grant root manifest roleWir
                     Right () -> pure (Right (ServiceActivationRevision target))
                     Left _ -> do
                         targetExists <- doesDirectoryExist target
-                        if targetExists then verifyRevision target members else pure (Left (ServiceActivationIO "cannot publish the immutable revision directory"))
+                        if targetExists
+                            then do
+                                verified <- verifyRevision target members
+                                -- A verified racing publisher won: the staging copy of the private bundle goes.
+                                either (const (pure ())) (const (removeStaging staging)) verified
+                                pure verified
+                            else pure (Left (ServiceActivationIO "cannot publish the immutable revision directory"))
+
+    removeStaging staging = void (tryAny (removePathForcibly staging))
 
     verifyRevision target members = do
         exact <- traverse (readExact target) members
@@ -573,18 +607,18 @@ installRelayedServiceActivationRevision verification grant root manifest roleWir
         if present
             then readExact directory (name, bytes)
             else do
-                temporaryPresent <- doesFileExist temporary
-                prepared <-
-                    if temporaryPresent
-                        then readPathExact directory temporary bytes
-                        else do
-                            written <-
-                                tryAny $
-                                    withBinaryFile temporary WriteMode $ \handle -> do
-                                        hSetBuffering handle NoBuffering
-                                        ByteString.hPut handle bytes
-                                        hFlush handle
-                            pure $ either (const (Left (ServiceActivationIO ("cannot prepare " <> T.pack name)))) (const (Right ())) written
+                -- A leftover temporary is scratch, never evidence: it is rewritten from scratch.
+                written <-
+                    tryAny $
+                        withBinaryFile temporary WriteMode $ \handle -> do
+                            hSetBuffering handle NoBuffering
+                            ByteString.hPut handle bytes
+                            hFlush handle
+                prepared <- case written of
+                    Right () -> pure (Right ())
+                    Left _ -> do
+                        void (tryAny (removeFile temporary))
+                        pure (Left (ServiceActivationIO ("cannot prepare " <> T.pack name)))
                 case prepared of
                     Left failure -> pure (Left failure)
                     Right () -> do
@@ -628,45 +662,47 @@ withInstalledServiceActivation ::
     ) ->
     IO (Either ServiceActivationError result)
 withInstalledServiceActivation store independentlyInstalledKey (ServiceActivationRevision directory) binaryDigest instanceIdentity use = do
-    loaded <- tryAny $ do
-        expectedWire <- ByteString.readFile (directory </> "expected.manifest")
-        receivedWire <- ByteString.readFile (directory </> "received.manifest")
-        signature <- ByteString.readFile (directory </> "activation.sig")
-        publicKey <- ByteString.readFile (directory </> "activation.pub")
-        roleWire <- ByteString.readFile (directory </> "role.dhall")
-        secretBundle <- ByteString.readFile (directory </> "secret.bundle")
-        pure (expectedWire, receivedWire, signature, publicKey, roleWire, secretBundle)
-    case loaded of
+    -- Identity first: the directory name must be the SHA-256 of expected.manifest before any
+    -- other member is read, so a relabelled copy refuses without touching the private bundle.
+    expectedRead <- tryAny (ByteString.readFile (directory </> "expected.manifest"))
+    case expectedRead of
         Left failure -> pure (Left (ServiceActivationIO (T.pack (show failure))))
-        Right (expectedWire, receivedWire, signature, publicKey, roleWire, secretBundle) ->
-            case activationManifestFromWire expectedWire of
-                Left failure -> pure (Left (ServiceActivationVerification failure))
-                Right expected -> case activationManifestFromWire receivedWire of
-                    Left failure -> pure (Left (ServiceActivationVerification failure))
-                    Right received
-                        | publicKey /= activationVerificationKeyBytes independentlyInstalledKey ->
-                            pure (Left (ServiceActivationInvalid "the revision's verification key is not the independently installed Activation key"))
-                        | otherwise -> do
-                            let expectedDirectory = takeFileName directory
-                                actualDirectory = T.unpack (sha256Hex expectedWire)
-                            if expectedDirectory /= actualDirectory
-                                then pure (Left (ServiceActivationConflict directory))
-                                else do
-                                    verified <-
-                                        verifyRuntimeRoleActivation
-                                            independentlyInstalledKey
-                                            store
-                                            (selectedActivationManifest expected)
-                                            (receivedActivationManifest received)
-                                            (adoptRelayedActivationGrant signature)
-                                            RuntimeMeasurement
-                                                { measuredBinaryDigest = binaryDigest
-                                                , measuredConfigDigest = sha256Hex roleWire
-                                                , measuredSecretDigest = activationSecretDigestFromBytes secretBundle
-                                                , measuredInstance = instanceIdentity
-                                                }
-                                            (\activation -> use activation roleWire secretBundle)
-                                    pure (either (Left . ServiceActivationVerification) Right verified)
+        Right expectedWire
+            | takeFileName directory /= T.unpack (sha256Hex expectedWire) -> pure (Left (ServiceActivationConflict directory))
+            | otherwise -> do
+                loaded <- tryAny $ do
+                    receivedWire <- ByteString.readFile (directory </> "received.manifest")
+                    signature <- ByteString.readFile (directory </> "activation.sig")
+                    publicKey <- ByteString.readFile (directory </> "activation.pub")
+                    roleWire <- ByteString.readFile (directory </> "role.dhall")
+                    secretBundle <- ByteString.readFile (directory </> "secret.bundle")
+                    pure (receivedWire, signature, publicKey, roleWire, secretBundle)
+                case loaded of
+                    Left failure -> pure (Left (ServiceActivationIO (T.pack (show failure))))
+                    Right (receivedWire, signature, publicKey, roleWire, secretBundle) ->
+                        case activationManifestFromWire expectedWire of
+                            Left failure -> pure (Left (ServiceActivationVerification failure))
+                            Right expected -> case activationManifestFromWire receivedWire of
+                                Left failure -> pure (Left (ServiceActivationVerification failure))
+                                Right received
+                                    | publicKey /= activationVerificationKeyBytes independentlyInstalledKey ->
+                                        pure (Left (ServiceActivationInvalid "the revision's verification key is not the independently installed Activation key"))
+                                    | otherwise -> do
+                                        verified <-
+                                            verifyRuntimeRoleActivation
+                                                independentlyInstalledKey
+                                                store
+                                                (selectedActivationManifest expected)
+                                                (receivedActivationManifest received)
+                                                (adoptRelayedActivationGrant signature)
+                                                RuntimeMeasurement
+                                                    { measuredBinaryDigest = binaryDigest
+                                                    , measuredConfigDigest = sha256Hex roleWire
+                                                    , measuredSecretDigest = activationSecretDigestFromBytes secretBundle
+                                                    , measuredInstance = instanceIdentity
+                                                    }
+                                                (\activation -> use activation roleWire secretBundle)
+                                        pure (either (Left . ServiceActivationVerification) Right verified)
 
 data ServiceRuntimeError
     = ServiceRuntimeActivation ServiceActivationError
@@ -694,10 +730,12 @@ runInstalledServiceProgram ::
     ServiceActivationRevision ->
     Text ->
     MeasuredInstance ->
+    -- | the platform's absolute durable-root coordinate; the service identity is joined under it
+    FilePath ->
     Dhall.InputSettings ->
     FinalizedServiceRegistry registryScope registrySpecDigest cfg ->
     IO (Either ServiceRuntimeError RoleExitReport)
-runInstalledServiceProgram store verification revision binaryDigest instanceIdentity settings registry = do
+runInstalledServiceProgram store verification revision binaryDigest instanceIdentity durableCoordinate settings registry = do
     activated <-
         withInstalledServiceActivation store verification revision binaryDigest instanceIdentity $ \activation roleWire _secretBundle ->
             runActivation activation roleWire
@@ -707,7 +745,7 @@ runInstalledServiceProgram store verification revision binaryDigest instanceIden
   where
     runActivation activation roleWire =
         case registry of
-            FinalizedServiceRegistry retainedDigest _ ->
+            FinalizedServiceRegistry retainedDigest _ _ ->
                 case withRecoverySpecReindexKernel
                     (activationSpecDigest activation)
                     retainedDigest
@@ -743,7 +781,11 @@ runInstalledServiceProgram store verification revision binaryDigest instanceIden
             Left failure -> pure (Left (ServiceRuntimeRole (T.pack (roleLifecycleErrorMessage failure))))
             Right run -> run
       where
-        runAdmitted verifiedDraft = do
+        runAdmitted verifiedDraft = admitOnce False verifiedDraft
+
+        -- A recovery-required admission settles its predecessor's durable receipts once, then
+        -- retries; a second recovery-required answer is a refusal.
+        admitOnce settled verifiedDraft = do
             entered <-
                 withProtectedEntry store $ \session -> do
                     admission <- withRoleLifecycleAdmission session activation verifiedDraft
@@ -774,38 +816,99 @@ runInstalledServiceProgram store verification revision binaryDigest instanceIden
                                 pure $ case reopened of
                                     Left failure -> Right (Left (ServiceRuntimeRole ("cannot reopen " <> key <> ": " <> T.pack (roleLifecycleErrorMessage failure))))
                                     Right run -> Right (Right run)
-                        RoleAdmissionRecoveryRequired key detail ->
-                            pure (Right (Left (ServiceRuntimeRole ("predecessor recovery is required at " <> key <> ": " <> detail))))
+                        RoleAdmissionRecoveryRequired key detail
+                            | settled ->
+                                pure (Right (Left (ServiceRuntimeRole ("predecessor recovery is required at " <> key <> ": " <> detail))))
+                            | otherwise ->
+                                pure (Right (Right (settlePredecessor key detail verifiedDraft)))
                         RoleAdmissionRefused detail -> pure (Right (Left (ServiceRuntimeRole detail)))
                         RoleAdmissionUnknown detail ->
                             pure (Right (Left (ServiceRuntimeRole ("lifecycle admission status is unknown: " <> detail))))
             case entered of
                 Left failure -> pure (Left (ServiceRuntimeStore (protectedErrorMessage failure)))
                 Right (Left failure) -> pure (Left failure)
-                Right (Right run) -> Right <$> run
+                Right (Right run) -> run
 
-        runPlan plan placement cursor = do
-            let engine =
-                    RoleEngine
-                        { enginePrereq = servicePrerequisite resources
-                        , engineAcquire = serviceAcquireResource resources
-                        , engineProbe = serviceProbeResource resources
-                        , engineServe = \ready ->
-                            case authorizeServiceEffects placement declared of
-                                Left failure -> pure (ServeFailed (T.pack (roleLifecycleErrorMessage failure)))
-                                Right authorization -> do
+        settlePredecessor key detail verifiedDraft = do
+            settledReceipts <-
+                settleRoleReceipts
+                    store
+                    (activationRolePlanDigest activation)
+                    (activationFrame activation)
+                    (T.pack (serviceIdText identity))
+                    (serviceReleaseResource resources)
+            case settledReceipts of
+                Left unsettled ->
+                    pure (Left (ServiceRuntimeRole ("predecessor recovery is required at " <> key <> " (" <> detail <> "): " <> unsettled)))
+                Right instances -> do
+                    journals <- settleJournals [i | i <- instances, i /= instanceIdentityText (activationInstance activation)]
+                    case journals of
+                        Left unsettled ->
+                            pure (Left (ServiceRuntimeRole ("predecessor recovery is required at " <> key <> " (" <> detail <> "): " <> unsettled)))
+                        Right () -> clearAndRetry key verifiedDraft
+
+        settleJournals [] = pure (Right ())
+        settleJournals (predecessor : rest) = do
+            settledJournal <- settleServiceCallJournal store (activationRolePlanDigest activation <> ":" <> predecessor)
+            either (pure . Left) (const (settleJournals rest)) settledJournal
+
+        clearAndRetry key verifiedDraft = do
+            cleared <- withProtectedEntry store $ \session ->
+                case mkRecordKey key of
+                    Left failure -> pure (Left failure)
+                    Right recordKey -> do
+                        observed <- readProtectedRecord session recordKey
+                        case observed of
+                            Left failure -> pure (Left failure)
+                            Right Nothing -> pure (Right ())
+                            Right (Just record) ->
+                                fmap
+                                    (() <$)
+                                    ( compareAndSwapProtectedRecord
+                                        session
+                                        recordKey
+                                        (ExpectVersion (protectedRecordVersion record))
+                                        (TextEncoding.encodeUtf8 ("reserved " <> activationRolePlanDigest activation))
+                                    )
+            case cleared of
+                Left failure -> pure (Left (ServiceRuntimeStore (protectedErrorMessage failure)))
+                Right () -> admitOnce True verifiedDraft
+
+        runPlan plan placement cursor =
+            -- The declared row is admitted against the signed ceiling after plan opening and
+            -- before the lifecycle: a refusal runs no Prereq, and the same authorization
+            -- serves the program and fixes the lease the run holds.
+            case authorizeServiceEffects placement declared of
+                Left failure -> pure (Left (ServiceRuntimeRole (T.pack (roleLifecycleErrorMessage failure))))
+                Right authorization -> do
+                    let engine =
+                            RoleEngine
+                                { enginePrereq = servicePrerequisite resources
+                                , engineAcquire = serviceAcquireResource resources
+                                , engineProbe = serviceProbeResource resources
+                                , engineServe = \ready -> do
+                                    let fenceService = T.pack (serviceIdText identity)
+                                        readFence = either (Left . protectedErrorMessage) Right <$> roleFenceGeneration store fenceService (activationFrame activation)
+                                    held <- readFence
                                     served <-
                                         interpretServiceProgramWithReady
+                                            ( serviceCallJournalFenced
+                                                store
+                                                (activationRolePlanDigest activation <> ":" <> rolePlanInstance plan)
+                                                readFence
+                                                (either (const Nothing) id held)
+                                            )
                                             authorization
                                             (readyServiceHandles (readyRoleHandleNames ready))
+                                            (mintServiceDurableRoot durableCoordinate (serviceIdText identity))
                                             backend
                                             program
                                     pure $ case served of
                                         Left failure -> ServeFailed (T.pack (serviceProgramErrorMessage failure))
                                         Right () -> ServeCompleted
-                        , engineRelease = serviceReleaseResource resources
-                        }
-            runRoleLifecycle store plan placement cursor engine
+                                , engineRelease = serviceReleaseResource resources
+                                }
+                    Right <$> runRoleLifecycle store plan placement (authorizationLeaseRequirement authorization) cursor engine
 
 registryManifest :: ServiceRegistry cfg -> Text
 registryManifest (ServiceRegistry definitions) =

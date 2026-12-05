@@ -1,7 +1,9 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 module IdentityInstallSpec (tests) where
 
+import Control.Monad (when)
 import qualified Data.ByteString as ByteString
 import Data.List (isInfixOf)
 import HostBootstrap.Activation (activationSigningKeyFromBytes, activationSigningVerificationKey, activationVerificationKeyBytes, activationVerificationKeyFromBytes)
@@ -12,10 +14,15 @@ import HostBootstrap.Handoff (
     projectSigningVerificationKey,
     verificationKeyBytes,
  )
+import PrivateFile (writePrivateFile)
 import HostBootstrap.Identity.Install (provisionInstalledIdentity, validateInstalledIdentity)
-import System.Directory (removeFile)
+import System.Directory (createDirectory, removeFile)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
+#if !defined(mingw32_HOST_OS)
+import Data.Bits ((.&.))
+import System.Posix.Files (fileMode, getFileStatus, setFileMode)
+#endif
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -115,8 +122,48 @@ tests =
             withSystemTempDirectory "hostbootstrap-identity-malformed" $ \root -> do
                 let executable = root </> "demo"
                 ByteString.writeFile (executable <> ".handoff.key") "short"
+                setMode (executable <> ".handoff.key") 0o600
                 result <- provisionInstalledIdentity executable
                 assertLeftContains "invalid installed key" result
+        , testCase "a publication that fails while the destination stays absent reports its own cause" $
+            withSystemTempDirectory "hostbootstrap-identity-publish-failure" $ \root -> do
+                let executable = root </> "demo"
+                -- A directory squats on the secret's name: the link cannot be made, and the name is still not a file.
+                createDirectory (executable <> ".handoff.key")
+                result <- provisionInstalledIdentity executable
+                assertLeftContains "failed to publish" result
+        , testCase "new secrets are owner-only and a retained seed with group or other access is refused" $
+            withSystemTempDirectory "hostbootstrap-identity-mode" $ \root -> do
+                let executable = root </> "demo"
+                provisioned <- provisionInstalledIdentity executable
+                provisioned @?= Right ()
+                -- POSIX modes only: a Windows seed is owner-only through its DACL, which has no mode to read.
+                let secrets = map (executable <>) [".handoff.key", ".build.key", ".activation.key"]
+                modes <- mapM permissionBits secrets
+                modes @?= replicate 3 (Just 0o600)
+                setMode (executable <> ".build.key") 0o640
+                when posix $ do
+                    provisionInstalledIdentity executable >>= assertLeftContains "grants group or other access"
+                    validateInstalledIdentity executable >>= assertLeftContains "grants group or other access"
+                setMode (executable <> ".build.key") 0o600
+                validateInstalledIdentity executable >>= (@?= Right ())
+        , testCase "read-only validation refuses each malformed or unreadable identity file and writes nothing" $
+            mapM_
+                ( \suffix ->
+                    withSystemTempDirectory "hostbootstrap-identity-malformed-file" $ \root -> do
+                        let executable = root </> "demo"
+                        provisionInstalledIdentity executable >>= (@?= Right ())
+                        writePrivateFile (executable <> suffix) "short"
+                        before <- mapM (ByteString.readFile . (executable <>)) allSuffixes
+                        result <- validateInstalledIdentity executable
+                        assertBool (suffix ++ " was not refused: " ++ show result) (either (const True) (const False) result)
+                        after <- mapM (ByteString.readFile . (executable <>)) allSuffixes
+                        assertBool ("validation rewrote an identity file after " ++ suffix) (before == after)
+                        removeFile (executable <> suffix)
+                        missing <- validateInstalledIdentity executable
+                        assertBool (suffix ++ " missing was not refused") (either (const True) (const False) missing)
+                )
+                allSuffixes
         , testCase "read-only validation refuses a missing build identity" $
             withSystemTempDirectory "hostbootstrap-identity-validation" $ \root -> do
                 let executable = root </> "demo"
@@ -139,3 +186,26 @@ assertLeftContains needle result = case result of
 unique :: (Eq value) => [value] -> [value]
 unique [] = []
 unique (value : rest) = value : unique (filter (/= value) rest)
+
+#if defined(mingw32_HOST_OS)
+posix :: Bool
+posix = False
+
+permissionBits :: FilePath -> IO (Maybe Int)
+permissionBits _ = pure (Just 0o600)
+
+setMode :: FilePath -> Int -> IO ()
+setMode _ _ = pure ()
+#else
+posix :: Bool
+posix = True
+
+permissionBits :: FilePath -> IO (Maybe Int)
+permissionBits path = (\status -> Just (fromIntegral (fileMode status .&. 0o777))) <$> getFileStatus path
+
+setMode :: FilePath -> Int -> IO ()
+setMode path = setFileMode path . fromIntegral
+#endif
+
+allSuffixes :: [FilePath]
+allSuffixes = [".handoff.key", ".handoff.pub", ".build.key", ".activation.key", ".activation.pub"]

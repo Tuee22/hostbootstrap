@@ -22,23 +22,23 @@ import HostBootstrap.Lift (
     inWsl2VM,
     localContext,
  )
-import HostBootstrap.Readiness (ProbeResult (..), ProbeConflict (..), ProbeFailure (..))
-import HostBootstrap.Lima (LimaVM (..))
 import HostBootstrap.Lift.Context (emptyVMStack, vmContext)
+import HostBootstrap.Lima (LimaVM (..))
 import qualified HostBootstrap.Lima as Lima
+import HostBootstrap.Readiness (ProbeConflict (..), ProbeFailure (..), ProbeResult (..))
 import HostBootstrap.Substrate (Arch (..), Substrate (..), SubstrateName (..))
 import HostBootstrap.Substrate.Provider
 import qualified HostBootstrap.Substrate.Provider.Command as ProviderCommand
 import HostBootstrap.Wsl2 (Wsl2VM (..))
 import qualified HostBootstrap.Wsl2 as Wsl2
 import qualified SourceGuard
-import System.Exit (ExitCode (..))
 import System.Directory (getCurrentDirectory)
+import System.Exit (ExitCode (..))
 import System.FilePath ((</>))
 import System.IO (readFile')
-import Text.Read (readMaybe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import Text.Read (readMaybe)
 
 handles :: VMHandles
 handles =
@@ -107,25 +107,30 @@ crossingRendererCases =
             crossingRendererViolations sources @?= []
     , testCase "the predicate admits its exact baseline and ignores comments and textual mentions" $ do
         crossingRendererViolations crossingRendererBaseline @?= []
-        let other = unlines
-                [ "module Other where"
-                , "-- execVMArgs and \"exec\""
-                , "{- shellVMArgs {- \"shell\" -} -}"
-                , "mention = \"wslExecArgs\""
-                , "ordinary = \"executable\""
-                ]
+        let other =
+                unlines
+                    [ "module Other where"
+                    , "-- execVMArgs and \"exec\""
+                    , "{- shellVMArgs {- \"shell\" -} -}"
+                    , "mention = \"wslExecArgs\""
+                    , "ordinary = \"executable\""
+                    ]
         crossingRendererViolations (crossingRendererBaseline <> [("src/Other.hs", other)]) @?= []
     , testCase "a further qualified primitive consumer is refused for every renderer variant" $
         forM_ crossingRendererIdentifiers $ \identifier -> do
-            let violations = crossingRendererViolations
-                    (crossingRendererBaseline <> [("src/Other.hs", "value = Qualified." <> identifier)])
-            assertBool ("the extra " <> identifier <> " consumer escaped the ownership set")
+            let violations =
+                    crossingRendererViolations
+                        (crossingRendererBaseline <> [("src/Other.hs", "value = Qualified." <> identifier)])
+            assertBool
+                ("the extra " <> identifier <> " consumer escaped the ownership set")
                 (any ("src/Other.hs" `isInfixOf`) violations)
     , testCase "a further crossing literal is refused including escaped spellings" $
         forM_ ["\"exec\"", "\"shell\"", "\"e\\120ec\"", "\"s\\104ell\""] $ \literal -> do
-            let violations = crossingRendererViolations
-                    (crossingRendererBaseline <> [("src/Other.hs", "value = [" <> literal <> "]")])
-            assertBool ("the extra literal escaped: " <> literal)
+            let violations =
+                    crossingRendererViolations
+                        (crossingRendererBaseline <> [("src/Other.hs", "value = [" <> literal <> "]")])
+            assertBool
+                ("the extra literal escaped: " <> literal)
                 (any ("src/Other.hs carries crossing literal " `isPrefixOf`) violations)
     ]
 
@@ -251,7 +256,6 @@ dispatchCases =
     , testCase "lifecycle kinds project totally into topology kinds" $
         map providerTopologyKind [ProviderIncus, ProviderLima, ProviderWsl2, ProviderDirectHost]
             @?= [Context.IncusVMProvider, Context.LimaVMProvider, Context.Wsl2VMProvider, Context.HostProvider]
-
     ]
 
 lifecycleCases :: [TestTree]
@@ -291,13 +295,18 @@ lifecycleCases =
         fmap provisionWallDecision (planProviderProvision direct otherEnvelope Nothing)
             @?= Right (DirectHostWallsUnsupported otherEnvelope [ProviderCpuWall, ProviderMemoryWall, ProviderStorageWall])
     , testCase "Incus launch requires the prepared ownership route" $ do
-        let refusal = Left (ProviderOperationFailure ProviderIncus ProviderProvision
-                "Incus provisioning requires the prepared provision call")
+        let refusal =
+                Left
+                    ( ProviderOperationFailure
+                        ProviderIncus
+                        ProviderProvision
+                        "Incus provisioning requires the prepared provision call"
+                    )
         planProviderProvision linux env (Just linuxShare) @?= refusal
         planProviderProvision linux (ResourceEnvelope 0 "invalid" "invalid") Nothing @?= refusal
     , testCase "Incus lifecycle plans project the shared commands for each instance" $
         forM_ ["demo-vm", "demo-other"] $ \name -> do
-            let row = selectProviderKind ProviderIncus (handles {vmhIncus = IncusVM name "images:ubuntu/24.04"})
+            let row = selectProviderKind ProviderIncus (handles{vmhIncus = IncusVM name "images:ubuntu/24.04"})
                 source = "/srv/shared data"
                 share = plannedShare row source
             fmap rebootStartEffects (planProviderRebootReady row)
@@ -305,17 +314,21 @@ lifecycleCases =
             planProviderStop row env
                 @?= Right [RunHostCommand (ProviderCommand.stopInstanceCommand name)]
             planProviderDelete row env
-                @?= fmap (\command -> [RunHostCommand command])
-                    (either (Left . ProviderOperationFailure ProviderIncus ProviderDelete) Right
-                        (ProviderCommand.deleteInstanceCommand (vmhGuardPrefix handles) name))
+                @?= fmap
+                    (\command -> [RunHostCommand command])
+                    ( either
+                        (Left . ProviderOperationFailure ProviderIncus ProviderDelete)
+                        Right
+                        (ProviderCommand.deleteInstanceCommand (vmhGuardPrefix handles) name)
+                    )
             case hpsReconcile share of
                 Nothing -> assertFailure "the Incus row lost its share reconciliation"
                 Just reconcile -> do
                     let listing = ProviderCommand.listShareDevicesCommand name
                     commandTarget listing @?= ToolTarget Incus
                     srProbe reconcile @?= ExistsProbe Incus (commandArguments listing) LinesMember
-                    srWhenMissing reconcile @?=
-                        [RunHostCommand (ProviderCommand.attachShareDeviceCommand name (srMember reconcile) source source)]
+                    srWhenMissing reconcile
+                        @?= [RunHostCommand (ProviderCommand.attachShareDeviceCommand name (srMember reconcile) source source)]
     , testCase "WSL provision applies the global wall before install" $
         fmap provisionEffects (planProviderProvision windows env (Just windowsShare))
             @?= Right
@@ -344,8 +357,9 @@ lifecycleCases =
             @?= Right
                 RebootReadyPlan
                     { rebootStartEffects = []
-                    , rebootCordonReconcile = Just
-                        (ExistsProbe Wsl ["--list", "--running", "--quiet"] WslQuietMember, [hostToolEffect Wsl ["--shutdown"]])
+                    , rebootCordonReconcile =
+                        Just
+                            (ExistsProbe Wsl ["--list", "--running", "--quiet"] WslQuietMember, [hostToolEffect Wsl ["--shutdown"]])
                     , rebootWaitProbe = WaitProbe Wsl ["-d", "demo-vm", "--exec", "true"]
                     }
         planProviderRebootReady apple
@@ -417,9 +431,19 @@ shareCases =
                         ]
                     }
         shareReconcileEffects linuxShare "root\nhb-share-82a329e0f07a\neth0\n" @?= []
-        let missing = [hostToolEffect Incus
-                ["config", "device", "add", "demo-vm", "hb-share-82a329e0f07a", "disk",
-                    "source=/srv/demo/.data", "path=/srv/demo/.data"]]
+        let missing =
+                [ hostToolEffect
+                    Incus
+                    [ "config"
+                    , "device"
+                    , "add"
+                    , "demo-vm"
+                    , "hb-share-82a329e0f07a"
+                    , "disk"
+                    , "source=/srv/demo/.data"
+                    , "path=/srv/demo/.data"
+                    ]
+                ]
         shareReconcileEffects linuxShare "root\nhb-share-a017dbabc79b\neth0\n" @?= missing
         shareReconcileEffects linuxShare "root\neth0\n" @?= missing
         shareReconcileEffects linuxShare "root\nhb-share-82a329e0f07a-old\n" @?= missing
@@ -436,10 +460,14 @@ probeCases =
             sources <- SourceGuard.readHaskellSources sourceRoot
             forM_ sources $ \(path, source) ->
                 forM_
-                    [ "ProviderGuestExecutor", "bindProviderGuestExecutor"
-                    , "runProviderGuestExecutor", "providerCapabilityGuestExecutor"
-                    ] $ \name ->
-                        assertBool (path <> " names " <> name)
+                    [ "ProviderGuestExecutor"
+                    , "bindProviderGuestExecutor"
+                    , "runProviderGuestExecutor"
+                    , "providerCapabilityGuestExecutor"
+                    ]
+                    $ \name ->
+                        assertBool
+                            (path <> " names " <> name)
                             (SourceGuard.countHaskellIdentifier name source == 0)
     , testCase "unit probe classifier preserves each readiness and availability prefix" $ do
         forM_ ["not ready", "starting", "connection refused", "daemon is not running"] $ \prefix ->
@@ -453,17 +481,28 @@ probeCases =
         classifyProviderProbe (RawProviderExit (ExitFailure 255) "" (startup <> "\n"))
             @?= NotReady startup
         forM_
-            [ (RawProviderExit (ExitFailure 254) "" startup,
-                "exit 254: Error: VM agent isn't currently running")
-            , (RawProviderExit (ExitFailure 255) "" "permission denied",
-                "exit 255: permission denied")
-            , (RawProviderExit (ExitFailure 255) "unexpected " startup,
-                "exit 255: unexpected Error: VM agent isn't currently running")
-            , (RawProviderExit (ExitFailure 255) startup "",
-                "exit 255: Error: VM agent isn't currently running")
-            , (RawProviderExit (ExitFailure 255) "" (startup <> " after a transport failure"),
-                "exit 255: Error: VM agent isn't currently running after a transport failure")
-            ] $ \(raw, cause) ->
+            [
+                ( RawProviderExit (ExitFailure 254) "" startup
+                , "exit 254: Error: VM agent isn't currently running"
+                )
+            ,
+                ( RawProviderExit (ExitFailure 255) "" "permission denied"
+                , "exit 255: permission denied"
+                )
+            ,
+                ( RawProviderExit (ExitFailure 255) "unexpected " startup
+                , "exit 255: unexpected Error: VM agent isn't currently running"
+                )
+            ,
+                ( RawProviderExit (ExitFailure 255) startup ""
+                , "exit 255: Error: VM agent isn't currently running"
+                )
+            ,
+                ( RawProviderExit (ExitFailure 255) "" (startup <> " after a transport failure")
+                , "exit 255: Error: VM agent isn't currently running after a transport failure"
+                )
+            ]
+            $ \(raw, cause) ->
                 classifyProviderProbe raw @?= Failed (ProbeFailure "provider probe" cause)
     , testCase "unit probes use exit status and retain unclassified failure details" $ do
         classifyProviderProbe (RawProviderExit ExitSuccess "arbitrary\noutput\0" "ignored")
@@ -472,8 +511,11 @@ probeCases =
             @?= Failed (ProbeFailure "provider probe" "exit 7: permission denied")
     , testCase "provider conflict markers require one bounded token line" $ do
         let marker = "HB_PROVIDER_CONFLICT expected:1 observed/2 identity-mismatch"
-            conflict = ProbeConflict "expected:1" "observed/2"
-                "resolve the provider identity conflict before retrying (identity-mismatch)"
+            conflict =
+                ProbeConflict
+                    "expected:1"
+                    "observed/2"
+                    "resolve the provider identity conflict before retrying (identity-mismatch)"
         providerConflictMarker marker @?= Just conflict
         classifyProviderProbe (RawProviderFailure marker) @?= ProbeConflicted conflict
         forM_
@@ -481,7 +523,8 @@ probeCases =
             , "HB_PROVIDER_CONFLICT expected observed bad!token"
             , "HB_PROVIDER_CONFLICT " <> replicate 241 'x' <> " observed reason"
             , marker <> " extra"
-            ] $ \invalid -> do
+            ]
+            $ \invalid -> do
                 providerConflictMarker invalid @?= Nothing
                 classifyProviderProbe (RawProviderFailure invalid)
                     @?= Failed (ProbeFailure "provider probe" invalid)
@@ -507,10 +550,18 @@ probeCases =
         root <- findRepoRoot cwd >>= maybe (assertFailure "could not locate the provider source root") pure
         source <- readFile (root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap" </> "Substrate" </> "Provider.hs")
         forM_
-            [ "AliasNodeKind", "AliasState", "AliasFacts", "classifyAlias", "trimTrailingSlash"
-            , "AliasAction", "planAliasEnsure", "AliasRemoval", "planAliasRemove", "planProviderAlias"
-            ] $ \name -> SourceGuard.countHaskellIdentifier name source @?= 0
-
+            [ "AliasNodeKind"
+            , "AliasState"
+            , "AliasFacts"
+            , "classifyAlias"
+            , "trimTrailingSlash"
+            , "AliasAction"
+            , "planAliasEnsure"
+            , "AliasRemoval"
+            , "planAliasRemove"
+            , "planProviderAlias"
+            ]
+            $ \name -> SourceGuard.countHaskellIdentifier name source @?= 0
     ]
 
 interpreterCases :: [TestTree]
@@ -531,18 +582,21 @@ interpreterCases =
             @?= Just (Wsl, ["-d", "d", "--exec", "true"])
         let command = ["printf", "%s", "two words; $HOME 'quoted' *.txt"]
             vmRows =
-                [ ( ViaVM (IncusVM "incus-vm" "image")
-                  , Incus
-                  , ["exec", "incus-vm", "--", "printf", "%s", "two words; $HOME 'quoted' *.txt"]
-                  )
-                , ( ViaLimaVM (LimaVM "lima-vm")
-                  , Lima
-                  , ["shell", "lima-vm", "--", "sudo", "-H", "printf", "%s", "two words; $HOME 'quoted' *.txt"]
-                  )
-                , ( ViaWsl2VM (Wsl2VM "wsl-distro")
-                  , Wsl
-                  , ["-d", "wsl-distro", "--exec", "printf", "%s", "two words; $HOME 'quoted' *.txt"]
-                  )
+                [
+                    ( ViaVM (IncusVM "incus-vm" "image")
+                    , Incus
+                    , ["exec", "incus-vm", "--", "printf", "%s", "two words; $HOME 'quoted' *.txt"]
+                    )
+                ,
+                    ( ViaLimaVM (LimaVM "lima-vm")
+                    , Lima
+                    , ["shell", "lima-vm", "--", "sudo", "-H", "printf", "%s", "two words; $HOME 'quoted' *.txt"]
+                    )
+                ,
+                    ( ViaWsl2VM (Wsl2VM "wsl-distro")
+                    , Wsl
+                    , ["-d", "wsl-distro", "--exec", "printf", "%s", "two words; $HOME 'quoted' *.txt"]
+                    )
                 ]
         forM_ vmRows $ \(layer, tool, arguments) -> do
             vmShellArgs layer command @?= Just (tool, arguments)
@@ -589,14 +643,17 @@ inheritedDurabilityCases =
         sources <- ((providerPath, provider) :) <$> SourceGuard.readHaskellSources driverRoot
         forM_ sources $ \(path, source) -> do
             let violations = providerDurabilityImportViolations source
-            assertBool (path ++ " has filesystem imports outside the observation boundary: " ++ show violations)
+            assertBool
+                (path ++ " has filesystem imports outside the observation boundary: " ++ show violations)
                 (null violations)
             forM_ ["compareAndSwapProtectedRecord", "compareAndDeleteProtectedRecord"] $ \publication ->
                 assertBool
                     (path ++ " reaches " ++ publication ++ " beside the tape rather than through it")
                     (SourceGuard.countHaskellIdentifier publication source == 0)
         ownership <-
-            maybe (assertFailure "the provider ownership driver is absent from the scanned tree") pure
+            maybe
+                (assertFailure "the provider ownership driver is absent from the scanned tree")
+                pure
                 (lookup (driverRoot </> "Ownership.hs") sources)
         forM_ ["publishFreshRecord", "publishBoundRecord", "forgetRecord"] $ \publication ->
             assertBool
@@ -617,66 +674,122 @@ inheritedDurabilityCases =
                 (publicationIsApplied "HostBootstrap.Protected" publication tape)
     , testCase "the import guard refuses writes and unrestricted filesystem imports" $ do
         forM_
-            [ ( "System.Directory"
-              , [ "renameFile", "renameDirectory", "renamePath", "removeFile", "removeDirectory"
-                , "removeDirectoryRecursive", "removePathForcibly", "createDirectory"
-                , "createDirectoryIfMissing", "copyFile", "copyFileWithMetadata", "copyPermissions"
-                , "setPermissions", "setAccessTime", "setModificationTime", "createFileLink"
-                , "createDirectoryLink", "removeDirectoryLink"
-                ]
-              )
-            , ( "System.IO"
-              , [ "writeFile", "appendFile", "openFile", "openBinaryFile", "withFile"
-                , "withBinaryFile", "hFlush", "hClose", "hPutChar", "hPutStr", "hPutStrLn"
-                , "hPutBuf", "hPutBufNonBlocking", "hSetFileSize", "openTempFile"
-                , "openBinaryTempFile", "openTempFileWithDefaultPermissions"
-                , "openBinaryTempFileWithDefaultPermissions"
-                ]
-              )
-            ] $ \(moduleName, names) ->
+            [
+                ( "System.Directory"
+                ,
+                    [ "renameFile"
+                    , "renameDirectory"
+                    , "renamePath"
+                    , "removeFile"
+                    , "removeDirectory"
+                    , "removeDirectoryRecursive"
+                    , "removePathForcibly"
+                    , "createDirectory"
+                    , "createDirectoryIfMissing"
+                    , "copyFile"
+                    , "copyFileWithMetadata"
+                    , "copyPermissions"
+                    , "setPermissions"
+                    , "setAccessTime"
+                    , "setModificationTime"
+                    , "createFileLink"
+                    , "createDirectoryLink"
+                    , "removeDirectoryLink"
+                    ]
+                )
+            ,
+                ( "System.IO"
+                ,
+                    [ "writeFile"
+                    , "appendFile"
+                    , "openFile"
+                    , "openBinaryFile"
+                    , "withFile"
+                    , "withBinaryFile"
+                    , "hFlush"
+                    , "hClose"
+                    , "hPutChar"
+                    , "hPutStr"
+                    , "hPutStrLn"
+                    , "hPutBuf"
+                    , "hPutBufNonBlocking"
+                    , "hSetFileSize"
+                    , "openTempFile"
+                    , "openBinaryTempFile"
+                    , "openTempFileWithDefaultPermissions"
+                    , "openBinaryTempFileWithDefaultPermissions"
+                    ]
+                )
+            ]
+            $ \(moduleName, names) ->
                 forM_ names $ \name ->
-                    assertBool (moduleName ++ "." ++ name ++ " escapes the import guard")
-                        (not (null (providerDurabilityImportViolations
-                            ("import qualified " ++ moduleName ++ " as Files (" ++ name ++ ")"))))
+                    assertBool
+                        (moduleName ++ "." ++ name ++ " escapes the import guard")
+                        ( not
+                            ( null
+                                ( providerDurabilityImportViolations
+                                    ("import qualified " ++ moduleName ++ " as Files (" ++ name ++ ")")
+                                )
+                            )
+                        )
         forM_
             [ "import System.Directory"
             , "import System.IO"
             , "import System.IO hiding (writeFile)"
             , "import System.IO (readFile)\nimport qualified System.IO as Other (hPutBuf)"
-            ] $ \source ->
-                assertBool ("an unrestricted or duplicate import escapes: " ++ source)
+            ]
+            $ \source ->
+                assertBool
+                    ("an unrestricted or duplicate import escapes: " ++ source)
                     (not (null (providerDurabilityImportViolations source)))
         providerDurabilityImportViolations
             "import System.Directory (Permissions (readable, searchable, writable), getPermissions, doesDirectoryExist, pathIsSymbolicLink, canonicalizePath)"
             @?= []
         providerDurabilityImportViolations "import System.IO (readFile, readFile')" @?= []
         providerDurabilityImportViolations "-- import System.IO (writeFile)\nvalue = \"import System.Directory\"" @?= []
-    , testCase "a publication import alone does not prove the publication is applied" $
-        forM_
+    , testCase "a publication import alone does not prove the publication is applied"
+        $ forM_
             [ ("HostBootstrap.Ownership.Tape", "publishFreshRecord")
             , ("HostBootstrap.Ownership.Tape", "publishBoundRecord")
             , ("HostBootstrap.Ownership.Tape", "forgetRecord")
             , ("HostBootstrap.Protected", "compareAndSwapProtectedRecord")
             , ("HostBootstrap.Protected", "compareAndDeleteProtectedRecord")
-            ] $ \(moduleName, publication) -> do
-                let imported = "import " ++ moduleName ++ " (" ++ publication ++ ")\n"
-                publicationIsApplied moduleName publication imported @?= False
-                publicationIsApplied moduleName publication
-                    (imported ++ "-- " ++ publication ++ "\nvalue = " ++ show publication) @?= False
-                publicationIsApplied moduleName publication
-                    (imported ++ "value = " ++ publication ++ " tape key record") @?= True
+            ]
+        $ \(moduleName, publication) -> do
+            let imported = "import " ++ moduleName ++ " (" ++ publication ++ ")\n"
+            publicationIsApplied moduleName publication imported @?= False
+            publicationIsApplied
+                moduleName
+                publication
+                (imported ++ "-- " ++ publication ++ "\nvalue = " ++ show publication)
+                @?= False
+            publicationIsApplied
+                moduleName
+                publication
+                (imported ++ "value = " ++ publication ++ " tape key record")
+                @?= True
     ]
 
--- | Only explicit, read-only filesystem imports belong to a provider decision.
--- Everything outside this small observation vocabulary belongs below the tape.
+{- | Only explicit, read-only filesystem imports belong to a provider decision.
+Everything outside this small observation vocabulary belongs below the tape.
+-}
 providerDurabilityImportViolations :: String -> [String]
 providerDurabilityImportViolations source =
-    concatMap check
-        [ ( "System.Directory"
-          , [ "Permissions", "readable", "searchable", "writable", "getPermissions"
-            , "doesDirectoryExist", "pathIsSymbolicLink", "canonicalizePath"
-            ]
-          )
+    concatMap
+        check
+        [
+            ( "System.Directory"
+            ,
+                [ "Permissions"
+                , "readable"
+                , "searchable"
+                , "writable"
+                , "getPermissions"
+                , "doesDirectoryExist"
+                , "pathIsSymbolicLink"
+                , "canonicalizePath"
+                ]
+            )
         , ("System.IO", ["readFile", "readFile'"])
         ]
   where

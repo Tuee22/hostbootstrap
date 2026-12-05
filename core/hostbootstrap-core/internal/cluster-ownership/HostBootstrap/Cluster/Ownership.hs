@@ -81,6 +81,7 @@ import Control.Monad (when)
 import Crypto.Hash (Digest, SHA256, hash)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Char8 as ByteStringChar8
+import Data.Either (fromLeft)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -106,14 +107,14 @@ import HostBootstrap.Cluster.Report (
     NodeReadiness (NodesNotReady, NodesReady, NodesUnexpected),
     classifyApiNodes,
     classifyApiReadiness,
-    classifyClusterListing,
     classifyClusterCommandRun,
+    classifyClusterListing,
+    classifyClusterMutationReport,
     classifyClusterReport,
     classifyContainerRunState,
     classifyKubeconfig,
     classifyNodeContainer,
     classifyNodeContainerIdentity,
-    classifyClusterMutationReport,
     clusterReportFaultMessage,
     clusterReportLineBound,
     containerReference,
@@ -125,28 +126,28 @@ import HostBootstrap.Cluster.Resume (
         ClusterOriginRecorded,
         ClusterOwned
     ),
-    ClusterStandingConflict (NodeReplaced, ClusterUnderNoRecord),
-    clusterStanding,
+    ClusterStandingConflict (ClusterUnderNoRecord, NodeReplaced),
     clusterReleaseStanding,
+    clusterStanding,
+    clusterStandingConflictMessage,
     nodeReleaseStanding,
     nodeRemovalComplete,
-    clusterStandingConflictMessage,
     nodeStanding,
-    validateClusterOriginRecord,
     refusedCreateOriginsMayRetire,
+    validateClusterOriginRecord,
  )
 import HostBootstrap.Effect.Interpreter (resolveLaunch)
 import HostBootstrap.Effect.Run (CapturedRun, RunBounds (..), RunNamespace (RunNamespace), runBoundedGroupedWithInput)
-import HostBootstrap.Effect.Vocabulary (HostCommand (..), EffectTarget (ToolTarget), EffectStdio (effectStdin))
-import HostBootstrap.HostTool (HostTool (Kind, Nvkind, Helm, Kubectl))
+import HostBootstrap.Effect.Vocabulary (EffectStdio (effectStdin), EffectTarget (ToolTarget), HostCommand (..))
 import HostBootstrap.HostConfig (HostConfig)
+import HostBootstrap.HostTool (HostTool (Helm, Kind, Kubectl, Nvkind))
 import HostBootstrap.Ownership.Clause (Bound, Recorded)
 import HostBootstrap.Ownership.Object (
     ConflictReport (ConflictReport, conflictExpected, conflictObserved, conflictSubject),
     ObjectIdentity,
-    OriginRecord,
     ObjectKind (ReportedObject),
     Origin (OriginAbsent, OriginPresent),
+    OriginRecord,
     OwnerClaim,
     OwnershipFault (
         OwnershipConflict,
@@ -155,18 +156,18 @@ import HostBootstrap.Ownership.Object (
         OwnershipProbeFailed
     ),
     mkOwnerClaim,
+    originRecordBinding,
     originRecordKind,
     originRecordOrigin,
-    originRecordBinding,
     ownershipFaultMessage,
  )
 import HostBootstrap.Ownership.Primitive (
     bindReportedIdentity,
     enterReportedObject,
-    reenterStoredReportedObject,
     recordReportedOrigin,
-    resumeReportedRemoval,
+    reenterStoredReportedObject,
     reobserveReportedIdentity,
+    resumeReportedRemoval,
  )
 import HostBootstrap.Ownership.Tape (
     OwnershipCarrier (fromClauseFault, fromStoreFault),
@@ -179,10 +180,9 @@ import HostBootstrap.Ownership.Tape (
     publishFreshRecord,
     readRecordUnder,
     readStoredRecordUnder,
-    storedOriginRecord,
     recordTape,
+    storedOriginRecord,
  )
-import HostBootstrap.Protected.Publication (syncPublishedFile, renamePublishedFile, syncPublishedParent)
 import HostBootstrap.Protected (
     ProtectedError,
     ProtectedSession,
@@ -193,8 +193,9 @@ import HostBootstrap.Protected (
     recordKeyText,
     recordTupleSeparator,
  )
+import HostBootstrap.Protected.Publication (renamePublishedFile, syncPublishedFile, syncPublishedParent)
+import System.Directory (doesFileExist, getCurrentDirectory, getTemporaryDirectory, removeDirectory, removeFile)
 import System.Environment (getEnvironment)
-import System.Directory (getCurrentDirectory, doesFileExist, getTemporaryDirectory, removeDirectory, removeFile)
 import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (IOMode (WriteMode), hClose, hFlush, openBinaryTempFile, withBinaryFile)
 import System.IO.Temp (createTempDirectory)
@@ -439,7 +440,11 @@ ownedClusterStandingForClaim = ownedClusterStandingUsing clusterStanding
 
 ownedClusterStandingUsing ::
     (OwnerClaim -> Maybe OriginRecord -> ClusterPresence -> Origin -> Either ClusterStandingConflict ClusterStanding) ->
-    OwnerClaim -> HostConfig -> ProtectedSession session -> RecordKey -> OwnedCluster ->
+    OwnerClaim ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedCluster ->
     IO (Either ClusterOwnershipFault ClusterStanding)
 ownedClusterStandingUsing decide expected cfg session key owned = do
     presence <- observeOwnedClusterPresence cfg owned
@@ -552,9 +557,10 @@ createThenBind driver cfg session key owned = do
                         bound <- bindNodeRecords cfg session key owned
                         pure (fmap ClusterCreated bound)
 
--- | Retire only origins whose post-refusal namespace is freshly absent.
--- Observation uncertainty preserves the origins and original fault. A failed
--- retirement reports its own durable-store fault rather than hiding it.
+{- | Retire only origins whose post-refusal namespace is freshly absent.
+Observation uncertainty preserves the origins and original fault. A failed
+retirement reports its own durable-store fault rather than hiding it.
+-}
 settleRefusedCreate ::
     HostConfig ->
     ProtectedSession session ->
@@ -569,7 +575,7 @@ settleRefusedCreate cfg session key owned original = do
         (Right listed, Right origin)
             | refusedCreateOriginsMayRetire listed origin -> do
                 retired <- forgetEveryRecordForClaim (ownedClusterClaim owned) session key owned
-                pure (either id (const original) retired)
+                pure (fromLeft original retired)
         _ -> pure original
 
 {- | Give the creating command private local configuration and credential files.
@@ -663,7 +669,8 @@ atomicPublishKubeconfig destination kubeconfig = tryIO $ mask $ \restore -> do
             syncPublishedFile temporary
             renamePublishedFile temporary destination
             syncPublishedParent destination
-        ) `onException` removeTemporary
+        )
+        `onException` removeTemporary
 
 tryIO :: IO value -> IO (Either IOException value)
 tryIO = try
@@ -1041,7 +1048,11 @@ releaseRetainedOwnedCluster cfg session key owned = do
 
 -- | Forward and retained release share every observation and conditional act.
 releaseClusterForClaim ::
-    OwnerClaim -> HostConfig -> ProtectedSession session -> RecordKey -> OwnedCluster ->
+    OwnerClaim ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedCluster ->
     IO (Either ClusterOwnershipFault ClusterReleaseOutcome)
 releaseClusterForClaim claim cfg session key owned = do
     entered <- ownedClusterStandingUsing clusterReleaseStanding claim cfg session key owned
@@ -1058,10 +1069,15 @@ releaseClusterForClaim claim cfg session key owned = do
                     withBoundNodeClaim session key (ownedClusterControlPlane owned) claim identity $
                         \bound -> removeOwnedCluster claim cfg session key owned nodes bound
 
--- | Read every node under the held claim, including absent bound nodes.
--- A worker left unbound by interrupted creation uses ordinary identity binding.
+{- | Read every node under the held claim, including absent bound nodes.
+A worker left unbound by interrupted creation uses ordinary identity binding.
+-}
 releaseClusterNodes ::
-    OwnerClaim -> HostConfig -> ProtectedSession session -> RecordKey -> OwnedCluster ->
+    OwnerClaim ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedCluster ->
     IO (Either ClusterOwnershipFault [(String, RecordKey, Maybe ObjectIdentity)])
 releaseClusterNodes claim cfg session key owned = go (ownedClusterNodeNames owned) []
   where
@@ -1086,7 +1102,11 @@ releaseClusterNodes claim cfg session key owned = go (ownedClusterNodeNames owne
 
 -- | Unbound and orphan origins retire only after every declared node is absent.
 releaseUnboundOrigins ::
-    OwnerClaim -> HostConfig -> ProtectedSession session -> RecordKey -> OwnedCluster ->
+    OwnerClaim ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedCluster ->
     IO (Either ClusterOwnershipFault ClusterReleaseOutcome)
 releaseUnboundOrigins claim cfg session key owned = absent (ownedClusterNodeNames owned)
   where
@@ -1127,8 +1147,13 @@ minted from the re-observation, and the answer that releases it is the runtime's
 own absence /after/ the removal rather than before it.
 -}
 removeOwnedCluster ::
-    OwnerClaim -> HostConfig -> ProtectedSession session -> RecordKey -> OwnedCluster ->
-    [(String, RecordKey, Maybe ObjectIdentity)] -> Bound session object ->
+    OwnerClaim ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedCluster ->
+    [(String, RecordKey, Maybe ObjectIdentity)] ->
+    Bound session object ->
     IO (Either ClusterOwnershipFault ClusterReleaseOutcome)
 removeOwnedCluster claim cfg session key owned nodes bound = do
     removed <- removeRemaining nodes
@@ -1164,15 +1189,21 @@ removeOwnedCluster claim cfg session key owned nodes bound = do
 
 -- | Retire worker records first so partial cleanup retains the root binding.
 finishOwnedRelease ::
-    ProtectedSession session -> RecordKey -> [(String, RecordKey, Maybe ObjectIdentity)] ->
-    Bound session object -> IO (Either ClusterOwnershipFault ClusterReleaseOutcome)
+    ProtectedSession session ->
+    RecordKey ->
+    [(String, RecordKey, Maybe ObjectIdentity)] ->
+    Bound session object ->
+    IO (Either ClusterOwnershipFault ClusterReleaseOutcome)
 finishOwnedRelease session key nodes bound = do
     forgotten <- forgetNodeRecords session [nodeKey | (_, nodeKey, _) <- nodes, nodeKey /= key]
     case forgotten of
         Left fault -> pure (Left fault)
         Right () -> do
-            released <- resumeReportedRemoval bound OriginAbsent
-                (const (forgetRecord (clusterTape session) key))
+            released <-
+                resumeReportedRemoval
+                    bound
+                    OriginAbsent
+                    (const (forgetRecord (clusterTape session) key))
             pure (fmap (const ClusterReleased) (carryClauseFault released))
 
 {- | Whether the runtime still names any node this record bound.
@@ -1198,6 +1229,7 @@ everyNodeGone cfg ((node, _, expected) : rest) = do
             Right removed -> do
                 remaining <- everyNodeGone cfg rest
                 pure (fmap (removed &&) remaining)
+
 -- ---------------------------------------------------------------------------
 -- The refusals this module owns
 
@@ -1345,22 +1377,34 @@ withBoundNodeClaim session key node claim identity continue = do
         Left fault -> pure (Left fault)
         Right Nothing ->
             pure
-                (Left (ClusterOwnershipClause
-                    (OwnershipProbeFailed "re-enter the cluster origin record"
-                        "the origin record vanished inside the exclusive entry")))
+                ( Left
+                    ( ClusterOwnershipClause
+                        ( OwnershipProbeFailed
+                            "re-enter the cluster origin record"
+                            "the origin record vanished inside the exclusive entry"
+                        )
+                    )
+                )
         Right (Just held)
             | originRecordKind (storedOriginRecord held) == ReportedObject claim
             , originRecordOrigin (storedOriginRecord held) == OriginAbsent
             , originRecordBinding (storedOriginRecord held) == Just identity -> do
                 outcome <-
-                    reenterStoredReportedObject session node held
+                    reenterStoredReportedObject
+                        session
+                        node
+                        held
                         (\token -> Right <$> continue token)
                 pure (carryClause outcome)
             | otherwise ->
                 pure
-                    (Left (ClusterOwnershipClause
-                        (OwnershipOccupied
-                            "the stored cluster origin record does not match this node claim and bound identity")))
+                    ( Left
+                        ( ClusterOwnershipClause
+                            ( OwnershipOccupied
+                                "the stored cluster origin record does not match this node claim and bound identity"
+                            )
+                        )
+                    )
 
 {- | Forget every record this cluster published, workers before the root.
 
@@ -1446,11 +1490,12 @@ instance OwnershipCarrier ClusterOwnershipFault where
 
 -- | Finite command policy, including waits rendered by the owned vocabulary.
 clusterCommandBounds :: HostCommand -> RunBounds
-clusterCommandBounds command = RunBounds
-    { boundWallMicros = seconds * 1000000
-    , boundOutputBytes = 4 * 1024 * 1024
-    , boundTerminationGraceMicros = 2000000
-    }
+clusterCommandBounds command =
+    RunBounds
+        { boundWallMicros = seconds * 1000000
+        , boundOutputBytes = 4 * 1024 * 1024
+        , boundTerminationGraceMicros = 2000000
+        }
   where
     arguments = commandArguments command
     seconds = case (commandTarget command, dropWhile (== "--quiet") arguments) of
@@ -1469,8 +1514,13 @@ interpretClusterCommand cfg command = case resolveLaunch cfg command of
         case namespace of
             Left fault -> pure (Left ("cannot resolve cluster run namespace: " <> show fault))
             Right (directory, environment) -> do
-                outcome <- runBoundedGroupedWithInput (clusterCommandBounds command) (RunNamespace directory environment)
-                    executable arguments (TextEncoding.encodeUtf8 (Text.pack (effectStdin (commandStdio command))))
+                outcome <-
+                    runBoundedGroupedWithInput
+                        (clusterCommandBounds command)
+                        (RunNamespace directory environment)
+                        executable
+                        arguments
+                        (TextEncoding.encodeUtf8 (Text.pack (effectStdin (commandStdio command))))
                 pure (classifyClusterCommandRun outcome)
 
 interpret :: HostConfig -> HostCommand -> IO (Either String CapturedRun)

@@ -1,7 +1,6 @@
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RoleAnnotations #-}
 {-# LANGUAGE ScopedTypeVariables #-}
-{-# LANGUAGE TypeApplications #-}
 
 -- | Hidden ownership and child-projection kernel for finalized project specs.
 module HostBootstrap.ProjectPlan.Construct.Internal (
@@ -17,7 +16,6 @@ module HostBootstrap.ProjectPlan.Construct.Internal (
 )
 where
 
-import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import qualified Data.Text as Text
 import HostBootstrap.Config.Class (
@@ -25,7 +23,7 @@ import HostBootstrap.Config.Class (
     ProjectCodec,
  )
 import HostBootstrap.Config.Class.Internal (reindexProjectCodecKernel)
-import HostBootstrap.Config.Fields (KnownScopeKind (scopeKindOf))
+import HostBootstrap.Config.Fields (KnownScopeKind)
 import HostBootstrap.Config.Schema (
     ValidatedConfig,
     validatedConfigValue,
@@ -37,6 +35,7 @@ import HostBootstrap.Config.Vocab (
     HarnessConfigAuthority,
     Production,
  )
+import HostBootstrap.Lifecycle.FrameRole (ChildFrameId, ParentFrameId)
 import HostBootstrap.Lift.Context (LiftContext)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot)
 import HostBootstrap.Service (
@@ -44,7 +43,6 @@ import HostBootstrap.Service (
     ServiceRegistry,
     withFinalizedServiceRegistry,
  )
-import HostBootstrap.Lifecycle.FrameRole (ChildFrameId, ParentFrameId)
 import HostBootstrap.Service.Internal (reindexFinalizedServiceRegistryKernel)
 import HostBootstrap.Step (StepPlan, StepPlanError)
 
@@ -119,7 +117,6 @@ withFinalizedProjectSpecKernel
     staticProjector
     use =
         withFinalizedServiceRegistry
-            (scopeKindOf (Proxy @scope))
             baseCodec
             staticServices
             ( \finalCodec finalServices ->

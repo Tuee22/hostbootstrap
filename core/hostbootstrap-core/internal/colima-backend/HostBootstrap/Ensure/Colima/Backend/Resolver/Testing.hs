@@ -24,8 +24,8 @@ import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Word (Word64)
 import HostBootstrap.Ensure.Colima.Backend.Resolver (
     TrustedResolverResult (..),
-    classifyTrustedAppleToolchainRevalidation,
     classifyTrustedAppleBrewRevalidation,
+    classifyTrustedAppleToolchainRevalidation,
     settleTrustedResolverFixtureResultForTesting,
     settleTrustedResolverProtocolForFixtureTesting,
     settleTrustedResolverResultForTesting,
@@ -243,8 +243,9 @@ runResolverInstallScenario
 
         record trace entry = modifyIORef' trace (++ [entry])
 
--- | Descriptive classification only: settlement retains authority inside the
--- private component, and no callback can redirect a production resolver.
+{- | Descriptive classification only: settlement retains authority inside the
+private component, and no callback can redirect a production resolver.
+-}
 revalidateResolverFixtureView ::
     FilePath ->
     FilePath ->
@@ -265,10 +266,16 @@ revalidateResolverFixtureView root home retained fresh =
 protocolView :: TrustedResolverProtocol -> ResolverProtocolView
 protocolView protocol = case protocol of
     ProtocolReadyV2 colima docker lima helperPath helperBindings ->
-        ResolverProtocolReadyV2View (toolView colima) (toolView docker) (toolView lima) helperPath
+        ResolverProtocolReadyV2View
+            (toolView colima)
+            (toolView docker)
+            (toolView lima)
+            helperPath
             (trustedDirectoryBindingsFingerprint helperBindings)
     ProtocolMissingColimaV2 brew helperPath helperBindings ->
-        ResolverProtocolMissingColimaV2View (toolView brew) helperPath
+        ResolverProtocolMissingColimaV2View
+            (toolView brew)
+            helperPath
             (trustedDirectoryBindingsFingerprint helperBindings)
     ProtocolUnsupported reason -> ResolverProtocolUnsupportedView reason
 

@@ -1,6 +1,6 @@
 {-# LANGUAGE GADTs #-}
-{-# LANGUAGE RoleAnnotations #-}
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE RoleAnnotations #-}
 
 {- | Package-private bridge from the provider's clause-holding backend to
 dependent exact consumers.  Public callers can retain the abstract package,
@@ -107,7 +107,6 @@ providerShareDependencyReprobe ::
     IO (Either ReconcileError Word64)
 providerShareDependencyReprobe (LocalProviderShareDependency _ reprobe) = reprobe
 providerShareDependencyReprobe (RecoveredProviderShareDependency _ reprobe) = reprobe
-
 
 -- | Reobserve the exact backend-owned durable share during preparation.
 providerShareDependencyProbe ::

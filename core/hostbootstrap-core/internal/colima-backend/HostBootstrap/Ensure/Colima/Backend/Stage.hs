@@ -169,23 +169,26 @@ settleColimaStageRecord record evidence
             Right (setRecordEvidence (Just evidence) (setRecordStage ColimaManaged record))
         _ -> Left "stage-settlement"
 
--- | Managed namespaces may change; release proof is immutable once frozen.
--- Refresh only the manifest facts, preserving identity, wall and lineage.
+{- | Managed namespaces may change; release proof is immutable once frozen.
+Refresh only the manifest facts, preserving identity, wall and lineage.
+-}
 refreshColimaManifestRecord :: ColimaStageRecord -> String -> String -> Either String ColimaStageRecord
 refreshColimaManifestRecord record manifest chain
     | colimaStageRecordStage record /= ColimaManaged = Left "stage-manifest-refresh"
     | otherwise = case colimaStageRecordEvidence record of
         Nothing -> Left "stage-evidence"
         Just evidence -> do
-            refreshed <- mkColimaManagedEvidence
-                (managedMachineIdentity evidence)
-                (managedMachineEpoch evidence)
-                (managedContextDigest evidence)
-                manifest chain
-                (managedCpu evidence)
-                (managedMemoryBytes evidence)
-                (managedDiskBytes evidence)
-                (managedRootDiskBytes evidence)
+            refreshed <-
+                mkColimaManagedEvidence
+                    (managedMachineIdentity evidence)
+                    (managedMachineEpoch evidence)
+                    (managedContextDigest evidence)
+                    manifest
+                    chain
+                    (managedCpu evidence)
+                    (managedMemoryBytes evidence)
+                    (managedDiskBytes evidence)
+                    (managedRootDiskBytes evidence)
             Right (setRecordEvidence (Just refreshed) record)
 
 beginColimaReleaseRecord :: ColimaStageRecord -> String -> Either String ColimaStageRecord

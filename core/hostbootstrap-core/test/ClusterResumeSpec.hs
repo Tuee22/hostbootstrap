@@ -19,10 +19,10 @@ import HostBootstrap.Cluster.Report (ClusterPresence (ClusterAbsent, ClusterPres
 import HostBootstrap.Cluster.Resume
 import HostBootstrap.Ownership.Object (
     ObjectIdentity,
-    OwnerClaim,
     ObjectKind (OwnedDirectory, OwnedFile, ReportedObject),
     Origin (OriginAbsent, OriginPresent),
     OriginRecord,
+    OwnerClaim,
     bindOriginRecord,
     mkObjectIdentity,
     mkOwnerClaim,

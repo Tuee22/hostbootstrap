@@ -61,8 +61,8 @@ module HostBootstrap.Substrate.Provider.Command (
 )
 where
 
-import qualified Data.Aeson as Aeson
 import Data.Aeson ((.=))
+import qualified Data.Aeson as Aeson
 import qualified Data.ByteString.Lazy as LazyBytes
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -275,16 +275,17 @@ createLimaInstanceCommand name sizing source target claim =
     withCommandStdin (Text.unpack (TextEncoding.decodeUtf8 (LazyBytes.toStrict (Aeson.encode configuration)))) $
         hostCommand Lima (limaQuietArguments <> ["create", "--name", name, "-"])
   where
-    configuration = Aeson.object
-        [ "base" .= (["template:_images/ubuntu-24.04"] :: [String])
-        , "vmType" .= ("vz" :: String)
-        , "cpus" .= sizingCpu sizing
-        , "memory" .= sizingMemory sizing
-        , "disk" .= sizingStorage sizing
-        , "containerd" .= Aeson.object ["system" .= False, "user" .= False]
-        , "mounts" .= [Aeson.object ["location" .= source, "mountPoint" .= target, "writable" .= True]]
-        , "env" .= Aeson.object ["HOSTBOOTSTRAP_OWNER" .= ownerClaimText claim]
-        ]
+    configuration =
+        Aeson.object
+            [ "base" .= (["template:_images/ubuntu-24.04"] :: [String])
+            , "vmType" .= ("vz" :: String)
+            , "cpus" .= sizingCpu sizing
+            , "memory" .= sizingMemory sizing
+            , "disk" .= sizingStorage sizing
+            , "containerd" .= Aeson.object ["system" .= False, "user" .= False]
+            , "mounts" .= [Aeson.object ["location" .= source, "mountPoint" .= target, "writable" .= True]]
+            , "env" .= Aeson.object ["HOSTBOOTSTRAP_OWNER" .= ownerClaimText claim]
+            ]
 
 -- | Start without editing the existing instance's configuration or claim.
 startLimaInstanceCommand :: String -> HostCommand
@@ -297,9 +298,18 @@ limaQuietArguments = ["--log-level=error", "--tty=false"]
 -- | Install under the recorded owned namespace, without launching the guest.
 installWslInstanceCommand :: String -> FilePath -> String -> HostCommand
 installWslInstanceCommand name location disk =
-    hostCommand Wsl
-        [ "--install", "-d", "Ubuntu-24.04", "--name", name, "--location", location
-        , "--no-launch", "--vhd-size", disk
+    hostCommand
+        Wsl
+        [ "--install"
+        , "-d"
+        , "Ubuntu-24.04"
+        , "--name"
+        , name
+        , "--location"
+        , location
+        , "--no-launch"
+        , "--vhd-size"
+        , disk
         ]
 
 -- | List running distributions only. Listing never launches a distribution.

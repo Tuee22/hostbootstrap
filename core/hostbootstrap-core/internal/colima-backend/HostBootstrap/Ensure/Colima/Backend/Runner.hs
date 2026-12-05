@@ -226,10 +226,11 @@ encodeCommand :: FilePath -> [String] -> Either String ByteString.ByteString
 encodeCommand executable arguments
     | any (any invalidCharacter) (executable : arguments) = Left "invalid-command-encoding"
     | length fields > 65536 || any ((> 16777216) . ByteString.length) fields = Left "command-frame-too-large"
-    | otherwise = Right . LazyByteString.toStrict . Builder.toLazyByteString $
-        Builder.byteString commandMagic
-            <> Builder.word32BE (fromIntegral (length fields))
-            <> foldMap sized fields
+    | otherwise =
+        Right . LazyByteString.toStrict . Builder.toLazyByteString $
+            Builder.byteString commandMagic
+                <> Builder.word32BE (fromIntegral (length fields))
+                <> foldMap sized fields
   where
     fields = map (TextEncoding.encodeUtf8 . Text.pack) (executable : arguments)
     invalidCharacter character = character == '\0' || (character >= '\xD800' && character <= '\xDFFF')

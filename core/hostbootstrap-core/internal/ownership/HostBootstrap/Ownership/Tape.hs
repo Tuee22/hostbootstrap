@@ -277,7 +277,8 @@ publishAbsentRawRecord ::
     ByteString ->
     IO (Either fault ())
 publishAbsentRawRecord (RecordTape session _subject) key bytes =
-    fmap (either (Left . fromStoreFault) (const (Right ())))
+    fmap
+        (either (Left . fromStoreFault) (const (Right ())))
         (compareAndSwapProtectedRecord session key ExpectAbsent bytes)
 
 {- | Read the record under this key back, decoded, in the owner's own error sum.

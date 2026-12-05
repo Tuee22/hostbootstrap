@@ -28,6 +28,9 @@ module HostBootstrap.Lifecycle.Execution.Internal (
     stepExecutionNode,
     stepExecutionRuntime,
     stepExecutionPackage,
+    installStepEffectSuccessorKernel,
+    requestStepEffectSuccessorKernel,
+    requestStepPendingEffectKernel,
     executionNodeDependencyKeys,
 
     -- * The per-node runtime the interpreter opens
@@ -58,13 +61,16 @@ module HostBootstrap.Lifecycle.Execution.Internal (
     carriedResourceGeneration,
     carriedResourceObservationVersion,
     carriedResourceOwnershipOperation,
+    carriedResourceIsOwned,
     carriedResourceSettlement,
     pushCarriedResource,
     readCarriedResources,
 ) where
 
+import Control.Exception (mask_)
 import Data.ByteString (ByteString)
 import Data.IORef (atomicModifyIORef', readIORef)
+import Data.List (find)
 import Data.Text (Text)
 import Data.Word (Word64)
 import HostBootstrap.HostConfig (HostConfig)
@@ -79,6 +85,7 @@ import HostBootstrap.Lifecycle.Execution.Core (
     ResourceCarrierCore,
     StepRuntimeCore,
     carriedResourceGeneration,
+    carriedResourceIsOwned,
     carriedResourceKey,
     carriedResourceObservationVersion,
     carriedResourceOwnershipOperation,
@@ -94,7 +101,21 @@ import qualified HostBootstrap.Lifecycle.Execution.Core as Core (
     pushCarriedResource,
     readCarriedResources,
  )
-import HostBootstrap.Lifecycle.Prepared.Internal (PreparedGate, preparedGateOperation)
+import HostBootstrap.Lifecycle.Prepared.Internal (
+    GateCallDigest (GateCallDigest),
+    GateUnknownPhase (GateUnknownPhase),
+    PreparedGate,
+    effectBindingPendingPhase,
+    isConcreteEffectPhase,
+    preparedGateAttempt,
+    preparedGateEffect,
+    preparedGateFence,
+    preparedGateJournalVersion,
+    preparedGateOperation,
+    preparedGatePlan,
+    preparedGateSession,
+    preparedGateSupersessionGeneration,
+ )
 
 {- | A neutral view of one validated plan node.
 
@@ -199,8 +220,11 @@ data StepExecution scope planId
         HostConfig
         (PlanExecutionPackage scope planId)
         (StepRuntime scope planId)
+        (Maybe StepEffectSuccessor)
 
 type role StepExecution nominal nominal
+
+type StepEffectSuccessor = PreparedGate -> Text -> Text -> IO (Either Text PreparedGate)
 
 {- | Package-internal minting seam.  The node is a neutral view derived from the
 exact validated lifecycle plan, and it already carries that node's ordered edge
@@ -216,20 +240,20 @@ mintStepExecution ::
     PlanExecutionPackage scope planId ->
     StepRuntime scope planId ->
     StepExecution scope planId
-mintStepExecution = StepExecution
+mintStepExecution cfg package runtime = StepExecution cfg package runtime Nothing
 
 stepExecutionHostConfig :: StepExecution scope planId -> HostConfig
-stepExecutionHostConfig (StepExecution cfg _ _) = cfg
+stepExecutionHostConfig (StepExecution cfg _ _ _) = cfg
 
 stepExecutionPlanDigest :: StepExecution scope planId -> Text
-stepExecutionPlanDigest (StepExecution _ package _) = planExecutionPackagePlanDigest package
+stepExecutionPlanDigest (StepExecution _ package _ _) = planExecutionPackagePlanDigest package
 
 stepExecutionSpecDigest :: StepExecution scope planId -> Text
-stepExecutionSpecDigest (StepExecution _ package _) = planExecutionPackageSpecDigest package
+stepExecutionSpecDigest (StepExecution _ package _ _) = planExecutionPackageSpecDigest package
 
 -- | The stable digest of the exact configuration admitted with the plan.
 stepExecutionConfigDigest :: StepExecution scope planId -> Text
-stepExecutionConfigDigest (StepExecution _ package _) = planExecutionPackageConfigDigest package
+stepExecutionConfigDigest (StepExecution _ package _ _) = planExecutionPackageConfigDigest package
 
 {- | Reporting view of the exact stable node identity retained by the plan.
 
@@ -238,7 +262,7 @@ does not import "HostBootstrap.Step" and create a @Step -> Execution -> Step@
 module cycle. It is never parsed back into authority.
 -}
 stepExecutionNodeIdentity :: StepExecution scope planId -> Text
-stepExecutionNodeIdentity (StepExecution _ package _) = planExecutionPackageNodeIdentity package
+stepExecutionNodeIdentity (StepExecution _ package _ _) = planExecutionPackageNodeIdentity package
 
 stepExecutionOperationKey :: StepExecution scope planId -> Text
 stepExecutionOperationKey = executionNodeOperationKey . stepExecutionNode
@@ -248,14 +272,86 @@ stepExecutionFrame = executionNodeFrame . stepExecutionNode
 
 -- | Package-internal view of the descriptor's exact current node.
 stepExecutionNode :: StepExecution scope planId -> ExecutionNode
-stepExecutionNode (StepExecution _ package _) = planExecutionPackageNode package
+stepExecutionNode (StepExecution _ package _ _) = planExecutionPackageNode package
 
 -- | Package-internal view of the interpreter state behind the descriptor.
 stepExecutionRuntime :: StepExecution scope planId -> StepRuntime scope planId
-stepExecutionRuntime (StepExecution _ _ runtime) = runtime
+stepExecutionRuntime (StepExecution _ _ runtime _) = runtime
 
 stepExecutionPackage :: StepExecution scope planId -> PlanExecutionPackage scope planId
-stepExecutionPackage (StepExecution _ package _) = package
+stepExecutionPackage (StepExecution _ package _ _) = package
+
+-- | Install the interpreter service for the exact running node.
+installStepEffectSuccessorKernel :: StepEffectSuccessor -> StepExecution scope planId -> StepExecution scope planId
+installStepEffectSuccessorKernel prepare (StepExecution cfg package runtime _) =
+    StepExecution cfg package runtime (Just prepare)
+
+-- | Advance the runtime's own gate after a successful prepare.
+requestStepEffectSuccessorKernel ::
+    StepExecution scope planId -> Text -> Text -> IO (Either Text PreparedGate)
+requestStepEffectSuccessorKernel (StepExecution _ _ runtime service) =
+    advanceStepGate service (stepRuntimeOwnGate runtime) (setStepRuntimeOwnGate runtime) hasConcretePrior
+  where
+    hasConcretePrior prior = case preparedGateEffect prior of
+        Just (GateUnknownPhase priorPhase, _) -> priorPhase /= effectBindingPendingPhase
+        Nothing -> False
+
+-- | Bind the current node or a projection this action has already taken.
+requestStepPendingEffectKernel ::
+    StepExecution scope planId -> Text -> Text -> Text -> IO (Either Text PreparedGate)
+requestStepPendingEffectKernel execution@(StepExecution _ _ runtime service) operation phase digest
+    | not (isConcreteEffectPhase phase) = pure (Left "the pending gate requires exact effect coordinates")
+    | operation == stepExecutionOperationKey execution =
+        advanceStepGate service (stepRuntimeOwnGate runtime) (setStepRuntimeOwnGate runtime) pending phase digest
+    | operation `elem` executionNodeProjectedKeys (stepExecutionNode execution) =
+        advanceStepGate service (find named <$> stepRuntimeTakenGates runtime) replaceTaken pending phase digest
+    | otherwise = pure (Left "the operation is not owned or projected by this step")
+  where
+    named gate = preparedGateOperation gate == operation
+    pending gate = case preparedGateEffect gate of
+        Just (GateUnknownPhase current, _) -> current == effectBindingPendingPhase
+        Nothing -> False
+    replaceTaken successor = case stepRuntimeCoreRefs runtime of
+        (_, _, taken, _) -> atomicModifyIORef' taken (\gates -> (map replace gates, ()))
+      where
+        replace gate
+            | named gate = successor
+            | otherwise = gate
+
+advanceStepGate ::
+    Maybe StepEffectSuccessor ->
+    IO (Maybe PreparedGate) ->
+    (PreparedGate -> IO ()) ->
+    (PreparedGate -> Bool) ->
+    Text ->
+    Text ->
+    IO (Either Text PreparedGate)
+advanceStepGate service readGate retain allowed phase digest = mask_ $
+    case service of
+        Nothing -> pure (Left "the step has no effect successor service")
+        Just prepare -> do
+            current <- readGate
+            case current of
+                Just prior | allowed prior -> do
+                    result <- prepare prior phase digest
+                    case result of
+                        Left failure -> pure (Left failure)
+                        Right successor
+                            | matches prior successor -> do
+                                retain successor
+                                pure (Right successor)
+                            | otherwise -> pure (Left "the prepared successor differs from the running step")
+                _ -> pure (Left "the step has no live effect gate")
+  where
+    matches prior successor =
+        preparedGatePlan successor == preparedGatePlan prior
+            && preparedGateSession successor == preparedGateSession prior
+            && preparedGateOperation successor == preparedGateOperation prior
+            && preparedGateFence successor == preparedGateFence prior
+            && preparedGateSupersessionGeneration successor == preparedGateSupersessionGeneration prior
+            && preparedGateAttempt successor > preparedGateAttempt prior
+            && preparedGateJournalVersion successor > preparedGateJournalVersion prior
+            && preparedGateEffect successor == Just (GateUnknownPhase phase, GateCallDigest digest)
 
 -- ---------------------------------------------------------------------------
 -- The per-node runtime
@@ -373,8 +469,9 @@ stepRuntimeDependencyPackages runtime =
     let (_, packages, _, _) = resourceCarrierCoreRefs (stepRuntimeCarrier runtime)
      in readIORef packages
 
--- | Retain the first live closure for an exact package and route. In particular,
--- exact registration cannot discard nonce consumption captured by that closure.
+{- | Retain the first live closure for an exact package and route. In particular,
+exact registration cannot discard nonce consumption captured by that closure.
+-}
 registerStepRuntimeDependencyService ::
     StepRuntime scope planId ->
     RuntimeDependencyPackage scope planId ->

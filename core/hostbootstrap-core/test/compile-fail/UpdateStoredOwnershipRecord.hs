@@ -5,4 +5,4 @@ import HostBootstrap.Ownership.Tape (StoredOriginRecord, storedOriginRecord)
 
 -- A store read cannot be changed into caller-supplied authority after reading.
 replaceBody :: StoredOriginRecord session -> OriginRecord -> StoredOriginRecord session
-replaceBody stored inMemory = stored { storedOriginRecord = inMemory }
+replaceBody stored inMemory = stored{storedOriginRecord = inMemory}

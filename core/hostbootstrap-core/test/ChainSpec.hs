@@ -21,6 +21,13 @@ import qualified Data.Text.Encoding as TextEncoding
 import qualified Data.Text.IO as TIO
 import Data.Word (Word64)
 import qualified Fixture
+import HostBootstrap.Activation (
+    ActivationError (..),
+    ActivationManifestInput (..),
+    activationManifest,
+    activationSecretDigestFromBytes,
+    selectActivationPlacementKernel,
+ )
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import HostBootstrap.Authority (
     ExecutePhase,
@@ -53,6 +60,7 @@ import HostBootstrap.Lifecycle.Execution (
     stepExecutionProjectedOperations,
     stepExecutionSignActivationManifest,
     stepExecutionTakeProjectedGate,
+    withStepExecutionEffectSuccessor,
  )
 import HostBootstrap.Lifecycle.Mode (
     LifecycleCursor,
@@ -67,6 +75,7 @@ import HostBootstrap.Lifecycle.Mode (
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,
     decodeFields,
+    preparedGateJournalVersion,
     preparedGateOperation,
     preparedGatePlan,
  )
@@ -80,9 +89,9 @@ import HostBootstrap.Lift (
     ContainerLift (..),
     ContainerPlacement (ProviderGuestContainer),
     InVMSelfPath (InVMSelfPath),
+    currentSelfRef,
     inContainer,
     inVM,
-    currentSelfRef,
  )
 import HostBootstrap.Lift.Context (emptyVMStack, vmContext)
 import HostBootstrap.ProjectPlan (
@@ -90,10 +99,10 @@ import HostBootstrap.ProjectPlan (
     forward,
     plannedStepFrameId,
     plannedStepLabel,
-    topology,
-    topologyFrameOrder,
     renderSnapshot,
     stablePlanSnapshotDigest,
+    topology,
+    topologyFrameOrder,
  )
 import HostBootstrap.ProjectRoot (
     canonicalProjectRootPath,
@@ -130,6 +139,7 @@ import HostBootstrap.Reconcile (
     completePreparedPhaseTransition,
     completeReconcile,
     emptyDependencySnapshot,
+    pendingReconcileEffects,
     planMarkReady,
     plannedNodeOperation,
     plannedNodePhaseOperation,
@@ -140,13 +150,14 @@ import HostBootstrap.Reconcile (
     withCarriedManagedResource,
     withNodeObservedResource,
     withNodeResourceOfKind,
-    withPhaseAdvance,
     withPreparedPhaseTransition,
     withPreparedZeroDependencyOperation,
     withReconcileResult,
+    withStepExecutionOperationEffect,
  )
 import HostBootstrap.Step
 import qualified HostBootstrap.Substrate as Substrate
+import PrepareFixture (bindFixtureGate, managedPhaseGateFor)
 import qualified SourceGuard
 import System.Directory (createDirectory, doesDirectoryExist, doesFileExist, getCurrentDirectory, removeDirectory, removeFile, removePathForcibly, renameFile)
 import System.Environment (withArgs)
@@ -156,6 +167,8 @@ import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hSeek, stderr)
 import System.IO.Temp (withSystemTempDirectory, withSystemTempFile)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import TestExecutionInternal (requestStepPendingEffectKernel)
+import qualified TestPreparedGate as PreparedEffect
 import Unsafe.Coerce (unsafeCoerce)
 
 tests :: TestTree
@@ -171,8 +184,52 @@ tests =
         , testGroup "the interpreter's durable transaction" transactionCases
         , testGroup "a node's projected operations (§ CC)" projectionCases
         , testGroup "carried managed handles (§ EE)" carrierCases
+        , testGroup "activation placement selection" activationPlacementCases
         , testGroup "source shape" sourceShapeCases
         ]
+
+activationPlacementCases :: [TestTree]
+activationPlacementCases =
+    [ testCase "the exact admitted placement is accepted" $ do
+        manifest <- fixtureManifest "frame-a" "digest-a" "web" ["network-listen"]
+        selectActivationPlacementKernel [("frame-a", "digest-a", "web", ["network-listen"])] manifest @?= Right ()
+    , testCase "a frame with no placement is refused" $ do
+        manifest <- fixtureManifest "frame-a" "digest-a" "web" ["network-listen"]
+        selectActivationPlacementKernel [("frame-b", "digest-a", "web", ["network-listen"])] manifest
+            @?= Left (ActivationManifestInvalid "the manifest frame is absent from the admitted rooted plan catalog")
+    , testCase "a frame placed twice is refused" $ do
+        manifest <- fixtureManifest "frame-a" "digest-a" "web" ["network-listen"]
+        let placement = ("frame-a", "digest-a", "web", ["network-listen"])
+        selectActivationPlacementKernel [placement, placement] manifest
+            @?= Left (ActivationManifestInvalid "the manifest frame is duplicated in the admitted rooted plan catalog")
+    , testCase "a wrong plan digest is refused" $ do
+        manifest <- fixtureManifest "frame-a" "digest-a" "web" ["network-listen"]
+        selectActivationPlacementKernel [("frame-a", "digest-b", "web", ["network-listen"])] manifest
+            @?= Left (ActivationManifestInvalid "the manifest plan digest differs from its admitted frame plan")
+    , testCase "a wrong service or wrong filtered effects is refused" $ do
+        manifest <- fixtureManifest "frame-a" "digest-a" "web" ["network-listen"]
+        let refusal = Left (ActivationManifestInvalid "the manifest service/effect placement is absent from the admitted root plan")
+        selectActivationPlacementKernel [("frame-a", "digest-a", "api", ["network-listen"])] manifest @?= refusal
+        selectActivationPlacementKernel [("frame-a", "digest-a", "web", ["process-spawn"])] manifest @?= refusal
+    ]
+  where
+    fixtureManifest frame planDigest service effects =
+        either (fail . show) pure $
+            activationManifest
+                ActivationManifestInput
+                    { manifestInputScope = "Production"
+                    , manifestInputPlanDigest = planDigest
+                    , manifestInputSpecDigest = "spec"
+                    , manifestInputBinaryDigest = "binary"
+                    , manifestInputFrame = frame
+                    , manifestInputRevision = "revision"
+                    , manifestInputConfigDigest = "config"
+                    , manifestInputSecretDigest = activationSecretDigestFromBytes ByteString.empty
+                    , manifestInputService = service
+                    , manifestInputRolePlanDigest = "role-plan"
+                    , manifestInputPermittedEffects = effects
+                    , manifestInputSecretChannel = "/run/hostbootstrap/empty"
+                    }
 
 -- Fixtures.
 metal :: StepFrame
@@ -248,7 +305,6 @@ nextFrameCases =
     , testCase "a frame the plan never enters has no next frame" $
         withAdmittedPlan demoPlan $ \plan ->
             nextFrameAfter (topology plan) "no-such-frame" @?= Nothing
-
     ]
 
 renderCases :: [TestTree]
@@ -392,7 +448,7 @@ admissionCases =
                 , "let reauthorize = ProjectAuthority.authorizeRootProject rootAuthority ProjectDestroy verified bound binding lease plan journal teardownCursor lifecycleContext project reserved <- reauthorize"
                 , "use ( RootUpLifecycleEntry rootAuthority verb plan lifecycleContext journal executeCursor authority catalog )"
                 , "runRootProjectUpLifecycleEntry cfg self scope loadSigningKey loadActivationSigningKey runFailedLocal entry@(RootUpLifecycleEntry rootAuthority verb plan lifecycleContext journal cursor authority catalog)"
-                , "case [(digest, service, effects) | (frame, digest, service, effects) <- admittedActivationPlacements, frame == manifestFrame manifest] of"
+                , "selectActivationPlacementKernel admittedActivationPlacements manifest"
                 , "activationPlacementsFor plan"
                 , "withRootedPlanCatalogEntriesKernel catalog (\\childPlan _ _ _ _ _ _ _ _ _ _ -> activationPlacementsFor childPlan)"
                 , "withChartWorkloadResource admittedPlan (plannedStepOperationKey planned)"
@@ -502,15 +558,25 @@ entryPolicyCases =
     [ testCase "a failed node returns the exact reached and unresolved operation prefix" $ do
         later <- newIORef (0 :: Int)
         let reverseAction _ _ = pure TeardownReleased
-            graph _ frame = expectPlan
-                [ reversedBy reverseAction $
-                    projectStep (fixtureProjectStepId "prefix-first") ProjectManagedReverse "first" frame (\_ -> pure StepChanged)
-                , projectsOperation "project:prefix-failed/relation" $ reversedBy reverseAction $
-                    projectStep (fixtureProjectStepId "prefix-failed") ProjectManagedReverse "failed" frame
-                        (\_ -> pure (StepConflict "ready" "failed" "fixture failure"))
-                , projectStep (fixtureProjectStepId "prefix-later") ProjectManagedReverse "later" frame
-                    (\_ -> modifyIORef' later (+ 1) >> pure StepChanged)
-                ]
+            graph _ frame =
+                expectPlan
+                    [ reversedBy reverseAction $
+                        projectStep (fixtureProjectStepId "prefix-first") ProjectManagedReverse "first" frame (\_ -> pure StepChanged)
+                    , projectsOperation "project:prefix-failed/relation" $
+                        reversedBy reverseAction $
+                            projectStep
+                                (fixtureProjectStepId "prefix-failed")
+                                ProjectManagedReverse
+                                "failed"
+                                frame
+                                (\_ -> pure (StepConflict "ready" "failed" "fixture failure"))
+                    , projectStep
+                        (fixtureProjectStepId "prefix-later")
+                        ProjectManagedReverse
+                        "later"
+                        frame
+                        (\_ -> modifyIORef' later (+ 1) >> pure StepChanged)
+                    ]
         Fixture.withFixtureRootChainEvidence graph $ \store plan authority cursor -> do
             host <- directChainHostConfig
             exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
@@ -527,13 +593,14 @@ entryPolicyCases =
         observed <- newIORef ([] :: [T.Text])
         let record :: T.Text -> StepAction
             record label _ = modifyIORef' observed (++ [label]) >> pure StepChanged
-            graph _ frame = expectPlan
-                [ deployVMStep "launch" frame noop
-                , copySourceStep "copy" frame noop
-                , descendsVia (vmContext (inVM vm emptyVMStack)) (buildPbStep "pre" frame (record "pre"))
-                , contextInitStep "child" vmFrame noop
-                , postHandoffStep "post" "post" frame (record "post")
-                ]
+            graph _ frame =
+                expectPlan
+                    [ deployVMStep "launch" frame noop
+                    , copySourceStep "copy" frame noop
+                    , descendsVia (vmContext (inVM vm emptyVMStack)) (buildPbStep "pre" frame (record "pre"))
+                    , contextInitStep "child" vmFrame noop
+                    , postHandoffStep "post" "post" frame (record "post")
+                    ]
         Fixture.withFixtureRootChainEvidence graph $ \store plan authority cursor -> do
             host <- directChainHostConfig
             exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
@@ -546,12 +613,13 @@ entryPolicyCases =
             outcome @?= Right ()
             readIORef observed >>= (@?= ["pre", "child", "post"])
     , testCase "a failed descent does not guess a corrupt live session closed" $ do
-        let graph _ frame = expectPlan
-                [ deployVMStep "launch" frame noop
-                , copySourceStep "copy" frame noop
-                , descendsVia (vmContext (inVM vm emptyVMStack)) (buildPbStep "pre" frame noop)
-                , contextInitStep "child" vmFrame noop
-                ]
+        let graph _ frame =
+                expectPlan
+                    [ deployVMStep "launch" frame noop
+                    , copySourceStep "copy" frame noop
+                    , descendsVia (vmContext (inVM vm emptyVMStack)) (buildPbStep "pre" frame noop)
+                    , contextInitStep "child" vmFrame noop
+                    ]
         Fixture.withFixtureRootChainEvidence graph $ \store plan authority cursor -> do
             host <- directChainHostConfig
             exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
@@ -583,7 +651,9 @@ entryPolicyCases =
                 lifecycleCursorMatchesCommandAuthority authority cursor @?= True
                 host <- directChainHostConfig
                 exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
-                assertEntryRefusal [store, foreignStore] callbacks
+                assertEntryRefusal
+                    [store, foreignStore]
+                    callbacks
                     "project up: command authority does not belong to the supplied protected store"
                     (fmap (either (\(reason, _, _) -> Left reason) Right) (runChainFromFrameWithDescentFailure host exactSelf foreignStore plan authority cursor (\_ _ _ _ -> pure (Right ()))))
     , testCase "a foreign cursor origin refuses before opening the chain journal" $ do
@@ -598,7 +668,9 @@ entryPolicyCases =
                 lifecycleCursorMatchesCommandAuthority authority substituted @?= False
                 host <- directChainHostConfig
                 exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
-                assertEntryRefusal [store, foreignStore] callbacks
+                assertEntryRefusal
+                    [store, foreignStore]
+                    callbacks
                     "project up: command authority and lifecycle cursor origins do not match"
                     (fmap (either (\(reason, _, _) -> Left reason) Right) (runChainFromFrameWithDescentFailure host exactSelf store plan authority substituted (\_ _ _ _ -> pure (Right ()))))
     , testCase "a second frame in the same acquisition refuses before opening the chain journal" $ do
@@ -612,7 +684,9 @@ entryPolicyCases =
             lifecycleCursorMatchesCommandAuthority authority substituted @?= True
             host <- directChainHostConfig
             exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
-            assertEntryRefusal [store] callbacks
+            assertEntryRefusal
+                [store]
+                callbacks
                 "project up: command authority frame host-orchestrator-0 does not match lifecycle cursor frame test-harness-1"
                 (fmap (either (\(reason, _, _) -> Left reason) Right) (runChainFromFrameWithDescentFailure host exactSelf store plan authority substituted (\_ _ _ _ -> pure (Right ()))))
     , testCase "an admitted alternative topology refuses before opening the chain journal" $ do
@@ -626,16 +700,21 @@ entryPolicyCases =
             let substituted = alignEntryPlanId alternatePlan
             host <- directChainHostConfig
             exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
-            assertEntryRefusal [store] callbacks
+            assertEntryRefusal
+                [store]
+                callbacks
                 "project up: current frame host-orchestrator-0 is not a frame of the admitted plan (frames: host-orchestrator-0-alternate)"
                 (fmap (either (\(reason, _, _) -> Left reason) Right) (runChainFromFrameWithDescentFailure host exactSelf store substituted authority cursor (\_ _ _ _ -> pure (Right ()))))
     , testCase "matching evidence shares the private policy and completes the actual chain" $ do
         callbacks <- newIORef (0 :: Int)
         Fixture.withFixtureRootChainEvidence (entryPolicyGraph callbacks) $ \store plan authority cursor -> do
-            validateCurrentFrameEntry authority store
+            validateCurrentFrameEntry
+                authority
+                store
                 (lifecycleCursorMatchesCommandAuthority authority cursor)
                 (lifecycleCursorFrame cursor)
-                (fmap fst (topologyFrameOrder (topology plan))) @?= Right ()
+                (fmap fst (topologyFrameOrder (topology plan)))
+                @?= Right ()
             host <- directChainHostConfig
             exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
             outcome <- fmap (either (\(reason, _, _) -> Left reason) Right) (runChainFromFrameWithDescentFailure host exactSelf store plan authority cursor (\_ _ _ _ -> pure (Right ())))
@@ -649,7 +728,11 @@ entryPolicyCases =
 entryPolicyGraph :: IORef Int -> ProtectedStore -> StepFrame -> StepPlan
 entryPolicyGraph callbacks _store frame =
     expectPlan
-        [ projectStep (fixtureProjectStepId "entry-policy") PreserveOnReverse "entry policy probe" frame
+        [ projectStep
+            (fixtureProjectStepId "entry-policy")
+            PreserveOnReverse
+            "entry policy probe"
+            frame
             (\_ -> modifyIORef' callbacks (+ 1) >> pure StepChanged)
         ]
 
@@ -684,13 +767,22 @@ transactionCases =
         callbacks <- newIORef (0 :: Int)
         later <- newIORef (0 :: Int)
         let original = Harness.SafetyRefusal "x"
-            graph _store frame = expectPlan
-                [ projectsOperation "project:typed-refusal/relation" $
-                    projectStep (fixtureProjectStepId "typed-refusal") PreserveOnReverse "typed refusal" frame
-                        (\_ -> modifyIORef' callbacks (+ 1) >> throwIO original)
-                , projectStep (fixtureProjectStepId "later") PreserveOnReverse "later" frame
-                    (\_ -> modifyIORef' later (+ 1) >> pure StepChanged)
-                ]
+            graph _store frame =
+                expectPlan
+                    [ projectsOperation "project:typed-refusal/relation" $
+                        projectStep
+                            (fixtureProjectStepId "typed-refusal")
+                            PreserveOnReverse
+                            "typed refusal"
+                            frame
+                            (\_ -> modifyIORef' callbacks (+ 1) >> throwIO original)
+                    , projectStep
+                        (fixtureProjectStepId "later")
+                        PreserveOnReverse
+                        "later"
+                        frame
+                        (\_ -> modifyIORef' later (+ 1) >> pure StepChanged)
+                    ]
         Fixture.withFixtureRootChainEvidence graph $ \store plan authority cursor -> do
             host <- directChainHostConfig
             exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
@@ -706,13 +798,22 @@ transactionCases =
     , testCase "a returned refusal terminalizes its untaken projection before session close" $ do
         callbacks <- newIORef (0 :: Int)
         later <- newIORef (0 :: Int)
-        let graph _store frame = expectPlan
-                [ projectsOperation "project:returned-projection/relation" $
-                    projectStep (fixtureProjectStepId "returned-projection") PreserveOnReverse "returned refusal" frame
-                        (\_ -> modifyIORef' callbacks (+ 1) >> pure (StepRefused "operator-owned state"))
-                , projectStep (fixtureProjectStepId "later") PreserveOnReverse "later" frame
-                    (\_ -> modifyIORef' later (+ 1) >> pure StepChanged)
-                ]
+        let graph _store frame =
+                expectPlan
+                    [ projectsOperation "project:returned-projection/relation" $
+                        projectStep
+                            (fixtureProjectStepId "returned-projection")
+                            PreserveOnReverse
+                            "returned refusal"
+                            frame
+                            (\_ -> modifyIORef' callbacks (+ 1) >> pure (StepRefused "operator-owned state"))
+                    , projectStep
+                        (fixtureProjectStepId "later")
+                        PreserveOnReverse
+                        "later"
+                        frame
+                        (\_ -> modifyIORef' later (+ 1) >> pure StepChanged)
+                    ]
         Fixture.withFixtureRootChainEvidence graph $ \store plan authority cursor -> do
             host <- directChainHostConfig
             exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
@@ -760,22 +861,28 @@ transactionCases =
                         directory <- doesDirectoryExist path
                         if directory then removeDirectory path else pure ()
                         renameFile saved path
-            graph store frame = expectPlan
-                [ projectStep (fixtureProjectStepId "secondary-failure") PreserveOnReverse "secondary failure" frame (obstruct store)
-                , projectStep (fixtureProjectStepId "later") PreserveOnReverse "later" frame
-                    (\_ -> modifyIORef' later (+ 1) >> pure StepChanged)
-                ]
+            graph store frame =
+                expectPlan
+                    [ projectStep (fixtureProjectStepId "secondary-failure") PreserveOnReverse "secondary failure" frame (obstruct store)
+                    , projectStep
+                        (fixtureProjectStepId "later")
+                        PreserveOnReverse
+                        "later"
+                        frame
+                        (\_ -> modifyIORef' later (+ 1) >> pure StepChanged)
+                    ]
         Fixture.withFixtureRootChainEvidence graph $ \store plan authority cursor -> do
             host <- directChainHostConfig
             exactSelf <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
             outcome <- fmap (either (\(reason, _, _) -> Left reason) Right) (runChainFromFrameWithDescentFailure host exactSelf store plan authority cursor (\_ _ _ _ -> pure (Right ()))) `Exception.finally` restore
             expected <- readIORef secondary >>= maybe (assertFailure "the callback never observed the kernel read failure") pure
-            outcome @?= Left
-                ( "prepared project step callback for project:secondary-failure raised an exception: "
-                    ++ Exception.displayException original
-                    ++ "; terminal settlement failed: "
-                    ++ expected
-                )
+            outcome
+                @?= Left
+                    ( "prepared project step callback for project:secondary-failure raised an exception: "
+                        ++ Exception.displayException original
+                        ++ "; terminal settlement failed: "
+                        ++ expected
+                    )
             readIORef callbacks >>= (@?= 1)
             readIORef later >>= (@?= 0)
             obstruction <- readIORef blocked
@@ -807,6 +914,33 @@ transactionCases =
             -- While the effect ran, its own record already said an attempt may
             -- have happened.
             readIORef observed >>= (@?= ["EffectOutcomeUnknown"])
+    , testCase "the root-local chain prepares and settles the exact successor" $
+        withChainStore $ \store project -> do
+            let describe _ keys =
+                    Right [(operation, "ReservationOutcomeUnknown", "fixture-provision") | operation <- NonEmpty.toList keys]
+                probe :: StepAction
+                probe execution = do
+                    provision <- stepExecutionPreparedGate execution >>= maybe (assertFailure "provision gate is absent") pure
+                    (expectSuccess =<< withProtectedEntry store readOperationPhases) >>= (@?= ["ReservationOutcomeUnknown"])
+                    refused <- withStepExecutionEffectSuccessor execution "PhaseEffectOutcomeUnknown" "fixture-provision" (const (assertFailure "the same digest received a successor"))
+                    assertLeft "the successor must identify a distinct call" (refused :: Either T.Text ())
+                    (expectSuccess =<< withProtectedEntry store readOperationPhases) >>= (@?= ["ReservationOutcomeUnknown"])
+                    phase@(PreparedEffect.GateUnknownPhase coordinate) <-
+                        expectSuccess (PreparedEffect.managedPhaseUnknown "provisioned" "running")
+                    ready <- withStepExecutionEffectSuccessor execution coordinate "fixture-ready" $ \successor -> do
+                        assertBool
+                            "readiness has a newer gate"
+                            (preparedGateJournalVersion successor > preparedGateJournalVersion provision)
+                        observed <- stepExecutionPreparedGate execution
+                        observed @?= Just successor
+                        PreparedEffect.preparedGateEffect successor
+                            @?= Just (phase, PreparedEffect.GateCallDigest "fixture-ready")
+                        (expectSuccess =<< withProtectedEntry store readOperationPhases) >>= (@?= ["PhaseEffectOutcomeUnknown"])
+                    ready @?= Right ()
+                    pure StepChanged
+            outcome <- runFrom store project [declaresEffectPreflight describe (countingProbe "probe-node" probe)]
+            outcome @?= Right ()
+            (expectSuccess =<< withProtectedEntry store readOperationPhases) >>= (@?= ["Committed"])
     , testCase "a node that reached its target state settles at Committed" $
         withChainStore $ \store project -> do
             outcome <- runFrom store project [countingProbe "probe-node" (const (pure StepChanged))]
@@ -926,7 +1060,7 @@ transactionCases =
             outcome @?= Right ()
             fields <- readOnlyResourceFields store
             fields !! 7 @?= "8"
-            fields !! 8 @?= "released"
+            fields !! 8 @?= "provisioned"
             fields !! 10 @?= "released"
     , testCase "phase settlement retains receipt identity and advances version" $
         withChainStore $ \store project -> do
@@ -988,13 +1122,21 @@ transactionCases =
     , testCase "a single-frame step refuses activation signing without a service" $
         withChainStore $ \store project -> do
             called <- newIORef False
-            outcome <- runFrom store project
-                [ countingProbe "activation-signing-absent" $ \execution -> do
-                    result <- stepExecutionSignActivationManifest execution "fixture manifest"
-                    result @?= Left "runtime activation signing service is absent"
-                    writeIORef called True
-                    pure StepChanged
-                ]
+            outcome <-
+                runFrom
+                    store
+                    project
+                    [ countingProbe "activation-signing-absent" $ \execution -> do
+                        result <- stepExecutionSignActivationManifest execution "fixture manifest"
+                        result @?= Left "runtime activation signing service is absent"
+                        original <- stepExecutionPreparedGate execution
+                        successor <- withStepExecutionEffectSuccessor execution "PhaseEffectOutcomeUnknown" "start" (\_ -> assertFailure "missing service returned a gate")
+                        successor @?= (Left "the step has no effect successor service" :: Either T.Text ())
+                        retained <- stepExecutionPreparedGate execution
+                        fmap preparedGateOperation retained @?= fmap preparedGateOperation original
+                        writeIORef called True
+                        pure StepChanged
+                    ]
             outcome @?= Right ()
             readIORef called >>= (@?= True)
     , testCase "a returned refusal closes its exact session without registering later nodes" $
@@ -1113,6 +1255,55 @@ projectionCases =
                 , ("core:deploy-kind/something", False)
                 , ("project:relating-node", False)
                 ]
+    , testCase "the local chain binds and settles exact own and taken projection effects" $
+        withChainStore $ \store project -> do
+            let phase = "ReservationOutcomeUnknown"
+                requireEffect gate digest =
+                    PreparedEffect.preparedGateEffect gate
+                        @?= Just (PreparedEffect.GateUnknownPhase phase, PreparedEffect.GateCallDigest digest)
+                prepareCluster :: StepAction
+                prepareCluster execution = do
+                    pending <- stepExecutionPreparedGate execution >>= maybe (assertFailure "missing cluster gate") pure
+                    let operation = stepExecutionOperationKey execution
+                        prepare = withNodeResourceOfKind execution ClusterResourceKind operation $ \planned ->
+                            withNodeObservedResource execution planned 1 (preparedGateJournalVersion pending) $ \observed -> do
+                                descriptor <- plannedNodeOperation execution planned observed "fixture-cluster"
+                                pure $ withStepExecutionOperationEffect execution descriptor $ \exact -> do
+                                    requireEffect exact "fixture-cluster"
+                                    pure (Right ())
+                    action <- expectSuccess prepare >>= expectSuccess >>= expectSuccess
+                    action >>= (@?= Right ())
+                    pure StepChanged
+                prepareProjection :: StepAction
+                prepareProjection execution = do
+                    let bind operation = requestStepPendingEffectKernel execution operation phase
+                    rejected <- bind "core:deploy-kind" "foreign-call"
+                    rejected @?= Left "the operation is not owned or projected by this step"
+                    untaken <- bind aliasProjectionKey "fixture-alias"
+                    untaken @?= Left "the step has no live effect gate"
+                    own <- expectSuccess =<< bind (stepExecutionOperationKey execution) "fixture-node"
+                    requireEffect own "fixture-node"
+                    prior <-
+                        stepExecutionTakeProjectedGate execution aliasProjectionKey
+                            >>= maybe (assertFailure "missing pending projection") pure
+                    alias <- expectSuccess =<< bind aliasProjectionKey "fixture-alias"
+                    requireEffect alias "fixture-alias"
+                    assertBool
+                        "the projected gate advanced its attempt"
+                        (PreparedEffect.preparedGateAttempt alias > PreparedEffect.preparedGateAttempt prior)
+                    stepExecutionPreparedGate execution >>= (@?= Just own)
+                    second <- bind aliasProjectionKey "renamed-call"
+                    second @?= Left "the step has no live effect gate"
+                    pure StepChanged
+                steps =
+                    [ declaresEffectPreflight pendingReconcileEffects $
+                        deployKindStep "pending cluster" executionFrame prepareCluster
+                    , declaresEffectPreflight pendingReconcileEffects $
+                        projectsOperation aliasProjection (countingProbe "relating-node" prepareProjection)
+                    ]
+            runFrom store project steps >>= (@?= Right ())
+            (expectSuccess =<< withProtectedEntry store readOperationPhases)
+                >>= ((@?= ["Committed", "Committed", "Committed"]) . sort)
     , testCase "the descriptor names exactly the projections the plan validated" $ do
         seen <- newIORef ([] :: [[T.Text]])
         outcome <-
@@ -1394,7 +1585,7 @@ carryClusterHandleAt generation execution = do
                     withNodeObservedResource execution planned generation 7 $ \observed -> do
                         descriptor <- plannedNodeOperation execution planned observed "cluster:create"
                         joinReconcile $
-                            withPreparedZeroDependencyOperation descriptor opened $
+                            withPreparedZeroDependencyOperation descriptor (bindFixtureGate "ReservationOutcomeUnknown" "cluster:create" opened) $
                                 \prepared preconditions -> do
                                     reconciled <-
                                         completeReconcile observed prepared preconditions (BackendCreated generation)
@@ -1407,7 +1598,6 @@ carryClusterHandleAt generation execution = do
                                                         execution
                                                         managed
                                                         receipt
-                                                        "provisioned"
                                                         "cluster-adapter-1"
                                                 either (assertFailure . show) pure carried
                                         )
@@ -1431,7 +1621,7 @@ carryReleasedClusterHandle execution = do
                     withNodeObservedResource execution planned 5 7 $ \observed -> do
                         descriptor <- plannedNodeOperation execution planned observed "cluster:create"
                         joinReconcile $
-                            withPreparedZeroDependencyOperation descriptor opened $
+                            withPreparedZeroDependencyOperation descriptor (bindFixtureGate "ReservationOutcomeUnknown" "cluster:create" opened) $
                                 \prepared preconditions -> do
                                     reconciled <-
                                         completeReconcile observed prepared preconditions (BackendCreated 5)
@@ -1444,8 +1634,6 @@ carryReleasedClusterHandle execution = do
                                                         execution
                                                         managed
                                                         receipt
-                                                        "provisioned"
-                                                        "released"
                                                         "cluster-adapter-1"
                                                 either (assertFailure . show) pure carried
                                         )
@@ -1469,7 +1657,7 @@ carryReadyClusterHandle execution = do
                     withNodeObservedResource execution planned 5 7 $ \observed -> do
                         descriptor <- plannedNodeOperation execution planned observed "cluster:create"
                         joinReconcile $
-                            withPreparedZeroDependencyOperation descriptor opened $
+                            withPreparedZeroDependencyOperation descriptor (bindFixtureGate "ReservationOutcomeUnknown" "cluster:create" opened) $
                                 \prepared preconditions -> do
                                     reconciled <-
                                         completeReconcile observed prepared preconditions (BackendCreated 5)
@@ -1480,20 +1668,19 @@ carryReadyClusterHandle execution = do
                                             phaseDescriptor <-
                                                 plannedNodePhaseOperation execution planned managed receipt transition "cluster:ready"
                                             pure $ do
+                                                phaseGate <-
+                                                    managedPhaseGateFor
+                                                        (stepExecutionPlanDigest execution)
+                                                        "core:deploy-kind"
+                                                        "provisioned"
+                                                        "ready"
+                                                        "cluster:ready"
                                                 preparedPhase <-
-                                                    withPreparedPhaseTransition managed receipt transition phaseDescriptor emptyDependencySnapshot opened $ \preparedTransition -> do
+                                                    withPreparedPhaseTransition managed receipt transition phaseDescriptor emptyDependencySnapshot phaseGate $ \preparedTransition -> do
                                                         advance <- completePreparedPhaseTransition preparedTransition 5
-                                                        pure $
-                                                            withPhaseAdvance advance $ \ready readyReceipt _ -> do
-                                                                carried <-
-                                                                    carryManagedResourcePhaseSettlement
-                                                                        execution
-                                                                        ready
-                                                                        readyReceipt
-                                                                        "provisioned"
-                                                                        "ready"
-                                                                        "cluster-adapter-1"
-                                                                either (assertFailure . show) pure carried
+                                                        pure $ do
+                                                            carried <- carryManagedResourcePhaseSettlement execution advance "cluster-adapter-1"
+                                                            either (assertFailure . show) pure carried
                                                 case joinReconcile preparedPhase of
                                                     Left err -> assertFailure ("preparing the phase fixture failed: " ++ show err)
                                                     Right carry -> carry
@@ -1826,7 +2013,7 @@ chainSuite =
         (pure (Right ()))
         (\_ _ -> pure ())
         [Harness.Case chainCaseId Harness.AssertOnce]
-        (\_ _ -> pure Harness.Pass)
+        (\_ _ -> pure Harness.AssertionPass)
         (pure ())
 
 chainCaseId :: Harness.CaseId
@@ -2027,6 +2214,7 @@ sourceShapeCases =
         let required =
                 [ "orderedProjection = forward"
                 , "stepExecutionFor plan cfg runtime planned"
+                , "preflightDeclaredPlannedStepKernel planned cfg"
                 , "runPlannedStep planned execution"
                 , "nextFrameAfter derivedTopology current"
                 , "validateCurrentFrameEntry"
@@ -2035,10 +2223,8 @@ sourceShapeCases =
                 ]
             forbidden =
                 [ "import HostBootstrap.Step"
-                , "import HostBootstrap.Lifecycle.Plan"
                 , "LifecyclePlan"
                 , "compatibilityStepExecutionFor"
-                , "StepPlan"
                 , "stepPlanSteps"
                 , "preHandoffStepsForFrame"
                 , "postHandoffStepsForFrame"
@@ -2058,6 +2244,7 @@ sourceShapeCases =
                     (not (T.isInfixOf fragment source))
             )
             forbidden
+        SourceGuard.countHaskellIdentifier "StepPlan" (T.unpack source) @?= 0
     , testCase "planned observations remain indexed from action through settlement" $ do
         source <- chainSource
         facade <- projectPlanSource
@@ -2074,6 +2261,7 @@ sourceShapeCases =
                 , "plannedStepObservationSucceeded observation"
                 , "runPlannedStep planned execution"
                 , "tryAny (runPlannedStep planned execution)"
+                , "(gate, afterPrepare) <- readMVar latest"
                 , "settleNode True runtime session gate afterPrepare \"StepObservedTerminal\""
                 , "available <- if includeOpen then stepRuntimeOpenGates runtime else pure []"
                 , "renderRow :: PlannedStep scope planId configId config -> PlannedStepObservation scope planId configId -> String"

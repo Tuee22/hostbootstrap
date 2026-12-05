@@ -128,12 +128,27 @@ tests =
                     ["ServiceHandler", "LegacyServiceAction", "serviceDefinition", "withSelectedServiceRequest", "selectServiceAction"]
                 let owner = ownerSource
                 exportedNames ownerExports
-                    @?= [ "ServiceId", "(", "..", ")"
+                    @?= [ "ServiceId"
+                        , "("
+                        , ".."
+                        , ")"
                         , "ProgramServiceHandler"
-                        , "ServiceResourceBackend", "(", "..", ")"
-                        , "ServiceAction", "(", "..", ")"
-                        , "FinalizedServiceDefinition", "(", "..", ")"
-                        , "FinalizedServiceRegistry", "(", "..", ")"
+                        , "ServiceResourceBackend"
+                        , "("
+                        , ".."
+                        , ")"
+                        , "ServiceAction"
+                        , "("
+                        , ".."
+                        , ")"
+                        , "FinalizedServiceDefinition"
+                        , "("
+                        , ".."
+                        , ")"
+                        , "FinalizedServiceRegistry"
+                        , "("
+                        , ".."
+                        , ")"
                         , "reindexFinalizedServiceRegistryKernel"
                         ]
                 assertHiddenModule
@@ -167,7 +182,7 @@ tests =
                 assertContains
                     "the registry retains the exact digest its finalization stamped"
                     ( "data FinalizedServiceRegistry scope specDigest cfg"
-                        <> " = FinalizedServiceRegistry Text"
+                        <> " = FinalizedServiceRegistry Text ScopeKind"
                         <> " [FinalizedServiceDefinition scope specDigest cfg]"
                     )
                     owner
@@ -180,8 +195,8 @@ tests =
                     owner
                 assertFragmentsInOrder
                     "the retained digest, then every role codec, is proved equal before any relabelling"
-                    [ "reindexFinalizedServiceRegistryKernel token (FinalizedServiceRegistry retained definitions) | expected /= retained = Left (expected, retained)"
-                    , "| otherwise = FinalizedServiceRegistry retained <$> traverse relabel definitions"
+                    [ "reindexFinalizedServiceRegistryKernel token (FinalizedServiceRegistry retained kind definitions) | expected /= retained = Left (expected, retained)"
+                    , "| otherwise = FinalizedServiceRegistry retained kind <$> traverse relabel definitions"
                     , "expected = recoverySpecReindexDigestKernel token"
                     , "relabel (FinalizedServiceDefinition identity select effects run codec) | expected /= internalRoleSpecDigest codec = Left (expected, internalRoleSpecDigest codec)"
                     , "| otherwise = Right ( FinalizedServiceDefinition identity select effects run RoleCodec"
@@ -211,10 +226,12 @@ tests =
                 let token = tokenSource
                 SourceGuard.countHaskellTokenSequence ["RecoverySpecReindex", "(", "..", ")"] (unwords tokenExports) @?= 0
                 length (filter (== "RecoverySpecReindex") tokenExports) @?= 1
-                mapM_ (\(name, _, source) -> do
-                    SourceGuard.countHaskellTokenSequence ["RecoverySpecReindex", "(", "..", ")"] source @?= 0
-                    SourceGuard.countHaskellIdentifier "RecoverySpecReindex" source @?=
-                        if name `elem` ["HostBootstrap.Config.Class.Internal", "HostBootstrap.ProjectPlan.Construct.Internal", "HostBootstrap.Service.Internal"] then 2 else 0)
+                mapM_
+                    ( \(name, _, source) -> do
+                        SourceGuard.countHaskellTokenSequence ["RecoverySpecReindex", "(", "..", ")"] source @?= 0
+                        SourceGuard.countHaskellIdentifier "RecoverySpecReindex" source
+                            @?= if name `elem` ["HostBootstrap.Config.Class.Internal", "HostBootstrap.ProjectPlan.Construct.Internal", "HostBootstrap.Service.Internal"] then 2 else 0
+                    )
                     [entry | entry@(_, _, source) <- sources, SourceGuard.importsModule "HostBootstrap.Config.Schema.Internal" source]
                 assertHiddenModule
                     "HostBootstrap.Config.Schema.Internal"
@@ -259,11 +276,26 @@ tests =
                 serviceExports <-
                     requiredModuleExports "HostBootstrap.Service" serviceSource
                 exportedNames classExports
-                    @?= [ "ProjectCfg", "(", "..", ")"
-                        , "TestCfg", "(", "..", ")"
-                        , "ExistingOutputPolicy", "(", "..", ")"
-                        , "InitArgs", "(", "..", ")"
-                        , "AssemblyRequest", "(", "..", ")"
+                    @?= [ "ProjectCfg"
+                        , "("
+                        , ".."
+                        , ")"
+                        , "TestCfg"
+                        , "("
+                        , ".."
+                        , ")"
+                        , "ExistingOutputPolicy"
+                        , "("
+                        , ".."
+                        , ")"
+                        , "InitArgs"
+                        , "("
+                        , ".."
+                        , ")"
+                        , "AssemblyRequest"
+                        , "("
+                        , ".."
+                        , ")"
                         , "ConfigAssembly"
                         , "ConfigInput"
                         , "configInput"
@@ -290,11 +322,17 @@ tests =
                         , "serviceIdText"
                         , "ServiceDefinition"
                         , "ProgramServiceHandler"
-                        , "ServiceResourceBackend", "(", "..", ")"
+                        , "ServiceResourceBackend"
+                        , "("
+                        , ".."
+                        , ")"
                         , "serviceProgramDefinition"
                         , "serviceDeclaredEffects"
                         , "ServiceRegistry"
-                        , "ServiceRegistryError", "(", "..", ")"
+                        , "ServiceRegistryError"
+                        , "("
+                        , ".."
+                        , ")"
                         , "emptyServiceRegistry"
                         , "singletonServiceRegistry"
                         , "serviceRegistry"
@@ -309,12 +347,18 @@ tests =
                         , "ServiceActivationRevision"
                         , "serviceActivationRevision"
                         , "serviceActivationRevisionPath"
-                        , "ServiceActivationError", "(", "..", ")"
+                        , "ServiceActivationError"
+                        , "("
+                        , ".."
+                        , ")"
                         , "serviceActivationErrorMessage"
                         , "installServiceActivationRevision"
                         , "installRelayedServiceActivationRevision"
                         , "withInstalledServiceActivation"
-                        , "ServiceRuntimeError", "(", "..", ")"
+                        , "ServiceRuntimeError"
+                        , "("
+                        , ".."
+                        , ")"
                         , "serviceRuntimeErrorMessage"
                         , "runInstalledServiceProgram"
                         ]
@@ -368,8 +412,9 @@ assertHiddenModule moduleName cabalSource librarySource = do
     owners <- either assertFailure pure (SourceGuard.mainImplementationOwners cabalSource)
     ownerHeader <- maybe (assertFailure ("no production owner for " <> moduleName)) pure (lookup moduleName owners)
     ownerHeader @?= "library handoff-implementation-internal"
-    owner <- maybe (assertFailure ("missing production owner stanza: " <> ownerHeader)) pure $
-        SourceGuard.namedStanza ownerHeader cabalSource
+    owner <-
+        maybe (assertFailure ("missing production owner stanza: " <> ownerHeader)) pure $
+            SourceGuard.namedStanza ownerHeader cabalSource
     let permitsOwnerExposure = moduleName == "HostBootstrap.Config.Schema.Internal"
     length (filter ((== moduleName) . fst) owners) @?= 1
     length (filter (== moduleName) (fieldModules "exposed-modules" owner <> fieldModules "other-modules" owner)) @?= 1
@@ -433,28 +478,43 @@ readPublicModuleExports packageRoot = do
                     pure
                     (lookup moduleName sourceByModule)
             exports <- requiredModuleExports moduleName source
-            expanded <- if "module" `elem` exports
-                then do
-                    reviewed <- case moduleName of
-                        "HostBootstrap.Effect" -> pure ["HostBootstrap.Effect.Vocabulary", "HostBootstrap.Effect.Interpreter"]
-                        "HostBootstrap.Substrate.Provider" -> pure ["HostBootstrap.Effect.Vocabulary"]
-                        _ -> assertFailure (moduleName <> " uses an unreviewed module re-export")
-                    length (filter (== "module") exports) @?= length reviewed
-                    assertBool (moduleName <> " changed its reviewed re-exports")
-                        (all (`isInfixOf` exports)
-                            [SourceGuard.haskellTokens ("module " <> name) | name <- reviewed])
-                    concat <$> traverse
-                        (\name -> do
-                            reexported <- maybe (assertFailure ("missing re-exported module " <> name)) pure (lookup name sourceByModule)
-                            tokens <- requiredModuleExports name reexported
-                            assertBool (name <> " uses a nested module re-export") ("module" `notElem` tokens)
-                            pure tokens)
-                        reviewed
-                else pure []
-            mapM_ (\name -> assertBool (moduleName <> " exposes constructor of " <> name)
-                (not ([name, "(", "..", ")"] `isInfixOf` exports)))
-                [ "ProjectCodec", "ServiceId", "ServiceDefinition", "ServiceRegistry"
-                , "ServiceActivationRevision", "FinalizedServiceRegistry", "FinalizedServiceDefinition"
+            expanded <-
+                if "module" `elem` exports
+                    then do
+                        reviewed <- case moduleName of
+                            "HostBootstrap.Effect" -> pure ["HostBootstrap.Effect.Vocabulary", "HostBootstrap.Effect.Interpreter"]
+                            "HostBootstrap.Substrate.Provider" -> pure ["HostBootstrap.Effect.Vocabulary"]
+                            _ -> assertFailure (moduleName <> " uses an unreviewed module re-export")
+                        length (filter (== "module") exports) @?= length reviewed
+                        assertBool
+                            (moduleName <> " changed its reviewed re-exports")
+                            ( all
+                                (`isInfixOf` exports)
+                                [SourceGuard.haskellTokens ("module " <> name) | name <- reviewed]
+                            )
+                        concat
+                            <$> traverse
+                                ( \name -> do
+                                    reexported <- maybe (assertFailure ("missing re-exported module " <> name)) pure (lookup name sourceByModule)
+                                    tokens <- requiredModuleExports name reexported
+                                    assertBool (name <> " uses a nested module re-export") ("module" `notElem` tokens)
+                                    pure tokens
+                                )
+                                reviewed
+                    else pure []
+            mapM_
+                ( \name ->
+                    assertBool
+                        (moduleName <> " exposes constructor of " <> name)
+                        (not ([name, "(", "..", ")"] `isInfixOf` exports))
+                )
+                [ "ProjectCodec"
+                , "ServiceId"
+                , "ServiceDefinition"
+                , "ServiceRegistry"
+                , "ServiceActivationRevision"
+                , "FinalizedServiceRegistry"
+                , "FinalizedServiceDefinition"
                 , "RecoverySpecReindex"
                 ]
             pure (moduleName, exports <> expanded)
@@ -477,8 +537,9 @@ requiredModulePath :: FilePath -> String -> IO FilePath
 requiredModulePath packageRoot moduleName = do
     description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
     path <- SourceGuard.libraryModulePath packageRoot description moduleName
-    expected <- maybe (assertFailure ("no reviewed physical home for " <> moduleName)) pure $
-        lookup moduleName expectedModuleHomes
+    expected <-
+        maybe (assertFailure ("no reviewed physical home for " <> moduleName)) pure $
+            lookup moduleName expectedModuleHomes
     SourceGuard.repoRelativePath packageRoot path @?= expected
     pure path
 
@@ -527,7 +588,7 @@ assertFragmentsInOrder label fragments source = go (SourceGuard.haskellTokens so
             Nothing -> assertFailure (label <> " is missing or misorders source shape: " <> show fragment)
             Just after -> go after remaining
 
-dropThrough :: Eq token => [token] -> [token] -> Maybe [token]
+dropThrough :: (Eq token) => [token] -> [token] -> Maybe [token]
 dropThrough needle = go
   where
     go [] = Nothing

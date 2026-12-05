@@ -30,11 +30,11 @@ one `ProjectPlan`. Public `HostBootstrap.Chain.renderChain` renders that full pr
 drives, interprets only its non-empty current-frame segment. No project or test config carries a second
 execution-mode literal.
 
-`HostBootstrap.Chain` also exports `runChainFromFrame` and `runChainFromFrameWithDescent`, whose built-in
-descent launches the binary's own `project up` through an argument vector, and `handoffDispatch`, which
-renders that vector. No production path calls them; only tests and compile-fail fixtures do.
-[The recursive-lifecycle-command phase](../../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md)
-owes their deletion.
+`HostBootstrap.Chain` exports no argument-vector descent: the interpreter that launched the binary's own
+`project up` at a descent, and the renderer of that vector, were deleted, and the root coordinator is the only
+descent route. `ChainSpec` pins that the export list carries none of them and that neither `Chain` nor `Command`
+can launch an argument-vector descent. [The recursive-lifecycle-command
+phase](../../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md) closed that deletion.
 
 Production dispatch retains or reconstructs one exact `ProjectPlan` and uses it for dry rendering and
 snapshot persistence/binding. Effectful root Up then admits the root-refined lifecycle context and enters the
@@ -90,20 +90,13 @@ chooses no work; the chain still decides what runs. The names relate to it as fo
 
 ## Single-Representation Rule
 
-`StepPlan` validates the authored graph:
-
-```haskell
-mkStepPlan :: [Step] -> Either StepPlanError StepPlan
-```
+`StepPlan` validates the authored graph: `mkStepPlan` takes a step list and returns a `StepPlan` or a `StepPlanError`.
 
 Admission then binds that graph to the exact scope, specification, configuration, root, and generative plan
-identity. The public forward representation is:
-
-```haskell
-forward
-  :: ProjectPlan scope specDigest planId configId cfg
-  -> NonEmpty (PlannedStep scope planId configId (cfg scope))
-```
+identity. The public forward representation is `forward`, the non-empty projection of planned steps that one `ProjectPlan`
+exposes. The signatures live in
+[`HostBootstrap.Step`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs) and
+[`HostBootstrap.ProjectPlan`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs).
 
 The plan's rows determine:
 

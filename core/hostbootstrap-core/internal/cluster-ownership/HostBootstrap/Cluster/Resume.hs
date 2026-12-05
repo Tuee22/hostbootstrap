@@ -61,10 +61,10 @@ import Data.Text (Text)
 import HostBootstrap.Cluster.Report (ClusterPresence (ClusterAbsent, ClusterPresent))
 import HostBootstrap.Ownership.Object (
     ObjectIdentity,
-    OwnerClaim,
     ObjectKind (OwnedDirectory, OwnedFile, ReportedObject),
     Origin (OriginAbsent, OriginPresent),
     OriginRecord,
+    OwnerClaim,
     objectIdentityText,
     originRecordBinding,
     originRecordKind,
@@ -271,22 +271,25 @@ refusedCreateOriginsMayRetire :: ClusterPresence -> Origin -> Bool
 refusedCreateOriginsMayRetire ClusterAbsent OriginAbsent = True
 refusedCreateOriginsMayRetire _ _ = False
 
--- | Release resumes bound deletion under partial listing and node absence.
--- Unbound and unrecorded origins retain the ordinary agreement requirement.
+{- | Release resumes bound deletion under partial listing and node absence.
+Unbound and unrecorded origins retain the ordinary agreement requirement.
+-}
 clusterReleaseStanding :: OwnerClaim -> Maybe OriginRecord -> ClusterPresence -> Origin -> Either ClusterStandingConflict ClusterStanding
 clusterReleaseStanding expected record presence observed = case record of
     Just held | Just _ <- originRecordBinding held -> nodeReleaseStanding expected record observed
     _ -> clusterStanding expected record presence observed
 
--- | A vanished bound node still carries the identity whose release must finish.
--- The ordinary classifier validates the durable record and its generation.
+{- | A vanished bound node still carries the identity whose release must finish.
+The ordinary classifier validates the durable record and its generation.
+-}
 nodeReleaseStanding :: OwnerClaim -> Maybe OriginRecord -> Origin -> Either ClusterStandingConflict ClusterStanding
 nodeReleaseStanding expected record observed = case nodeStanding expected record observed of
     Left (NodeVanished identity) -> Right (ClusterOwned identity)
     result -> result
 
--- | Actual absence completes removal; a surviving bound identity needs re-probe.
--- A different or unclaimed present identity never permits record retirement.
+{- | Actual absence completes removal; a surviving bound identity needs re-probe.
+A different or unclaimed present identity never permits record retirement.
+-}
 nodeRemovalComplete :: Maybe ObjectIdentity -> Origin -> Either ClusterStandingConflict Bool
 nodeRemovalComplete _ OriginAbsent = Right True
 nodeRemovalComplete Nothing (OriginPresent _) = Left ClusterUnderNoRecord

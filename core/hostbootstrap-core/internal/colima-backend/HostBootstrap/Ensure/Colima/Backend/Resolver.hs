@@ -120,7 +120,7 @@ settleTrustedResolverFixtureResultForTesting root =
 
 -- The testing view observes this same native settlement without wire decoding.
 settleTrustedResolverProtocolForFixtureTesting ::
-  FilePath -> FilePath -> TrustedResolverProtocol -> TrustedResolverResult
+    FilePath -> FilePath -> TrustedResolverProtocol -> TrustedResolverResult
 #if defined(mingw32_HOST_OS)
 settleTrustedResolverProtocolForFixtureTesting _ _ _ = TrustedResolverUnsupported "apple-silicon-required"
 #else

@@ -9,7 +9,20 @@ packages:
   hostbootstrap-demo.cabal
   ../core/hostbootstrap-core/hostbootstrap-core.cabal
 
+-- The pinned compiler, as in ../core/cabal.project: the Python bootstrapper builds this project
+-- with whatever `cabal` resolves, so a host whose default GHC is newer would otherwise fail to solve.
+with-compiler: ghc-9.12.4
+
 optimization: 2
+
+-- The same bounded host memory as ../core/cabal.project, for the same reason:
+-- this project also compiles hostbootstrap-core from local source, and the
+-- build configuration is the only place the bound can live (see the rationale
+-- beside these two settings in that file).
+jobs: 1
+
+package *
+  ghc-options: +RTS -M6144M -xr18432M -RTS
 
 package hostbootstrap-core
   build-info: True

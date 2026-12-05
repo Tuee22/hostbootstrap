@@ -35,7 +35,8 @@ import HostBootstrap.Lifecycle.Mode (
     withProductionLifecycleProfile,
     withProductionRoot,
  )
-import HostBootstrap.Lifecycle.Prepared (PreparedGate, recordDurableUnknown)
+import HostBootstrap.Lifecycle.Prepared (PreparedGate)
+import HostBootstrap.Lifecycle.Prepared.Fixture (recordDurableEffectUnknown)
 import HostBootstrap.Lift (InVMSelfPath (InVMSelfPath), SelfRef, currentSelfRef, localContext)
 import HostBootstrap.ProjectPlan (
     ProjectPlan,
@@ -96,6 +97,7 @@ import HostBootstrap.Substrate.Provider.Alias (
     PreparedGuestAliasCall,
     StrongAliasBackend,
     discoverStrongAliasBackend,
+    guestAliasCallDigest,
     managedGuestAliasObservationVersion,
     runPreparedGuestAliasCall,
     runPreparedGuestAliasRelease,
@@ -125,6 +127,11 @@ import HostBootstrap.Substrate.Provider.Reconcile (
     ProviderShareSpec,
     ProviderStartable,
     carryProviderShareSettlement,
+    describeProviderDeleteEffect,
+    describeProviderReadyEffect,
+    describeProviderStopEffect,
+    providerProvisionCallDigest,
+    providerShareCallDigest,
     providerStartableAfterProvision,
     providerStartableAfterStop,
     settleProviderDelete,
@@ -230,7 +237,12 @@ runProviderRoute root guestSelfPath config backend provider shareSpec exercise =
                     providerKey = Execution.stepExecutionOperationKey providerExecution
                     shareKey = Execution.stepExecutionOperationKey shareExecution
                     planDigest = Execution.stepExecutionPlanDigest providerExecution
-                provisionGate <- gateFor root "provider-provision" planDigest providerKey
+                provisionGate <-
+                    gateFor
+                        root
+                        "provider-provision"
+                        planDigest
+                        (providerKey, "ReservationOutcomeUnknown", providerProvisionCallDigest (providerBackendBinding backend))
                 joinReconcileIO $
                     withNodeResourceOfKind providerExecution ProviderResourceKind providerKey $ \plannedProvider ->
                         joinReconcileIO $
@@ -375,7 +387,7 @@ prepareShare root config self backend provider providerExecution shareExecution 
                             root
                             "provider-share"
                             (Execution.stepExecutionPlanDigest shareExecution)
-                            shareKey
+                            (shareKey, "ReservationOutcomeUnknown", providerShareCallDigest (providerBackendBinding backend) shareSpec)
                     prepared <-
                         withPreparedProviderShare
                             shareExecution
@@ -521,7 +533,10 @@ exerciseIncus root config self backend provider providerExecution shareExecution
                                                 root
                                                 "provider-alias"
                                                 (Execution.stepExecutionPlanDigest shareExecution)
-                                                (plannedResourceKey plannedAlias)
+                                                ( plannedResourceKey plannedAlias
+                                                , "ReservationOutcomeUnknown"
+                                                , guestAliasCallDigest running managedShare aliasSpec
+                                                )
                                         prepared <-
                                             withPreparedGuestAliasCall
                                                 aliasBackend
@@ -661,15 +676,15 @@ readyProviderWithDependency ::
     ManagedProviderHandle scope planId backendId providerId fromPhase ->
     ProviderStartable scope planId backendId providerId fromPhase ->
     IO (Either ReconcileError (ManagedProviderHandle scope planId backendId providerId Running, DependencyProbe scope planId providerId ProviderResource ProviderResponding))
-readyProviderWithDependency root label backend execution planned managed startable = do
-    gate <- gateFor root label (Execution.stepExecutionPlanDigest execution) (Execution.stepExecutionOperationKey execution)
-    joinReconcileIO $
-        withPreparedProviderReady execution planned managed startable gate $ \prepared -> do
-            result <- runProviderReadyCall backend prepared
-            pure $ do
-                advance <- settleProviderReady prepared result
-                withRunningProviderDependency backend advance $ \dependency ->
-                    (withProviderPhaseAdvance advance id, runningProviderDependencyProbe dependency)
+readyProviderWithDependency root label backend execution planned managed startable =
+    withLivePhaseGate root label execution (describeProviderReadyEffect execution planned managed startable) $ \gate ->
+        joinReconcileIO $
+            withPreparedProviderReady execution planned managed startable gate $ \prepared -> do
+                result <- runProviderReadyCall backend prepared
+                pure $ do
+                    advance <- settleProviderReady prepared result
+                    withRunningProviderDependency backend advance $ \dependency ->
+                        (withProviderPhaseAdvance advance id, runningProviderDependencyProbe dependency)
 
 readyProvider ::
     FilePath ->
@@ -680,14 +695,14 @@ readyProvider ::
     ManagedProviderHandle scope planId backendId providerId fromPhase ->
     ProviderStartable scope planId backendId providerId fromPhase ->
     IO (Either ReconcileError (ManagedProviderHandle scope planId backendId providerId Running))
-readyProvider root label backend execution planned managed startable = do
-    gate <- gateFor root label (Execution.stepExecutionPlanDigest execution) (Execution.stepExecutionOperationKey execution)
-    joinReconcileIO $
-        withPreparedProviderReady execution planned managed startable gate $ \prepared -> do
-            result <- runProviderReadyCall backend prepared
-            pure $ do
-                advance <- settleProviderReady prepared result
-                pure (withProviderPhaseAdvance advance id)
+readyProvider root label backend execution planned managed startable =
+    withLivePhaseGate root label execution (describeProviderReadyEffect execution planned managed startable) $ \gate ->
+        joinReconcileIO $
+            withPreparedProviderReady execution planned managed startable gate $ \prepared -> do
+                result <- runProviderReadyCall backend prepared
+                pure $ do
+                    advance <- settleProviderReady prepared result
+                    pure (withProviderPhaseAdvance advance id)
 
 readyProviderRetained ::
     IORef (ProviderCleanupAuthority scope planId backendId providerId) ->
@@ -716,14 +731,14 @@ stopProvider ::
     PlannedResource scope planId providerId ProviderResource providerFrame ->
     ManagedProviderHandle scope planId backendId providerId Running ->
     IO (Either ReconcileError (ManagedProviderHandle scope planId backendId providerId Stopped))
-stopProvider root label backend execution planned running = do
-    gate <- gateFor root label (Execution.stepExecutionPlanDigest execution) (Execution.stepExecutionOperationKey execution)
-    joinReconcileIO $
-        withPreparedProviderStop execution planned running gate $ \prepared -> do
-            result <- runProviderStopCall backend prepared
-            pure $ do
-                advance <- settleProviderStop prepared result
-                pure (withProviderPhaseAdvance advance id)
+stopProvider root label backend execution planned running =
+    withLivePhaseGate root label execution (describeProviderStopEffect execution planned running) $ \gate ->
+        joinReconcileIO $
+            withPreparedProviderStop execution planned running gate $ \prepared -> do
+                result <- runProviderStopCall backend prepared
+                pure $ do
+                    advance <- settleProviderStop prepared result
+                    pure (withProviderPhaseAdvance advance id)
 
 stopProviderRetained ::
     IORef (ProviderCleanupAuthority scope planId backendId providerId) ->
@@ -751,12 +766,12 @@ deleteProvider ::
     PlannedResource scope planId providerId ProviderResource providerFrame ->
     ManagedProviderHandle scope planId backendId providerId Stopped ->
     IO (Either ReconcileError ())
-deleteProvider root label backend execution planned stopped = do
-    gate <- gateFor root label (Execution.stepExecutionPlanDigest execution) (Execution.stepExecutionOperationKey execution)
-    joinReconcileIO $
-        withPreparedProviderDelete execution planned stopped gate $ \prepared -> do
-            result <- runProviderDeleteCall backend prepared
-            pure (() <$ settleProviderDelete prepared result)
+deleteProvider root label backend execution planned stopped =
+    withLivePhaseGate root label execution (describeProviderDeleteEffect execution planned stopped) $ \gate ->
+        joinReconcileIO $
+            withPreparedProviderDelete execution planned stopped gate $ \prepared -> do
+                result <- runProviderDeleteCall backend prepared
+                pure (() <$ settleProviderDelete prepared result)
 
 stopAndDelete ::
     FilePath ->
@@ -886,19 +901,33 @@ withLiveProjectPlan directory stepPlan use = do
         pure
         admitted
 
-gateFor :: FilePath -> Text -> Text -> Text -> IO PreparedGate
-gateFor root label planDigest operation = do
+withLivePhaseGate ::
+    FilePath ->
+    Text ->
+    Execution.StepExecution scope planId ->
+    Either ReconcileError (Text, Text, Text) ->
+    (PreparedGate -> IO (Either ReconcileError result)) ->
+    IO (Either ReconcileError result)
+withLivePhaseGate root label execution described consume =
+    case described of
+        Left failure -> pure (Left failure)
+        Right coordinates ->
+            gateFor root label (Execution.stepExecutionPlanDigest execution) coordinates >>= consume
+
+gateFor :: FilePath -> Text -> Text -> (Text, Text, Text) -> IO PreparedGate
+gateFor root label planDigest (operation, phase, digest) = do
     store <-
         openProtectedStore (root </> ("operation-authority-" <> Text.unpack (sanitize label)))
             >>= either (fail . Text.unpack . protectedErrorMessage) pure
     key <- either (const (fail "provider-live operation record key is malformed")) pure (mkRecordKey ("operation." <> sanitize operation))
     recorded <-
         withProtectedEntry store $ \session ->
-            recordDurableUnknown
+            recordDurableEffectUnknown
                 session
                 key
                 ExpectAbsent
-                "EffectOutcomeUnknown"
+                phase
+                digest
                 planDigest
                 operation
                 ("provider-live-" <> label)

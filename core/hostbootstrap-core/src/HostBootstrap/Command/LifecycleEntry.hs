@@ -54,10 +54,7 @@ import HostBootstrap.Activation (
     activationGrantSignature,
     activationManifestFromWire,
     activationSigningPolicy,
-    manifestFrame,
-    manifestPermittedEffects,
-    manifestPlanDigest,
-    manifestService,
+    selectActivationPlacementKernel,
     signActivationManifest,
     withActivationBroker,
  )
@@ -142,15 +139,15 @@ import HostBootstrap.Handoff.Process (
  )
 import HostBootstrap.Handoff.Process.Route (withForwardLifecycleProcessRouteKernel)
 import HostBootstrap.Handoff.Relay (
+    PostOpenFamily (..),
     RelayError,
     persistRootedLifecycleCompletionKernel,
     publishRootedLifecycleReportKernel,
     relayErrorMessage,
+    rootFailedUpReverseBrokerLink,
     rootForwardBrokerLink,
     rootReverseBrokerLink,
-    rootFailedUpReverseBrokerLink,
     withRootedOpenedResponseKernel,
-    PostOpenFamily (..),
     withRootedPostOpenResponseKernel,
     withRootedPreparedResponseKernel,
  )
@@ -163,6 +160,7 @@ import HostBootstrap.Handoff.TerminalReport (
     withFailedForwardRootedTerminalReportKernel,
     withForwardRootedTerminalReportKernel,
  )
+import HostBootstrap.Handoff.Transaction (withFrameChildTransaction)
 import HostBootstrap.Harness (
     SafetyRefusal (SafetyRefusal),
     safetyRefusalMarker,
@@ -195,9 +193,9 @@ import HostBootstrap.Lifecycle.Mode (
     planSnapshotProjectName,
     planSnapshotStoreIdentity,
     projectModeLeaseEpoch,
-    recoveredProductionProfileEpoch,
-    recordRootReverseSessionKernel,
     readRootReverseOutcomeKernel,
+    recordRootReverseSessionKernel,
+    recoveredProductionProfileEpoch,
     terminalizeExistingBoundReverseRootKernel,
     withAcquisitionJournal,
     withAcquisitionJournalPhase,
@@ -208,44 +206,51 @@ import HostBootstrap.Lifecycle.Mode (
  )
 import HostBootstrap.Lifecycle.Plan (
     PlanError (PlanResourceBindingMismatch, PlanResourceKindMismatch),
-    RootProbeIdentity,
     RootProbeFamily (RootDurableShareProbe),
-    plannedRootProbeIdentitiesKernel,
-    rootProbeIdentityFamilyKernel,
-    rootShareProviderProbeIdentityKernel,
-    withRootClusterObjectProbeDescriptionKernel,
-    withRootProviderProbeDescriptionKernel,
-    plannedRootAliasProbeIdentitiesKernel,
-    rootAliasShareProbeIdentityKernel,
-    rootProbeIdentityCoordinatesKernel,
+    RootProbeIdentity,
     acquisitionJournalAdmissionKernel,
     existingBoundSnapshotAdmissionKernel,
     plannedRecoveryObserverKernel,
+    plannedRootAliasProbeIdentitiesKernel,
+    plannedRootProbeIdentitiesKernel,
     projectPlanProfileEpochKernel,
     projectPlanProfileNameKernel,
     projectPlanProfileProjectNameKernel,
     projectPlanProfileStoreIdentityKernel,
+    rootAliasShareProbeIdentityKernel,
+    rootProbeIdentityCoordinatesKernel,
+    rootProbeIdentityFamilyKernel,
+    rootShareProviderProbeIdentityKernel,
     serviceActivationPlacementsKernel,
     withChartWorkloadResourceDetailsKernel,
+    withRootClusterObjectProbeDescriptionKernel,
+    withRootProviderProbeDescriptionKernel,
  )
 import HostBootstrap.Lifecycle.Prepared (PreparedGate)
+import HostBootstrap.Lifecycle.Prepared.Internal (
+    GateCallDigest (GateCallDigest),
+    GateOperationKey (GateOperationKey),
+    GateUnknownPhase (GateUnknownPhase),
+    PreparedNodeGrant,
+    readEffectProposalsKernel,
+ )
 import HostBootstrap.Lifecycle.Rooted (
-    validateRootedProbePrerequisiteInEntryKernel,
-    retainRootedResourceObservationsKernel,
-    selectRootedProbeObservationsKernel,
-    observeRootedClusterObjectKernel,
-    observeRootedResourceInEntryKernel,
     RootedFrameSession,
     RootedOperationJournal,
     RootedResourceObservation,
-    newRootedOperationJournalKernel,
+    cancelUnattachedRootedFrameSessionKernel,
+    closeRootedOperationJournalKernel,
     newForwardRootedOperationJournalKernel,
+    newRootedOperationJournalKernel,
+    observeRootedClusterObjectKernel,
+    observeRootedResourceInEntryKernel,
     prepareRootedOperationJournalKernel,
+    retainRootedResourceObservationsKernel,
+    selectRootedProbeObservationsKernel,
     settleRootedOperationJournalRetainingKernel,
     settleRootedReverseOperationJournalKernel,
     settleRootedReverseResourceJournalKernel,
-    closeRootedOperationJournalKernel,
-    cancelUnattachedRootedFrameSessionKernel,
+    validateRootedProbePrerequisiteInEntryKernel,
     withAdvancedRootedFrameSessionKernel,
     withRootOpenedDirectFrameSessionKernel,
     withRootOpenedFrameSessionKernel,
@@ -253,9 +258,11 @@ import HostBootstrap.Lifecycle.Rooted (
     withRootedPreparedResourcePredecessorKernel,
  )
 import HostBootstrap.Lifecycle.Rooted.Node (
-    withRootedCleanupLeaseForPredecessorKernel,
     releaseRootedCleanupLeaseKernel,
+    withJournalPreparedRootedEffectNodeGrantKernel,
+    withJournalPreparedRootedEffectSuccessorGrantKernel,
     withJournalPreparedRootedNodeGrantKernel,
+    withRootedCleanupLeaseForPredecessorKernel,
     withRootedFrameJournalKernel,
     withSettledRootedNodeKernel,
  )
@@ -277,25 +284,25 @@ import HostBootstrap.Lifecycle.RootedPlan (
 import HostBootstrap.Lifecycle.Session (
     IntentOrigin (NoHistory),
     ProjectPermit,
+    RecoveryVerdict (RecoveryVerdictAbsent, RecoveryVerdictForeign, RecoveryVerdictInconclusive, RecoveryVerdictPresent),
     SessionError,
+    UnresolvedOperation,
     VerifiedAllSessionsClosed,
     acknowledgeOutcome,
-    recordRootOperationOutcome,
     admitCurrentBroker,
     closeOperationSession,
+    describeUnresolvedRefusal,
     establishInitialFence,
     fenceOldPermits,
+    findUnresolvedSessionOperations,
     interpretRecordedSessions,
     manifestSessionIsOpen,
     manifestSessions,
     openOperationSession,
     openProjectJournal,
-    registerOperationIntent,
-    RecoveryVerdict (RecoveryVerdictAbsent, RecoveryVerdictForeign, RecoveryVerdictInconclusive, RecoveryVerdictPresent),
-    UnresolvedOperation,
-    describeUnresolvedRefusal,
     recordRecoveryObservation,
-    findUnresolvedSessionOperations,
+    recordRootOperationOutcome,
+    registerOperationIntent,
     sessionErrorMessage,
     unresolvedOperationAttempt,
     unresolvedOperationFields,
@@ -315,6 +322,7 @@ import HostBootstrap.Lift (
     liftLayers,
     selfRefInVMPath,
  )
+import HostBootstrap.Lift.Context (IncusVM (IncusVM), LimaVM (LimaVM), Wsl2VM (Wsl2VM))
 import HostBootstrap.ProjectPlan (
     ProjectPlan,
     forward,
@@ -370,16 +378,6 @@ import HostBootstrap.Protected (
     recordVersionWord,
     withProtectedEntry,
  )
-import HostBootstrap.Substrate.Provider.Alias (observeRootedAlias)
-import HostBootstrap.Substrate.Provider.Backend (observePlannedRootShare, rootedAliasTarget)
-import HostBootstrap.Substrate.Provider (
-    ProviderKind (ProviderIncus, ProviderLima, ProviderWsl2),
-    VMHandles (VMHandles),
-    providerLiftContext,
-    selectProviderKind,
- )
-import HostBootstrap.Lift.Context (IncusVM (IncusVM), LimaVM (LimaVM), Wsl2VM (Wsl2VM))
-import qualified HostBootstrap.Step as ClusterObjectStep
 import HostBootstrap.Step (
     BoundRecoveryObservation,
     RecoveryObservation (RecoveryEffectAbsent, RecoveryEffectForeign, RecoveryEffectPresent, RecoveryInconclusive),
@@ -390,7 +388,15 @@ import HostBootstrap.Step (
     recoveryObserverIdentity,
     recoveryObserverRevision,
  )
-import HostBootstrap.Handoff.Transaction (withFrameChildTransaction)
+import qualified HostBootstrap.Step as ClusterObjectStep
+import HostBootstrap.Substrate.Provider (
+    ProviderKind (ProviderIncus, ProviderLima, ProviderWsl2),
+    VMHandles (VMHandles),
+    providerLiftContext,
+    selectProviderKind,
+ )
+import HostBootstrap.Substrate.Provider.Alias (observeRootedAlias)
+import HostBootstrap.Substrate.Provider.Backend (observePlannedRootShare, rootedAliasTarget)
 import HostBootstrap.Teardown (
     DescentWork,
     LocalWork,
@@ -407,8 +413,8 @@ import HostBootstrap.Teardown (
     eliminateTeardownWork,
     failedUpTeardownPlanKernel,
     localWorkKey,
-    nextTeardownWork,
     nestedPreDescentRefusal,
+    nextTeardownWork,
     openTeardownForest,
     preDescentStepKey,
     renderTeardownObservations,
@@ -425,8 +431,8 @@ import HostBootstrap.Teardown (
     withTeardownAuthorization,
  )
 import HostBootstrap.Teardown.Internal (
-    decideReverseRequestKernel,
     ReverseDescent,
+    decideReverseRequestKernel,
     renderPreparedReverseTerminalOriginKernel,
     withPreparedReverseAdmissionsKernel,
     withPreparedReverseDescentKernel,
@@ -1228,14 +1234,20 @@ withRecoveredReverseEntrySessions hostConfig selfRef store entry continue = case
     RootDownLifecycleEntry root _ plan _ _ _ _ _ catalog -> recover root plan catalog
     RootDestroyLifecycleEntry root _ plan _ _ _ _ _ catalog -> recover root plan catalog
   where
-    recover :: forall targetVerb catalogId specDigest configId cfg.
+    recover ::
+        forall targetVerb catalogId specDigest configId cfg.
         RootInvocationAuthority scope brokerGeneration targetVerb ->
         ProjectPlan scope specDigest planId configId cfg ->
-        RootedPlanCatalog scope planId brokerGeneration catalogId -> IO (Either String ())
+        RootedPlanCatalog scope planId brokerGeneration catalogId ->
+        IO (Either String ())
     recover root plan catalog = do
-        let digests = stablePlanSnapshotDigest (renderSnapshot plan) :
-                withRootedPlanCatalogEntriesKernel catalog (\childPlan _ _ _ _ _ _ _ _ _ _ ->
-                    stablePlanSnapshotDigest (renderSnapshot childPlan))
+        let digests =
+                stablePlanSnapshotDigest (renderSnapshot plan)
+                    : withRootedPlanCatalogEntriesKernel
+                        catalog
+                        ( \childPlan _ _ _ _ _ _ _ _ _ _ ->
+                            stablePlanSnapshotDigest (renderSnapshot childPlan)
+                        )
         observed <- observeUnresolvedRecovery root plan catalog
         result <- runExceptT $ do
             ExceptT (preflightPlans root observed digests)
@@ -1250,10 +1262,12 @@ withRecoveredReverseEntrySessions hostConfig selfRef store entry continue = case
     -- catalog's own route under the catalog's canonical child config. Only an
     -- answer admitted against the row's exact version and attempt is kept; a
     -- lost, malformed or foreign answer leaves the operation unresolved.
-    observeUnresolvedRecovery :: forall targetVerb catalogId specDigest configId cfg.
+    observeUnresolvedRecovery ::
+        forall targetVerb catalogId specDigest configId cfg.
         RootInvocationAuthority scope brokerGeneration targetVerb ->
         ProjectPlan scope specDigest planId configId cfg ->
-        RootedPlanCatalog scope planId brokerGeneration catalogId -> IO [((Text, Text), Text)]
+        RootedPlanCatalog scope planId brokerGeneration catalogId ->
+        IO [((Text, Text), Text)]
     observeUnresolvedRecovery root plan catalog = do
         local <- observePlan root plan (lifecycleEntryFrameName entry) observeLocally
         -- A descended frame is reached along its composed route from the root
@@ -1269,7 +1283,8 @@ withRecoveredReverseEntrySessions hostConfig selfRef store entry continue = case
                     )
         pure (local <> concat shipped)
 
-    observePlan :: forall targetVerb planSpec planIdentity planConfig planCfg.
+    observePlan ::
+        forall targetVerb planSpec planIdentity planConfig planCfg.
         RootInvocationAuthority scope brokerGeneration targetVerb ->
         ProjectPlan scope planSpec planIdentity planConfig planCfg ->
         Text ->
@@ -1281,7 +1296,8 @@ withRecoveredReverseEntrySessions hostConfig selfRef store entry continue = case
         answers <- traverse (observeRow root targetPlan frameName observeOne digest) rows
         pure (concat answers)
 
-    observeRow :: forall targetVerb planSpec planIdentity planConfig planCfg.
+    observeRow ::
+        forall targetVerb planSpec planIdentity planConfig planCfg.
         RootInvocationAuthority scope brokerGeneration targetVerb ->
         ProjectPlan scope planSpec planIdentity planConfig planCfg ->
         Text ->
@@ -1315,9 +1331,13 @@ withRecoveredReverseEntrySessions hostConfig selfRef store entry continue = case
                 Right _ -> Right . either (const []) id <$> findUnresolvedSessionOperations session digest
         pure (either (const []) id entered)
 
-    settleObserved :: forall targetVerb.
+    settleObserved ::
+        forall targetVerb.
         RootInvocationAuthority scope brokerGeneration targetVerb ->
-        UnresolvedOperation -> Word64 -> RootedWire.RootedRecoveryResult -> IO (Either Text ())
+        UnresolvedOperation ->
+        Word64 ->
+        RootedWire.RootedRecoveryResult ->
+        IO (Either Text ())
     settleObserved root row attempt answer = do
         entered <- withProtectedEntry store $ \session -> do
             epoch <- validateAllocatedBrokerEpochKernel session (rootAuthorityEpoch root)
@@ -1338,7 +1358,12 @@ withRecoveredReverseEntrySessions hostConfig selfRef store entry continue = case
         attemptedObservation <- try (observeStepRecovery step) :: IO (Either SomeException (Maybe BoundRecoveryObservation))
         pure $ case attemptedObservation of
             Right (Just bound) ->
-                RootedWire.admitRootedRecoveryObservationKernel operation version attempt (recoveryObserverIdentity observer) (recoveryObserverRevision observer)
+                RootedWire.admitRootedRecoveryObservationKernel
+                    operation
+                    version
+                    attempt
+                    (recoveryObserverIdentity observer)
+                    (recoveryObserverRevision observer)
                     ( RootedWire.RootedRecoveryObservation
                         operation
                         version
@@ -1350,11 +1375,17 @@ withRecoveredReverseEntrySessions hostConfig selfRef store entry continue = case
             Right Nothing -> Left "the step declares no recovery observer"
             Left failure -> Left (Text.pack (displayException failure))
 
-    observeShipped :: forall planSpec planIdentity planConfig planCfg.
+    observeShipped ::
+        forall planSpec planIdentity planConfig planCfg.
         ProjectPlan scope planSpec planIdentity planConfig planCfg ->
         LiftContext ->
         ByteString.ByteString ->
-        Text -> Text -> Step -> RecoveryObserver -> Word64 -> Word64 ->
+        Text ->
+        Text ->
+        Step ->
+        RecoveryObserver ->
+        Word64 ->
+        Word64 ->
         IO (Either Text RootedWire.RootedRecoveryResult)
     observeShipped childPlan route payload frameName operation _step observer version attempt = do
         let request =
@@ -1400,8 +1431,9 @@ withRecoveredReverseEntrySessions hostConfig selfRef store entry continue = case
     preflightPlans root observed digests = do
         entered <- withProtectedEntry store $ \session -> do
             outcome <- runExceptT $ do
-                ExceptT $ fmap (either (Left . Authority.authorityErrorMessage) Right) $
-                    validateAllocatedBrokerEpochKernel session (rootAuthorityEpoch root)
+                ExceptT $
+                    fmap (either (Left . Authority.authorityErrorMessage) Right) $
+                        validateAllocatedBrokerEpochKernel session (rootAuthorityEpoch root)
                 mapM_ (\digest -> ExceptT (fmap (either (Left . Text.pack . describeUnresolvedRefusal digest observed) Right) (verifyNoUnknownSessionOperations session digest))) digests
             pure (Right outcome)
         pure $ either (Left . protectedErrorMessage) id entered
@@ -1410,20 +1442,31 @@ withRecoveredReverseEntrySessions hostConfig selfRef store entry continue = case
     recoverPlan root digest = do
         entered <- withProtectedEntry store $ \session -> do
             outcome <- runExceptT $ do
-                ExceptT $ fmap (either (Left . Authority.authorityErrorMessage) Right) $
-                    validateAllocatedBrokerEpochKernel session (rootAuthorityEpoch root)
-                manifest <- ExceptT $ fmap (either (Left . Text.pack . sessionErrorMessage) Right) $
-                    verifySessionManifest session digest
+                ExceptT $
+                    fmap (either (Left . Authority.authorityErrorMessage) Right) $
+                        validateAllocatedBrokerEpochKernel session (rootAuthorityEpoch root)
+                manifest <-
+                    ExceptT $
+                        fmap (either (Left . Text.pack . sessionErrorMessage) Right) $
+                            verifySessionManifest session digest
                 if any manifestSessionIsOpen (manifestSessions manifest)
                     then do
-                        permit <- ExceptT $ fmap (either (Left . Text.pack . sessionErrorMessage) Right) $
-                            openProjectJournal session digest
-                        fenced <- ExceptT $ fmap (either (Left . Text.pack . sessionErrorMessage) Right) $
-                            fenceOldPermits session permit
-                        (interpreted, _) <- ExceptT $ fmap (either (Left . Text.pack . sessionErrorMessage) Right) $
-                            interpretRecordedSessions session (rootAuthorityEpoch root) manifest fenced permit
-                        _ <- ExceptT $ fmap (either (Left . Text.pack . sessionErrorMessage) Right) $
-                            admitCurrentBroker session (rootAuthorityEpoch root) manifest fenced interpreted
+                        permit <-
+                            ExceptT $
+                                fmap (either (Left . Text.pack . sessionErrorMessage) Right) $
+                                    openProjectJournal session digest
+                        fenced <-
+                            ExceptT $
+                                fmap (either (Left . Text.pack . sessionErrorMessage) Right) $
+                                    fenceOldPermits session permit
+                        (interpreted, _) <-
+                            ExceptT $
+                                fmap (either (Left . Text.pack . sessionErrorMessage) Right) $
+                                    interpretRecordedSessions session (rootAuthorityEpoch root) manifest fenced permit
+                        _ <-
+                            ExceptT $
+                                fmap (either (Left . Text.pack . sessionErrorMessage) Right) $
+                                    admitCurrentBroker session (rootAuthorityEpoch root) manifest fenced interpreted
                         pure ()
                     else pure ()
             pure (Right outcome)
@@ -1522,22 +1565,22 @@ withPreparedFailedUpReverseDescentKernel ::
 withPreparedFailedUpReverseDescentKernel entry failedAuthority descent use =
     case entry of
         RootUpLifecycleEntry root verb plan lifecycleContext journal cursor authority catalog
-          | failedUpUnwindCatalogIdentity failedAuthority /= rootedPlanCatalogRecordIdentityKernel catalog ->
+            | failedUpUnwindCatalogIdentity failedAuthority /= rootedPlanCatalogRecordIdentityKernel catalog ->
                 pure (Left (TeardownReverseDescentRefused "the failure authority names another catalog", descent))
-          | otherwise ->
-            withPreparedReverseDescentKernel
-                acquisitionJournalAdmissionKernel
-                root
-                verb
-                plan
-                catalog
-                lifecycleContext
-                journal
-                cursor
-                authority
-                (reauthorizeFailedUp root plan lifecycleContext authority)
-                descent
-                use
+            | otherwise ->
+                withPreparedReverseDescentKernel
+                    acquisitionJournalAdmissionKernel
+                    root
+                    verb
+                    plan
+                    catalog
+                    lifecycleContext
+                    journal
+                    cursor
+                    authority
+                    (reauthorizeFailedUp root plan lifecycleContext authority)
+                    descent
+                    use
 
 -- Re-read the exact one-shot Execute reservation without trying to reserve it again.
 reauthorizeFailedUp ::
@@ -1551,14 +1594,15 @@ reauthorizeFailedUp root plan lifecycleContext authority =
         Left failure -> pure (Left (Authority.AuthorityMalformedBinding (Text.pack (lifecycleContextErrorMessage failure))))
         Right action -> action
   where
-    identity = AuthorityKernel.reservationIdentity
-        (AuthorityKernel.CommandProjectName (Authority.rootAuthorityProjectName root))
-        (AuthorityKernel.CommandStoreIdentity (rootAuthorityStoreIdentity root))
-        (AuthorityKernel.CommandPlanDigest (stablePlanSnapshotDigest (renderSnapshot plan)))
-        (AuthorityKernel.CommandFrameName (AuthorityKernel.commandAuthorityFrame authority))
-        (rootAuthorityEpoch root)
-        ProjectUp
-        Execute
+    identity =
+        AuthorityKernel.reservationIdentity
+            (AuthorityKernel.CommandProjectName (Authority.rootAuthorityProjectName root))
+            (AuthorityKernel.CommandStoreIdentity (rootAuthorityStoreIdentity root))
+            (AuthorityKernel.CommandPlanDigest (stablePlanSnapshotDigest (renderSnapshot plan)))
+            (AuthorityKernel.CommandFrameName (AuthorityKernel.commandAuthorityFrame authority))
+            (rootAuthorityEpoch root)
+            ProjectUp
+            Execute
     check store = case AuthorityKernel.invocationKey identity of
         Left failure -> pure (Left failure)
         Right key -> do
@@ -1567,7 +1611,8 @@ reauthorizeFailedUp root plan lifecycleContext authority =
                 Left failure -> Left (Authority.AuthorityStoreFailure failure)
                 Right (Just record)
                     | protectedRecordBytes record == identity
-                    , recordVersionWord (protectedRecordVersion record) == 1 -> Right authority
+                    , recordVersionWord (protectedRecordVersion record) == 1 ->
+                        Right authority
                 Right _ -> Left (Authority.AuthorityReservationConflict (invocationIdText (commandAuthorityInvocation authority)))
 
 {- | Derive failed-Up cleanup authority only from a sealed root Up entry.
@@ -1603,16 +1648,16 @@ withFailedUpTeardownForestForEntryKernel ::
 withFailedUpTeardownForestForEntryKernel entry authority use =
     case entry of
         RootUpLifecycleEntry _ _ plan lifecycleContext _ _ _ catalog
-          | failedUpUnwindCatalogIdentity authority /= rootedPlanCatalogRecordIdentityKernel catalog ->
+            | failedUpUnwindCatalogIdentity authority /= rootedPlanCatalogRecordIdentityKernel catalog ->
                 Left "the failure authority names another catalog"
-          | otherwise ->
-            case withValidatedRootLifecycleContext lifecycleContext $ \_ _ current _ _ ->
-                withFailedUpCleanupOperationsKernel authority $ \operations -> do
-                    projection <- failedUpTeardownPlanKernel plan current operations
-                    forest <- openTeardownForest projection
-                    pure (use forest) of
-                Left failure -> Left (Text.pack (lifecycleContextErrorMessage failure))
-                Right result -> either (Left . Text.pack . teardownErrorMessage) Right result
+            | otherwise ->
+                case withValidatedRootLifecycleContext lifecycleContext $ \_ _ current _ _ ->
+                    withFailedUpCleanupOperationsKernel authority $ \operations -> do
+                        projection <- failedUpTeardownPlanKernel plan current operations
+                        forest <- openTeardownForest projection
+                        pure (use forest) of
+                    Left failure -> Left (Text.pack (lifecycleContextErrorMessage failure))
+                    Right result -> either (Left . Text.pack . teardownErrorMessage) Right result
 
 {- | Interpret exactly one admitted root @project up@ leaf.
 
@@ -1767,10 +1812,14 @@ runRootProjectReverseLifecycleEntry cfg self scope loadSigningKey entry runLocal
                         Right (Right (Just ("refused", detail))) -> pure (TeardownRefused (Text.unpack detail))
                         Right (Right (Just _)) -> pure (TeardownFailed "recorded root outcome is invalid")
                         Right (Right Nothing) ->
-                            runPreparedRootLocalJournal store root plan
+                            runPreparedRootLocalJournal
+                                store
+                                root
+                                plan
                                 (\protected -> withLifecycleTeardownPrepareEntry protected authority cursor (lifecycleCursorFrame cursor))
                                 (\protected sessionName -> recordRootReverseSessionKernel protected root plan authority cursor local sessionName)
-                                (localWorkKey local) (\gate -> runLocal plan gate local)
+                                (localWorkKey local)
+                                (\gate -> runLocal plan gate local)
 
         launch ::
             forall parentFrame childFrame.
@@ -1859,31 +1908,39 @@ runPreparedRootLocalJournal store root plan validate recordSession operation per
     nonce <- getRandomBytes 32
     let sessionName = "root-reverse-" <> childConfigDigest nonce
     opened <- withProtectedEntry store $ \protected ->
-        Right <$> validate protected (runExceptT $ do
-            ExceptT (recordSession protected sessionName)
-            initial <- ExceptT (openProjectJournal protected digest) :: ExceptT SessionError IO (ProjectPermit scope planId)
-            fence <- ExceptT (establishInitialFence protected initial 1)
-            (session, afterOpen) <- ExceptT (openOperationSession protected (rootAuthorityEpoch root) digest sessionName initial)
-            afterIntent <- ExceptT (registerOperationIntent protected session operation NoHistory afterOpen)
-            (gate, afterPrepare) <- ExceptT (withPreparedGate protected session (rootAuthorityEpoch root) fence operation "EffectOutcomeUnknown" afterIntent (\prepared permit -> pure (Right (prepared, permit))))
-            pure (session, gate, afterPrepare))
+        Right
+            <$> validate
+                protected
+                ( runExceptT $ do
+                    ExceptT (recordSession protected sessionName)
+                    initial <- ExceptT (openProjectJournal protected digest) :: ExceptT SessionError IO (ProjectPermit scope planId)
+                    fence <- ExceptT (establishInitialFence protected initial 1)
+                    (session, afterOpen) <- ExceptT (openOperationSession protected (rootAuthorityEpoch root) digest sessionName initial)
+                    afterIntent <- ExceptT (registerOperationIntent protected session operation NoHistory afterOpen)
+                    (gate, afterPrepare) <- ExceptT (withPreparedGate protected session (rootAuthorityEpoch root) fence operation "EffectOutcomeUnknown" afterIntent (\prepared permit -> pure (Right (prepared, permit))))
+                    pure (session, gate, afterPrepare)
+                )
     case opened of
         Left failure -> pure (TeardownFailed (Text.unpack (protectedErrorMessage failure)))
         Right (Left failure) -> pure (TeardownFailed (sessionErrorMessage failure))
         Right (Right (session, gate, permit)) -> do
             outcome <- perform gate
             settled <- withProtectedEntry store $ \protected ->
-                Right <$> validate protected (do
-                    let (kind, detail) = rootOutcomeDetail outcome
-                    recorded <- recordRootOperationOutcome protected session gate permit kind detail
-                    case recorded of
-                        Left failure -> pure (Left failure)
-                        Right () -> do
-                            acknowledged <- acknowledgeOutcome protected session gate (rootOutcomePhase outcome) () permit
-                            case acknowledged of
+                Right
+                    <$> validate
+                        protected
+                        ( do
+                            let (kind, detail) = rootOutcomeDetail outcome
+                            recorded <- recordRootOperationOutcome protected session gate permit kind detail
+                            case recorded of
                                 Left failure -> pure (Left failure)
-                                Right advance -> withOperationAdvance advance $ \() next ->
-                                    (() <$) <$> closeOperationSession protected session next)
+                                Right () -> do
+                                    acknowledged <- acknowledgeOutcome protected session gate (rootOutcomePhase outcome) () permit
+                                    case acknowledged of
+                                        Left failure -> pure (Left failure)
+                                        Right advance -> withOperationAdvance advance $ \() next ->
+                                            (() <$) <$> closeOperationSession protected session next
+                        )
             pure $ case settled of
                 Left failure -> TeardownFailed (Text.unpack (protectedErrorMessage failure))
                 Right (Left failure) -> TeardownFailed (sessionErrorMessage failure)
@@ -2116,17 +2173,11 @@ runRootForwardCoordinator cfg self scope loadSigningKey loadActivationSigningKey
   where
     signActivation :: ActivationSigningKey -> ActivationManifest -> IO (Either ActivationError ActivationGrant)
     signActivation signingKey manifest =
-        case [(digest, service, effects) | (frame, digest, service, effects) <- admittedActivationPlacements, frame == manifestFrame manifest] of
-            [(expectedDigest, expectedService, expectedEffects)]
-                | manifestPlanDigest manifest /= expectedDigest ->
-                    pure (Left (ActivationManifestInvalid "the manifest plan digest differs from its admitted frame plan"))
-                | (manifestService manifest, manifestPermittedEffects manifest) /= (expectedService, expectedEffects) ->
-                    pure (Left (ActivationManifestInvalid "the manifest service/effect placement is absent from the admitted root plan"))
-                | otherwise -> case activationSigningPolicy [manifest] of
-                    Left failure -> pure (Left failure)
-                    Right policy -> withActivationBroker signingKey rootAuthority policy (\broker -> signActivationManifest broker manifest)
-            [] -> pure (Left (ActivationManifestInvalid "the manifest frame is absent from the admitted rooted plan catalog"))
-            _ -> pure (Left (ActivationManifestInvalid "the manifest frame is duplicated in the admitted rooted plan catalog"))
+        case selectActivationPlacementKernel admittedActivationPlacements manifest of
+            Left failure -> pure (Left failure)
+            Right () -> case activationSigningPolicy [manifest] of
+                Left failure -> pure (Left failure)
+                Right policy -> withActivationBroker signingKey rootAuthority policy (\broker -> signActivationManifest broker manifest)
 
     admittedActivationPlacements =
         activationPlacementsFor plan
@@ -2219,27 +2270,36 @@ runRootForwardCoordinator cfg self scope loadSigningKey loadActivationSigningKey
         driven <-
             driveTeardownForest
                 forest
-                (\pre -> do
+                ( \pre -> do
                     outcome <- runPreDescentReachability cfg pre
                     case outcome of
                         TeardownFailed detail -> modifyIORef' reachabilityFailures (<> [preDescentStepKey pre <> ": " <> Text.pack detail])
                         _ -> pure ()
-                    pure outcome)
-                (\_ local ->
-                    runPreparedRootLocalJournal store rootAuthority plan
+                    pure outcome
+                )
+                ( \_ local ->
+                    runPreparedRootLocalJournal
+                        store
+                        rootAuthority
+                        plan
                         (\protected -> withLifecyclePrepareEntry protected authority cursor (lifecycleCursorFrame cursor))
                         (\_ _ -> pure (Right ()))
-                        (localWorkKey local) (\gate -> runFailedLocal gate local))
+                        (localWorkKey local)
+                        (\gate -> runFailedLocal gate local)
+                )
                 (\_ descent -> launchFailed broker runtime failedAuthority descent)
-                (\key outcome -> case outcome of
+                ( \key outcome -> case outcome of
                     TeardownFailed detail -> hPutStrLn stderr ("failed-Up cleanup " <> Text.unpack key <> ": " <> detail)
-                    _ -> pure ())
+                    _ -> pure ()
+                )
         case driven of
             Left outstanding -> do
                 details <- readIORef reachabilityFailures
                 let failure :: Text
-                    failure = "failed-Up unwind left unsettled work: " <> Text.intercalate ", " outstanding
-                        <> if null details then "" else "; " <> Text.intercalate "; " details
+                    failure =
+                        "failed-Up unwind left unsettled work: "
+                            <> Text.intercalate ", " outstanding
+                            <> if null details then "" else "; " <> Text.intercalate "; " details
                 published <- publishFailedUnwindReport broker outstanding failure
                 pure (either Left (const (Left failure)) published)
             Right completed -> publishCompletedUnwindReport broker completed
@@ -2530,7 +2590,7 @@ serveForwardFrame store nodeResourceGate _generation runtime rootAuthority autho
                                 Nothing -> writeIORef sessionRef attached
                                 Just _ -> pure ()
                             releaseSigned signed
-        Right ("next", _) -> do
+        Right ("next", proposal) -> do
             session <- readIORef sessionRef
             index <- readIORef nodeRef
             descended <- readIORef descendedRef
@@ -2557,10 +2617,19 @@ serveForwardFrame store nodeResourceGate _generation runtime rootAuthority autho
                                 (_, Left failure) -> refuseClosed ("root prerequisite selection: " <> failure)
                                 (Right (), Right (prerequisites, observations)) ->
                                     finish $ \releaseSigned ->
-                                        -- The retained and current rows recheck in the entry that publishes Unknown.
-                                        withJournalPreparedRootedNodeGrantKernel runtime session journal (stablePlanSnapshotDigest (renderSnapshot childPlan)) node dependencies projections prerequisites observations Nothing $ \grant ->
-                                            withRootedPreparedResponseKernel broker session request grant $ \signed ->
-                                                advanceRootedSession sessionRef session request signed (releaseSigned signed)
+                                        withAdmittedForwardProposal session path request proposal $ \effects -> do
+                                            let localDigest = stablePlanSnapshotDigest (renderSnapshot childPlan)
+                                                signGrant :: forall nodeId. PreparedNodeGrant scope rootPlanId brokerGeneration catalogId frame sessionId nodeId VerbUp -> IO (Either Text ())
+                                                signGrant grant =
+                                                    withRootedPreparedResponseKernel broker session request grant $ \signed ->
+                                                        advanceRootedSession sessionRef session request signed (releaseSigned signed)
+                                            -- Recheck the retained and current rows in the entry that publishes Unknown.
+                                            case effects of
+                                                Nothing -> withJournalPreparedRootedNodeGrantKernel runtime session journal localDigest node dependencies projections prerequisites observations Nothing signGrant
+                                                Just coordinates -> withJournalPreparedRootedEffectNodeGrantKernel runtime session journal localDigest node dependencies projections prerequisites observations coordinates signGrant
+                []
+                    | Just _ <- proposal ->
+                        finish (const (pure (Left "forward effect proposal: the frame has no next node")))
                 [] -> case (descended, forwardFrameDescent childPlan child) of
                     (False, Just nextChild) ->
                         finish $ \releaseSigned ->
@@ -2570,6 +2639,27 @@ serveForwardFrame store nodeResourceGate _generation runtime rootAuthority autho
                         finish $ \releaseSigned ->
                             withRootedPostOpenResponseKernel broker session Refused request "no node remains; the frame must close" $ \signed ->
                                 advanceRootedSession sessionRef session request signed (releaseSigned signed)
+        Right ("continue-effect", Just _) -> do
+            session <- readIORef sessionRef
+            index <- readIORef nodeRef
+            currentJournal <- readIORef journalRef
+            finish $ \releaseSigned ->
+                case (drop index (forwardFrameNodes childPlan child), currentJournal) of
+                    ((node, dependencies, projections) : _, Just journal) ->
+                        withJournalPreparedRootedEffectSuccessorGrantKernel
+                            runtime
+                            session
+                            journal
+                            (stablePlanSnapshotDigest (renderSnapshot childPlan))
+                            node
+                            dependencies
+                            projections
+                            path
+                            request
+                            $ \grant ->
+                                withRootedPreparedResponseKernel broker session request grant $ \signed ->
+                                    advanceRootedSession sessionRef session request signed (releaseSigned signed)
+                    _ -> pure (Left "the frame has no current operation journal for the successor")
         Right ("settle", Just observation) -> do
             session <- readIORef sessionRef
             index <- readIORef nodeRef
@@ -2583,8 +2673,10 @@ serveForwardFrame store nodeResourceGate _generation runtime rootAuthority autho
             session <- readIORef sessionRef
             descended <- readIORef descendedRef
             admitted <- withRootedFrameSessionKernel session $ \_ _ _ _ _ _ _ stage _ _ ->
-                pure $ if descended || noDescent || stage /= "descend"
-                    then Left "the frame has no outstanding descent" else Right ()
+                pure $
+                    if descended || noDescent || stage /= "descend"
+                        then Left "the frame has no outstanding descent"
+                        else Right ()
             case admitted of
                 Left failure -> refused session (TextEncoding.encodeUtf8 failure)
                 Right () -> case takeHandoffFrame observation of
@@ -2762,12 +2854,15 @@ withPreparedRootReverseFrameServiceKernel store _generation runtime rootAuthorit
             pure $ do
                 if attached then Right () else Left "rooted cleanup lease: frame is not attached"
                 decoded <- RootedWire.rootedLifecycleRequestFromWireKernel request
-                RootedWire.withRootedLifecycleRequestKernel decoded
+                RootedWire.withRootedLifecycleRequestKernel
+                    decoded
                     (const outside)
                     (\_ _ _ _ _ _ -> outside)
-                    (\p t st o _ prior _ ->
+                    ( \p t st o _ prior _ ->
                         if p == path && t == token && st == stage && o == ordinal && Just prior == predecessor
-                            then Right () else Left "rooted cleanup lease: settlement has foreign coordinates")
+                            then Right ()
+                            else Left "rooted cleanup lease: settlement has foreign coordinates"
+                    )
                     (\_ _ _ _ _ _ _ -> outside)
                     (\_ _ _ _ _ _ -> outside)
                     (\_ _ _ _ _ _ -> outside)
@@ -2827,6 +2922,8 @@ withPreparedRootReverseFrameServiceKernel store _generation runtime rootAuthorit
         let requestView = case (held, forwardRequestView request) of
                 (Just _, Right ("settle", Just body)) -> Right ("settle", Just body)
                 (Just _, _) -> Left "rooted cleanup lease: only settlement may follow prepared cleanup"
+                (Nothing, Right ("next", Just _)) -> Left "reverse lifecycle requests cannot carry a forward effect proposal"
+                (Nothing, Right ("continue-effect", _)) -> Left "reverse lifecycle requests cannot continue a forward effect"
                 (Nothing, view) -> view
         case requestView of
             Left failure -> refusedWire "rooted-request" failure
@@ -2866,30 +2963,37 @@ withPreparedRootReverseFrameServiceKernel store _generation runtime rootAuthorit
                 case decision of
                     Left failure -> refusedWire "rooted-settle" failure
                     Right (node, outcome, resources, successor) -> case releaseEvidence (held >>= snd) outcome resources of
-                      Left failure -> refusedWire "rooted-settle" failure
-                      Right evidence ->
-                        finish $ \releaseSigned ->
-                            withRootedPostOpenResponseKernel broker session Settled request (TextEncoding.encodeUtf8 (childConfigDigest observation)) $ \signed -> do
-                                checked <- checkCleanupSettlement session request
-                                case checked of
-                                    Left failure -> pure (Left failure)
-                                    Right () -> do
-                                        released <- releaseCleanupLease cleanupLeaseRef
-                                        case released of
-                                            Left failure -> pure (Left failure)
-                                            Right () -> withSettledRootedNodeKernel runtime session store node request signed
-                                                (\settlementKey settlementRow -> do
-                                                    retained <- readIORef journalRef
-                                                    case retained of
-                                                        Nothing -> pure (Left "the frame has no retained operation journal")
-                                                        Just journal -> case evidence of
-                                                            Nothing -> settleRootedReverseOperationJournalKernel journal node outcome
-                                                            Just (previous, next) -> settleRootedReverseResourceJournalKernel journal session (Just (settlementKey, settlementRow)) node outcome previous next
-                                                ) $ \_ -> mask $ \_ ->
-                                                    advanceRootedSession sessionRef session request signed $ do
-                                                        writeIORef forestRef successor
-                                                        writeIORef preparedRef Nothing
-                                                        releaseSigned signed
+                        Left failure -> refusedWire "rooted-settle" failure
+                        Right evidence ->
+                            finish $ \releaseSigned ->
+                                withRootedPostOpenResponseKernel broker session Settled request (TextEncoding.encodeUtf8 (childConfigDigest observation)) $ \signed -> do
+                                    checked <- checkCleanupSettlement session request
+                                    case checked of
+                                        Left failure -> pure (Left failure)
+                                        Right () -> do
+                                            released <- releaseCleanupLease cleanupLeaseRef
+                                            case released of
+                                                Left failure -> pure (Left failure)
+                                                Right () -> withSettledRootedNodeKernel
+                                                    runtime
+                                                    session
+                                                    store
+                                                    node
+                                                    request
+                                                    signed
+                                                    ( \settlementKey settlementRow -> do
+                                                        retained <- readIORef journalRef
+                                                        case retained of
+                                                            Nothing -> pure (Left "the frame has no retained operation journal")
+                                                            Just journal -> case evidence of
+                                                                Nothing -> settleRootedReverseOperationJournalKernel journal node outcome
+                                                                Just (previous, next) -> settleRootedReverseResourceJournalKernel journal session (Just (settlementKey, settlementRow)) node outcome previous next
+                                                    )
+                                                    $ \_ -> mask $ \_ ->
+                                                        advanceRootedSession sessionRef session request signed $ do
+                                                            writeIORef forestRef successor
+                                                            writeIORef preparedRef Nothing
+                                                            releaseSigned signed
             Right ("descend-result", Just observation) -> do
                 session <- readIORef sessionRef
                 pending <- readIORef descentRef
@@ -2917,32 +3021,32 @@ withPreparedRootReverseFrameServiceKernel store _generation runtime rootAuthorit
                     Right settled -> case do
                         decoded <- RootedWire.rootedLifecycleRequestFromWireKernel request
                         decideReverseRequestKernel (teardownPlanFrameId projection) forest Nothing Nothing (renderHandoffBinding . handoffOfferBinding <$> offered) False (Right decoded) of
-                      Left failure -> refusedResponseWith respond session failure
-                      Right _ -> case offered of
-                        Nothing -> refusedResponseWith respond session "the frame requested completion before its admitted offer was retained"
-                        Just offer -> case reverseReport prepared offer settled of
-                            Left failure -> refusedResponseWith respond session failure
-                            Right report ->
-                                finish $ \releaseSigned ->
-                                    withRootedPostOpenResponseKernel broker session FrameComplete request report $ \signed ->
-                                        withRootedTerminalReportKernel
-                                            runtime
-                                            session
-                                            request
-                                            signed
-                                            ( \body -> do
-                                                retained <- readIORef journalRef
-                                                case retained of
-                                                    Nothing -> pure (Left "the frame has no retained operation journal")
-                                                    Just journal -> do
-                                                        closed <- closeRootedOperationJournalKernel journal
-                                                        case closed of
-                                                            Left failure -> pure (Left failure)
-                                                            Right () -> publishRootedLifecycleReportKernel store body
-                                            )
-                                            $ \published completion -> do
-                                                writeIORef terminalRef (Just (published, completion, settled))
-                                                advanceRootedSession sessionRef session request signed (releaseSigned signed)
+                        Left failure -> refusedResponseWith respond session failure
+                        Right _ -> case offered of
+                            Nothing -> refusedResponseWith respond session "the frame requested completion before its admitted offer was retained"
+                            Just offer -> case reverseReport prepared offer settled of
+                                Left failure -> refusedResponseWith respond session failure
+                                Right report ->
+                                    finish $ \releaseSigned ->
+                                        withRootedPostOpenResponseKernel broker session FrameComplete request report $ \signed ->
+                                            withRootedTerminalReportKernel
+                                                runtime
+                                                session
+                                                request
+                                                signed
+                                                ( \body -> do
+                                                    retained <- readIORef journalRef
+                                                    case retained of
+                                                        Nothing -> pure (Left "the frame has no retained operation journal")
+                                                        Just journal -> do
+                                                            closed <- closeRootedOperationJournalKernel journal
+                                                            case closed of
+                                                                Left failure -> pure (Left failure)
+                                                                Right () -> publishRootedLifecycleReportKernel store body
+                                                )
+                                                $ \published completion -> do
+                                                    writeIORef terminalRef (Just (published, completion, settled))
+                                                    advanceRootedSession sessionRef session request signed (releaseSigned signed)
             Right ("receipt", _) -> do
                 session <- readIORef sessionRef
                 terminal <- readIORef terminalRef
@@ -2953,32 +3057,32 @@ withPreparedRootReverseFrameServiceKernel store _generation runtime rootAuthorit
                 case decision of
                     Left failure -> refusedWire "rooted-receipt" failure
                     Right _ -> case terminal of
-                      Nothing -> refusedWire "rooted-receipt" "no FrameComplete has been issued for this session"
-                      Just (report, completion, settled) ->
-                        finish $ \releaseSigned ->
-                            withRootedPostOpenResponseKernel
-                                broker
-                                session
-                                ReceiptRecorded
-                                request
-                                (TextEncoding.encodeUtf8 completion)
-                                $ \signed ->
-                                    withRootedReceiptConfirmationKernel
-                                        runtime
-                                        session
-                                        request
-                                        completion
-                                        signed
-                                        ( case renderLifecycleAcknowledgement report of
-                                            Left failure -> pure (Left (Text.pack (handoffErrorMessage failure)))
-                                            Right acknowledgement -> do
-                                                received <- persistRootedLifecycleCompletionKernel store report acknowledgement
-                                                case received of
-                                                    Left failure -> pure (Left failure)
-                                                    Right () -> complete settled
-                                        )
-                                        $ \_ ->
-                                            advanceRootedSession sessionRef session request signed (releaseSigned signed)
+                        Nothing -> refusedWire "rooted-receipt" "no FrameComplete has been issued for this session"
+                        Just (report, completion, settled) ->
+                            finish $ \releaseSigned ->
+                                withRootedPostOpenResponseKernel
+                                    broker
+                                    session
+                                    ReceiptRecorded
+                                    request
+                                    (TextEncoding.encodeUtf8 completion)
+                                    $ \signed ->
+                                        withRootedReceiptConfirmationKernel
+                                            runtime
+                                            session
+                                            request
+                                            completion
+                                            signed
+                                            ( case renderLifecycleAcknowledgement report of
+                                                Left failure -> pure (Left (Text.pack (handoffErrorMessage failure)))
+                                                Right acknowledgement -> do
+                                                    received <- persistRootedLifecycleCompletionKernel store report acknowledgement
+                                                    case received of
+                                                        Left failure -> pure (Left failure)
+                                                        Right () -> complete settled
+                                            )
+                                            $ \_ ->
+                                                advanceRootedSession sessionRef session request signed (releaseSigned signed)
             Right _ -> refusedWire "rooted-request" "the rooted request body is missing"
 
     answerNext respond prepare forestRef descentRef session forest =
@@ -3113,11 +3217,58 @@ forwardRequestView request = do
     RootedWire.withRootedLifecycleRequestKernel
         decoded
         (const (Right ("open", Nothing)))
-        (\_ _ _ _ _ _ -> Right ("next", Nothing))
-        (\_ _ _ _ _ _ body -> Right ("settle", Just body))
+        (\_ _ _ _ _ _ -> Right ("next", RootedWire.rootedNextNodeEffectProposalKernel decoded))
+        ( \_ _ _ _ _ _ body -> do
+            successor <- RootedWire.readRootedEffectSuccessorBodyKernel body
+            let family = case successor of Nothing -> "settle"; Just _ -> "continue-effect"
+            Right (family, Just body)
+        )
         (\_ _ _ _ _ _ body -> Right ("descend-result", Just body))
         (\_ _ _ _ _ _ -> Right ("close", Nothing))
         (\_ _ _ _ _ _ -> Right ("receipt", Nothing))
+
+withAdmittedForwardProposal ::
+    RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId VerbUp ->
+    [Text] ->
+    ByteString.ByteString ->
+    Maybe ByteString.ByteString ->
+    (Maybe [(Text, Text, Text)] -> IO (Either Text ())) ->
+    IO (Either Text ())
+withAdmittedForwardProposal _ _ _ Nothing use = use Nothing
+withAdmittedForwardProposal session envelope raw (Just proposal) use =
+    withRootedFrameSessionKernel session $ \attached _ _ _ _ path token stage ordinal predecessor ->
+        case admitted attached path token stage ordinal predecessor of
+            Left failure -> pure (Left failure)
+            Right effects -> use (Just effects)
+  where
+    admitted attached path token stage ordinal predecessor = do
+        decoded <- RootedWire.rootedLifecycleRequestFromWireKernel raw
+        RootedWire.withRootedLifecycleRequestKernel
+            decoded
+            (const outside)
+            ( \p s st o _ prior ->
+                if attached
+                    && envelope == path
+                    && p == path
+                    && s == token
+                    && st == stage
+                    && o == ordinal
+                    && Just prior == predecessor
+                    && stage `elem` ["open", "settled"]
+                    && ordinal < maxBound
+                    then Right ()
+                    else Left "forward effect proposal: the request is outside the current next-node position"
+            )
+            (\_ _ _ _ _ _ _ -> outside)
+            (\_ _ _ _ _ _ _ -> outside)
+            (\_ _ _ _ _ _ -> outside)
+            (\_ _ _ _ _ _ -> outside)
+        if RootedWire.rootedNextNodeEffectProposalKernel decoded == Just proposal
+            then Right ()
+            else Left "forward effect proposal: the proposal differs from the request"
+        effects <- readEffectProposalsKernel proposal
+        pure [(operation, phase, digest) | (GateOperationKey operation, GateUnknownPhase phase, GateCallDigest digest) <- effects]
+    outside = Left "forward effect proposal: expected a next-node request"
 
 {- | Terminalize only a sealed root reverse entry. The entry supplies the exact
 plan/current-frame pair; destroy is promoted to its unique-root proof here,
@@ -3162,13 +3313,13 @@ terminalizeRootReverseLifecycleEntryKernel store project lease sessions settled 
 
 -- End reverse terminalization kernel ------------------------------------------
 
-
 {- | Observe each guest alias the root plan itself declares.
 
 The alias and share records are read from the protected store at this call
 and the target is built from the admitted plan alone; a plan that declares no
 alias probe observes nothing.
 -}
+
 {- | The exact plan-derived prerequisites of one granted node and the rows they
 recheck against.
 
@@ -3182,7 +3333,11 @@ is checked here so an ordinary refusal leaves the operation journal closable,
 and again in the entry that publishes Unknown.
 -}
 rootedNodePrerequisites ::
-    ProtectedStore -> ProjectPlan scope specDigest planId configId cfg -> Text -> [Text] -> [RootedResourceObservation] ->
+    ProtectedStore ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    Text ->
+    [Text] ->
+    [RootedResourceObservation] ->
     IO (Either Text ([RootProbeIdentity], [RootedResourceObservation]))
 rootedNodePrerequisites store childPlan node dependencies retained =
     case (,) <$> fmap concat (traverse identityOf dependencies) <*> identityOf node of
@@ -3250,8 +3405,13 @@ root's own frame crosses no boundary and is left to the node's own readiness
 probe.
 -}
 observeDependedClusterObjects ::
-    HostConfig -> SelfRef -> ProtectedStore -> Maybe LiftContext ->
-    ProjectPlan scope specDigest planId configId cfg -> [Text] -> IO (Either Text ())
+    HostConfig ->
+    SelfRef ->
+    ProtectedStore ->
+    Maybe LiftContext ->
+    ProjectPlan scope specDigest planId configId cfg ->
+    [Text] ->
+    IO (Either Text ())
 observeDependedClusterObjects cfg self store route childPlan dependencies =
     runExceptT (mapM_ observeOne targets)
   where

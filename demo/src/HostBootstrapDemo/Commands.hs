@@ -40,6 +40,9 @@ image build). On Apple Silicon the demo VM is a Lima VM; on Linux it is native
 Incus.
 -}
 module HostBootstrapDemo.Commands (
+    admitCheckTool,
+    dependencyLifetime,
+    trySynchronous,
     demoChain,
     demoChainFor,
     demoForwardChildPlan,
@@ -67,6 +70,8 @@ module HostBootstrapDemo.Commands (
     hostDaemonLifecycleStateConsistent,
     hostDaemonIdentityMatches,
     readHostAcceleratorDaemonPid,
+    HostTeardownRefusal (..),
+    harnessHostArtifactsRefusal,
     verifyHarnessHostArtifacts,
     acceleratorDaemonManifest,
     acceleratorHelmValuesForContext,
@@ -75,15 +80,32 @@ module HostBootstrapDemo.Commands (
     serviceConfigMapManifest,
     validateAcceleratorReplicaCount,
     demoBaseImageFor,
+    demoImageBuildBinding,
+    pushDiagnosticProbes,
+    shareReadinessCommand,
     demoImageBuildSpecDigest,
+    demoTestSafetyWith,
     dockerBuildArgsWithVerificationKey,
     clusterReadinessProbeResult,
     nvidiaAllocatableProbeResult,
     directClusterPresence,
     renderDirectProviderWallDecision,
     directContainerCandidates,
+    directContainerMountObservation,
+    directContainerMountSources,
     directDurableMountSource,
     directHarnessDataRootPermissionArgs,
+    guestShareRestoreCommand,
+    DurableReadbackProbes (..),
+    durableReadbackProbes,
+    durableReadbackDiagnostics,
+    durableMarker,
+    e2eDockerArgs,
+    registryRestartArgs,
+    registryRolloutArgs,
+    installDockerCommand,
+    installDockerCommands,
+    wsl2ImageStoreVerdict,
     directClusterReleaseArgs,
     runDirectClusterReleaseChild,
     repoRootOfProjectRoot,
@@ -93,9 +115,12 @@ module HostBootstrapDemo.Commands (
     registryConfigYaml,
     registryEndpoint,
     objectStoreClusterEndpoint,
-    parseBlobRouteAnswer,
+    responseStatus,
+    withDigestQuery,
     uploadSessionUrl,
     canaryBlobDigest,
+    canaryBlobPayload,
+    isTransientPushError,
     demoVM,
     demoLimaVM,
     demoManagedVMName,
@@ -110,12 +135,15 @@ module HostBootstrapDemo.Commands (
 where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (SomeException, displayException, finally, mask, onException, throwIO, try)
+import Control.Exception (Exception, IOException, SomeAsyncException, SomeException, displayException, finally, fromException, mask, onException, throwIO, try)
 import Control.Monad (join, unless, void, when)
 import qualified Crypto.Hash as Hash
 import Crypto.Random (getRandomBytes)
 import Data.Bifunctor (first)
+import qualified Data.Aeson as Aeson
+import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.ByteString as BS
+import qualified Data.Foldable as Foldable
 import qualified Data.ByteString.Char8 as BSC
 import Data.Char (isDigit, isHexDigit, isSpace, toLower)
 import Data.List (dropWhileEnd, find, intercalate, isInfixOf, isPrefixOf, isSuffixOf)
@@ -128,7 +156,6 @@ import Data.Word (Word64)
 import Dhall (FromDhall, ToDhall)
 import qualified Dhall
 import GHC.Generics (Generic)
-import HostBootstrap.CLI (ChildFrameId (ChildFrameId), ParentFrameId (ParentFrameId))
 import HostBootstrap.Activation (
     ActivationManifestInput (..),
     activationErrorMessage,
@@ -144,15 +171,15 @@ import HostBootstrap.Build (
     BuildChannel (..),
     buildConfigDigestFromText,
     buildErrorMessage,
-    buildIdentifierFromText,
-    buildSourceDigestFromText,
-    coordinatorDigestFromText,
-    builderDigestFromText,
     buildFrameNameFromText,
+    buildIdentifierFromText,
     buildProjectNameFromText,
-    buildSpecDigestFromText,
     buildSigningVerificationKey,
+    buildSourceDigestFromText,
+    buildSpecDigestFromText,
     buildVerificationKeyBytes,
+    builderDigestFromText,
+    coordinatorDigestFromText,
     installedBuildSigningKey,
     measureBinaryDigest,
     measureSourceDigest,
@@ -160,6 +187,7 @@ import HostBootstrap.Build (
     signBuildGrant,
     withBuildCoordinator,
  )
+import HostBootstrap.CLI (ChildFrameId (ChildFrameId), ParentFrameId (ParentFrameId))
 import HostBootstrap.Cluster.Backend (
     ExposureIntent,
     ResolvedExposure,
@@ -191,11 +219,12 @@ import HostBootstrap.Cluster.Lifecycle (
     ClusterDriver (KindDriver, NvkindDriver),
     ClusterPlan (..),
     ClusterProfile (Production),
-    clusterProfileRunKey,
     NvidiaDevicePluginOps (..),
     acceleratorIngressPlan,
     clusterKubeconfigPath,
     clusterNodeNames,
+    clusterProfileRunKey,
+    retainedClusterProjection,
     ensureNvidiaDevicePluginWith,
     ensureProfileDataPath,
     ingressNodePort,
@@ -232,7 +261,7 @@ import HostBootstrap.Cluster.Reconcile (
  )
 import HostBootstrap.Cluster.Shipped (observeShippedClusterExposure, observeShippedClusterExposureAt)
 import HostBootstrap.Config.Class (ProjectCfg (withProductionProjectCodec), decodeProjectCodecWithSettings, projectCodecSpecDigest)
-import HostBootstrap.Config.Fields (ScopeKind (ProductionScope), inspectLocalContext, localCurrentFrame, renderValidatedServiceRequest, roleParamsValue)
+import HostBootstrap.Config.Fields (inspectLocalContext, localCurrentFrame, renderValidatedServiceRequest, roleParamsValue)
 import HostBootstrap.Config.Schema (projectConfigSnapshotHash, projectConfigSnapshotHashBytes, renderProjectConfigSnapshotLog, siblingProjectConfigPath, writeProjectConfigFile)
 import HostBootstrap.Config.Vocab (Mount (..), PodResources (..))
 import qualified HostBootstrap.Context as Context
@@ -245,8 +274,8 @@ import HostBootstrap.Detached (
     liftDetachedIO,
     mkDetachedOutputSink,
     mkDetachedWorkingDirectory,
-    renderDetachedLaunchError,
     onDetachedException,
+    renderDetachedLaunchError,
     terminateDetachedChild,
     tryDetachedIO,
     withDetachedChild,
@@ -286,10 +315,10 @@ import qualified HostBootstrap.Ensure.Wsl2 as EnsureWsl2
 import HostBootstrap.Handoff (childConfigDigest, installedVerificationKey, verificationKeyBytes)
 import HostBootstrap.Harness (
     AssertionPhase (..),
+    AssertionVerdict (..),
     Case (..),
     CaseId,
     CaseLifecycle (..),
-    CaseResult (..),
     LifecycleFailure (..),
     SafetyRefusal (..),
     TestSuite (..),
@@ -300,7 +329,7 @@ import HostBootstrap.Harness (
     variantIdText,
  )
 import HostBootstrap.HostConfig (HostConfig (..), buildHostConfig)
-import HostBootstrap.HostTool (HostTool (Docker, Helm, Kill, Kind, Kubectl, Mc, PowerShell, Ps, Tar), mkAbsExe, toolCommandName)
+import HostBootstrap.HostTool (AbsExe, HostTool (Cabal, Docker, Fourmolu, Helm, Hlint, Kill, Kind, Kubectl, Mc, PowerShell, Ps, Tar, Wsl), absExePath, discover, mkAbsExe, toolCommandName)
 import HostBootstrap.Incus (IncusVM (..))
 import HostBootstrap.Lifecycle.Execution (
     StepExecution,
@@ -313,7 +342,7 @@ import HostBootstrap.Lifecycle.Execution (
     stepExecutionPreparedGate,
     stepExecutionSignActivationManifest,
  )
-import HostBootstrap.Lifecycle.Prepared (preparedGateFence, preparedGateJournalVersion)
+import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence, preparedGateJournalVersion)
 import HostBootstrap.Lift (ConfigDelivery (..), ContainerLift (..), ContainerPlacement (..), InVMSelfPath (InVMSelfPath), LiftContext, LiftLayer (ViaContainer), LiftLeaf (..), blobHeadLeaf, blobUploadFinishLeaf, blobUploadPatchLeaf, blobUploadSessionLeaf, canonicalHostMount, currentSelfRef, emptyVMStack, inContainer, liftLayers, liftLeaf, localContext, reachLeaf)
 import HostBootstrap.Lima (LimaVM (..))
 import HostBootstrap.Network (
@@ -322,17 +351,13 @@ import HostBootstrap.Network (
     NetworkScope (ClusterOnly, HostLocal),
     clusterOnlyEndpoint,
     endpointAuthority,
-    endpointScope,
     exposureEndpoint,
-    exposurePort,
-    exposureRuntimeIdentity,
-    exposureService,
     hostLocalClient,
     resolvedHostExposure,
  )
 import HostBootstrap.Ownership.Shipped (
-    ShippedAct (ShipGiveBackSymbolicLink, ShipTakeSymbolicLink),
-    ShippedOutcome (ShippedObjectGivenBack, ShippedSymbolicLinkCreated, ShippedSymbolicLinkRetained),
+    ShippedAct (ShipGiveBackSymbolicLink),
+    ShippedOutcome (ShippedObjectGivenBack),
     shipOwnedTransaction,
  )
 import HostBootstrap.ProjectPlan (
@@ -395,7 +420,10 @@ import HostBootstrap.Readiness (
  )
 import HostBootstrap.Reconcile (
     ConflictDetail (conflictExpected, conflictObserved, conflictRemedy),
+    Provisioned,
     ReconcileError (Conflict),
+    pendingReconcileEffects,
+    resourceHandleObservationVersion,
     withNodeChartWorkloadResource,
     withNodeObservedResource,
     withNodeResourceOfKind,
@@ -403,16 +431,15 @@ import HostBootstrap.Reconcile (
 import HostBootstrap.Registry (RegistryAuth, discoverHostRegistryAuth, dockerAuthStdinWrapper, registryConfigPayload)
 import HostBootstrap.RegistryPlan (
     BlobProbe (BlobHeadProbe),
-    BlobRouteObservation (..),
     ReadyBlobRoute,
     RegistryPlan,
     RegistryPlanError,
+    blobRouteObservation,
     hostServedRegistryPlan,
+    readyBlobRouteFor,
     registryPlanEndpoint,
-    registryPlanExposure,
-    registryPlanRevision,
-    registryPlanStore,
     renderStorageRedirect,
+    renderStorageStoreEndpoint,
     settleBlobRoute,
  )
 import HostBootstrap.RoleLifecycle (
@@ -486,7 +513,6 @@ import HostBootstrap.Substrate.Provider (
     ProviderWallDecision (..),
     ProviderWallDimension (..),
     RebootReadyPlan (..),
-    ShareReconcile (..),
     StagedFile (..),
     SubstrateProvider,
     VMHandles (..),
@@ -508,7 +534,6 @@ import HostBootstrap.Substrate.Provider (
     providerVmId,
     providerWaitProbe,
     selectProviderKind,
-    shareReconcileEffects,
     stageFileEffects,
     vmShellArgs,
  )
@@ -520,6 +545,8 @@ import HostBootstrap.Substrate.Provider.Alias (
     reconcileNodeGuestAlias,
  )
 import HostBootstrap.Substrate.Provider.Backend (
+    ProviderBackendSpec,
+    StrongProviderBackend,
     discoverStrongProviderBackend,
     mkDirectHostBackendSpec,
     mkIncusBackendSpec,
@@ -527,7 +554,6 @@ import HostBootstrap.Substrate.Provider.Backend (
     mkWsl2BackendSpec,
     providerBackendBinding,
     registerProviderShareDependencyPackage,
-    withProviderShareDependency,
     registerRunningProviderDependencyPackage,
     runProviderProvisionCall,
     runProviderReadyCall,
@@ -536,13 +562,17 @@ import HostBootstrap.Substrate.Provider.Backend (
     runRetainedProviderReady,
     runRetainedProviderStop,
     withProviderBoundExec,
+    withProviderShareDependency,
+    withResolvedProviderBinding,
  )
 import HostBootstrap.Substrate.Provider.Reconcile (
+    PreparedProviderReady,
     ProviderShareDependency,
-    carryCreatedRunningProviderSettlement,
     carryProviderShareSettlement,
+    carryRunningProviderSettlement,
     mkProviderShareSpec,
-    providerStartableAfterProvision,
+    preparedProviderShareHandle,
+    providerProvisionCallDigest,
     settleProviderProvision,
     settleProviderReady,
     settleProviderShare,
@@ -550,12 +580,12 @@ import HostBootstrap.Substrate.Provider.Reconcile (
     withFreshCarriedRunningProviderDependency,
     withFreshRunningProviderHandle,
     withPreparedProviderProvision,
-    withPreparedProviderReady,
+    withPreparedProviderReadinessSuccessor,
     withPreparedProviderShare,
     withProviderProvisionSettlement,
     withProviderShareSettlement,
  )
-import HostBootstrap.Wsl2 (Wsl2VM (..))
+import HostBootstrap.Wsl2 (Wsl2VM (..), wslShutdownArgs)
 import HostBootstrap.Wsl2.GlobalWall (PersistedWallRecord (persistedFenceValue))
 import HostBootstrap.Wsl2.GlobalWall.Host (
     AppliedWslConfigFile,
@@ -576,7 +606,11 @@ import HostBootstrapDemo.ClusterConfig (
 import HostBootstrapDemo.Config (
     AcceleratorServiceConfig,
     DeployConfig (..),
+    AcceleratorPort (..),
     Port,
+    PublicPort (..),
+    objectStoreNodePort,
+    registryNodePort,
     ProjectConfig (..),
     Resources,
     WebServiceConfig (WebServiceConfig),
@@ -592,7 +626,7 @@ import HostBootstrapDemo.Config (
     haReplicasNat,
     memory,
     mkResources,
-    portNat,
+    portNumber,
     projectConfigCodec,
     projectConfigFromContext,
     quantityText,
@@ -605,8 +639,8 @@ import HostBootstrapDemo.Web.Bridge (writeBridge)
 import HostBootstrapDemo.Web.Server (serveWebWithConfig)
 import Numeric (showHex)
 import Numeric.Natural (Natural)
-import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getPermissions, getTemporaryDirectory, listDirectory, makeAbsolute, removeFile, setPermissions, withCurrentDirectory)
-import System.Environment (getEnv, getEnvironment, getExecutablePath, setEnv)
+import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getPermissions, getTemporaryDirectory, listDirectory, makeAbsolute, removeFile, setPermissions, withCurrentDirectory)
+import System.Environment (getEnv, getEnvironment, getExecutablePath, setEnv, unsetEnv)
 import System.Exit (ExitCode (..), die)
 import System.FilePath (normalise, takeDirectory, takeFileName, (</>))
 import qualified System.FilePath.Posix as Posix
@@ -629,7 +663,7 @@ data WebTab = WebTab
 @documents/engineering/composition_patterns.md@): the app title and its tabs.
 Contributed through the schema-gen registry stream as the @demoWebApp@ artifact,
 so the SPA's shape is reflectable/renderable Dhall rather than only hand-written
-Halogen. Mirrors the three tabs the Halogen app renders (@web/src/Main.purs@) and
+Halogen. Mirrors the four tabs the Halogen app renders (@web/src/Main.purs@) and
 the @/api/budget@ binding the @Budget@ tab reads.
 -}
 data WebAppSpec = WebAppSpec
@@ -672,8 +706,11 @@ demoWebAppCodec =
 
 {- | The demo's canonical build-time quality gate. It runs inside the project
 container after the binary and its container-local context are installed, using
-the formatter/linter/toolchain pinned in the base image — and on a host that has
-the same three tools.
+the formatter, linter and Cabal resolved by name on @PATH@ — and on a host that
+has the same three tools. In the image they are whatever versions the base
+image's unpinned @cabal install fourmolu hlint@ and @ghcup set cabal
+recommended@ selected when it was built, so a republished base can change this
+check's verdict on unchanged source.
 
 Each tool used to be an absolute literal: two of them re-spelled the base
 image's @HASKELL_STYLE_TOOLS_DIR@, which the Python bootstrapper owns and passes
@@ -683,9 +720,9 @@ reason this verb could only ever run there.
 -}
 demoCheckCode :: IO ()
 demoCheckCode = do
-    fourmoluPath <- resolveCheckTool "fourmolu"
-    hlintPath <- resolveCheckTool "hlint"
-    cabalPath <- resolveCheckTool "cabal"
+    fourmoluPath <- resolveCheckTool Fourmolu
+    hlintPath <- resolveCheckTool Hlint
+    cabalPath <- resolveCheckTool Cabal
     runCheck "fourmolu" fourmoluPath ["--mode", "check", "app", "src"]
     runCheck "hlint" hlintPath ["app", "src"]
     runCheck "cabal -Werror" cabalPath ["build", "-j1", "--enable-tests", "--enable-benchmarks", "all", "--ghc-options=-Werror"]
@@ -697,12 +734,16 @@ very build argument that decides where the style tools are installed, so the
 bootstrapper still owns that constant and the demo no longer restates it; a host
 with the three tools installed resolves the same names the same way.
 -}
-resolveCheckTool :: String -> IO FilePath
-resolveCheckTool name = do
-    found <- findExecutable name
-    case found of
-        Just path -> pure path
-        Nothing -> die ("check-code: " ++ name ++ " is not on PATH")
+resolveCheckTool :: HostTool -> IO FilePath
+resolveCheckTool tool = do
+    found <- discover tool
+    either die pure (admitCheckTool tool found)
+
+{- | The pure step over one tool's discovery result: an absent tool refuses by
+name before any check runs.
+-}
+admitCheckTool :: HostTool -> Maybe AbsExe -> Either String FilePath
+admitCheckTool tool = maybe (Left ("check-code: " ++ toolCommandName tool ++ " is not available")) (Right . absExePath)
 
 runCheck :: String -> FilePath -> [String] -> IO ()
 runCheck label exe args = do
@@ -970,9 +1011,10 @@ demoVmBackedStackAt root providerContext cfg =
     , reversedBy
         (demoProviderReverse cfg)
         ( maybe id Step.declaresProviderProbe description $
-            Step.declaresProviderResource
-                Step.providerResourceAtImmediateChild
-                (deployVMStep "launch the budget-sized VM (cordon #1: the VM is the wall)" demoMetalFrame (changed (runVmUp root description cfg)))
+            provisionPreflight $
+                Step.declaresProviderResource
+                    Step.providerResourceAtImmediateChild
+                    (deployVMStep "launch the budget-sized VM (cordon #1: the VM is the wall)" demoMetalFrame (changed (runVmUp root description cfg)))
         )
     , -- Bootstrap the pristine guest before asking its installed binary to own
       -- the durable alias transaction.
@@ -986,9 +1028,10 @@ demoVmBackedStackAt root providerContext cfg =
             (demoGuestAliasReverse cfg)
             ( maybe id Step.declaresAliasProbe aliasDescription $
                 maybe id Step.declaresShareProbe shareDescription $
-                Step.projectsOperation
-                    "core:deploy-vm/core:copy-source/guest-alias"
-                    (copySourceStep "attach the exact writable durable source to the managed VM" demoMetalFrame (changed (runCopySource root shareDescription aliasDescription cfg)))
+                    sharePreflight $
+                        Step.projectsOperation
+                            "core:deploy-vm/core:copy-source/guest-alias"
+                            (copySourceStep "attach the exact writable durable source to the managed VM" demoMetalFrame (changed (runCopySource root shareDescription aliasDescription cfg)))
             )
         )
     , -- vm-orchestrator-1 (the in-VM pb): mint the project-container child config, then hand off.
@@ -1000,7 +1043,8 @@ demoVmBackedStackAt root providerContext cfg =
         (contextInitStep "prepare the project-container child config for in-place delivery" demoVMFrame (changed contextInitAnnounce))
     , -- vm-project-container-2 (the in-container pb): stand up the persistent stack.
       Step.declaresClusterObjectProbe (demoClusterIdentityDescription (clusterProfileOf cfg)) $
-        deployKindStep "deploy the persistent kind cluster (cordon #2, at the run's own profile)" demoContainerFrame (changed (deployKindAction cfg))
+        Step.declaresEffectPreflight pendingReconcileEffects $
+            deployKindStep "deploy the persistent kind cluster (cordon #2, at the run's own profile)" demoContainerFrame (changed (deployKindAction cfg))
     , Step.declaresClusterObjectProbe (demoClusterObjectDescription (clusterProfileOf cfg) "object-store") $
         demoProjectStep "deploy-object-store" "install the in-cluster S3 backing store + create the registry bucket" demoContainerFrame (changed (deployObjectStoreAction cfg))
     , Step.declaresClusterObjectProbe (demoClusterObjectDescription (clusterProfileOf cfg) "registry") $
@@ -1011,6 +1055,8 @@ demoVmBackedStackAt root providerContext cfg =
     , exposePortStep "verify the web NodePort (30080) is reachable" demoContainerFrame (changed (exposeAction cfg))
     ]
   where
+    provisionPreflight = Step.declaresEffectPreflight (demoVmProvisionPreflight root description cfg)
+    sharePreflight = Step.declaresEffectPreflight pendingReconcileEffects
     description = fmap (either (error . ("demo provider plan: " ++)) id . demoVmProviderDescription cfg providerContext) root
     shareDescription = fmap (either (error . ("demo share plan: " ++)) id . demoShareProbeDescription cfg providerContext) root
     aliasDescription = fmap (either (error . ("demo alias plan: " ++)) id . demoAliasProbeDescription cfg providerContext) root
@@ -1100,9 +1146,10 @@ demoLinuxGpuChainAt ::
     [Step]
 demoLinuxGpuChainAt durableBind descriptor image cfg =
     [ maybe id Step.declaresProviderProbe description $
-        Step.declaresProviderResource
-            Step.providerResourceAtCurrentFrame
-            (deployVMStep "reserve the exact Direct host provider" demoMetalFrame (changed (runDirectProviderReservation description cfg)))
+        Step.declaresEffectPreflight (demoDirectProvisionPreflight description) $
+            Step.declaresProviderResource
+                Step.providerResourceAtCurrentFrame
+                (deployVMStep "reserve the exact Direct host provider" demoMetalFrame (changed (runDirectProviderReservation description cfg)))
     , buildImageStep "build the project image on the Linux GPU host for the direct container handoff" demoMetalFrame (changed (runDirectHostBootstrap cfg))
     , -- The direct lane's one descent: metal → the nvkind project container. It
       -- consumes the admitted canonical root for the durable host mount (§ X).
@@ -1114,7 +1161,9 @@ demoLinuxGpuChainAt durableBind descriptor image cfg =
         (contextInitStep "prepare the Linux GPU direct project-container config for in-place delivery" demoMetalFrame (changed contextInitDirectAnnounce))
     , reversedBy
         (demoDirectClusterReverseAt (clusterProfileOf cfg) descriptor)
-        (deployKindStep "deploy the persistent nvkind cluster (at the run's own profile)" demoDirectContainerFrame (changed (deployKindAction cfg)))
+        ( Step.declaresEffectPreflight pendingReconcileEffects $
+            deployKindStep "deploy the persistent nvkind cluster (at the run's own profile)" demoDirectContainerFrame (changed (deployKindAction cfg))
+        )
     , demoProjectStep "deploy-object-store" "install the in-cluster S3 backing store + create the registry bucket" demoDirectContainerFrame (changed (deployObjectStoreAction cfg))
     , demoProjectStep "deploy-registry" "install the in-cluster registry (registry:2, NodePort 30500), backed by the S3 store" demoDirectContainerFrame (changed (deployRegistryAction cfg))
     , demoProjectStep "push-image" "load the project image into nvkind + push it to the in-cluster registry" demoDirectContainerFrame (changed (pushImageAction cfg))
@@ -1396,8 +1445,9 @@ containerPlan :: ClusterProfile -> Context.BinaryContext -> ClusterPlan
 containerPlan profile ctx =
     containerPlanAt profile (Context.isExplicitLinuxGpuContainer ctx) (T.unpack (Context.sourceRoot ctx))
 
--- | The container cluster plan from its frame-invariant inputs: the profile,
--- whether the container is the explicit Linux GPU one, and its source root.
+{- | The container cluster plan from its frame-invariant inputs: the profile,
+whether the container is the explicit Linux GPU one, and its source root.
+-}
 containerPlanAt :: ClusterProfile -> Bool -> FilePath -> ClusterPlan
 containerPlanAt profile gpu root =
     basePlan
@@ -1428,9 +1478,9 @@ kubectlWith kubeconfig arguments = ["--kubeconfig", kubeconfig] <> arguments
 acceleratorHelmValuesForContext :: ProjectConfig configScope -> Context.BinaryContext -> Either String [(T.Text, T.Text)]
 acceleratorHelmValuesForContext projectCfg ctx = do
     WebServiceConfig publicPort' acceleratorPort' <- validatedWebServiceConfigForContext projectCfg ctx
-    let ingress = acceleratorIngressPlan (acceleratorPlacementForContext ctx) (fromIntegral (portNat acceleratorPort')) 30081
+    let ingress = acceleratorIngressPlan (acceleratorPlacementForContext ctx) (fromIntegral (portNumber (acceleratorPortValue acceleratorPort'))) 30081
     pure $
-        [ ("service.port", T.pack (show (portNat publicPort')))
+        [ ("service.port", T.pack (show (portNumber (publicPortValue publicPort'))))
         , ("service.accelerator.type", T.pack (ingressServiceType ingress))
         , ("service.accelerator.port", T.pack (show (ingressServicePort ingress)))
         , ("service.accelerator.targetPort", T.pack (show (ingressServicePort ingress)))
@@ -1464,7 +1514,7 @@ deployKindAction stepCfg execution = demoConfigContext stepCfg Context.ClusterLi
             (failLifecycle . renderQuantityError)
             pure
             (budgetFromResources (envelopeOfResources clusterResources))
-    when (preparedGateJournalVersion gate > maxBound - 1024) (failLifecycle "cluster reconcile: dependency lifetime overflows")
+    lifetime <- either (failLifecycle . ("cluster reconcile: " ++)) pure (dependencyLifetime (preparedGateJournalVersion gate))
     let direct = Context.isExplicitLinuxGpuContainer ctx
         driver = if direct then NvkindDriver else KindDriver
         providerKey = "core:deploy-vm"
@@ -1539,7 +1589,7 @@ deployKindAction stepCfg execution = demoConfigContext stepCfg Context.ClusterLi
                                                                                         imageIdentity <- exactProjectImageIdentity cfg
                                                                                         case withPreparedClusterExposure applied imageIdentity (planOwnedClusterConfigExposureIntents configured) id of
                                                                                             Left failure -> pure (Left failure)
-                                                                                            Right exposure -> fmap void (registerClusterRuntimeDependencyPackage backend execution scopeCommitment gate applied ready exposure clusterRoute (now + 1024))
+                                                                                            Right exposure -> fmap void (registerClusterRuntimeDependencyPackage backend execution scopeCommitment gate applied ready exposure clusterRoute lifetime)
                                                         )
                                                         (\_ _ _ _ -> failLifecycle "cluster reconcile: the cluster remains foreign")
                                         case prepared of
@@ -1664,20 +1714,6 @@ substrate, while the backing PVC survives pod restarts.
 objectStoreImage :: String
 objectStoreImage = "ghcr.io/versity/versitygw:v1.7.0"
 
-{- | The stable cluster-internal S3 NodePort. The runtime exposure operation
-maps this target to an independently assigned loopback endpoint before the
-container-frame client creates the registry bucket.
--}
-objectStoreNodePort :: Int
-objectStoreNodePort = 30900
-
-{- | The registry's stable cluster-internal NodePort. The Service and semantic
-exposure intent both derive from it; only the runtime-owned relay supplies the
-loopback endpoint.
--}
-registryNodePort :: Int
-registryNodePort = 30500
-
 {- | The demo's ONE finalized registry plan (§ GG, the composition-and-network-algebra phase).
 
 Every registry and store address below is a projection of this value, so the
@@ -1760,9 +1796,8 @@ registryConfigYaml plan =
         -- construction for this topology. There is no independent redirect flag
         -- to get wrong: the boolean is output, never input (§ GG).
         ++ map T.unpack (renderStorageRedirect plan)
-        ++ [ "  s3:"
-           , "    regionendpoint: http://" ++ objectStoreClusterEndpoint
-           , "    region: us-east-1"
+        ++ map T.unpack (renderStorageStoreEndpoint plan)
+        ++ [ "    region: us-east-1"
            , "    bucket: " ++ registryBucket
            , "    forcepathstyle: true"
            , "    secure: false"
@@ -1917,11 +1952,12 @@ objectStoreManifest =
         , "    - { name: api, port: 9000, targetPort: 9000, nodePort: " ++ show objectStoreNodePort ++ " }"
         ]
 
--- Phantom readiness tags (empty marker types, § Tier-2): each names a dependency
--- whose readiness a 'Ready' witness proves. They are distinct types, so a witness
--- minted at one boundary cannot be passed where another is required — "push before
--- the registry serves /v2/", "build #3 before dockerd", "bucket before the S3 store is Ready",
--- and "network probe before the VM answers" become type errors, not comments.
+-- Phantom readiness tags (empty marker types): each names a dependency whose readiness an
+-- 'ObservedReady' value records. An 'ObservedReady' is a non-authorizing observation made at
+-- one boundary: it is a distinct type per dependency, so one cannot be passed where another is
+-- expected, but it proves nothing about a plan or step. Plan-indexed 'Ready' is minted only by the
+-- polling transition over a plan-registered probe, and the worked-demo phase's plan-indexed
+-- readiness sprint moves the image build and push steps onto it.
 data VMReady
 
 data DockerDaemon
@@ -1935,8 +1971,8 @@ data RegistryServing
 -- guest directory ('DurableShareMounted') — only then can the alias be minted.
 -- Each tag is distinct, so alias reconciliation requiring 'Ready DurableShareMounted'
 -- cannot run before 'awaitDurableShareMounted' observed the mount, which itself
--- consumes the 'Ready NetworkReady' 'waitVMNetwork' mints: an out-of-order bring-up
--- is a type error.
+-- records the 'ObservedReady NetworkReady' 'waitVMNetwork' returns: the ordering is
+-- carried by those non-authorizing observations, not by a plan-indexed proof.
 data NetworkReady
 
 data DurableShareMounted
@@ -1977,6 +2013,7 @@ pollRolloutOrDie cfg pol retryNote failMsg probe = do
 create the registry bucket idempotently. The @s3@ driver requires the bucket to
 pre-exist, so this completes fully before the registry pod schedules.
 -}
+
 {- | An in-cluster workload node's cluster object on a VM chain: the demo's
 named Deployment (@object-store@ or @registry@) in the default namespace of the
 container's Kind cluster, at that cluster's state directory as the provider
@@ -2050,18 +2087,22 @@ MakeBucket.
 -}
 ensureRegistryBucket :: ObservedReady ObjectStoreReady -> HostConfig -> String -> IO ()
 ensureRegistryBucket _objectStoreReady cfg endpoint = do
+    -- The credential is in the process environment only while the one @mc mb@ run needs it:
+    -- the interpreter has no per-command environment overlay, so the setting is bracketed.
     setEnv
         "MC_HOST_local"
         ("http://" ++ objectStoreAccessKey ++ ":" ++ objectStoreSecretKey ++ "@" ++ endpoint)
     -- The @Ready ObjectStoreReady@ witness proves the store rolled out before we make the
     -- bucket, so the @s3@ driver's "bucket must pre-exist" invariant is a type
     -- dependency here, not a comment.
-    pollRolloutOrDie
-        cfg
-        rolloutPoll
-        "deploy-object-store: S3 endpoint not ready for bucket create; retrying"
-        "deploy-object-store: could not create the registry bucket"
-        (stdoutProbe Mc ["mb", "--ignore-existing", "local/" ++ registryBucket])
+    ( pollRolloutOrDie
+            cfg
+            rolloutPoll
+            "deploy-object-store: S3 endpoint not ready for bucket create; retrying"
+            "deploy-object-store: could not create the registry bucket"
+            (stdoutProbe Mc ["mb", "--ignore-existing", "local/" ++ registryBucket])
+        )
+        `finally` unsetEnv "MC_HOST_local"
 
 {- | @deploy-registry@ (the demo's contributed workload step): stand up the
 in-cluster OCI registry the @push-image@ step pushes to. A single @registry:2@
@@ -2144,10 +2185,10 @@ pushImageAction stepCfg execution = demoContext stepCfg Context.ProjectCommand [
         loadProjectImageIntoKind wslGuest cfg (clusterName (containerPlan (clusterProfileOf stepCfg) ctx))
         let ref = endpoint ++ "/library/hostbootstrap-demo:demo"
         -- Poll GET /v2/ on the registry NodePort from this frame, minting the
-        -- `Ready RegistryServing` witness `pushImageBlob` requires: the tag-and-push
-        -- cannot race a scheduled-but-not-yet-serving registry because pushing without
-        -- that proof is a type error (the readinessProbe gates the Service endpoints;
-        -- this confirms it answers here too, and encodes the dependency in the types).
+        -- `ObservedReady RegistryServing` observation the push path takes: the tag-and-push
+        -- does not race a scheduled-but-not-yet-serving registry (the readinessProbe gates the
+        -- Service endpoints; this confirms it answers here too). The observation is non-authorizing;
+        -- the worked-demo phase's plan-indexed readiness sprint makes this step consume a `Ready`.
         serving <-
             awaitObservedReady
                 reachPoll
@@ -2166,9 +2207,9 @@ pushImageAction stepCfg execution = demoContext stepCfg Context.ProjectCommand [
         -- that redirects a host-local client to the cluster-only store answers 307
         -- here and the push is refused, instead of succeeding and leaving an image
         -- nobody can pull.
-        route <- awaitBlobRoute plan registryServing cfg
+        route <- awaitBlobRoute stepCfg execution plan registryServing cfg
         runOrDie cfg Docker ["tag", demoProjectImage, ref]
-        pushImageBlob route cfg ref
+        pushImageBlob plan route cfg (demoClusterKubeconfigPath stepCfg ctx) ref
         putStrLn ("push-image: kind-loaded " ++ demoProjectImage ++ " and pushed " ++ ref)
 
 {- | The transient @docker push@ failure markers a bounded retry safely absorbs:
@@ -2194,10 +2235,10 @@ isTransientPushError s = any (`isInfixOf` s) markers
         , "503 Service Unavailable"
         ]
 
-{- | The canary blob the route proof is taken over: the empty blob, whose digest
-is a constant. Uploading it is idempotent — a registry that already has it
-answers the same way — so a re-run neither accumulates garbage nor needs
-cleanup.
+{- | The canary blob the route proof is taken over: the one-byte blob
+'canaryBlobPayload', whose SHA-256 digest is a constant. Uploading it is
+idempotent — a registry that already has it answers the same way — so a re-run
+neither accumulates garbage nor needs cleanup.
 -}
 canaryBlobDigest :: String
 canaryBlobDigest =
@@ -2222,90 +2263,130 @@ the registry answers at all — but it deliberately does not TRUST it: a listeni
 process is not a working delivery path.
 -}
 awaitBlobRoute ::
-    RegistryPlan 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service ->
+    ProjectConfig configScope ->
+    StepExecution scope planId ->
+    RegistryPlan 'HostLocal 'ClusterOnly lifecycleScope routePlanId clusterId service ->
     ObservedReady RegistryServing ->
     HostConfig ->
-    IO (ReadyBlobRoute 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service)
-awaitBlobRoute plan _serving cfg = do
+    IO (ReadyBlobRoute 'HostLocal 'ClusterOnly lifecycleScope routePlanId clusterId service)
+awaitBlobRoute stepCfg execution plan _serving cfg = do
     let endpoint = registryEndpoint plan
         base = "http://" ++ endpoint ++ "/v2/" ++ canaryBlobRepository ++ "/blobs/"
         headUrl = base ++ canaryBlobDigest
-    -- Step 1: open an upload session and read its Location.
-    opened <-
-        pollUntilReadyWith
-            reachPoll
-            ("push-image: opening the canary blob upload at " ++ endpoint)
-            (const (pure ()))
-            (\c -> classifyStdout <$> liftLeaf c localContext (blobUploadSessionLeaf (base ++ "uploads/")))
-            cfg
-    headers <-
+    let seedCanary attemptsLeft = do
+            -- Step 1: open an upload session and read its Location.
+            opened <-
+                pollUntilReadyWith
+                    reachPoll
+                    ("push-image: opening the canary blob upload at " ++ endpoint)
+                    (const (pure ()))
+                    (\c -> classifyUploadStep <$> liftLeaf c localContext (blobUploadSessionLeaf (base ++ "uploads/")))
+                    cfg
+            headers <-
+                either
+                    (const (die ("push-image: the registry did not open a blob upload at " ++ endpoint)))
+                    pure
+                    opened
+            session <-
+                maybe
+                    (die ("push-image: the blob upload session carried no Location at " ++ endpoint))
+                    pure
+                    (uploadSessionUrl endpoint headers)
+            -- Step 2: send the bytes. Required even for one byte: without it the S3
+            -- driver completes a multipart upload with no parts.
+            patched <-
+                pollUntilReadyWith
+                    reachPoll
+                    ("push-image: sending the canary blob bytes at " ++ endpoint)
+                    (const (pure ()))
+                    (\c -> classifyUploadStep <$> liftLeaf c localContext (blobUploadPatchLeaf canaryBlobPayload session))
+                    cfg
+            patchHeaders <-
+                either
+                    (const (die ("push-image: the registry did not accept the canary blob bytes at " ++ endpoint)))
+                    pure
+                    patched
+            committed <-
+                maybe
+                    (die ("push-image: the blob upload carried no next Location at " ++ endpoint))
+                    pure
+                    (uploadSessionUrl endpoint patchHeaders)
+            -- Step 3: commit with the digest. Idempotent: re-seeding the same blob
+            -- answers 201 again.
+            uploaded <-
+                awaitObservedReady
+                    reachPoll
+                    ("push-image: seeding the route canary blob at " ++ endpoint)
+                    (\c -> classifyExit <$> liftLeaf c localContext (blobUploadFinishLeaf (withDigestQuery committed canaryBlobDigest)))
+                    cfg
+            case uploaded of
+                Right _ -> pure ()
+                Left _
+                    | attemptsLeft > (1 :: Int) -> do
+                        -- A failed commit consumed its upload session: restart from a fresh one
+                        -- rather than re-PUT a session URL the registry has already closed.
+                        putStrLn "push-image: the canary commit failed; restarting from a fresh upload session"
+                        seedCanary (attemptsLeft - 1)
+                    | otherwise -> die ("push-image: could not seed the blob-route canary at " ++ endpoint)
+    seedCanary 3
+    -- The relay inspection is run for this probe, after the blob HEAD's preconditions and
+    -- never reusing the one the plan was built from, so a relay, generation, or operation
+    -- that differs from the plan's is observed and refused rather than copied.
+    withDemoResolvedExposure stepCfg execution "push-image-route" "registry" $ \resolved -> do
+        observed <-
+            pollUntilReadyWith
+                reachPoll
+                ("push-image: blob route for " ++ endpoint)
+                (const (pure ()))
+                (\c -> classifyStdout <$> liftLeaf c localContext (blobHeadLeaf headUrl))
+                cfg
+        raw <-
+            either
+                (const (die ("push-image: the registry did not answer a blob HEAD at " ++ endpoint)))
+                pure
+                observed
+        observation <-
+            either
+                (\err -> die ("push-image: could not read the blob-route answer: " ++ show err))
+                pure
+                (blobRouteObservation plan resolved (BlobHeadProbe (T.pack canaryBlobDigest)) (T.pack raw))
         either
-            (const (die ("push-image: the registry did not open a blob upload at " ++ endpoint)))
+            (\err -> die ("push-image: refusing to push — " ++ show err))
             pure
-            opened
-    session <-
-        maybe
-            (die ("push-image: the blob upload session carried no Location at " ++ endpoint))
-            pure
-            (uploadSessionUrl endpoint headers)
-    -- Step 2: send the bytes. Required even for one byte: without it the S3
-    -- driver completes a multipart upload with no parts.
-    patched <-
-        pollUntilReadyWith
-            reachPoll
-            ("push-image: sending the canary blob bytes at " ++ endpoint)
-            (const (pure ()))
-            (\c -> classifyStdout <$> liftLeaf c localContext (blobUploadPatchLeaf canaryBlobPayload session))
-            cfg
-    patchHeaders <-
-        either
-            (const (die ("push-image: the registry did not accept the canary blob bytes at " ++ endpoint)))
-            pure
-            patched
-    committed <-
-        maybe
-            (die ("push-image: the blob upload carried no next Location at " ++ endpoint))
-            pure
-            (uploadSessionUrl endpoint patchHeaders)
-    -- Step 3: commit with the digest. Idempotent: re-seeding the same blob
-    -- answers 201 again.
-    uploaded <-
-        awaitObservedReady
-            reachPoll
-            ("push-image: seeding the route canary blob at " ++ endpoint)
-            (\c -> classifyExit <$> liftLeaf c localContext (blobUploadFinishLeaf (committed ++ "&digest=" ++ canaryBlobDigest)))
-            cfg
-    _ <-
-        either
-            (const (die ("push-image: could not seed the blob-route canary at " ++ endpoint)))
-            pure
-            uploaded
-    observed <-
-        pollUntilReadyWith
-            reachPoll
-            ("push-image: blob route for " ++ endpoint)
-            (const (pure ()))
-            (\c -> classifyStdout <$> liftLeaf c localContext (blobHeadLeaf headUrl))
-            cfg
-    raw <-
-        either
-            (const (die ("push-image: the registry did not answer a blob HEAD at " ++ endpoint)))
-            pure
-            observed
-    observation <-
-        either
-            (\reason -> die ("push-image: could not read the blob-route answer: " ++ reason))
-            pure
-            (parseBlobRouteAnswer plan raw)
-    either
-        (\err -> die ("push-image: refusing to push — " ++ show err))
-        pure
-        (settleBlobRoute plan observation)
+            (settleBlobRoute plan observation)
   where
     classifyExit (Right (ExitSuccess, _, _)) = ProbeReady ()
     classifyExit _ = NotReady "the canary upload has not succeeded"
     classifyStdout (Right (ExitSuccess, out, _)) = ProbeReady out
     classifyStdout _ = NotReady "the blob HEAD has not answered"
+    classifyUploadStep (Right (ExitSuccess, out, _))
+        | maybe False (>= 500) (responseStatus out) = NotReady "the registry answered a 5xx; retrying"
+        | otherwise = ProbeReady out
+    classifyUploadStep _ = NotReady "the blob upload step has not answered"
+
+{- | Append the @digest@ parameter to an upload @Location@, joining with @?@ when the URL carries
+no query yet and @&@ when it does (@registry:2@ always sends one; the API does not promise it).
+Pure, so it is unit-tested.
+-}
+withDigestQuery :: String -> String -> String
+withDigestQuery location digest =
+    location ++ (if '?' `elem` location then "&" else "?") ++ "digest=" ++ digest
+
+{- | The HTTP status code of the first status line in a @curl -D -@ header dump, so a 5xx from
+the registry is retried as not-ready rather than read for a @Location@ it does not carry. Pure,
+so it is unit-tested.
+-}
+responseStatus :: String -> Maybe Int
+responseStatus headers =
+    case [code | line <- lines headers, ("HTTP/" : rest) <- [words' line], Just code <- [statusOf rest]] of
+        [] -> Nothing
+        codes -> Just (last codes)
+  where
+    words' line = case break (== ' ') (dropWhile isSpace line) of
+        (proto, remainder) | "HTTP/" `isPrefixOf` proto -> "HTTP/" : words remainder
+        _ -> []
+    statusOf (code : _) | length code == 3, all isDigit code = Just (read code)
+    statusOf _ = Nothing
 
 {- | Extract the upload session URL from the @POST@ response headers.
 
@@ -2327,47 +2408,28 @@ uploadSessionUrl endpoint headers =
             _ -> Nothing
         _ -> Nothing
 
-{- | Parse @curl -w "%{http_code} %{redirect_url}"@ into the typed observation.
-
-An empty redirect field means the registry served the blob itself; a non-empty
-one is a @Location@, and its scope is the store's, because that is the only
-place this registry can redirect to. Pure, so it is unit-tested.
--}
-parseBlobRouteAnswer :: RegistryPlan 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service -> String -> Either String BlobRouteObservation
-parseBlobRouteAnswer plan raw = case words raw of
-    [] -> Left ("empty answer: " ++ show raw)
-    (statusText : rest) -> case reads statusText of
-        [(status, "")] ->
-            Right
-                BlobRouteObservation
-                    { observedProbe = BlobHeadProbe (T.pack canaryBlobDigest)
-                    , observedService = exposureService exposure
-                    , observedPort = exposurePort exposure
-                    , observedRuntimeIdentity = exposureRuntimeIdentity exposure
-                    , observedStatus = status
-                    , observedRedirect = case filter (not . null) rest of
-                        [] -> Nothing
-                        (location : _) ->
-                            Just (T.pack location, endpointScope (registryPlanStore plan))
-                    , observedRevision = registryPlanRevision plan
-                    }
-        _ -> Left ("unparseable status in " ++ show raw)
-  where
-    exposure = registryPlanExposure plan
-
 {- | Retry @docker push@ **only** for the transient registry class
 ('isTransientPushError'); a non-transient failure dies immediately with the
 registry's full diagnostics rather than burning the retry budget on a deterministic
-error. Bounded by @n@ attempts with a five-second backoff; the last attempt is a
-plain 'runOrDie'.
+error. The retries are bounded by the policy-bounded poll ('pushPoll'), not a counter; when
+the budget is spent the poll's @PollTimeout@ is rendered by 'renderPollError' after the cluster
+diagnostics, and there is no final unclassified 'runOrDie'.
 
-It consumes the 'ReadyBlobRoute', so a push cannot be attempted for a registry
-whose blob delivery has not been proved to work from this client.
+It consumes the 'ReadyBlobRoute' and checks it against the plan it pushes through, so a
+push cannot be attempted for a registry whose blob delivery has not been proved to work
+from this client, or for a replacement plan the route was not settled for.
 -}
-pushImageBlob :: ReadyBlobRoute 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service -> HostConfig -> String -> IO ()
-pushImageBlob _route cfg ref = do
+pushImageBlob ::
+    RegistryPlan 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service ->
+    ReadyBlobRoute 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service ->
+    HostConfig ->
+    FilePath ->
+    String ->
+    IO ()
+pushImageBlob plan route cfg kubeconfig ref = do
+    either (\e -> die ("push-image: the blob route was settled for a different plan: " ++ show e)) pure (readyBlobRouteFor plan route)
     outcome <- pollUntilReadyWith pushPoll "push-image" backoffNote pushProbe cfg
-    either (\e -> dumpPushDiagnostics cfg >> die (renderPollError e)) emitProgress outcome
+    either (\e -> dumpPushDiagnostics cfg kubeconfig >> die (renderPollError e)) emitProgress outcome
   where
     -- The 'push-image' label is prepended to a 'Failed' message by 'pollStep', so
     -- the rendered non-transient / could-not-run errors read exactly as before.
@@ -2385,28 +2447,36 @@ pushImageBlob _route cfg ref = do
     backoffNote _ = putStrLn "push-image: transient registry error; retrying after backoff"
     emitProgress out = unless (null out) (putStr out)
 
-{- | TEMP DIAGNOSTIC (the worked-demo phase): on a push failure, dump the in-cluster
+{- | DIAGNOSTIC: on a push failure, dump the in-cluster
 registry/object-store pod state and logs so the generic "unknown error" the registry
 returns is backed by its real cause.
 -}
-dumpPushDiagnostics :: HostConfig -> IO ()
-dumpPushDiagnostics cfg = do
+dumpPushDiagnostics :: HostConfig -> FilePath -> IO ()
+dumpPushDiagnostics cfg kubeconfig = do
     putStrLn "push-image: DIAGNOSTIC — in-cluster registry/object-store state and logs:"
-    mapM_ dump probes
+    mapM_ dump (pushDiagnosticProbes kubeconfig)
   where
-    probes =
-        [ ("get pods", ["get", "pods", "-o", "wide"])
-        , ("describe registry", ["describe", "pod", "-l", "app=registry"])
-        , ("registry logs", ["logs", "-l", "app=registry", "--tail=100"])
-        , ("object-store logs", ["logs", "-l", "app=object-store", "--tail=60"])
-        , ("df on registry", ["exec", "deploy/registry", "--", "df", "-h"])
-        ]
     dump (label, args) = do
         putStrLn ("--- kubectl " ++ label ++ " ---")
         result <- runToolWithStdin cfg Kubectl args ""
         case result of
             Right (_, out, err) -> putStr out >> putStr err
             Left e -> putStrLn ("(kubectl failed: " ++ e ++ ")")
+
+{- | The diagnostic @kubectl@ argument vectors, each addressed to the demo cluster's own
+kubeconfig so a push failure never reads another cluster's state. Pure, so it is unit-tested.
+-}
+pushDiagnosticProbes :: FilePath -> [(String, [String])]
+pushDiagnosticProbes kubeconfig =
+    [ (label, kubectlWith kubeconfig args)
+    | (label, args) <-
+        [ ("get pods", ["get", "pods", "-o", "wide"])
+        , ("describe registry", ["describe", "pod", "-l", "app=registry"])
+        , ("registry logs", ["logs", "-l", "app=registry", "--tail=100"])
+        , ("object-store logs", ["logs", "-l", "app=object-store", "--tail=60"])
+        , ("df on registry", ["exec", "deploy/registry", "--", "df", "-h"])
+        ]
+    ]
 
 {- | Render the service projection from the actual validated parent topology.
 This replaces the chart's former hand-written Lima-only context: Incus, WSL2,
@@ -2483,18 +2553,19 @@ declaredHostAcceleratorStep cfg =
 
 declaredChartStep :: ProjectConfig configScope -> StepFrame -> Step
 declaredChartStep cfg frame =
-    Step.declaresChartWorkloadResource
-        artifact
-        release
-        namespace
-        (sha256Bytes values)
-        image
-        workloadKey
-        workloadDigest
-        serviceFrame
-        "web"
-        ["deployment:" <> release <> "-web", "network-listen", "durable-store"]
-        (deployChartStep "deploy the web service chart pod (NodePort 30080)" frame (changed (deployChartAction cfg)))
+    Step.declaresEffectPreflight pendingReconcileEffects $
+        Step.declaresChartWorkloadResource
+            artifact
+            release
+            namespace
+            (sha256Bytes values)
+            image
+            workloadKey
+            workloadDigest
+            serviceFrame
+            "web"
+            ["deployment:" <> release <> "-web", "network-listen", "durable-store"]
+            (deployChartStep "deploy the web service chart pod (NodePort 30080)" frame (changed (deployChartAction cfg)))
   where
     values = chartValues cfg
     release = "hostbootstrap-demo"
@@ -2528,9 +2599,9 @@ chartValues cfg =
             <> map ("  " <>) (T.lines serviceConfig)
     rootContext = context cfg
     (serviceConfig, serviceFrame) = renderServiceConfigForContext cfg rootContext
-    WebServiceConfig publicPortValue acceleratorPortValue = either (error . ("chart values: " <>)) id (validatedWebServiceConfigForContext cfg rootContext)
-    publicPort = portNat publicPortValue
-    ingress = acceleratorIngressPlan (acceleratorPlacementForContext rootContext) (fromIntegral (portNat acceleratorPortValue)) 30081
+    WebServiceConfig publicPortRole acceleratorPortRole = either (error . ("chart values: " <>)) id (validatedWebServiceConfigForContext cfg rootContext)
+    publicPort = portNumber (publicPortValue publicPortRole)
+    ingress = acceleratorIngressPlan (acceleratorPlacementForContext rootContext) (fromIntegral (portNumber (acceleratorPortValue acceleratorPortRole))) 30081
 
 sha256Bytes :: BS.ByteString -> T.Text
 sha256Bytes bytes = "sha256:" <> T.pack (show (Hash.hash bytes :: Hash.Digest Hash.SHA256))
@@ -2586,7 +2657,7 @@ prepareDemoServiceActivationFor projectCfg execution binaryDigest rolloutRevisio
     let serviceCfgWire = fst (renderActivationConfig projectCfg)
         activationRoot = profileDataPath (clusterProfileOf projectCfg) sourceRoot </> "activation" </> "revisions"
     withProductionProjectCodec @ProjectConfig @() $ \baseCodec ->
-        withFinalizedServiceRegistry ProductionScope baseCodec demoServices $ \codec registry -> do
+        withFinalizedServiceRegistry baseCodec demoServices $ \codec registry -> do
             serviceCfg <- decodeProjectCodecWithSettings codec Dhall.defaultInputSettings serviceCfgWire
             let selected =
                     withSelectedServiceProgram
@@ -2604,7 +2675,9 @@ prepareDemoServiceActivationFor projectCfg execution binaryDigest rolloutRevisio
             (serviceName, roleWireText, permittedEffects, roleDraftDigest) <- either die pure selected
             let roleWire = TextEncoding.encodeUtf8 roleWireText
             manifest <-
-                either (die . activationErrorMessage) pure
+                either
+                    (die . activationErrorMessage)
+                    pure
                     ( activationManifest
                         ( ActivationManifestInput
                             { manifestInputScope = "Production"
@@ -2676,7 +2749,21 @@ withDemoServiceExposure ::
     T.Text ->
     (forall clusterId service. Exposure 'HostLocal scope planId clusterId service -> IO result) ->
     IO result
-withDemoServiceExposure projectCfg execution noncePrefix service consume = do
+withDemoServiceExposure projectCfg execution noncePrefix service consume =
+    withDemoResolvedExposure projectCfg execution noncePrefix service (consume . resolvedHostExposure)
+
+{- | Run the backend's relay inspection and hand the exact 'ResolvedExposure' to the
+consumer. Every call inspects afresh, so a probe can be observed against the relay
+that answers it rather than against the inspection its plan was built from.
+-}
+withDemoResolvedExposure ::
+    ProjectConfig configScope ->
+    StepExecution scope planId ->
+    T.Text ->
+    T.Text ->
+    (forall clusterId service. ResolvedExposure scope planId clusterId service -> IO result) ->
+    IO result
+withDemoResolvedExposure projectCfg execution noncePrefix service consume = do
     gate <- stepExecutionPreparedGate execution >>= maybe (die (T.unpack noncePrefix ++ ": the exact cluster dependency gate is absent")) pure
     let scopeCommitment = case clusterProfileRunKey (clusterProfileOf projectCfg) of
             Nothing -> "production"
@@ -2687,7 +2774,7 @@ withDemoServiceExposure projectCfg execution noncePrefix service consume = do
         opened =
             withNodeResourceOfKind execution ClusterResourceKind "core:deploy-kind" $ \cluster -> do
                 fresh <- withFreshClusterRuntimeDependency execution scopeCommitment cluster "core:deploy-kind" route now nonce $ \_readiness resolved ->
-                    withResolvedExposure service resolved (consume . resolvedHostExposure)
+                    withResolvedExposure service resolved consume
                 pure (join fresh)
     action <- either (die . show) pure opened
     join (action >>= either (die . show) pure)
@@ -2737,7 +2824,7 @@ deployAcceleratorDaemonAction stepCfg execution = demoConfigContext stepCfg Cont
         kubeconfig = demoClusterKubeconfigPath projectCfg ctx
     _ <- either die pure (configuredServiceVariant daemonProjectCfg)
     activationRevision <- prepareDemoServiceActivation daemonProjectCfg execution
-    runOrDieStdin cfg Kubectl (kubectlWith kubeconfig ["apply", "-f", "-"]) (acceleratorDaemonManifest gpuDaemon frame (T.unpack activationRevision) daemonConfig (portNat acceleratorServicePort))
+    runOrDieStdin cfg Kubectl (kubectlWith kubeconfig ["apply", "-f", "-"]) (acceleratorDaemonManifest gpuDaemon frame (T.unpack activationRevision) daemonConfig (fromIntegral (portNumber (acceleratorPortValue acceleratorServicePort))))
     pollRolloutOrDie
         cfg
         rolloutPoll
@@ -2828,6 +2915,8 @@ acceleratorDaemonManifest gpuDaemon frame activationRevision daemonConfig accele
             , "              value: /usr/local/bin/hostbootstrap-demo.activation.pub"
             , "            - name: HOSTBOOTSTRAP_AUTHORITY_STORE"
             , "              value: /run/hostbootstrap/authority"
+            , "            - name: HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT"
+            , "              value: /var/lib/hostbootstrap-demo-data"
             , "            - name: HOSTBOOTSTRAP_POD_UID"
             , "              valueFrom:"
             , "                fieldRef:"
@@ -2944,7 +3033,7 @@ withHostAcceleratorExposure projectCfg execution consume = do
         ProviderWsl2 -> do
             putStrLn "accelerator-daemon: probing the WSL2 cluster exposure"
             attempted <-
-                try
+                trySynchronous
                     ( observeShippedClusterExposureAt
                         cfg
                         self
@@ -2952,8 +3041,7 @@ withHostAcceleratorExposure projectCfg execution consume = do
                         stateDirectory
                         cluster
                         "accelerator"
-                    ) ::
-                    IO (Either SomeException (Either T.Text Int))
+                    )
             observed <-
                 either
                     (die . ("accelerator-daemon: WSL2 cluster exposure probe raised an exception: " ++) . displayException)
@@ -3120,17 +3208,18 @@ startHostAcceleratorDaemonAction stepCfg execution
                                             case (removed, removedReady, waited) of
                                                 (Right (), Right (), Right (Just _)) -> liftDetachedIO (releaseHostAcceleratorDaemon session)
                                                 _ ->
-                                                    liftDetachedIO $ ioError
-                                                        ( userError
-                                                            ( "accelerator-daemon: could not prove cleanup of an untracked daemon; preserving lifecycle ownership (pid cleanup="
-                                                                ++ show removed
-                                                                ++ ", readiness cleanup="
-                                                                ++ show removedReady
-                                                                ++ ", process exit="
-                                                                ++ show waited
-                                                                ++ ")"
+                                                    liftDetachedIO $
+                                                        ioError
+                                                            ( userError
+                                                                ( "accelerator-daemon: could not prove cleanup of an untracked daemon; preserving lifecycle ownership (pid cleanup="
+                                                                    ++ show removed
+                                                                    ++ ", readiness cleanup="
+                                                                    ++ show removedReady
+                                                                    ++ ", process exit="
+                                                                    ++ show waited
+                                                                    ++ ")"
+                                                                )
                                                             )
-                                                        )
                                     mpid <- detachedChildPid child `onDetachedException` abortUntracked
                                     case mpid of
                                         Nothing -> do
@@ -3139,16 +3228,18 @@ startHostAcceleratorDaemonAction stepCfg execution
                                         Just pid -> do
                                             liftDetachedIO (restore (writeFile pidPath (show pid ++ "\n")))
                                                 `onDetachedException` abortUntracked
-                                            readiness <- liftDetachedIO $
-                                                restore (waitForHostAcceleratorDaemonReady cfg (show pid) daemonExe readyPath hostDaemonReadyAttempts)
-                                                    `onException` abortTracked
+                                            readiness <-
+                                                liftDetachedIO $
+                                                    restore (waitForHostAcceleratorDaemonReady cfg (show pid) daemonExe readyPath hostDaemonReadyAttempts)
+                                                        `onException` abortTracked
                                             case readiness of
                                                 Left err -> do
                                                     retained <- detachedChildOutput child
                                                     liftDetachedIO (abortTracked >> die (err ++ renderRetainedDaemonOutput retained))
-                                                Right () -> liftDetachedIO $
-                                                    restore (putStrLn ("accelerator-daemon: host daemon ready at " ++ endpoint ++ " (pid " ++ show pid ++ ")"))
-                                                        `onException` abortTracked
+                                                Right () ->
+                                                    liftDetachedIO $
+                                                        restore (putStrLn ("accelerator-daemon: host daemon ready at " ++ endpoint ++ " (pid " ++ show pid ++ ")"))
+                                                            `onException` abortTracked
                                 case launched of
                                     Right () -> pure ()
                                     Left err -> do
@@ -3649,7 +3740,12 @@ demoTestSafety :: IO (Either String ())
 demoTestSafety = do
     cfg <- resolveHostConfig
     root <- getCurrentDirectory
-    -- The running-cluster precondition keys off the cwd-rooted production plan.
+    demoTestSafetyWith cfg root
+
+-- | The harness safety check over a given host configuration and project root.
+demoTestSafetyWith :: HostConfig -> FilePath -> IO (Either String ())
+demoTestSafetyWith cfg root = do
+    -- The running-cluster precondition keys off the root's production plan.
     let prodPlan
             | substrateName (hcSubstrate cfg) == LinuxGpu = resolvePlanWithDriver demoProject root Production NvkindDriver
             | otherwise = resolvePlan demoProject root Production
@@ -3719,16 +3815,39 @@ discoverDirectDockerHostDataPath cfg projectCfg =
 discoverDirectDockerHostDataPathAt :: HostConfig -> ClusterProfile -> FilePath -> IO FilePath
 discoverDirectDockerHostDataPathAt cfg profile root = do
     let destinationPath = guestProfileDataPath profile root
-        template = "{{range .Mounts}}{{if eq .Destination " ++ show destinationPath ++ "}}{{println .Source}}{{end}}{{end}}"
+        template = "{{json .Mounts}}"
     listed <- runTool cfg Docker ["ps", "--format", "{{.ID}}"]
     candidates <- either die pure (directContainerCandidates listed)
     observations <- mapM (\containerId -> runTool cfg Docker ["inspect", "--format", template, containerId]) candidates
-    sources <- either die pure (traverse directContainerMountObservation observations)
-    either die pure (directDurableMountSource profile destinationPath (Right (ExitSuccess, concat sources, "")))
+    sources <- either die pure (traverse (\observed -> directContainerMountObservation observed >>= directContainerMountSources destinationPath) observations)
+    either die pure (directDurableMountSource profile destinationPath (Right (ExitSuccess, unlines (concat sources), "")))
+
+{- | Select, in Haskell, every source Docker reports for the exact destination
+from one container's JSON mount list, so a destination that is not ASCII
+matches the same way it was written. A departed container yields no output.
+-}
+directContainerMountSources :: FilePath -> String -> Either String [FilePath]
+directContainerMountSources destinationPath raw
+    | all isSpace raw = Right []
+    | otherwise = case Aeson.eitherDecodeStrict (TextEncoding.encodeUtf8 (T.pack raw)) of
+        Left failure -> Left ("direct nvkind durable bind: Docker reported a malformed mount list: " ++ failure)
+        Right Aeson.Null -> Right []
+        Right (Aeson.Array mounts) -> concat <$> traverse mountSource (Foldable.toList mounts)
+        Right _ -> Left "direct nvkind durable bind: Docker reported a mount list that is not an array"
+  where
+    mountSource (Aeson.Object fields) = case (KeyMap.lookup "Destination" fields, KeyMap.lookup "Source" fields) of
+        (Just (Aeson.String mountDestination), Just (Aeson.String mountSourcePath))
+            | T.unpack mountDestination == destinationPath -> Right [T.unpack mountSourcePath]
+            | otherwise -> Right []
+        (Just (Aeson.String _), _) -> Right []
+        _ -> Left "direct nvkind durable bind: Docker reported a mount without a destination"
+    mountSource _ = Left "direct nvkind durable bind: Docker reported a mount that is not an object"
 
 directContainerMountObservation :: Either String (ExitCode, String, String) -> Either String String
 directContainerMountObservation observed = case observed of
     Left failure -> Left ("direct nvkind durable bind: Docker inspect failed: " ++ failure)
+    -- A container that exited between Docker's listing and its inspection has no mount to report.
+    Right (ExitFailure _, _, err) | "No such object" `isInfixOf` err -> Right ""
     Right (ExitFailure n, _, err) ->
         Left ("direct nvkind durable bind: Docker inspect exited " ++ show n ++ ": " ++ err)
     Right (ExitSuccess, out, _) -> Right out
@@ -3845,6 +3964,19 @@ verifyHarnessTeardown profile = do
         )
         (providerExistsProbe provider)
 
+{- | A refusal of the harness host teardown check, carrying the reason it names. The
+check raises it as a value so a caller can tell "lifecycle operation remains active",
+"ownership remains", "PID remains" and "cannot inspect" apart.
+-}
+newtype HostTeardownRefusal = HostTeardownRefusal String
+    deriving (Eq, Show)
+
+instance Exception HostTeardownRefusal
+
+-- | The harness host teardown check as a value: the first refusal, or success.
+harnessHostArtifactsRefusal :: FilePath -> Maybe FilePath -> IO (Either HostTeardownRefusal ())
+harnessHostArtifactsRefusal root windowsHome = try (checkHarnessHostArtifacts root windowsHome)
+
 {- | Assert absence through the same protected state the host lifecycle owns.
 
 The optional home names the Windows wall's user profile; other hosts have no
@@ -3853,14 +3985,24 @@ record, or failed observation refuses the teardown proof. Existing scaffolding
 and a released wall's monotonic fence do not mean a resource remains owned.
 -}
 verifyHarnessHostArtifacts :: FilePath -> Maybe FilePath -> IO ()
-verifyHarnessHostArtifacts root windowsHome = do
+verifyHarnessHostArtifacts root windowsHome =
+    harnessHostArtifactsRefusal root windowsHome >>= either (\(HostTeardownRefusal reason) -> die reason) pure
+
+checkHarnessHostArtifacts :: FilePath -> Maybe FilePath -> IO ()
+checkHarnessHostArtifacts root windowsHome = do
     let ctx = Context.hostOrchestratorContext (T.pack demoProject) (T.pack demoProject) (T.pack root)
         assertNoPid = do
             present <- pathPresent (hostAcceleratorDaemonPath ctx "accelerator.pid")
-            when present (die "test teardown: host accelerator daemon PID remains after project destroy")
+            when present (refuse "test teardown: host accelerator daemon PID remains after project destroy")
     daemonStorePresent <- pathPresent (hostAcceleratorDaemonDir ctx </> ".claims")
     if daemonStorePresent
-        then withHostAcceleratorDaemonStore ctx $ \store ->
+        then do
+            opened <- openProtectedStore (hostAcceleratorDaemonDir ctx </> ".claims")
+            store <-
+                either
+                    (refuse . ("test teardown: cannot inspect host accelerator daemon: " ++) . T.unpack . protectedErrorMessage)
+                    pure
+                    opened
             assertReleased "host accelerator daemon" store $ \session -> do
                 assertNoPid
                 hostAcceleratorDaemonOwned session
@@ -3874,7 +4016,7 @@ verifyHarnessHostArtifacts root windowsHome = do
                 opened <- openProtectedStore stateDirectory
                 store <-
                     either
-                        ( die
+                        ( refuse
                             . ("test teardown: cannot inspect the global WSL2 wall: " ++)
                             . show
                             . HostWallJournalFailure
@@ -3885,8 +4027,9 @@ verifyHarnessHostArtifacts root windowsHome = do
                         opened
                 assertReleased "global WSL2 wall" store $ \session -> do
                     observed <- hostWallOwnershipPresent session
-                    either (die . T.unpack . protectedErrorMessage) pure observed
+                    either (refuse . T.unpack . protectedErrorMessage) pure observed
   where
+    refuse = throwIO . HostTeardownRefusal
     pathPresent path = do
         observed <- tryIOError (getPermissions path)
         case observed of
@@ -3902,9 +4045,9 @@ verifyHarnessHostArtifacts root windowsHome = do
     assertReleased resource store observe = do
         entered <- tryProtectedEntry store (\session -> Right <$> observe session)
         case entered of
-            Left failure -> die ("test teardown: cannot inspect " ++ resource ++ ": " ++ T.unpack (protectedErrorMessage failure))
-            Right Nothing -> die ("test teardown: " ++ resource ++ " lifecycle operation remains active after project destroy")
-            Right (Just True) -> die ("test teardown: " ++ resource ++ " ownership remains after project destroy")
+            Left failure -> refuse ("test teardown: cannot inspect " ++ resource ++ ": " ++ T.unpack (protectedErrorMessage failure))
+            Right Nothing -> refuse ("test teardown: " ++ resource ++ " lifecycle operation remains active after project destroy")
+            Right (Just True) -> refuse ("test teardown: " ++ resource ++ " ownership remains after project destroy")
             Right (Just False) -> pure ()
 
 {- | The per-case assertions against the live persistent stack @project up@ brought
@@ -3912,23 +4055,23 @@ up. Every case runs where the NodePort is published: the Direct host or the
 provider guest, reached through the same lift (§ U). The assertion environment
 also carries the run's durable root projected into that frame.
 -}
-demoAssert :: CaseEnv -> Case -> IO CaseResult
+demoAssert :: CaseEnv -> Case -> IO AssertionVerdict
 demoAssert (CaseEnv phase cfg frame expectedMessage node durableRoot) c = case caseIdText (caseId c) of
     "pristine-bootstrap" -> assertReachable cfg frame node 30080 "/api/budget" "the in-cluster webservice"
     "web-build" -> assertReachable cfg frame node 30080 "/app.js" "the esbuild SPA bundle"
     "e2e-tabs" -> assertE2EInVM cfg frame node expectedMessage
     "registry-persistence" -> assertRegistrySurvivesRestart cfg frame node
     "durable-readback" -> assertDurableReadback phase cfg frame node durableRoot
-    other -> pure (Fail ("unknown demo case: " ++ T.unpack other))
+    other -> pure (AssertionFail ("unknown demo case: " ++ T.unpack other))
 
 {- | Reachability assertion: poll the endpoint from @frame@ (the VM frame, where
 the NodePort lives) via the lifted 'reachLeaf' probe, passing when it answers.
 -}
-assertReachable :: HostConfig -> LiftContext -> String -> Int -> String -> String -> IO CaseResult
+assertReachable :: HostConfig -> LiftContext -> String -> Int -> String -> String -> IO AssertionVerdict
 assertReachable cfg frame node port path what = do
     let url = "http://" ++ node ++ ":" ++ show port ++ path
     ok <- waitClusterServiceReachable cfg frame url 12
-    pure (if ok then Pass else Fail (what ++ " was not reachable at " ++ url))
+    pure (if ok then AssertionPass else AssertionFail (what ++ " was not reachable at " ++ url))
 
 waitClusterServiceReachable :: HostConfig -> LiftContext -> String -> Int -> IO Bool
 waitClusterServiceReachable cfg frame url attempts =
@@ -3951,37 +4094,43 @@ polymorphic spec asserts the SPA's @#message@ element renders the config-driven
 message for this variant. Captures the result rather than dying, so a failure is a
 case 'Fail' (not a crashed matrix).
 -}
-assertE2EInVM :: HostConfig -> LiftContext -> String -> T.Text -> IO CaseResult
+assertE2EInVM :: HostConfig -> LiftContext -> String -> T.Text -> IO AssertionVerdict
 assertE2EInVM cfg frame node expectedMessage = do
     expectation <- resolveAcceleratorE2E cfg frame node
     case expectation of
-        Left failMsg -> pure (Fail failMsg)
+        Left failMsg -> pure (AssertionFail failMsg)
         Right mBackend -> do
-            let acceleratorEnv = case mBackend of
-                    Nothing -> ""
-                    Just backend -> " -e EXPECTED_ACCELERATOR_BACKEND=" ++ shellQuoteArg (T.unpack backend)
-                script =
-                    "docker run --rm --network kind --entrypoint sh -e BASE_URL=http://"
-                        ++ node
-                        ++ ":30080 -e EXPECTED_MESSAGE="
-                        ++ shellQuoteArg (T.unpack expectedMessage)
-                        ++ acceleratorEnv
-                        ++ " -e NODE_PATH="
-                        ++ baseNodeModulesPath
-                        ++ " "
-                        ++ demoProjectImage
-                        ++ " -lc 'cd /workspace/demo/playwright && playwright test'"
-            result <- liftLeaf cfg frame (RawCmd "bash" ["-lc", script])
+            result <- liftLeaf cfg frame (RawCmd "docker" (e2eDockerArgs node expectedMessage mBackend))
             pure $ case result of
-                Right (ExitSuccess, _, _) -> Pass
-                Right (ExitFailure n, out, err) -> Fail ("e2e failed (exit " ++ show n ++ "):\n" ++ boundedDiagnostic (err ++ out))
-                Left err -> Fail ("e2e: " ++ err)
+                Right (ExitSuccess, _, _) -> AssertionPass
+                Right (ExitFailure n, out, err) -> AssertionFail ("e2e failed (exit " ++ show n ++ "):\n" ++ boundedDiagnostic (err ++ out))
+                Left err -> AssertionFail ("e2e: " ++ err)
   where
     boundedDiagnostic output =
         let meaningful = dropWhile isSpace output
          in if null meaningful
                 then "(no subprocess output)"
                 else reverse (take 4000 (reverse meaningful))
+
+{- | The Playwright e2e as one @docker run@ argument vector: no shell, each value its own argument,
+so no quoting is needed. Pure, so it is asserted by value.
+-}
+e2eDockerArgs :: String -> T.Text -> Maybe T.Text -> [String]
+e2eDockerArgs node expectedMessage mBackend =
+    ["run", "--rm", "--network", "kind", "--entrypoint", "sh"]
+        ++ ["-e", "BASE_URL=http://" ++ node ++ ":30080"]
+        ++ ["-e", "EXPECTED_MESSAGE=" ++ T.unpack expectedMessage]
+        ++ maybe [] (\backend -> ["-e", "EXPECTED_ACCELERATOR_BACKEND=" ++ T.unpack backend]) mBackend
+        ++ ["-e", "NODE_PATH=" ++ baseNodeModulesPath]
+        ++ [demoProjectImage, "-lc", "cd /workspace/demo/playwright && playwright test"]
+
+-- | Delete the registry pod inside the kind node so it restarts from the durable store.
+registryRestartArgs :: String -> [String]
+registryRestartArgs node = ["exec", node, "kubectl", "delete", "pod", "-l", "app=registry", "--wait=true"]
+
+-- | Wait for the restarted registry Deployment to roll out again.
+registryRolloutArgs :: String -> [String]
+registryRolloutArgs node = ["exec", node, "kubectl", "rollout", "status", "deployment/registry", "--timeout=120s"]
 
 {- | Resolve the accelerator e2e expectation for the detected substrate, folded
 into the same VM frame the e2e runs in. A lane WITH a daemon backend must have a
@@ -4031,100 +4180,106 @@ the blobs from the bucket and it stays 200. Reuses the VM-frame lift so the prob
 the @kubectl@ restart both run where the NodePort is published. Runs last in the case
 matrix and leaves a healthy registry pod (it waits the new rollout Ready).
 -}
-assertRegistrySurvivesRestart :: HostConfig -> LiftContext -> String -> IO CaseResult
+assertRegistrySurvivesRestart :: HostConfig -> LiftContext -> String -> IO AssertionVerdict
 assertRegistrySurvivesRestart cfg frame node = do
     let tagsUrl = "http://" ++ node ++ ":30500/v2/library/hostbootstrap-demo/tags/list"
-        restart =
-            "docker exec "
-                ++ node
-                ++ " kubectl delete pod -l app=registry --wait=true"
-                ++ " && docker exec "
-                ++ node
-                ++ " kubectl rollout status deployment/registry --timeout=120s"
     before <- waitClusterServiceReachable cfg frame tagsUrl 6
     if not before
-        then pure (Fail ("registry-persistence: pushed image not present before restart at " ++ tagsUrl))
+        then pure (AssertionFail ("registry-persistence: pushed image not present before restart at " ++ tagsUrl))
         else do
-            _ <- liftLeaf cfg frame (RawCmd "bash" ["-lc", restart])
+            deleted <- liftLeaf cfg frame (RawCmd "docker" (registryRestartArgs node))
+            case deleted of
+                Right (ExitSuccess, _, _) -> void (liftLeaf cfg frame (RawCmd "docker" (registryRolloutArgs node)))
+                _ -> pure ()
             after <- waitClusterServiceReachable cfg frame tagsUrl 24
             pure $
                 if after
-                    then Pass
-                    else Fail "registry-persistence: the pushed image was LOST after a registry pod restart (storage is not durable)"
+                    then AssertionPass
+                    else AssertionFail "registry-persistence: the pushed image was LOST after a registry pod restart (storage is not durable)"
 
 {- | Write and read the marker through the live service's plan-owned durable
 root. The assertion remains lifecycle-free: it proves the configured case and
 leaves the later same-run destroy/recreate acceptance cycle to the harness
 engine that owns lifecycle interpretation.
 -}
-assertDurableReadback :: AssertionPhase -> HostConfig -> LiftContext -> String -> FilePath -> IO CaseResult
+assertDurableReadback :: AssertionPhase -> HostConfig -> LiftContext -> String -> FilePath -> IO AssertionVerdict
 assertDurableReadback phase cfg frame node durableRoot = do
-    let url = "http://" ++ node ++ ":30080/api/durable/marker"
-        marker = "hostbootstrap-destroy-up-v1"
-        webRoot = durableRoot Posix.</> "web"
-        markerPath = webRoot Posix.</> "marker"
-        request = case phase of
-            BeforeRestart ->
-                "docker run --rm --network kind --entrypoint curl "
-                    ++ demoProjectImage
-                    ++ " --fail --silent --show-error -X POST "
-                    ++ shellQuoteArg url
-                    ++ " >/dev/null && "
-            AfterRestart -> ""
-        script =
-            request
-                ++ "test \"$(docker run --rm --network kind --entrypoint curl "
-                ++ demoProjectImage
-                ++ " --fail --silent --show-error "
-                ++ shellQuoteArg url
-                ++ ")\" = "
-                ++ shellQuoteArg marker
-                ++ " && test \"$(cat "
-                ++ shellQuoteArg markerPath
-                ++ ")\" = "
-                ++ shellQuoteArg marker
-        diagnostics =
-            "status=$?; printf '%s\\n' 'durable-readback diagnostics:' >&2; "
-                ++ "printf 'durable-root=' >&2; readlink -f "
-                ++ shellQuoteArg durableRoot
-                ++ " >&2 || true; "
-                ++ "ls -ld "
-                ++ shellQuoteArg durableRoot
-                ++ " "
-                ++ shellQuoteArg webRoot
-                ++ " >&2 || true; "
-                ++ "printf 'durable-marker=' >&2; cat "
-                ++ shellQuoteArg markerPath
-                ++ " >&2 || true; "
-                ++ "docker exec "
-                ++ shellQuoteArg node
-                ++ " sh -lc "
-                ++ shellQuoteArg
-                    ( "findmnt -T /var/lib/hostbootstrap-demo-data || true; "
-                        ++ "ls -ld /var/lib/hostbootstrap-demo-data /var/lib/hostbootstrap-demo-data/web || true; "
-                        ++ "printf 'node-marker='; cat /var/lib/hostbootstrap-demo-data/web/marker || true"
-                    )
-                ++ " >&2 || true; "
-                ++ "docker exec "
-                ++ shellQuoteArg node
-                ++ " kubectl get pods -o wide >&2 || true; "
-                ++ "docker exec "
-                ++ shellQuoteArg node
-                ++ " kubectl exec deployment/hostbootstrap-demo-web -- sh -lc "
-                ++ shellQuoteArg
-                    ( "ls -ld /var/lib/hostbootstrap-demo-data/web || true; "
-                        ++ "printf 'pod-marker='; cat /var/lib/hostbootstrap-demo-data/web/marker || true"
-                    )
-                ++ " >&2 || true; exit \"$status\""
-        diagnosedScript = "(" ++ script ++ ") || { " ++ diagnostics ++ "; }"
-    observed <- liftLeaf cfg frame (RawCmd "bash" ["-lc", diagnosedScript])
-    pure $ case observed of
-        Right (ExitSuccess, _, _) -> Pass
-        Right (ExitFailure code, out, err) ->
-            Fail ("durable-readback: write/read failed (exit " ++ show code ++ "): " ++ bounded (err ++ out))
-        Left err -> Fail ("durable-readback: " ++ err)
+    let probes = durableReadbackProbes phase node durableRoot
+    -- Each step is one argument vector run through the one interpreter; every
+    -- comparison is done here in Haskell. Stop at the first failing step.
+    posted <- runAll (durableMarkerWrite probes)
+    case posted of
+        Left failure -> failWithDiagnostics failure
+        Right () -> do
+            served <- liftLeaf cfg frame (durableMarkerRead probes)
+            stored <- liftLeaf cfg frame (RawCmd "cat" [durableMarkerFile probes])
+            case (served, stored) of
+                (Right (ExitSuccess, servedOut, _), Right (ExitSuccess, storedOut, _))
+                    | servedOut == durableMarker && storedOut == durableMarker -> pure AssertionPass
+                    | otherwise ->
+                        failWithDiagnostics
+                            ( "marker mismatch: the service answered "
+                                ++ show (take 200 servedOut)
+                                ++ " and the durable file held "
+                                ++ show (take 200 storedOut)
+                            )
+                (Right (ExitFailure code, out, err), _) -> failWithDiagnostics ("service read failed (exit " ++ show code ++ "): " ++ bounded (err ++ out))
+                (_, Right (ExitFailure code, out, err)) -> failWithDiagnostics ("durable file read failed (exit " ++ show code ++ "): " ++ bounded (err ++ out))
+                (Left err, _) -> pure (AssertionFail ("durable-readback: " ++ err))
+                (_, Left err) -> pure (AssertionFail ("durable-readback: " ++ err))
   where
     bounded = take 1000 . dropWhile isSpace
+    runAll [] = pure (Right ())
+    runAll (step : rest) = do
+        result <- liftLeaf cfg frame step
+        case result of
+            Right (ExitSuccess, _, _) -> runAll rest
+            Right (ExitFailure code, out, err) -> pure (Left ("write failed (exit " ++ show code ++ "): " ++ bounded (err ++ out)))
+            Left err -> pure (Left err)
+    failWithDiagnostics failure = do
+        collected <- mapM (\(label, probe) -> fmap ((,) label) (liftLeaf cfg frame probe)) (durableReadbackDiagnostics node durableRoot)
+        let render (label, result) = label ++ ": " ++ either id (\(_, out, err) -> bounded (out ++ err)) result
+        pure (AssertionFail ("durable-readback: " ++ failure ++ "\n" ++ unlines (map render collected)))
+
+-- | The marker the durable readback writes before a restart and reads back after it.
+durableMarker :: String
+durableMarker = "hostbootstrap-destroy-up-v1"
+
+-- | The argument vectors of the durable readback, by phase.
+data DurableReadbackProbes = DurableReadbackProbes
+    { durableMarkerWrite :: [LiftLeaf]
+    -- ^ steps that run before the read (a POST of the marker, in the first phase only)
+    , durableMarkerRead :: LiftLeaf
+    -- ^ the GET through the live service
+    , durableMarkerFile :: FilePath
+    -- ^ the marker file under the plan-owned durable root
+    }
+
+durableReadbackProbes :: AssertionPhase -> String -> FilePath -> DurableReadbackProbes
+durableReadbackProbes phase node durableRoot =
+    DurableReadbackProbes
+        { durableMarkerWrite = case phase of
+            BeforeRestart -> [curl ["-X", "POST", url]]
+            AfterRestart -> []
+        , durableMarkerRead = curl [url]
+        , durableMarkerFile = durableRoot Posix.</> "web" Posix.</> "marker"
+        }
+  where
+    url = "http://" ++ node ++ ":30080/api/durable/marker"
+    curl rest =
+        RawCmd "docker" (["run", "--rm", "--network", "kind", "--entrypoint", "curl", demoProjectImage, "--fail", "--silent", "--show-error"] ++ rest)
+
+-- | Best-effort diagnostics for a failed readback, one labelled argument vector each.
+durableReadbackDiagnostics :: String -> FilePath -> [(String, LiftLeaf)]
+durableReadbackDiagnostics node durableRoot =
+    [ ("durable-root", RawCmd "readlink" ["-f", durableRoot])
+    , ("durable-root-listing", RawCmd "ls" ["-ld", durableRoot, durableRoot Posix.</> "web"])
+    , ("durable-marker", RawCmd "cat" [durableRoot Posix.</> "web" Posix.</> "marker"])
+    , ("node-mount", RawCmd "docker" ["exec", node, "findmnt", "-T", "/var/lib/hostbootstrap-demo-data"])
+    , ("node-marker", RawCmd "docker" ["exec", node, "cat", "/var/lib/hostbootstrap-demo-data/web/marker"])
+    , ("pods", RawCmd "docker" ["exec", node, "kubectl", "get", "pods", "-o", "wide"])
+    , ("pod-marker", RawCmd "docker" ["exec", node, "kubectl", "exec", "deployment/hostbootstrap-demo-web", "--", "cat", "/var/lib/hostbootstrap-demo-data/web/marker"])
+    ]
 
 {- | The project image carries both the served demo app and the base image's
 Playwright installation, so the e2e runner never pulls an external Playwright
@@ -4280,6 +4435,8 @@ demoServices =
     demoServiceBackend =
         ServiceBackend
             { backendServe = fmap Right . mapM_ snd
+            , backendCallDigest = \_ _ -> Nothing
+            , backendWorkDigest = \_ _ -> Nothing
             , backendCall = \_ _ -> pure (Left "the demo services declare no network-connect operation")
             , backendWork = \_ _ -> pure (Left "the demo services declare no standalone worker operation")
             }
@@ -4320,33 +4477,40 @@ lifecycle helpers below ('substrateExists' / 'runLaunch' / 'substrateWait' /
 knowledge lives in one place ('selectProviderKind').
 -}
 demoProvider :: HostConfig -> IO SubstrateProvider
-demoProvider cfg =
-    pure (selectProviderKind (providerKindForSubstrate (hcSubstrate cfg)) demoVMHandles)
+demoProvider = pure . demoProviderForHost
 
-{- | Reconcile the provider-specific post-create part of a host-path share.
-Incus probes its instance device names and adds the managed disk device only
-when absent. Lima declares its mount at create time and WSL2 already exposes the
-Windows drive, so both are no-ops here. Probe failure is ambiguous and therefore
-fails closed.
+demoProviderForHost :: HostConfig -> SubstrateProvider
+demoProviderForHost cfg =
+    selectProviderKind (providerKindForSubstrate (hcSubstrate cfg)) demoVMHandles
+
+{- | The guest command that proves a share is the live host share, per provider: the
+mount is a writable directory, the guest reads the host's nonce back, and returns its
+own; Incus additionally proves the mount is virtiofs. Pure, so each provider's command
+is asserted by value.
 -}
-reconcileDurableShare ::
-    ObservedReady VMReady -> HostConfig -> HostPathShare -> IO ()
-reconcileDurableShare _vmReady cfg share =
-    case hpsReconcile share of
-        Nothing -> pure ()
-        Just (ShareReconcile probe _ _) ->
-            foldExistsProbe
-                (throwIO (LifecycleFailure "vm up: direct host unexpectedly requested guest share reconciliation"))
-                ( \tool args _ -> do
-                    result <- runTool cfg tool args
-                    output <- case result of
-                        Right (ExitSuccess, out, _) -> pure out
-                        Right (ExitFailure n, _, err) ->
-                            die ("vm up: durable-share probe failed (exit " ++ show n ++ "): " ++ err)
-                        Left err -> die ("vm up: durable-share probe failed: " ++ err)
-                    runEffects cfg (shareReconcileEffects share output)
-                )
-                probe
+shareReadinessCommand :: ProviderKind -> FilePath -> FilePath -> FilePath -> String -> String
+shareReadinessCommand kind guestPath guestProbe guestReturn nonce = case kind of
+    ProviderIncus ->
+        identityProbe
+            ++ " && test \"$(findmnt -n -o FSTYPE --mountpoint "
+            ++ q
+            ++ ")\" = virtiofs"
+    _ -> identityProbe
+  where
+    q = shellQuoteArg guestPath
+    identityProbe =
+        "test -d "
+            ++ q
+            ++ " && test -w "
+            ++ q
+            ++ " && test \"$(cat "
+            ++ shellQuoteArg guestProbe
+            ++ ")\" = "
+            ++ shellQuoteArg nonce
+            ++ " && printf %s "
+            ++ shellQuoteArg nonce
+            ++ " > "
+            ++ shellQuoteArg guestReturn
 
 {- | Prove the durable share is the /same writable directory/ on the host and in
 the guest, then mint the 'Ready DurableShareMounted' witness the alias step requires
@@ -4373,27 +4537,7 @@ awaitDurableShareMounted _net cfg provider share =
             hostReturn = hpsHostPath share </> returnName
             guestProbe = hpsGuestPath share Posix.</> probeName
             guestReturn = hpsGuestPath share Posix.</> returnName
-            q = shellQuoteArg (hpsGuestPath share)
-            identityProbe =
-                "test -d "
-                    ++ q
-                    ++ " && test -w "
-                    ++ q
-                    ++ " && test \"$(cat "
-                    ++ shellQuoteArg guestProbe
-                    ++ ")\" = "
-                    ++ shellQuoteArg (T.unpack nonce)
-                    ++ " && printf %s "
-                    ++ shellQuoteArg (T.unpack nonce)
-                    ++ " > "
-                    ++ shellQuoteArg guestReturn
-            mountProbe = case providerKind provider of
-                ProviderIncus ->
-                    identityProbe
-                        ++ " && test \"$(findmnt -n -o FSTYPE --mountpoint "
-                        ++ q
-                        ++ ")\" = virtiofs"
-                _ -> identityProbe
+            mountProbe = shareReadinessCommand (providerKind provider) (hpsGuestPath share) guestProbe guestReturn (T.unpack nonce)
             cleanup = mapM_ removeIfExists [hostProbe, hostReturn]
         TIO.writeFile hostProbe nonce
         ( case demoGuestShellArgs provider ["bash", "-lc", mountProbe] of
@@ -4417,28 +4561,6 @@ awaitDurableShareMounted _net cfg provider share =
                         Left err -> throwIO (LifecycleFailure ("vm up: durable-share guest write was not visible on the host: " ++ show err))
             )
             `finally` cleanup
-
-{- | Reconcile the compatibility alias through the same shipped ownership row
-used by the exact Incus path.  This route remains for provider families whose
-fully indexed backend is completed by their substrate acceptance phase; it
-still records absence before publication, binds the link's kernel identity, and
-releases through the project binary rather than a guest shell classifier.
--}
-reconcileShippedDurableAlias :: ObservedReady DurableShareMounted -> HostConfig -> SubstrateProvider -> HostPathShare -> IO ()
-reconcileShippedDurableAlias _mounted cfg provider share = do
-    self <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
-    let shareTarget = hpsGuestPath share
-    spec <- either (throwIO . LifecycleFailure . show) pure (mkGuestAliasSpec durableDockerHostPath shareTarget)
-    let transaction = guestAliasOwnershipTransaction spec (ShipTakeSymbolicLink (guestAliasLinkTarget spec))
-    outcome <- shipOwnedTransaction cfg self (providerLiftContext provider) transaction
-    putStrLn ("copy-source: durable alias transaction returned " ++ show outcome)
-    case outcome of
-        Right (ShippedSymbolicLinkCreated _) ->
-            putStrLn ("vm up: owned durable alias " ++ durableDockerHostPath ++ " -> " ++ shareTarget)
-        Right (ShippedSymbolicLinkRetained _) ->
-            putStrLn ("vm up: retained owned durable alias " ++ durableDockerHostPath ++ " -> " ++ shareTarget)
-        other ->
-            throwIO (LifecycleFailure ("vm up: durable alias ownership refused: " ++ show other))
 
 demoGuestShellArgs :: SubstrateProvider -> [String] -> Either String (HostTool, [String])
 demoGuestShellArgs provider command =
@@ -4664,8 +4786,8 @@ waitDockerReady cfg provider =
             pure daemon
 
 {- | Build #3 — the project container FROM the base — gated on the @Ready DockerDaemon@
-witness so it cannot run before 'waitDockerReady' observed the in-VM daemon answering
-(pushing the build without that proof is a type error). An authenticated host Docker Hub
+observation so it is sequenced after 'waitDockerReady' observed the in-VM daemon answering
+(a non-authorizing observation, not a plan-indexed proof). An authenticated host Docker Hub
 login is forwarded on @stdin@; otherwise the base pulls anonymously.
 -}
 buildProjectImage :: ObservedReady DockerDaemon -> HostConfig -> SubstrateProvider -> Maybe RegistryAuth -> String -> IO ()
@@ -4939,23 +5061,16 @@ runVmUp root declared stepCfg execution = demoConfigContext stepCfg Context.Host
                             )
                 Nothing -> pure ()
             runExactVmProvider expected projectCfg cfg execution sp
-        _ -> do
+        ProviderWsl2 -> do
             exists <- substrateExists cfg sp
+            launch <- either (die . show) pure (planProviderProvision sp envelope (Just durableShare))
+            unless exists discloseWslShutdown
+            runEffects cfg (wallEffectsOnly (provisionEffects launch))
             if exists
-                then do
-                    putStrLn ("vm up: " ++ providerVmId sp ++ " already exists; re-applying the cordon + ensuring it is started (idempotent)")
-                    reCordon <- either (die . show) pure (planProviderProvision sp envelope (Just durableShare))
-                    runEffects cfg (wallEffectsOnly (provisionEffects reCordon))
-                    applyReconcileCordon cfg sp
-                    reboot <- either (die . show) pure (planProviderRebootReady sp)
-                    runEffectsBestEffort cfg ("vm up: starting existing " ++ providerVmId sp) (rebootStartEffects reboot)
-                else do
-                    launch <- either (die . show) pure (planProviderProvision sp envelope (Just durableShare))
-                    when (isWindows (hcSubstrate cfg)) discloseWslShutdown
-                    putStrLn ("vm up: launching " ++ providerVmId sp ++ " (cordon #1: the VM is the wall, sized to the budget)")
-                    runEffects cfg (provisionEffects launch)
-            when (providerKind sp == ProviderWsl2) $
-                runExactVmProvider expected projectCfg cfg execution sp
+                then applyReconcileCordon cfg sp
+                else runOrDie cfg Wsl wslShutdownArgs
+            runExactVmProvider expected projectCfg cfg execution sp
+        ProviderDirectHost -> die "VM provider plan: Direct has no VM to provision"
     putStrLn ("vm up: " ++ providerVmId sp ++ " is up")
 
 runCopySource :: Maybe FilePath -> Maybe Step.ShareProbeDescription -> Maybe Step.AliasProbeDescription -> ProjectConfig configScope -> StepExecution scope planId -> IO ()
@@ -4964,24 +5079,16 @@ runCopySource root declared declaredAlias stepCfg execution = demoConfigContext 
     sp <- demoProvider cfg
     projectRoot <- maybe (die "copy-source plan: canonical root is absent") pure root
     _ <- ensureProfileDataPath (clusterProfileOf projectCfg) projectRoot
-    durableShare <- either (die . ("copy-source plan: " ++)) pure
-        (admitDemoShareDescription projectCfg (providerLiftContext sp) projectRoot declared)
-    either (die . ("copy-source plan: " ++)) pure
+    durableShare <-
+        either
+            (die . ("copy-source plan: " ++))
+            pure
+            (admitDemoShareDescription projectCfg (providerLiftContext sp) projectRoot declared)
+    either
+        (die . ("copy-source plan: " ++))
+        pure
         (admitDemoAliasDescription projectCfg (providerLiftContext sp) projectRoot declaredAlias)
-    if providerKind sp `elem` [ProviderIncus, ProviderLima]
-        then runExactVmShare projectCfg cfg execution durableShare
-        else do
-            putStrLn ("copy-source: waiting for " ++ providerVmId sp ++ " to answer")
-            vmReady <- substrateWait cfg sp
-            reconcileDurableShare vmReady cfg durableShare
-            netReady <- waitVMNetwork vmReady cfg sp
-            putStrLn ("copy-source: probing durable share " ++ hpsGuestPath durableShare)
-            mounted <- awaitDurableShareMounted netReady cfg sp durableShare
-            putStrLn "copy-source: durable share is mounted and writable"
-            reconcileShippedDurableAlias mounted cfg sp durableShare
-            putStrLn "copy-source: durable alias ownership settled"
-            when (providerKind sp == ProviderWsl2) $
-                runExactVmShare projectCfg cfg execution durableShare
+    runExactVmShare projectCfg cfg execution durableShare
     -- Incus attaches the exact virtiofs share through a stop/start transaction.
     -- Re-establish the ephemeral placement witness only after that transaction
     -- (and after the equivalent settled share path on other VM providers), so
@@ -5021,6 +5128,7 @@ runExactVmShare projectCfg cfg execution durableShare = do
         now = preparedGateJournalVersion gate
         nonce = "copy-source-" <> T.pack (show now)
     when (cpuNatural > fromIntegral (maxBound :: Word64)) (failLifecycle "copy-source reconcile: CPU quantity exceeds Word64")
+    lifetime <- either (failLifecycle . ("copy-source reconcile: " ++)) pure (dependencyLifetime now)
     backendSpec <- case providerKind sp of
         ProviderIncus ->
             either (die . show) pure $
@@ -5081,7 +5189,7 @@ runExactVmShare projectCfg cfg execution durableShare = do
                                                                         plannedShare
                                                                         managedShare
                                                                         aliasSpec
-                                                                        (preparedGateFence gate, preparedGateJournalVersion gate)
+                                                                        (preparedGateFence gate, resourceHandleObservationVersion (preparedProviderShareHandle preparedShare))
                                                                         shareDependency of
                                                         Left failure -> pure (Left failure)
                                                         Right discoverAction -> do
@@ -5103,7 +5211,7 @@ runExactVmShare projectCfg cfg execution durableShare = do
                                                                                         preparedShare
                                                                                         managedShare
                                                                                         "runtime://provider-share/demo-vm-share-readiness"
-                                                                                        (now + 1024)
+                                                                                        lifetime
                                             )
                                             (\_ _ _ _ -> failLifecycle "copy-source reconcile: the share remains foreign")
                         )
@@ -5122,6 +5230,52 @@ runExactVmShare projectCfg cfg execution durableShare = do
   where
     failLifecycle = throwIO . LifecycleFailure
 
+demoProvisionPreflight ::
+    (HostConfig -> Either String ProviderBackendSpec) ->
+    Step.EffectPreflight
+demoProvisionPreflight backendFor host (operation NonEmpty.:| projected) = do
+    unless (null projected) (Left "the provider node has unexpected projected operations")
+    spec <- first T.pack (backendFor host)
+    first (T.pack . show) $
+        withResolvedProviderBinding host spec $ \binding ->
+            [(operation, "ReservationOutcomeUnknown", providerProvisionCallDigest binding)]
+
+demoVmProvisionPreflight ::
+    Maybe FilePath ->
+    Maybe Step.ProviderProbeDescription ->
+    ProjectConfig configScope ->
+    Step.EffectPreflight
+demoVmProvisionPreflight root declared cfg = demoProvisionPreflight $ \host -> do
+    let provider = demoProviderForHost host
+    projectRoot <- maybe (Left "VM provider plan: canonical root is absent") Right root
+    description <- admitDemoVmProviderDescription cfg (providerLiftContext provider) projectRoot declared
+    fst <$> demoVmBackendSpec description host provider
+
+demoVmBackendSpec ::
+    Step.ProviderProbeDescription ->
+    HostConfig ->
+    SubstrateProvider ->
+    Either String (ProviderBackendSpec, T.Text)
+demoVmBackendSpec description cfg provider = case description of
+    Step.IncusProviderProbe name image guardPrefix stateRoot cpuCount memoryText storageText ->
+        (,"demo-incus-provider-v1")
+            <$> first
+                show
+                (mkIncusBackendSpec (T.unpack name) (T.unpack image) (T.unpack guardPrefix) cfg stateRoot cpuCount (T.unpack memoryText) (T.unpack storageText))
+    Step.LimaProviderProbe _ cpuCount memoryText storageText host guest ->
+        let envelope = Context.ResourceEnvelope (fromIntegral cpuCount) memoryText storageText
+         in (,"demo-lima-provider-v1")
+                <$> first
+                    show
+                    (mkLimaBackendSpec cfg provider envelope (HostPathShare host guest Nothing))
+    Step.Wsl2ProviderProbe _ cpuCount memoryText storageText host guest ->
+        let envelope = Context.ResourceEnvelope (fromIntegral cpuCount) memoryText storageText
+         in (,"demo-wsl2-provider-v1")
+                <$> first
+                    show
+                    (mkWsl2BackendSpec cfg provider envelope (HostPathShare host guest Nothing))
+    _ -> Left "VM provider reconcile: the exact VM backend is unavailable on this provider"
+
 runExactVmProvider ::
     Step.ProviderProbeDescription ->
     ProjectConfig configScope ->
@@ -5134,21 +5288,7 @@ runExactVmProvider description projectCfg cfg execution provider = do
     let scopeCommitment = case clusterProfileRunKey (clusterProfileOf projectCfg) of
             Nothing -> "production"
             Just runKey -> "harness:" <> runKey
-    when (preparedGateJournalVersion gate > maxBound - 1024) (die "VM provider reconcile: dependency lifetime overflows")
-    (backendSpec, adapterVersion) <- case description of
-        Step.IncusProviderProbe name image guardPrefix stateRoot cpuCount memoryText storageText -> do
-            spec <- either (die . show) pure $
-                mkIncusBackendSpec (T.unpack name) (T.unpack image) (T.unpack guardPrefix) cfg stateRoot cpuCount (T.unpack memoryText) (T.unpack storageText)
-            pure (spec, "demo-incus-provider-v1")
-        Step.LimaProviderProbe _ cpuCount memoryText storageText host guest -> do
-            let envelope = Context.ResourceEnvelope (fromIntegral cpuCount) memoryText storageText
-            spec <- either (die . show) pure (mkLimaBackendSpec cfg provider envelope (HostPathShare host guest Nothing))
-            pure (spec, "demo-lima-provider-v1")
-        Step.Wsl2ProviderProbe _ cpuCount memoryText storageText host guest -> do
-            let envelope = Context.ResourceEnvelope (fromIntegral cpuCount) memoryText storageText
-            spec <- either (die . show) pure (mkWsl2BackendSpec cfg provider envelope (HostPathShare host guest Nothing))
-            pure (spec, "demo-wsl2-provider-v1")
-        _ -> die "VM provider reconcile: the exact VM backend is unavailable on this provider"
+    (backendSpec, adapterVersion) <- either die pure (demoVmBackendSpec description cfg provider)
     putStrLn ("vm up: reconciling " ++ providerVmId provider ++ " through the exact provider settlement")
     discovered <- discoverStrongProviderBackend cfg backendSpec $ \backend ->
         case withNodeResourceOfKind execution ProviderResourceKind (stepExecutionOperationKey execution) $ \planned ->
@@ -5161,26 +5301,12 @@ runExactVmProvider description projectCfg cfg execution provider = do
                             withProviderProvisionSettlement
                                 settlement
                                 ( \managed _ ->
-                                    case withPreparedProviderReady execution planned managed (providerStartableAfterProvision managed) gate $ \preparedReady -> do
-                                        readyCall <- runProviderReadyCall backend preparedReady
-                                        case settleProviderReady preparedReady readyCall of
-                                            Left failure -> pure (Left failure)
-                                            Right advance -> do
-                                                carried <- carryCreatedRunningProviderSettlement execution advance adapterVersion
-                                                case carried of
-                                                    Left failure -> pure (Left failure)
-                                                    Right () ->
-                                                        registerRunningProviderDependencyPackage
-                                                            backend
-                                                            execution
-                                                            scopeCommitment
-                                                            gate
-                                                            preparedReady
-                                                            advance
-                                                            "runtime://provider/demo-vm-readiness"
-                                                            (preparedGateJournalVersion gate + 1024) of
-                                        Left failure -> pure (Left failure)
-                                        Right action -> fmap void action
+                                    withPreparedProviderReadinessSuccessor
+                                        execution
+                                        planned
+                                        managed
+                                        adapterVersion
+                                        (runDemoProviderReadiness backend execution scopeCommitment adapterVersion "runtime://provider/demo-vm-readiness")
                                 )
                                 (\_ _ _ _ -> die "VM provider reconcile: the VM remains foreign") of
             Left failure -> pure (Left failure)
@@ -5190,6 +5316,29 @@ runExactVmProvider description projectCfg cfg execution provider = do
                     Left failure -> pure (Left failure)
                     Right action -> action
     either (die . show) (either (die . show) pure) discovered
+
+runDemoProviderReadiness ::
+    StrongProviderBackend backendId ->
+    StepExecution scope planId ->
+    T.Text ->
+    T.Text ->
+    T.Text ->
+    PreparedGate ->
+    PreparedProviderReady scope planId backendId providerId Provisioned operationKey callDigest attempt journalVersion ->
+    IO (Either ReconcileError ())
+runDemoProviderReadiness backend execution scopeCommitment adapterVersion route gate prepared = do
+    let now = preparedGateJournalVersion gate
+    lifetime <- either (die . ("provider reconcile: " ++)) pure (dependencyLifetime now)
+    readyCall <- runProviderReadyCall backend prepared
+    case settleProviderReady prepared readyCall of
+        Left failure -> pure (Left failure)
+        Right advance -> do
+            carried <- carryRunningProviderSettlement execution advance adapterVersion
+            case carried of
+                Left failure -> pure (Left failure)
+                Right () ->
+                    fmap void $
+                        registerRunningProviderDependencyPackage backend execution scopeCommitment gate prepared advance route lifetime
 
 {- | Shared metal-host floor/headroom gate for both VM-backed and direct Linux
 GPU chains. The direct lane has no VM wall, but it still must not consume a
@@ -5306,12 +5455,29 @@ installedProjectVerificationKeyHex = do
         [digit] -> ['0', digit]
         digits -> digits
 
+{- | Run an action, converting a synchronous exception into a 'Left' and
+rethrowing every asynchronous one, so a cancellation is never mistaken for a
+probe failure.
+-}
+dependencyLifetime :: Word64 -> Either String Word64
+dependencyLifetime now
+    | now <= maxBound - 1024 = Right (now + 1024)
+    | otherwise = Left "dependency lifetime overflows"
+
+trySynchronous :: IO result -> IO (Either SomeException result)
+trySynchronous action = do
+    attempted <- try action
+    case attempted of
+        Left raised
+            | Just asynchronous <- fromException raised -> throwIO (asynchronous :: SomeAsyncException)
+        other -> pure other
+
 installedActivationVerificationKeyHex :: IO String
 installedActivationVerificationKeyHex = do
     executable <- getExecutablePath
     loaded <- try (BS.readFile (executable ++ ".activation.pub"))
     bytes <- case loaded of
-        Left exception -> die (displayException (exception :: SomeException))
+        Left exception -> die (displayException (exception :: IOException))
         Right value -> pure value
     key <- either (die . activationErrorMessage) pure (activationVerificationKeyFromBytes bytes)
     pure (concatMap byteHex (BS.unpack (activationVerificationKeyBytes key)))
@@ -5344,8 +5510,25 @@ Harness plan's distinct codec label.
 demoImageBuildSpecDigest :: T.Text
 demoImageBuildSpecDigest =
     withProductionProjectCodec @ProjectConfig @() $ \baseCodec ->
-        withFinalizedServiceRegistry ProductionScope baseCodec demoServices $ \codec _registry ->
+        withFinalizedServiceRegistry baseCodec demoServices $ \codec _registry ->
             projectCodecSpecDigest codec
+
+{- | The binding the build grant names, built from the measured digests. Both build
+routes use it, so the specification digest the grant carries is the one runtime
+specification 'demoImageBuildSpecDigest' names, never a per-route spelling.
+-}
+demoImageBuildBinding :: T.Text -> T.Text -> T.Text -> T.Text -> T.Text -> BuildBinding
+demoImageBuildBinding configDigest buildId sourceDigest coordinatorDigest builderDigest =
+    BuildBinding
+        { buildProjectName = buildProjectNameFromText (T.pack demoProject)
+        , buildSpecDigest = buildSpecDigestFromText demoImageBuildSpecDigest
+        , buildConfigDigest = buildConfigDigestFromText configDigest
+        , buildIdentifier = buildIdentifierFromText buildId
+        , buildSourceDigest = buildSourceDigestFromText sourceDigest
+        , buildCoordinatorDigest = coordinatorDigestFromText coordinatorDigest
+        , buildBuilderDigest = builderDigestFromText builderDigest
+        , buildFrameName = buildFrameNameFromText "image-build-container"
+        }
 
 {- | Build the Direct derived image from a clean, exact copy of the Docker
 context while delivering build authority only through BuildKit secrets.
@@ -5386,19 +5569,8 @@ runAuthenticatedDirectImageBuild parentCfg cfg repoRoot repoRootCfg pinnedBase h
                     }
             imageConfig = renderProjectConfig imageCfg
             configDigest = childConfigDigest (TextEncoding.encodeUtf8 (imageConfig <> "\n"))
-            specDigest = demoImageBuildSpecDigest
             buildId = sha256Bytes nonce
-            binding =
-                BuildBinding
-                    { buildProjectName = buildProjectNameFromText (T.pack demoProject)
-                    , buildSpecDigest = buildSpecDigestFromText specDigest
-                    , buildConfigDigest = buildConfigDigestFromText configDigest
-                    , buildIdentifier = buildIdentifierFromText buildId
-                    , buildSourceDigest = buildSourceDigestFromText sourceDigest
-                    , buildCoordinatorDigest = coordinatorDigestFromText coordinatorDigest
-                    , buildBuilderDigest = builderDigestFromText coordinatorDigest
-                    , buildFrameName = buildFrameNameFromText "image-build-container"
-                    }
+            binding = demoImageBuildBinding configDigest buildId sourceDigest coordinatorDigest coordinatorDigest
             channelPath = secrets </> "channel"
             verificationPath = secrets </> "verification"
             coordinatorPath = secrets </> "coordinator"
@@ -5466,16 +5638,12 @@ withAuthenticatedVmBuildSecrets parentCfg cfg provider repoRoot use =
                     }
             imageConfig = renderProjectConfig imageCfg
             binding =
-                BuildBinding
-                    { buildProjectName = buildProjectNameFromText (T.pack demoProject)
-                    , buildSpecDigest = buildSpecDigestFromText demoImageBuildSpecDigest
-                    , buildConfigDigest = buildConfigDigestFromText (childConfigDigest (TextEncoding.encodeUtf8 (imageConfig <> "\n")))
-                    , buildIdentifier = buildIdentifierFromText (sha256Bytes nonce)
-                    , buildSourceDigest = buildSourceDigestFromText sourceDigest
-                    , buildCoordinatorDigest = coordinatorDigestFromText coordinatorDigest
-                    , buildBuilderDigest = builderDigestFromText remoteDigest
-                    , buildFrameName = buildFrameNameFromText "image-build-container"
-                    }
+                demoImageBuildBinding
+                    (childConfigDigest (TextEncoding.encodeUtf8 (imageConfig <> "\n")))
+                    (sha256Bytes nonce)
+                    sourceDigest
+                    coordinatorDigest
+                    remoteDigest
             localFiles =
                 [ ("hostbootstrap-build-channel", secrets </> "channel", "/tmp/hostbootstrap-build-channel")
                 , ("hostbootstrap-build-verification", secrets </> "verification", "/tmp/hostbootstrap-build-verification")
@@ -5665,10 +5833,10 @@ runVmBootstrap stepCfg _execution = demoConfigContext stepCfg Context.HostOrches
     putStrLn ("build-image: generating the PureScript bridge into " ++ bridgeDir)
     createDirectoryIfMissing True bridgeDir
     writeBridge bridgeDir
-    -- Re-establish the VM-ready proof at this frame's start, then gate every mutating
-    -- in-guest step on it (§ CC): staging, config streaming, and each install/build
-    -- step now REQUIRE the 'Ready VMReady' witness, so none can be issued before the
-    -- guest is observed answering (an out-of-order call is a type error, not a race).
+    -- Re-observe the VM at this frame's start, then sequence every mutating in-guest step on
+    -- that 'ObservedReady VMReady' observation: staging, config streaming, and each install/build
+    -- step take it, so none is issued before the guest was observed answering. It is a
+    -- non-authorizing observation (§ CC mints plan-indexed 'Ready' elsewhere).
     vmReady <- substrateWait cfg provider
     stageSource vmReady cfg provider
     streamVMConfig vmReady cfg provider parentCfg ctx
@@ -5728,16 +5896,7 @@ runVmBootstrap stepCfg _execution = demoConfigContext stepCfg Context.HostOrches
         cfg
         provider
         "install Docker in the VM (install + start the daemon) — prerequisite for build #3"
-        ( "export DEBIAN_FRONTEND=noninteractive; sudo -E apt-get update -qq && sudo -E apt-get install -y -qq docker.io docker-buildx acl"
-            ++ ( if providerKind provider == ProviderWsl2
-                    then
-                        " && sudo install -d -m 0755 /etc/docker && sudo install -m 0644 "
-                            ++ shellQuoteArg (vmRepoRoot ++ "/demo/docker/wsl2-daemon.json")
-                            ++ " /etc/docker/daemon.json && sudo systemctl enable docker && sudo systemctl restart docker"
-                    else " && sudo systemctl enable --now docker"
-               )
-            ++ " && sudo setfacl -m u:$(id -un):rw /var/run/docker.sock"
-        )
+        (installDockerCommand (providerKind provider) vmRepoRoot)
     -- Poll `docker info` to Ready in Haskell (§ C) rather than assuming the
     -- daemon/socket is instant. The retry lives here, NOT as an inline shell `for`
     -- loop: a loop with a single-quoted `echo` mangles through the Windows
@@ -5747,11 +5906,7 @@ runVmBootstrap stepCfg _execution = demoConfigContext stepCfg Context.HostOrches
     dockerReady <- waitDockerReady cfg provider
     when (providerKind provider == ProviderWsl2) $ do
         imageStore <- captureInVMStdout cfg provider "docker info --format {{.Driver}}"
-        case imageStore of
-            Right driver
-                | words driver == ["overlay2"] ->
-                    putStrLn "pristine-bootstrap: WSL2 Docker image store is overlay2"
-            other -> die ("pristine-bootstrap: WSL2 Docker image store is not overlay2: " ++ show other)
+        either die putStrLn (wsl2ImageStoreVerdict imageStore)
     let repoRootCfg =
             parentCfg{dockerfile = "demo/" <> dockerfile parentCfg}
     pinnedBase <- resolvePublishedBaseInVM cfg provider mAuth (demoBaseImage cfg)
@@ -5790,13 +5945,22 @@ admitDemoDirectProviderDescription substrate declared = case declared of
         | image == T.pack (demoBaseImageFor substrate) -> Right (root, image)
     _ -> Left "target or image differs from the admitted description"
 
+demoDirectProvisionPreflight :: Maybe Step.ProviderProbeDescription -> Step.EffectPreflight
+demoDirectProvisionPreflight declared = demoProvisionPreflight $ \host -> do
+    let substrate = hcSubstrate host
+    unless (substrateName substrate == LinuxGpu) $
+        Left "direct-linux-gpu-bootstrap: this path is only valid on the linux-gpu substrate"
+    (root, image) <- admitDemoDirectProviderDescription substrate declared
+    first show (mkDirectHostBackendSpec host root (T.unpack image))
+
 runDirectProviderReservation :: Maybe Step.ProviderProbeDescription -> ProjectConfig configScope -> StepExecution scope planId -> IO ()
 runDirectProviderReservation declared stepCfg execution = demoConfigContext stepCfg Context.HostOrchestratorCommand [Context.HostTools] $ \parentCfg _ctx -> do
     initialCfg <- resolveHostConfig
     when (substrateName (hcSubstrate initialCfg) /= LinuxGpu) $
         die "direct-linux-gpu-bootstrap: this path is only valid on the linux-gpu substrate"
-    (root, image) <- either (die . ("direct provider plan: " ++)) pure $
-        admitDemoDirectProviderDescription (hcSubstrate initialCfg) declared
+    (root, image) <-
+        either (die . ("direct provider plan: " ++)) pure $
+            admitDemoDirectProviderDescription (hcSubstrate initialCfg) declared
     preflightDemoLifecycleHost initialCfg (resources parentCfg)
     runEnsure EnsureDocker.reconciler
     cfgAfterDocker <- resolveHostConfig
@@ -5811,8 +5975,9 @@ runDirectProviderReservation declared stepCfg execution = demoConfigContext step
     let directProvider = selectProviderKind ProviderDirectHost demoVMHandles
         envelope = envelopeOfResources (resources parentCfg)
     provision <- either (die . show) pure (planProviderProvision directProvider envelope Nothing)
-    wallReport <- maybe (die "direct provider did not report its unsupported walls") pure $
-        renderDirectProviderWallDecision (provisionWallDecision provision)
+    wallReport <-
+        maybe (die "direct provider did not report its unsupported walls") pure $
+            renderDirectProviderWallDecision (provisionWallDecision provision)
     runExactDirectProvider parentCfg cfgAfterDocker execution root image
     putStrLn wallReport
     putStrLn "direct-linux-gpu-bootstrap: exact Direct provider reservation is ready"
@@ -5871,7 +6036,6 @@ runExactDirectProvider ::
     IO ()
 runExactDirectProvider projectCfg cfg execution canonicalRoot image = do
     gate <- stepExecutionPreparedGate execution >>= maybe (die "Direct provider reconcile: the exact producer gate is absent") pure
-    when (preparedGateJournalVersion gate > maxBound - 1024) (die "Direct provider reconcile: dependency lifetime overflows")
     let scopeCommitment = case clusterProfileRunKey (clusterProfileOf projectCfg) of
             Nothing -> "production"
             Just runKey -> "harness:" <> runKey
@@ -5887,26 +6051,12 @@ runExactDirectProvider projectCfg cfg execution canonicalRoot image = do
                             withProviderProvisionSettlement
                                 settlement
                                 ( \managed _ ->
-                                    case withPreparedProviderReady execution planned managed (providerStartableAfterProvision managed) gate $ \preparedReady -> do
-                                        readyCall <- runProviderReadyCall backend preparedReady
-                                        case settleProviderReady preparedReady readyCall of
-                                            Left failure -> pure (Left failure)
-                                            Right advance -> do
-                                                carried <- carryCreatedRunningProviderSettlement execution advance "demo-direct-provider-v1"
-                                                case carried of
-                                                    Left failure -> pure (Left failure)
-                                                    Right () ->
-                                                        registerRunningProviderDependencyPackage
-                                                            backend
-                                                            execution
-                                                            scopeCommitment
-                                                            gate
-                                                            preparedReady
-                                                            advance
-                                                            "runtime://provider/demo-direct-readiness"
-                                                            (preparedGateJournalVersion gate + 1024) of
-                                        Left failure -> pure (Left failure)
-                                        Right action -> fmap void action
+                                    withPreparedProviderReadinessSuccessor
+                                        execution
+                                        planned
+                                        managed
+                                        "demo-direct-provider-v1"
+                                        (runDemoProviderReadiness backend execution scopeCommitment "demo-direct-provider-v1" "runtime://provider/demo-direct-readiness")
                                 )
                                 (\_ _ _ _ -> die "Direct provider reconcile: the reservation remains foreign") of
             Left failure -> pure (Left failure)
@@ -6121,13 +6271,7 @@ demoGuestAliasReverse projectCfg cfg _action = do
                             runInDemoVM
                                 cfg
                                 provider
-                                ( "sudo find "
-                                    -- The trailing slash dereferences the owned
-                                    -- alias for traversal; -mindepth still keeps
-                                    -- the mountpoint itself out of chmod's argv.
-                                    ++ shellQuoteArg (durableDockerHostPath ++ "/")
-                                    ++ " -mindepth 1 ! -type l -exec chmod a+rwX -- {} +"
-                                )
+                                (guestShareRestoreCommand durableDockerHostPath)
                         Nothing -> pure ()
                     self <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
                     case mkGuestAliasSpec durableDockerHostPath (hpsGuestPath durableShare) of
@@ -6356,8 +6500,50 @@ runDirectClusterReleaseChild rawProfile = do
     profile <- either (die . show) pure (profileFromPlanName (T.pack rawProfile))
     cfg <- resolveHostConfig
     let directPlan = resolvePlanWithDriver demoProject containerSourceRoot profile NvkindDriver
-    released <- releaseRetainedCluster cfg directPlan
+    released <- releaseRetainedCluster cfg (retainedClusterProjection directPlan)
     either (die . show) pure released
+
+{- | The in-guest command that restores traversal and write permission on a Harness run's
+descendants through the guest alias. The trailing slash dereferences the owned alias for
+traversal; @-mindepth 1@ keeps the mountpoint itself out of @chmod@'s argv (Lima's mount denies
+that operation); symlinks are skipped, never followed. Pure, so it is asserted by value.
+-}
+guestShareRestoreCommand :: FilePath -> String
+guestShareRestoreCommand alias =
+    "sudo find " ++ shellQuoteArg (alias ++ "/") ++ " -mindepth 1 ! -type l -exec chmod a+rwX -- {} +"
+
+{- | The command list that installs Docker in a pristine guest, as a pure function of the provider.
+Only WSL2 installs @demo/docker/wsl2-daemon.json@ as @/etc/docker/daemon.json@ (the overlay2 image
+store the WSL2 verdict requires) and restarts the daemon; every other provider keeps
+@systemctl enable --now docker@. The socket ACL is common to all.
+-}
+installDockerCommands :: ProviderKind -> FilePath -> [String]
+installDockerCommands kind repoRoot =
+    ["sudo -E apt-get update -qq", "sudo -E apt-get install -y -qq docker.io docker-buildx acl"]
+        ++ daemon
+        ++ ["sudo setfacl -m u:$(id -un):rw /var/run/docker.sock"]
+  where
+    daemon
+        | kind == ProviderWsl2 =
+            [ "sudo install -d -m 0755 /etc/docker"
+            , "sudo install -m 0644 " ++ shellQuoteArg (repoRoot ++ "/demo/docker/wsl2-daemon.json") ++ " /etc/docker/daemon.json"
+            , "sudo systemctl enable docker"
+            , "sudo systemctl restart docker"
+            ]
+        | otherwise = ["sudo systemctl enable --now docker"]
+
+-- | The single guest command line for 'installDockerCommands'.
+installDockerCommand :: ProviderKind -> FilePath -> String
+installDockerCommand kind repoRoot =
+    "export DEBIAN_FRONTEND=noninteractive; " ++ intercalate " && " (installDockerCommands kind repoRoot)
+
+{- | The WSL2 image-store verdict from the @docker info --format {{.Driver}}@ probe: the confirmation
+line when the driver is exactly @overlay2@, otherwise the refusal, decided here in Haskell.
+-}
+wsl2ImageStoreVerdict :: Show failure => Either failure String -> Either String String
+wsl2ImageStoreVerdict (Right driver)
+    | words driver == ["overlay2"] = Right "pristine-bootstrap: WSL2 Docker image store is overlay2"
+wsl2ImageStoreVerdict other = Left ("pristine-bootstrap: WSL2 Docker image store is not overlay2: " ++ show other)
 
 {- | Exact arguments for restoring removability under one Direct Harness root.
 

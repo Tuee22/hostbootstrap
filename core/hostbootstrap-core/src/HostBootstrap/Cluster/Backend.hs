@@ -55,6 +55,7 @@ module HostBootstrap.Cluster.Backend (
     registerClusterRuntimeDependencyPackage,
     withFreshClusterRuntimeDependency,
     PreparedChartWorkload,
+    describeChartWorkloadEffect,
     withPreparedActivatedChartWorkload,
     withPreparedChartWorkload,
     runChartWorkloadCall,
@@ -79,6 +80,11 @@ module HostBootstrap.Cluster.Backend (
     resolvedExposureRelayIdentity,
     resolvedExposureClusterGeneration,
     resolvedExposureOwnershipOperation,
+    RelayIdentity (..),
+    ClusterGeneration (..),
+    OwnershipOperation (..),
+    RuntimeIdentity (..),
+    resolvedExposureRuntimeIdentity,
     runClusterExposureCall,
     releaseClusterExposureCall,
     RecordedClusterExposure,
@@ -116,7 +122,7 @@ import HostBootstrap.Cluster.Backend.Internal (
     strongClusterOwnershipIdentity,
     strongClusterReadinessVersion,
  )
-import HostBootstrap.Cluster.Command (listClustersCommand, clusterDriverTools)
+import HostBootstrap.Cluster.Command (clusterDriverTools, listClustersCommand)
 import HostBootstrap.Cluster.Cordon (ResourceBudget)
 import HostBootstrap.Cluster.Exposure.Internal (exposureRelayMarker)
 import HostBootstrap.Cluster.Lifecycle (
@@ -124,25 +130,26 @@ import HostBootstrap.Cluster.Lifecycle (
     ClusterPlan (clusterDriver, clusterName, dataPath),
     ExposureIntent,
     PlanOwnedClusterConfig,
+    RetainedClusterProjection,
     clusterKubeconfigPath,
-    profileFromPlanName,
-    resolvePlan,
-    retainedClusterProjection,
-    retainedClusterName,
-    retainedClusterNodeNames,
-    retainedClusterStateDirectory,
-    retainedClusterKubeconfigPath,
     exposureIntentService,
     exposureIntentTargetHost,
     exposureIntentTargetPort,
     mkPlanExposureIntent,
-    validExposureService,
     planOwnedClusterConfigBase,
     planOwnedClusterConfigBytes,
     planOwnedClusterConfigDigest,
     planOwnedClusterConfigDriver,
     planOwnedClusterOwnershipIdentity,
     planOwnedClusterStateDirectory,
+    profileFromPlanName,
+    resolvePlan,
+    retainedClusterKubeconfigPath,
+    retainedClusterName,
+    retainedClusterNodeNames,
+    retainedClusterProjection,
+    retainedClusterStateDirectory,
+    validExposureService,
  )
 import HostBootstrap.Cluster.Observation.Internal (
     ClusterBackendBinding (..),
@@ -196,6 +203,7 @@ import HostBootstrap.Cluster.Report (
 import HostBootstrap.Cluster.Resume (ClusterStandingConflict (ClusterUnderNoRecord, NodeReplaced))
 import HostBootstrap.Cluster.Workload (
     PreparedChartWorkload,
+    describeChartWorkloadEffect,
     settlePreparedChartWorkload,
     settlePreparedChartWorkloadUnchanged,
     withPreparedActivatedChartWorkload,
@@ -259,10 +267,10 @@ import HostBootstrap.Protected (
     compareAndSwapProtectedRecord,
     mkRecordKey,
     mkRecordSegment,
-    recordTupleSeparator,
     openProtectedStore,
     protectedErrorMessage,
     readProtectedRecord,
+    recordTupleSeparator,
     withProtectedEntry,
  )
 import HostBootstrap.Reconcile (
@@ -551,7 +559,6 @@ clusterCallTarget name stateDirectory nodes configPath configDigest owner
                  in case addresses of
                         Left failure -> invalid (protectedErrorMessage failure)
                         Right _ -> Right (ClusterCallTarget stateDirectory owned)
-
   where
     invalid reason =
         Left (Failure (FailureDetail "validate cluster spec" reason DoNotRetry))
@@ -675,11 +682,14 @@ runClusterReconcileCall backend prepared =
                         pure (Right (ClusterCreated (ClusterBackendBinding (identityText identity))))
                     Right (Owned.ClusterAlreadyOwned identity) -> do
                         running <- Owned.ownedClusterRunning cfg session key owned
-                        pure $ fmap
-                            (\healthy -> if healthy
-                                then ClusterHealthy (ClusterBackendBinding (identityText identity))
-                                else ClusterUnhealthy (identityText identity))
-                            running
+                        pure $
+                            fmap
+                                ( \healthy ->
+                                    if healthy
+                                        then ClusterHealthy (ClusterBackendBinding (identityText identity))
+                                        else ClusterUnhealthy (identityText identity)
+                                )
+                                running
             pure $ case outcome of
                 Left fault -> ClusterProbeFailed (clusterCallFaultMessage fault)
                 Right observed -> observed
@@ -695,13 +705,13 @@ plan's durable root is therefore the authority: its claim and bound node
 identities are re-read under one protected entry, and only those identities can
 reach the destructive driver call.
 -}
-releaseRetainedCluster :: HostConfig -> ClusterPlan -> IO (Either ReconcileError ())
-releaseRetainedCluster cfg plan = releaseRetainedClusterWithFence cfg plan Nothing
+releaseRetainedCluster :: HostConfig -> RetainedClusterProjection -> IO (Either ReconcileError ())
+releaseRetainedCluster cfg retained = releaseRetainedClusterWithFence cfg retained Nothing
 
 releaseRetainedClusterFenced :: HostConfig -> ProjectPlan.ProjectPlan scope specDigest planId configId cfg -> PreparedGate -> IO (Either ReconcileError ())
 releaseRetainedClusterFenced cfg plan gate = case admittedCleanupCluster plan gate of
     Left failure -> pure (Left failure)
-    Right cluster -> releaseRetainedClusterWithFence cfg cluster (Just gate)
+    Right cluster -> releaseRetainedClusterWithFence cfg (retainedClusterProjection cluster) (Just gate)
 
 -- The gate chooses the admitted plan; the plan alone chooses the target.
 -- Do not accept a caller-supplied ClusterPlan beside that authority.
@@ -719,8 +729,8 @@ admittedCleanupCluster plan gate
   where
     snapshot = ProjectPlan.renderSnapshot plan
 
-releaseRetainedClusterWithFence :: HostConfig -> ClusterPlan -> Maybe PreparedGate -> IO (Either ReconcileError ())
-releaseRetainedClusterWithFence cfg plan gate =
+releaseRetainedClusterWithFence :: HostConfig -> RetainedClusterProjection -> Maybe PreparedGate -> IO (Either ReconcileError ())
+releaseRetainedClusterWithFence cfg retained gate =
     case retainedClusterNodeNames retained of
         [] -> pure (Left (Failure (FailureDetail "release retained cluster" "the retained cluster plan declares no nodes" DoNotRetry)))
         nodes -> case clusterCallTarget (retainedClusterName retained) stateDirectory nodes Nothing Nothing "retained-record" of
@@ -728,7 +738,6 @@ releaseRetainedClusterWithFence cfg plan gate =
             Right (ClusterCallTarget _ target) ->
                 releaseTarget target{Owned.ownedClusterKubeconfig = retainedClusterKubeconfigPath retained}
   where
-    retained = retainedClusterProjection plan
     stateDirectory = retainedClusterStateDirectory retained
     releaseTarget owned = case Owned.ownedClusterRecordKey owned of
         Left failure -> pure (Left (Failure (FailureDetail "release retained cluster" (protectedErrorMessage failure) DoNotRetry)))
@@ -744,19 +753,24 @@ releaseRetainedClusterWithFence cfg plan gate =
                                 Left failure -> pure (Right (Left failure))
                                 Right () -> do
                                     released <- releaseClusterAfterExposure cfg session key owned
-                                    pure (Right (case released of
-                                        Left fault -> Left (Failure (FailureDetail "release retained cluster" (Owned.clusterOwnershipFaultMessage fault) ReprobeBeforeRetry))
-                                        Right (Left reason) -> Left (Failure (FailureDetail "release retained cluster" reason DoNotRetry))
-                                        Right (Right Owned.ClusterReleased) -> Right ()
-                                        Right (Right Owned.ClusterAlreadyReleased) -> Right ()
-                                        Right (Right Owned.ClusterStillPresent) -> Left (Failure (FailureDetail "release retained cluster" "the runtime still reports an owned node" ReprobeBeforeRetry))))
+                                    pure
+                                        ( Right
+                                            ( case released of
+                                                Left fault -> Left (Failure (FailureDetail "release retained cluster" (Owned.clusterOwnershipFaultMessage fault) ReprobeBeforeRetry))
+                                                Right (Left reason) -> Left (Failure (FailureDetail "release retained cluster" reason DoNotRetry))
+                                                Right (Right Owned.ClusterReleased) -> Right ()
+                                                Right (Right Owned.ClusterAlreadyReleased) -> Right ()
+                                                Right (Right Owned.ClusterStillPresent) -> Left (Failure (FailureDetail "release retained cluster" "the runtime still reports an owned node" ReprobeBeforeRetry))
+                                            )
+                                        )
                     pure $ case outcome of
                         Left failure -> Left (Failure (FailureDetail "release retained cluster" (protectedErrorMessage failure) ReprobeBeforeRetry))
                         Right result -> result
 
--- | Record the greatest routed cleanup fence while holding the cluster ownership lock.
--- A target can reject an older request after observing its successor; coordination
--- with root supersession before that observation remains a separate obligation.
+{- | Record the greatest routed cleanup fence while holding the cluster ownership lock.
+A target can reject an older request after observing its successor; coordination
+with root supersession before that observation remains a separate obligation.
+-}
 admitClusterCleanupFence :: ProtectedSession session -> Maybe PreparedGate -> IO (Either ReconcileError ())
 admitClusterCleanupFence _ Nothing = pure (Right ())
 admitClusterCleanupFence session (Just gate) =
@@ -1362,6 +1376,32 @@ resolvedExposureClusterGeneration (ResolvedExposure _ _ _ _ _ generation _) = ge
 resolvedExposureOwnershipOperation :: ResolvedExposure scope planId clusterId service -> Text
 resolvedExposureOwnershipOperation (ResolvedExposure _ _ _ _ _ _ operation) = operation
 
+-- | The identity of the relay container an inspection observed.
+newtype RelayIdentity = RelayIdentity Text
+    deriving (Eq, Show)
+
+-- | The cluster generation an inspection observed.
+newtype ClusterGeneration = ClusterGeneration Word64
+    deriving (Eq, Show)
+
+-- | The ownership operation that created the observed exposure.
+newtype OwnershipOperation = OwnershipOperation Text
+    deriving (Eq, Show)
+
+{- | The runtime identity an inspection returned, as three distinct coordinates so
+the relay and the operation cannot be transposed.
+-}
+data RuntimeIdentity = RuntimeIdentity
+    { runtimeRelay :: RelayIdentity
+    , runtimeGeneration :: ClusterGeneration
+    , runtimeOperation :: OwnershipOperation
+    }
+    deriving (Eq, Show)
+
+resolvedExposureRuntimeIdentity :: ResolvedExposure scope planId clusterId service -> RuntimeIdentity
+resolvedExposureRuntimeIdentity (ResolvedExposure _ _ _ _ relay generation operation) =
+    RuntimeIdentity (RelayIdentity relay) (ClusterGeneration generation) (OwnershipOperation operation)
+
 data ExposureRecord
     = ExposurePending Text Text Text
     | ExposureManaged Text Text Text Text [(Text, Int, Int)]
@@ -1519,11 +1559,15 @@ releaseRecordedClusterExposureWithFence cfg plan gate =
             case opened of
                 Left failure -> pure (storeExposureFailure "open recorded exposure store" failure)
                 Right store -> do
-                    released <- withProtectedEntry store (\session -> do
-                        admitted <- admitClusterCleanupFence session gate
-                        case admitted of
-                            Left failure -> pure (Right (Left failure))
-                            Right () -> Right <$> releaseRecorded session key)
+                    released <-
+                        withProtectedEntry
+                            store
+                            ( \session -> do
+                                admitted <- admitClusterCleanupFence session gate
+                                case admitted of
+                                    Left failure -> pure (Right (Left failure))
+                                    Right () -> Right <$> releaseRecorded session key
+                            )
                     pure $ case released of
                         Left failure -> storeExposureFailure "lock recorded exposure" failure
                         Right result -> result
@@ -1699,10 +1743,11 @@ inspectManagedExposure cfg session prepared (ExposureManaged _ nonce name expect
                 case inspected of
                     Left refusal -> pure (Left refusal)
                     Right RelayStopped -> restartExposure cfg session prepared
-                    Right observation -> pure $
-                        if observationRecordMappings prepared observation /= expectedMappings
-                            then exposureConflict prepared "the relay mapping set differs from its durable ownership record"
-                            else resolvedSet prepared observation
+                    Right observation ->
+                        pure $
+                            if observationRecordMappings prepared observation /= expectedMappings
+                                then exposureConflict prepared "the relay mapping set differs from its durable ownership record"
+                                else resolvedSet prepared observation
 inspectManagedExposure _ _ prepared _ = pure (exposureConflict prepared "a pending record cannot be opened as managed exposure")
 
 restartExposure :: HostConfig -> ProtectedSession session -> PreparedClusterExposure scope planId clusterId clusterFrame -> IO (Either ReconcileError [ResolvedExposure scope planId clusterId ()])
@@ -1776,8 +1821,9 @@ openRecordForRelease cfg prepared record = case record of
                 observation <- inspected
                 case observation of
                     RelayStopped -> Right (Just identity)
-                    _ | observationRecordMappings prepared observation == mappings -> Right (Just identity)
-                      | otherwise -> exposureConflict prepared "the relay mappings changed before release"
+                    _
+                        | observationRecordMappings prepared observation == mappings -> Right (Just identity)
+                        | otherwise -> exposureConflict prepared "the relay mappings changed before release"
 
 createRelay :: HostConfig -> PreparedClusterExposure scope planId clusterId clusterFrame -> Text -> Text -> IO (Either ReconcileError Text)
 createRelay cfg prepared nonce name = do
@@ -2014,14 +2060,17 @@ validImageName named = case reverse (Text.splitOn "/" named) of
         let (base, suffix) = Text.breakOn ":" final
             components = reverse prefix <> [base]
             tagged = Text.null suffix || validImageTag (Text.drop 1 suffix)
-         in tagged && (validImagePath components || case components of
-                registry : remaining@(_ : _) -> validImageDomain registry && validImagePath remaining
-                _ -> False)
+         in tagged
+                && ( validImagePath components || case components of
+                        registry : remaining@(_ : _) -> validImageDomain registry && validImagePath remaining
+                        _ -> False
+                   )
     [] -> False
 
 validImagePath :: [Text] -> Bool
 validImagePath components =
-    not (null components) && Text.length (Text.intercalate "/" components) <= 255
+    not (null components)
+        && Text.length (Text.intercalate "/" components) <= 255
         && all validImageComponent components
 
 validImageComponent :: Text -> Bool
@@ -2038,17 +2087,19 @@ validImageComponent = word
         _ -> False
 
 validImageTag :: Text -> Bool
-validImageTag tag = Text.length tag <= 128 && case Text.uncons tag of
-    Just (initialCharacter, _) ->
-        (imageAlphaNum initialCharacter || initialCharacter == '_')
-            && Text.all (\c -> imageAlphaNum c || elem c ['_', '.', '-']) tag
-    Nothing -> False
+validImageTag tag =
+    Text.length tag <= 128 && case Text.uncons tag of
+        Just (initialCharacter, _) ->
+            (imageAlphaNum initialCharacter || initialCharacter == '_')
+                && Text.all (\c -> imageAlphaNum c || elem c ['_', '.', '-']) tag
+        Nothing -> False
 
 validImageDomain :: Text -> Bool
 validImageDomain domain = case Text.stripPrefix "[" domain of
     Just rest ->
         let (address, ending) = Text.breakOn "]" rest
-         in not (Text.null address) && Text.all ipv6Character address
+         in not (Text.null address)
+                && Text.all ipv6Character address
                 && maybe False portSuffix (Text.stripPrefix "]" ending)
     Nothing ->
         let (host, port) = Text.breakOn ":" domain
@@ -2062,7 +2113,8 @@ validImageDomain domain = case Text.stripPrefix "[" domain of
             Nothing -> False
     label value = case (Text.uncons value, Text.unsnoc value) of
         (Just (initialCharacter, _), Just (_, lastCharacter)) ->
-            imageAlphaNum initialCharacter && imageAlphaNum lastCharacter
+            imageAlphaNum initialCharacter
+                && imageAlphaNum lastCharacter
                 && Text.all (\c -> imageAlphaNum c || c == '-') value
         _ -> False
 

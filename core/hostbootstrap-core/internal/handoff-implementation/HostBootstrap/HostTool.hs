@@ -29,7 +29,7 @@ where
 import Control.Exception (IOException, catch)
 import Data.List (isPrefixOf, sortBy, stripPrefix)
 import Data.Maybe (mapMaybe)
-import Data.Ord (comparing)
+import Data.Ord (Down (..), comparing)
 import System.Directory (doesDirectoryExist, doesFileExist, findExecutable, listDirectory)
 import System.FilePath (isAbsolute, takeFileName)
 import qualified System.FilePath.Posix as Posix
@@ -82,6 +82,9 @@ data HostTool
     | Tar
     | Curl
     | Virtiofsd
+    | Fourmolu
+    | Hlint
+    | Cabal
     deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Every host tool, for building a fully-resolved 'HostBootstrap.HostConfig'.
@@ -126,6 +129,9 @@ toolCommandName Ps = "ps"
 toolCommandName Tar = "tar"
 toolCommandName Curl = "curl"
 toolCommandName Virtiofsd = "virtiofsd"
+toolCommandName Fourmolu = "fourmolu"
+toolCommandName Hlint = "hlint"
+toolCommandName Cabal = "cabal"
 
 {- | An absolute path to a resolved executable. The constructor is not exported;
 'mkAbsExe' is the only way to build one, so a value of this type is always an
@@ -340,7 +346,7 @@ cudaCandidatePaths name entries =
 
 -- | Numeric toolkit versions, newest first; non-version directory names are ignored.
 newestToolkitVersions :: [FilePath] -> [FilePath]
-newestToolkitVersions = map snd . sortBy (flip (comparing fst)) . mapMaybe numbered
+newestToolkitVersions = map snd . sortBy (comparing (Down . fst)) . mapMaybe numbered
   where
     numbered :: FilePath -> Maybe ([Integer], FilePath)
     numbered name = do

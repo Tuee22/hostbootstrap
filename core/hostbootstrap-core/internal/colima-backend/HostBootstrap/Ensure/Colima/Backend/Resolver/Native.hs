@@ -11,8 +11,8 @@ where
 import Data.Bits ((.&.))
 import Data.List (isPrefixOf)
 import Data.Word (Word64)
-import qualified System.FilePath.Posix as Posix
 import HostBootstrap.Ensure.Colima.Backend.Resolver.Protocol (TrustedResolverProtocol (..))
+import qualified System.FilePath.Posix as Posix
 
 #if defined(mingw32_HOST_OS)
 resolveNativeAppleToolchain :: FilePath -> IO TrustedResolverProtocol
@@ -324,50 +324,50 @@ validAbsolute path = canonicalAbsolute path == Right path
 #endif
 #endif
 
-
 -- | Layout and entry kind for the shared, descriptive owner/mode policy.
 data ResolverPolicyKind
-  = ProductionExecutablePolicy
-  | ProductionDirectoryPolicy
-  | FixtureExecutablePolicy FilePath
-  | FixtureDirectoryPolicy FilePath
-  deriving (Eq, Show)
+    = ProductionExecutablePolicy
+    | ProductionDirectoryPolicy
+    | FixtureExecutablePolicy FilePath
+    | FixtureDirectoryPolicy FilePath
+    deriving (Eq, Show)
 
--- | Production and fixture filesystem observations pass this same total policy.
--- A fixture's private root is owned by its effective user; modes and the
--- administrative-directory exceptions use the same logical Apple paths.
+{- | Production and fixture filesystem observations pass this same total policy.
+A fixture's private root is owned by its effective user; modes and the
+administrative-directory exceptions use the same logical Apple paths.
+-}
 resolverOwnerModePolicy :: ResolverPolicyKind -> FilePath -> Word64 -> Word64 -> Word64 -> Either String ()
 resolverOwnerModePolicy kind path owner mode user
-  | not ownerAllowed = Left (if directory then "directory-owner" else "executable-owner")
-  | directory && writableByOthers = Left "directory-world-write"
-  | directory && writableByGroup && logicalPath `notElem` administrative = Left groupRefusal
-  | not directory && (writableByGroup || writableByOthers) = Left "executable-write-mode"
-  | not directory && mode .&. 0o111 == 0 = Left "executable-mode"
-  | otherwise = Right ()
+    | not ownerAllowed = Left (if directory then "directory-owner" else "executable-owner")
+    | directory && writableByOthers = Left "directory-world-write"
+    | directory && writableByGroup && logicalPath `notElem` administrative = Left groupRefusal
+    | not directory && (writableByGroup || writableByOthers) = Left "executable-write-mode"
+    | not directory && mode .&. 0o111 == 0 = Left "executable-mode"
+    | otherwise = Right ()
   where
     (fixtureRoot, directory) = case kind of
-      ProductionExecutablePolicy -> (Nothing, False)
-      ProductionDirectoryPolicy -> (Nothing, True)
-      FixtureExecutablePolicy root -> (Just root, False)
-      FixtureDirectoryPolicy root -> (Just root, True)
+        ProductionExecutablePolicy -> (Nothing, False)
+        ProductionDirectoryPolicy -> (Nothing, True)
+        FixtureExecutablePolicy root -> (Just root, False)
+        FixtureDirectoryPolicy root -> (Just root, True)
     logicalPath = case fixtureRoot of
-      Nothing -> path
-      Just root -> Posix.normalise ("/" Posix.</> Posix.makeRelative root path)
+        Nothing -> path
+        Just root -> Posix.normalise ("/" Posix.</> Posix.makeRelative root path)
     ownerAllowed = case fixtureRoot of
-      Just root -> under root path && owner == user
-      Nothing
-        | directory && logicalPath `elem` ["/", "/opt", "/Applications", "/Users"] -> owner == 0
-        | under "/opt/homebrew" logicalPath -> owner == user
-        | under "/Applications" logicalPath -> owner == 0 || owner == user
-        | directory && under "/Users" logicalPath -> owner == user
-        | otherwise -> owner == 0
+        Just root -> under root path && owner == user
+        Nothing
+            | directory && logicalPath `elem` ["/", "/opt", "/Applications", "/Users"] -> owner == 0
+            | under "/opt/homebrew" logicalPath -> owner == user
+            | under "/Applications" logicalPath -> owner == 0 || owner == user
+            | directory && under "/Users" logicalPath -> owner == user
+            | otherwise -> owner == 0
     under root value = value == root || Posix.addTrailingPathSeparator root `isPrefixOf` value
     writableByGroup = mode .&. 0o020 /= 0
     writableByOthers = mode .&. 0o002 /= 0
     administrative = ["/opt/homebrew", "/opt/homebrew/bin", "/opt/homebrew/Cellar", "/opt/homebrew/opt", "/Applications"]
     groupRefusal = case fixtureRoot of
-      Just _ -> "directory-group-write"
-      Nothing
-        | under "/Users" logicalPath -> "directory-group-write-user"
-        | under "/opt/homebrew" logicalPath -> "directory-group-write-homebrew"
-        | otherwise -> "directory-group-write-system"
+        Just _ -> "directory-group-write"
+        Nothing
+            | under "/Users" logicalPath -> "directory-group-write-user"
+            | under "/opt/homebrew" logicalPath -> "directory-group-write-homebrew"
+            | otherwise -> "directory-group-write-system"

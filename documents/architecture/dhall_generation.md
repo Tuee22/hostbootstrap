@@ -251,7 +251,7 @@ project/test config paths; the bare binary's live-gate reader is the exception n
 [Current Status](#current-status). Runtime context is decoded inside the sibling project config through
 the scoped project codec; `Context` exposes no separate context-file decoder. The
 `Core.dhall` tests equality-check every exported type, while `fitsWithin` and `split` have evaluation tests.
-Role-schema tests compare the finalized Production and Harness families with their exact decoders.
+Role-schema tests compare each finalized registry's own family, Production or Harness, with its exact decoder; the scope kind is the codec's scope index and is never passed as a term.
 
 The worked demo's root, VM/container projections, and service roles consume this vocabulary through their
 respective admitted boundaries. The [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md)

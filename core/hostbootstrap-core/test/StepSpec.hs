@@ -5,14 +5,14 @@ module StepSpec (tests) where
 import Control.Exception (ErrorCall (ErrorCall), throwIO)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isPrefixOf, nub)
-import qualified Data.Text as Text
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
+import qualified Data.Text as Text
 import HostBootstrap.DocValidator (findRepoRoot)
-import HostBootstrap.Lift (localContext)
 import HostBootstrap.HostConfig (HostConfig (HostConfig))
-import HostBootstrap.Substrate (Arch (Amd64), Substrate (Substrate), SubstrateName (LinuxCpu))
+import HostBootstrap.Lift (localContext)
 import HostBootstrap.Step
+import HostBootstrap.Substrate (Arch (Amd64), Substrate (Substrate), SubstrateName (LinuxCpu))
 import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
 import System.FilePath ((</>))
@@ -41,14 +41,19 @@ effectPreflightCases :: [TestTree]
 effectPreflightCases =
     [ testCase "an undeclared preflight remains absent" $ do
         let host = HostConfig (Substrate LinuxCpu Amd64) Map.empty
-        stepEffectPreflight (copySourceStep "copy" metal noop) host @?= Nothing
+        stepEffectPreflight (copySourceStep "copy" metal noop) host (NonEmpty.singleton "core:copy-source")
+            @?= Nothing
     , testCase "preflight returns its exact proposal without running the step action" $ do
         calls <- newIORef (0 :: Int)
         let host = HostConfig (Substrate LinuxCpu Amd64) Map.empty
             action _ = modifyIORef' calls (+ 1) >> pure StepChanged
-            step = declaresEffectPreflight (const (Right [("core:copy-source", "ReservationOutcomeUnknown", "digest")]))
-                (copySourceStep "copy" metal action)
-        stepEffectPreflight step host @?= Just (Right [("core:copy-source", "ReservationOutcomeUnknown", "digest")])
+            describe _ keys = Right [(key, "ReservationOutcomeUnknown", "digest") | key <- NonEmpty.toList keys]
+            step =
+                declaresEffectPreflight
+                    describe
+                    (copySourceStep "copy" metal action)
+        stepEffectPreflight step host (NonEmpty.singleton "core:copy-source")
+            @?= Just (Right [("core:copy-source", "ReservationOutcomeUnknown", "digest")])
         readIORef calls >>= (@?= 0)
     ]
 

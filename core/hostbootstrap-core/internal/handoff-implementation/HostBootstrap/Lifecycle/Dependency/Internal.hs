@@ -61,8 +61,9 @@ import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
 import HostBootstrap.Network.Port (Port, mkPort, portNumber)
 
--- | A package-private, nominal probe representation. Its caller chooses the
--- descriptive error type without introducing a dependency on reconciliation.
+{- | A package-private, nominal probe representation. Its caller chooses the
+descriptive error type without introducing a dependency on reconciliation.
+-}
 data DependencyProbe failure kind readiness scope planId dependencyId dependency
     = DependencyProbe (Maybe kind) (IO (Either failure Word64))
 

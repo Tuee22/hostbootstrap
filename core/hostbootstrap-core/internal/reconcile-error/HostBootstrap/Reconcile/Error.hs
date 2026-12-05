@@ -1,5 +1,6 @@
--- | Descriptive reconciler refusals shared by private policy and public consumers.
--- These values carry no lifecycle or effect authority.
+{- | Descriptive reconciler refusals shared by private policy and public consumers.
+These values carry no lifecycle or effect authority.
+-}
 module HostBootstrap.Reconcile.Error (
     ReconcileError (..),
     ConflictDetail (..),
@@ -52,4 +53,3 @@ data ReconcileError
     | Unsupported UnsupportedDetail
     | Failure FailureDetail
     deriving (Eq, Show)
-

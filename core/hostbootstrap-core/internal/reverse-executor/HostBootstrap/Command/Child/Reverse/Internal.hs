@@ -13,7 +13,7 @@ module HostBootstrap.Command.Child.Reverse.Internal (
 ) where
 
 import Data.Text (Text)
-import qualified Data.Text as Text
+import HostBootstrap.Handoff (stableScopeFromHandoffScope)
 import HostBootstrap.Step (
     ReversePolicy (CoreManagedReverse),
     TeardownAction (DeleteCluster),
@@ -22,12 +22,7 @@ import HostBootstrap.Step (
 
 -- | The recovery profile an authenticated handoff scope names.
 recoveryProfileNameKernel :: Text -> Either Text Text
-recoveryProfileNameKernel scope
-    | scope == "Production" = Right "production"
-    | Just runName <- Text.stripPrefix "Harness " scope
-    , not (Text.null runName) =
-        Right ("harness:" <> runName)
-    | otherwise = Left "reverse child: the authenticated handoff carries an unknown lifecycle scope"
+recoveryProfileNameKernel = stableScopeFromHandoffScope
 
 {- | The outcome of one fenced core-managed reverse action. Only a core-managed
 cluster deletion touches the host: the recorded exposure is released first, and

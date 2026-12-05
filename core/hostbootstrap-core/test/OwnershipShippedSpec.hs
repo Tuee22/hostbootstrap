@@ -24,15 +24,15 @@ module OwnershipShippedSpec (tests) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (ArithException (DivideByZero), throwIO, try)
-import Data.IORef (modifyIORef', newIORef, readIORef)
-import Expect (expectRight)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LazyByteString
+import Data.IORef (modifyIORef', newIORef, readIORef)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word8)
+import Expect (expectRight)
 import HostBootstrap.Effect.Vocabulary (
     EffectFrame (CrossedInto, OuterHost),
     FrameCrossing (CrossContainer, CrossIncusVM, CrossLimaVM, CrossWsl2VM),
@@ -100,9 +100,9 @@ import System.Directory (
  )
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.Process (readProcessWithExitCode)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
+import System.Process (readProcessWithExitCode)
 import Test.Tasty (TestName, TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -137,12 +137,14 @@ columnTests =
     , testCase "the symbolic-link interpreter observes identity through the selected row" $
         SourceGuard.withPackageSourceIn ["src"] $ \_ sourceRoot -> do
             source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Shipped.hs")
-            mapM_ (\name -> SourceGuard.countHaskellIdentifier name source @?= 0)
+            mapM_
+                (\name -> SourceGuard.countHaskellIdentifier name source @?= 0)
                 ["mkKernelObjectIdentity", "deviceID", "fileID"]
             SourceGuard.countHaskellIdentifier "rowObserveIdentity" source @?= 2
             SourceGuard.countHaskellTokenSequence
                 (SourceGuard.haskellTokens "withOwnershipRow ownershipRowForHost (\\primitives -> rowObserveIdentity primitives path)")
-                source @?= 1
+                source
+                @?= 1
     , testCase "symbolic-link unlink admission consumes the fresh identity observation" $
         SourceGuard.withPackageSourceIn ["src"] $ \_ sourceRoot -> do
             source <- readFile (sourceRoot </> "HostBootstrap" </> "Ownership" </> "Shipped.hs")
@@ -156,7 +158,8 @@ columnTests =
                 ]
             SourceGuard.countHaskellTokenSequence
                 (SourceGuard.haskellTokens "Right bound -> case reobserveReportedIdentity bound (OriginPresent current)")
-                source @?= 0
+                source
+                @?= 0
     , testCase "every crossing's clauses are held by the POSIX row" $
         -- Every frame this project reaches through a host-provider command is
         -- Linux, so one answer covers all four crossings rather than four
@@ -642,9 +645,12 @@ directoryLeaseTests =
         readIORef calls >>= (@?= 1)
     , leaseCase "an escaped effect refuses after its entry closes" $ \frame -> do
         calls <- newIORef (0 :: Int)
-        escaped <- expectRight =<<
-            withShippedDirectoryLease ownershipRowForHost (transactionFor frame ShipTakeDirectory)
-                (\lease -> pure (useShippedDirectoryLease lease (modifyIORef' calls (+ 1))))
+        escaped <-
+            expectRight
+                =<< withShippedDirectoryLease
+                    ownershipRowForHost
+                    (transactionFor frame ShipTakeDirectory)
+                    (\lease -> pure (useShippedDirectoryLease lease (modifyIORef' calls (+ 1))))
         escaped >>= (@?= Left (OwnershipProbeFailed "use the ownership entry" "the protected session is no longer live"))
         readIORef calls >>= (@?= 0)
     , leaseCase "a different thread refuses before its effect" $ \frame -> do
@@ -664,8 +670,14 @@ directoryLeaseTests =
         outcome @?= Right ()
         probeDirectoryEntry frame >>= (@?= (ExitSuccess, "", ""))
     , leaseCase "a callback exception releases the entry and preserves ownership" $ \frame -> do
-        outcome <- try (withShippedDirectoryLease ownershipRowForHost (transactionFor frame ShipTakeDirectory)
-            (\_ -> throwIO DivideByZero)) :: IO (Either ArithException (Either OwnershipFault ()))
+        outcome <-
+            try
+                ( withShippedDirectoryLease
+                    ownershipRowForHost
+                    (transactionFor frame ShipTakeDirectory)
+                    (\_ -> throwIO DivideByZero)
+                ) ::
+                IO (Either ArithException (Either OwnershipFault ()))
         outcome @?= Left DivideByZero
         probeDirectoryEntry frame >>= (@?= (ExitSuccess, "", ""))
         taken <- runShippedOwnership ownershipRowForHost (transactionFor frame ShipTakeDirectory)
@@ -682,15 +694,17 @@ directoryLeaseTests =
 leaseCase :: TestName -> (Frame -> IO ()) -> TestTree
 leaseCase name body = testCase name $
     withFrame $ \frame ->
-        if hostOwnershipSupported then body frame else do
-            calls <- newIORef (0 :: Int)
-            outcome <- withShippedDirectoryLease ownershipRowForHost (transactionFor frame ShipTakeDirectory) $ \_ ->
-                modifyIORef' calls (+ 1)
-            case outcome of
-                Left (OwnershipUnsupported _) -> pure ()
-                other -> assertFailure ("expected the directory lease's platform refusal, got " <> show other)
-            readIORef calls >>= (@?= 0)
-            doesPathExist (frameTarget frame) >>= (@?= False)
+        if hostOwnershipSupported
+            then body frame
+            else do
+                calls <- newIORef (0 :: Int)
+                outcome <- withShippedDirectoryLease ownershipRowForHost (transactionFor frame ShipTakeDirectory) $ \_ ->
+                    modifyIORef' calls (+ 1)
+                case outcome of
+                    Left (OwnershipUnsupported _) -> pure ()
+                    other -> assertFailure ("expected the directory lease's platform refusal, got " <> show other)
+                readIORef calls >>= (@?= 0)
+                doesPathExist (frameTarget frame) >>= (@?= False)
 
 replaceLeaseDirectory :: Frame -> IO ObjectIdentity
 replaceLeaseDirectory frame = do
@@ -716,8 +730,11 @@ interpreterTests =
             ByteString.writeFile (frameAuthority frame) "authority obstruction\n"
             let authority = frameAuthority frame </> "blocked"
                 transaction =
-                    mkShippedOwnership (fixtureAuthority authority) specRecordKey
-                        (fixtureTarget (frameTarget frame)) ShipTakeDirectory
+                    mkShippedOwnership
+                        (fixtureAuthority authority)
+                        specRecordKey
+                        (fixtureTarget (frameTarget frame))
+                        ShipTakeDirectory
             refused <- runShippedOwnership ownershipRowForHost transaction
             case refused of
                 ShippedRefused (OwnershipProbeFailed operation reason) -> do
@@ -790,11 +807,13 @@ interpreterTests =
     , rowCase "a changed file payload refuses without changing the owned file or record" $ \frame -> do
         owned <-
             expectTaken
-                =<< runShippedOwnership ownershipRowForHost
+                =<< runShippedOwnership
+                    ownershipRowForHost
                     (transactionFor frame (ShipTakeFile (mkPayload "owned file A\n")))
         before <- recordForFrame frame
         retried <-
-            runShippedOwnership ownershipRowForHost
+            runShippedOwnership
+                ownershipRowForHost
                 (transactionFor frame (ShipTakeFile (mkPayload "different file B\n")))
         expectMalformedOutcome retried
         ByteString.readFile (frameTarget frame) >>= (@?= "owned file A\n")
@@ -803,7 +822,8 @@ interpreterTests =
     , rowCase "a directory take refuses a file record without changing the file" $ \frame -> do
         owned <-
             expectTaken
-                =<< runShippedOwnership ownershipRowForHost
+                =<< runShippedOwnership
+                    ownershipRowForHost
                     (transactionFor frame (ShipTakeFile (mkPayload "owned file A\n")))
         before <- recordForFrame frame
         retried <- runShippedOwnership ownershipRowForHost (transactionFor frame ShipTakeDirectory)
@@ -845,7 +865,9 @@ interpreterTests =
         ByteString.writeFile (frameTarget frame </> "operator") "already here\n"
         identity <- observeIdentity (frameTarget frame)
         record <-
-            either (assertFailure . show) pure
+            either
+                (assertFailure . show)
+                pure
                 (bindOriginRecord identity (originRecord OwnedDirectory (OriginPresent identity)))
         publishRecordForFrame frame (renderOriginRecord record)
         before <- recordForFrame frame
@@ -926,7 +948,7 @@ interpreterTests =
         before <- recordForFrame frame
         observe >>= (@?= ShippedSymbolicLinkRetained identity)
         recordForFrame frame >>= (@?= before)
-        removeFile (frameTarget frame)
+        renameFile (frameTarget frame) (frameTarget frame <> "-original")
         createFileLink (frameLinkTarget frame) (frameTarget frame)
         refusedWith "a replaced link" =<< observe
         removeFile (frameTarget frame)
@@ -935,8 +957,10 @@ interpreterTests =
         recordForFrame frame >>= (@?= before)
     , symbolicLinkCase "kernel give-back refuses a reported symbolic link" $ \frame -> do
         createDirectory (frameLinkTarget frame)
-        created <- runShippedOwnership ownershipRowForHost
-            (transactionFor frame (ShipTakeSymbolicLink (fixtureLinkTarget (frameLinkTarget frame))))
+        created <-
+            runShippedOwnership
+                ownershipRowForHost
+                (transactionFor frame (ShipTakeSymbolicLink (fixtureLinkTarget (frameLinkTarget frame))))
         case created of
             ShippedSymbolicLinkCreated _ -> pure ()
             other -> assertFailure ("expected a created symbolic link, got " <> show other)
@@ -945,8 +969,10 @@ interpreterTests =
             ShippedRefused (OwnershipMalformed _) -> pure ()
             other -> assertFailure ("expected reported-object refusal, got " <> show other)
         pathIsSymbolicLink (frameTarget frame) >>= (@?= True)
-        released <- runShippedOwnership ownershipRowForHost
-            (transactionFor frame (ShipGiveBackSymbolicLink (fixtureLinkTarget (frameLinkTarget frame))))
+        released <-
+            runShippedOwnership
+                ownershipRowForHost
+                (transactionFor frame (ShipGiveBackSymbolicLink (fixtureLinkTarget (frameLinkTarget frame))))
         released @?= ShippedObjectGivenBack
     , symbolicLinkCase "an exact-looking symbolic link without this transaction's record remains foreign" $ \frame -> do
         createDirectory (frameLinkTarget frame)
@@ -965,7 +991,8 @@ interpreterTests =
         createFileLink (frameLinkTarget frame) (frameTarget frame)
         before <- observeIdentity (frameTarget frame)
         refused <-
-            runShippedOwnership ownershipRowForHost
+            runShippedOwnership
+                ownershipRowForHost
                 (transactionFor frame (ShipGiveBackSymbolicLink (fixtureLinkTarget (frameLinkTarget frame))))
         case refused of
             ShippedRefused (OwnershipOccupied _) -> pure ()
@@ -979,7 +1006,8 @@ interpreterTests =
         ByteString.writeFile (frameTarget frame) "an operator's file"
         before <- observeIdentity (frameTarget frame)
         refused <-
-            runShippedOwnership ownershipRowForHost
+            runShippedOwnership
+                ownershipRowForHost
                 (transactionFor frame (ShipGiveBackSymbolicLink (fixtureLinkTarget (frameLinkTarget frame))))
         case refused of
             ShippedRefused (OwnershipOccupied _) -> pure ()
@@ -1030,7 +1058,8 @@ interpreterTests =
         removeFile (frameTarget frame)
         _ <-
             expectTaken
-                =<< runShippedOwnership ownershipRowForHost
+                =<< runShippedOwnership
+                    ownershipRowForHost
                     (transactionFor frame (ShipTakeFile (mkPayload "ours\n")))
         ByteString.readFile (frameTarget frame) >>= (@?= "ours\n")
         doesPathExist (stagingForFrame frame) >>= (@?= False)
@@ -1107,11 +1136,13 @@ crossingTests =
         -- DEVELOPMENT_PLAN/rationale.md: Frame transactions share their production dispatcher.
         SourceGuard.withPackageSourceIn ["test"] $ \_ testRoot -> do
             source <- readFile (testRoot </> "Spec.hs")
-            mapM_ (\name -> SourceGuard.countHaskellIdentifier name source @?= 0)
+            mapM_
+                (\name -> SourceGuard.countHaskellIdentifier name source @?= 0)
                 ["interpretShippedOwnership", "interpretShippedClusterExposure"]
             SourceGuard.countHaskellTokenSequence
                 (SourceGuard.haskellTokens "import HostBootstrap.CLI (interpretFrameTransaction)")
-                source @?= 1
+                source
+                @?= 1
             SourceGuard.countHaskellIdentifier "interpretFrameTransaction" source @?= 2
     , testCase "a frame with no configured host tool returns a crossing failure" $ do
         executable <- getExecutablePath
@@ -1242,7 +1273,8 @@ publishRecordForFrame frame bytes = do
     store <- either (assertFailure . show) pure =<< openProtectedStore (frameAuthority frame)
     _ <-
         either (assertFailure . show) pure
-            =<< withProtectedEntry store
+            =<< withProtectedEntry
+                store
                 (\session -> compareAndSwapProtectedRecord session specRecordKey ExpectAbsent bytes)
     pure ()
 

@@ -1,34 +1,44 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE TypeApplications #-}
 
 module HarnessSpec (
     tests,
     runHarnessAcquireProbe,
     runHarnessAbandonProbe,
+    runHarnessBoundAbandonProbe,
     runHarnessIdentityProbe,
     runRecoveryInterruptionProbe,
     runRecoveryInterruptionSuccessor,
 ) where
 
-import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import qualified CLISpec
-import Control.Exception (AsyncException (ThreadKilled), SomeException, finally, throwIO, throwTo, try)
-import Control.Monad (when)
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
+import Control.Exception (AsyncException (ThreadKilled), Exception, IOException, SomeException, finally, fromException, throwIO, throwTo, toException, try)
+import Control.Monad (forM_, when)
 import Data.ByteString (ByteString)
-import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (isInfixOf, isPrefixOf, nub)
+import qualified Data.ByteString as ByteString
+import Data.Char (toLower)
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub)
 import Data.List.NonEmpty (NonEmpty (..))
+import Data.Maybe (isJust)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
+import Expect (expectRight)
 import qualified Fixture
 import qualified HostBootstrap.Authority as Authority
+import HostBootstrap.Config.Class (ProjectCfg (withHarnessProjectCodec))
+import HostBootstrap.Config.Schema (withValidatedConfig)
 import qualified HostBootstrap.Config.Vocab as V
+import qualified HostBootstrap.Context as Context
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Harness
 import HostBootstrap.Harness.Lifecycle.Internal (testingHarnessLifecycle, testingRestartingHarnessLifecycle)
 import HostBootstrap.Harness.Ownership (
+    DataParent (..),
     OwnedHarnessRoot,
-    RecoveredResourceExecutor (RecoveredResourceExecutor),
+    SiblingDirectory (..),
     acquireOwnedRunConfig,
     harnessAuthorityStoreDirectory,
     ownedHarnessConfigPath,
@@ -40,46 +50,73 @@ import HostBootstrap.Harness.Ownership (
 import HostBootstrap.Lifecycle.Mode (
     ModeError (ModeStoreFailure),
     OpenRevisionKind (CompletedMigration, IncompleteMigration),
+    RecoveredResourceExecutor (RecoveredResourceExecutor),
     RunId,
     VerifiedIncompleteRunLease,
+    authorizeHarnessClose,
     bindRunLease,
+    currentHarnessCloseRoot,
+    destroySettledClosure,
+    harnessActiveMode,
     harnessPreconditions,
+    harnessRootAuthority,
     harnessRootHarnessAuthority,
+    harnessRootModeLease,
     harnessRootRunId,
     harnessRootUnboundLease,
     leaseConflictMessage,
     persistCanonicalPlanSnapshot,
-    recordOpenRevisionMigration,
     recoverAbandonedHarnessRuns,
     runIdText,
     verifyPlanSnapshot,
+    withHarnessLifecycleProfile,
     withHarnessRoot,
+    withProductionRoot,
  )
 import HostBootstrap.Lifecycle.Session (
     ProjectJournalState (ClosingProject),
+    SessionError (SessionProjectClosing),
     beginClosingProject,
     openProjectJournal,
     readProjectJournalState,
+    verifyAllSessionsClosed,
  )
-import HostBootstrap.ProjectRoot (canonicalProjectRootPath, withCanonicalProjectRoot)
+import HostBootstrap.Lift (localContext)
+import HostBootstrap.ProjectPlan (planDraftsFromValidatedBuilder, renderSnapshot, stablePlanSnapshotDigest)
+import HostBootstrap.ProjectPlan.Construct (withProjectPlan)
+import HostBootstrap.ProjectPlan.Frame (withCurrentFrame)
+import HostBootstrap.ProjectPlan.Snapshot (withPersistedPlanSnapshot)
+import HostBootstrap.ProjectRoot (CanonicalProjectRoot, canonicalProjectRootPath, withCanonicalProjectRoot)
 import HostBootstrap.Protected (
     Expectation (ExpectAbsent),
     ProtectedSession,
     ProtectedStore,
     compareAndSwapProtectedRecord,
+    listProtectedRecords,
     mkRecordKey,
     mkRecordName,
     openProtectedStore,
+    protectedRecordBytes,
     protectedStoreRoot,
+    readProtectedRecord,
+    recordKeyText,
     recordTupleSeparator,
     withProtectedEntry,
  )
 import HostBootstrap.Reconcile (CanonicalPlanSnapshot)
 import HostBootstrap.Step (
-    StepObservation (StepConflict, StepRefused, StepUnsupported),
+    StepFrame (StepFrame),
+    StepObservation (StepChanged, StepConflict, StepRefused, StepUnsupported),
+    StepPlan,
+    contextInitStep,
+    deployKindStep,
+    deployVMStep,
+    descendsVia,
+    mkStepPlan,
     observationDetail,
  )
-import ResourceRecordSpec (withCanonicalReleasedResourceFixture, withCanonicalResourceFixture)
+import qualified HostBootstrap.Teardown as Teardown
+import ResourceRecordSpec (withCanonicalReleasedResourceFixture, withCanonicalResourceFixture, withCanonicalResourceFixtureFor, writeRawOpenRevision)
 import qualified SourceGuard
 import System.Directory (
     copyFile,
@@ -95,7 +132,8 @@ import System.Directory (
  )
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), die, exitSuccess, exitWith)
-import System.FilePath (takeExtension, (</>))
+import System.FilePath (takeDirectory, takeExtension, (</>))
+import System.IO.Error (ioeGetErrorString)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (ProcessHandle, getProcessExitCode, spawnProcess, terminateProcess, waitForProcess)
 import Test.Tasty (TestTree, testGroup)
@@ -149,6 +187,20 @@ matrixCases =
                 assertBool ("setup failure surfaced: " ++ msg) ("setup-kaboom" `isInfixOf` msg)
             other -> assertFailure ("expected boom to be LifecycleFailed, got " ++ show other)
         lookup "ok" (reportResults report) @?= Just Pass
+    , testCase "a throwing teardown is that case's own row and the matrix continues" $ do
+        let seams =
+                Seams
+                    { seamSetup = pure . caseId
+                    , seamRun = \_ _ -> pure Pass
+                    , seamTeardown = \env _ -> when (env == cid "second") (ioError (userError "teardown-kaboom"))
+                    }
+        report <- runMatrix seams (map fixtureCase ["first", "second", "third"])
+        map fst (reportResults report) @?= ["first", "second", "third"]
+        lookup "first" (reportResults report) @?= Just Pass
+        lookup "third" (reportResults report) @?= Just Pass
+        case lookup "second" (reportResults report) of
+            Just (TeardownFailed msg) -> assertBool msg ("teardown-kaboom" `isInfixOf` msg)
+            other -> assertFailure ("expected TeardownFailed, got " ++ show other)
     ]
 
 typedMatrixCases :: [TestTree]
@@ -157,8 +209,10 @@ typedMatrixCases =
         mkCaseId "" @?= Left EmptyCaseId
         mkCaseId "all" @?= Left (ReservedCaseId "all")
         mkCaseId "has space" @?= Left (InvalidCaseId "has space")
+        mkCaseId "-a" @?= Left (InvalidCaseId "-a")
         mkVariantId "" @?= Left EmptyVariantId
         mkVariantId "has space" @?= Left (InvalidVariantId "has space")
+        mkVariantId ".v" @?= Left (InvalidVariantId ".v")
     , testCase "construction rejects every incomplete or ambiguous relation" $ do
         mkTestMatrix [] [draft "v0" ()] [] @?= Left EmptyCaseRegistry
         (mkTestMatrix [cid "a"] [] [] :: Either TestMatrixError (TestMatrix ())) @?= Left EmptyVariantRegistry
@@ -194,21 +248,31 @@ suiteCases =
             let expected = V.harnessRunName authority
                 registered = [fixtureCase "a"]
                 scoped = ScopedTestSuite (pure (Right ())) registered $ \actual configBytes ->
-                    TestSuite (pure (Right ())) (\_ _ -> pure (V.harnessRunName actual, configBytes)) registered
-                        (\observed _ -> pure (if observed == (expected, "fixture-config") then Pass else Fail "wrong Harness run or config")) (pure ())
-                runScoped = ScopedConfigVariant (vid "v0") (cid "a" :| [])
-                    (\_ use -> use authority "fixture-config" (testingHarnessLifecycle (pure ()) (pure ())))
-            result <- runSuiteSelection passthroughOwnership scoped [runScoped]
+                    TestSuite
+                        (pure (Right ()))
+                        (\_ _ -> pure (V.harnessRunName actual, configBytes))
+                        registered
+                        (\observed _ -> pure (if observed == (expected, "fixture-config") then AssertionPass else AssertionFail "wrong Harness run or config"))
+                        (pure ())
+                runScoped =
+                    ScopedConfigVariant
+                        (vid "v0")
+                        (cid "a" :| [])
+                        (\_ use -> use authority "fixture-config" (testingHarnessLifecycle (pure ()) (pure ())))
+            result <- runSuiteSelection absentProductionData passthroughOwnership scoped [runScoped]
             case result of
                 Right (Report rows) -> lookup "[v0] a" rows @?= Just Pass
                 Left err -> assertFailure err
     , testCase "scoped assertions cannot change their registered case set" $
         Fixture.withFixtureHarnessAuthority $ \_ authority -> do
             let scoped = ScopedTestSuite (pure (Right ())) [fixtureCase "a"] $ \_ _ ->
-                    TestSuite (pure (Right ())) (\_ _ -> pure ()) [fixtureCase "b"] (\_ _ -> pure Pass) (pure ())
-                runScoped = ScopedConfigVariant (vid "v0") (cid "a" :| [])
-                    (\_ use -> use authority "fixture-config" (testingHarnessLifecycle (pure ()) (pure ())))
-            result <- runSuiteSelection passthroughOwnership scoped [runScoped]
+                    TestSuite (pure (Right ())) (\_ _ -> pure ()) [fixtureCase "b"] (\_ _ -> pure AssertionPass) (pure ())
+                runScoped =
+                    ScopedConfigVariant
+                        (vid "v0")
+                        (cid "a" :| [])
+                        (\_ use -> use authority "fixture-config" (testingHarnessLifecycle (pure ()) (pure ())))
+            result <- runSuiteSelection absentProductionData passthroughOwnership scoped [runScoped]
             case result of
                 Right (Report rows) -> case lookup "[v0] a" rows of
                     Just (LifecycleFailed reason) -> assertBool reason ("scoped suite changed its case registry" `isInfixOf` reason)
@@ -217,10 +281,13 @@ suiteCases =
     , testCase "scoped assertions refuse a lifecycle without Harness authority" $ do
         forwards <- newIORef (0 :: Int)
         let scoped = ScopedTestSuite (pure (Right ())) [fixtureCase "a"] $ \_ _ ->
-                TestSuite (pure (Right ())) (\_ _ -> pure ()) [fixtureCase "a"] (\_ _ -> pure Pass) (pure ())
-            unscoped = ConfigVariant (vid "v0") (cid "a" :| [])
-                (\_ use -> use (testingHarnessLifecycle (modifyIORef' forwards (+ 1)) (pure ())))
-        result <- runSuiteSelection passthroughOwnership scoped [unscoped]
+                TestSuite (pure (Right ())) (\_ _ -> pure ()) [fixtureCase "a"] (\_ _ -> pure AssertionPass) (pure ())
+            unscoped =
+                ConfigVariant
+                    (vid "v0")
+                    (cid "a" :| [])
+                    (\_ use -> use (testingHarnessLifecycle (modifyIORef' forwards (+ 1)) (pure ())))
+        result <- runSuiteSelection absentProductionData passthroughOwnership scoped [unscoped]
         case result of
             Right (Report rows) -> case lookup "[v0] a" rows of
                 Just (LifecycleFailed reason) -> assertBool reason ("requires a Harness config authority" `isInfixOf` reason)
@@ -228,7 +295,17 @@ suiteCases =
             Left err -> assertFailure err
         readIORef forwards >>= (@?= 0)
     , testCase "emptySuite `all` renders 0/0 passed" $ do
-        outcome <- runSuiteSelection passthroughOwnership emptySuite []
+        -- The empty matrix selects no variant, and the run is driven from exactly that selection.
+        selected <- either (assertFailure . show) pure (selectTestMatrix (selector "all") emptyTestMatrix)
+        length selected @?= 0
+        let variants =
+                [ ConfigVariant
+                    (variantDraftId (selectedVariantDraft chosen))
+                    (selectedVariantCaseIds chosen)
+                    (\_ _ -> assertFailure "an empty selection ran a variant")
+                | chosen <- selected
+                ]
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership emptySuite variants
         case outcome of
             Right report -> assertBool "report card shows 0/0" ("0/0 passed" `isInfixOf` reportCard report)
             Left err -> assertFailure ("expected Right, got Left " ++ err)
@@ -330,7 +407,7 @@ suiteCases =
                                 (modifyIORef' reverseCalls (+ 1))
                             )
                     )
-        outcome <- runSuiteSelection passthroughOwnership twoCaseSuite [selected]
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership twoCaseSuite [selected]
         case outcome of
             Right (Report rs) -> map fst rs @?= ["[v0] a", "[v0] b"]
             Left err -> assertFailure ("expected Right, got Left " ++ err)
@@ -338,7 +415,7 @@ suiteCases =
         readIORef forwardCalls >>= (@?= 1)
         readIORef reverseCalls >>= (@?= 1)
     , testCase "a named case runs only that case" $ do
-        outcome <- runSuiteSelection passthroughOwnership twoCaseSuite [variant ["b"] "v0"]
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership twoCaseSuite [variant ["b"] "v0"]
         case outcome of
             Right (Report rs) -> map fst rs @?= ["[v0] b"]
             Left err -> assertFailure ("expected Right, got Left " ++ err)
@@ -351,7 +428,7 @@ suiteCases =
                     (pure (Right ()))
                     (\phase _ -> pure phase)
                     [spanning]
-                    (\phase _ -> record (show phase) >> pure Pass)
+                    (\phase _ -> record (show phase) >> pure AssertionPass)
                     (record "verified")
             selected =
                 ConfigVariant
@@ -365,12 +442,59 @@ suiteCases =
                                 (record "destroy-2")
                             )
                     )
-        outcome <- runSuiteSelection passthroughOwnership suite [selected]
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership suite [selected]
         case outcome of
             Right (Report rows) -> rows @?= [("[v0] durable", Pass)]
             Left err -> assertFailure ("expected Right, got Left " ++ err)
         readIORef events
             >>= (@?= ["up-1", "BeforeRestart", "destroy-1+up-2", "AfterRestart", "destroy-2", "verified"])
+    , testCase "restart failures classify and a sibling failure leaves the restart unexercised" $ do
+        let restartRows restartAction cases verdict = do
+                events <- newIORef ([] :: [String])
+                let suite =
+                        TestSuite
+                            (pure (Right ()))
+                            (\phase _ -> pure phase)
+                            cases
+                            (\phase ident -> modifyIORef' events (++ [show phase]) >> verdict phase ident)
+                            (pure ())
+                    selected =
+                        ConfigVariant
+                            (vid "v0")
+                            (case map caseId cases of (first : more) -> first :| more; [] -> cid "once" :| [])
+                            (\_ body -> body (testingRestartingHarnessLifecycle (pure ()) restartAction (pure ())))
+                outcome <- runSuiteSelection absentProductionData passthroughOwnership suite [selected]
+                seen <- readIORef events
+                pure (outcome, seen)
+            once = Case (cid "once") AssertOnce
+            spanning = Case (cid "durable") AssertAcrossRestart
+            spanningB = Case (cid "durable-b") AssertAcrossRestart
+        (boomed, _) <- restartRows (ioError (userError "restart-boom")) [once, spanning] (\_ _ -> pure AssertionPass)
+        case boomed of
+            Right (Report rows) ->
+                rows
+                    @?= [ ("[v0] once", Pass)
+                        , ("[v0] durable", LifecycleFailed "same-run restart failed: user error (restart-boom)")
+                        ]
+            Left err -> assertFailure err
+        (refused, _) <- restartRows (throwIO (SafetyRefusal "foreign")) [once, spanning] (\_ _ -> pure AssertionPass)
+        case refused of
+            Right (Report rows) -> lookup "[v0] durable" rows @?= Just (Refused "foreign")
+            Left err -> assertFailure err
+        (skipped, phases) <-
+            restartRows (throwIO (userError "must not run")) [spanning, spanningB] $ \_ ident ->
+                pure (if caseId ident == cid "durable" then AssertionFail "red" else AssertionPass)
+        case skipped of
+            Right (Report rows) -> do
+                lookup "[v0] durable-b" rows
+                    @?= Just (LifecycleFailed "restart not exercised: a sibling restart-spanning case failed before the restart")
+                assertBool "the failing row is a Fail" (case lookup "[v0] durable" rows of Just (Fail _) -> True; _ -> False)
+            Left err -> assertFailure err
+        phases @?= ["BeforeRestart", "BeforeRestart"]
+        try @IOException (runHarnessRestart (testingHarnessLifecycle (pure ()) (pure ()))) >>= \attempt ->
+            case attempt of
+                Left err -> assertBool (show err) ("no fresh same-run invocation" `isInfixOf` show err)
+                Right () -> assertFailure "a one-shot lifecycle restarted"
     , testCase "two variants loop with full teardown + spin-up, aggregating labeled rows" $ do
         events <- newIORef []
         acquisitions <- newIORef (0 :: Int)
@@ -402,9 +526,9 @@ suiteCases =
                     (pure (Right ()))
                     (\_ -> pure)
                     [fixtureCase "a"]
-                    (\ident _ -> record ("assert:" ++ T.unpack (variantIdText ident)) >> pure Pass)
+                    (\ident _ -> record ("assert:" ++ T.unpack (variantIdText ident)) >> pure AssertionPass)
                     (record "verified")
-        outcome <- runSuiteSelection ownership suite [ownedVariant "v0", ownedVariant "v1"]
+        outcome <- runSuiteSelection absentProductionData ownership suite [ownedVariant "v0", ownedVariant "v1"]
         seen <- reverse <$> readIORef events
         case outcome of
             Right (Report rs) -> map fst rs @?= ["[v0] a", "[v1] a"]
@@ -429,6 +553,140 @@ suiteCases =
                 , "config-release:v1:run-2"
                 , "release:run-2"
                 ]
+    , testCase "a variant that writes production data trips the wire and blocks every later variant" $
+        withSystemTempDirectory "hostbootstrap-tripwire" $ \root -> do
+            let production = root </> ".data"
+            createDirectory production
+            entered <- newIORef ([] :: [String])
+            let variantWith label upAction =
+                    ConfigVariant
+                        (vid label)
+                        (cid "a" :| [])
+                        ( \_ body -> do
+                            modifyIORef' entered (<> [T.unpack label])
+                            body (testingHarnessLifecycle upAction (pure ()))
+                        )
+                suite = TestSuite (pure (Right ())) (\_ -> pure) [fixtureCase "a"] (\_ _ -> pure AssertionPass) (pure ())
+            outcome <-
+                runSuiteSelection
+                    production
+                    passthroughOwnership
+                    suite
+                    [variantWith "v0" (writeFile (production </> "leak") "x"), variantWith "v1" (pure ())]
+            case outcome of
+                Right (Report rs) -> do
+                    map fst rs @?= ["[v0] a", "[v0] production-state tripwire", "[v1] a"]
+                    case lookup "[v0] production-state tripwire" rs of
+                        Just (TeardownFailed reason) -> assertBool ("the row names the changed path: " ++ reason) ("leak" `isInfixOf` reason)
+                        other -> assertFailure ("expected a TeardownFailed tripwire row, got " ++ show other)
+                    lookup "[v1] a" rs @?= Just (Refused "a prior variant changed production state")
+                Left err -> assertFailure ("expected a report, got Left " ++ err)
+            readIORef entered >>= (@?= ["v0"])
+    , testCase "a production cluster that starts during a variant trips the wire" $ do
+        started <- newIORef False
+        let probe = do
+                running <- readIORef started
+                pure (if running then Left "a production cluster is running" else Right ())
+            startingVariant =
+                ConfigVariant
+                    (vid "v0")
+                    (cid "a" :| [])
+                    (\_ body -> body (testingHarnessLifecycle (writeIORef started True) (pure ())))
+            suite = TestSuite probe (\_ -> pure) [fixtureCase "a"] (\_ _ -> pure AssertionPass) (pure ())
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership suite [startingVariant]
+        case outcome of
+            Right (Report rs) ->
+                lookup "[v0] production-state tripwire" rs @?= Just (TeardownFailed "a production cluster started")
+            Left err -> assertFailure ("expected a report, got Left " ++ err)
+    , testCase "two variants that leave production state alone raise no tripwire row" $
+        withSystemTempDirectory "hostbootstrap-tripwire-quiet" $ \root -> do
+            let production = root </> ".data"
+            createDirectory production
+            writeFile (production </> "existing") "x"
+            let quietVariant label =
+                    ConfigVariant (vid label) (cid "a" :| []) (\_ body -> body (testingHarnessLifecycle (pure ()) (pure ())))
+                suite = TestSuite (pure (Right ())) (\_ -> pure) [fixtureCase "a"] (\_ _ -> pure AssertionPass) (pure ())
+            outcome <- runSuiteSelection production passthroughOwnership suite [quietVariant "v0", quietVariant "v1"]
+            case outcome of
+                Right (Report rs) -> do
+                    map fst rs @?= ["[v0] a", "[v1] a"]
+                    assertBool "no row names the tripwire" (not (any (isInfixOf "production-state tripwire" . fst) rs))
+                Left err -> assertFailure ("expected a report, got Left " ++ err)
+    , testCase "an aborted bracket's verdict blocks later variants"
+        $ forM_
+            [
+                ( "aborted with a verdict" :: String
+                , toException (HarnessRunAborted (toException (userError "x")) (Just (HarnessModeCloseFailed "seeded")))
+                , "[v0] mode close"
+                )
+            , ("a plain exception", toException (userError "plain"), "[v0] mode close")
+            ]
+        $ \(_label, raised, closeRow) -> do
+            entered <- newIORef ([] :: [String])
+            let ownership =
+                    HarnessRunOwnership $ \_safety body -> do
+                        _ <- body ("run-1" :: T.Text)
+                        throwIO raised
+                ownedVariant label =
+                    ConfigVariant
+                        (vid label)
+                        (cid "a" :| [])
+                        ( \_ body -> do
+                            modifyIORef' entered (<> [T.unpack label])
+                            body (testingHarnessLifecycle (pure ()) (pure ()))
+                        )
+                suite =
+                    TestSuite
+                        (pure (Right ()))
+                        (\_ -> pure)
+                        [fixtureCase "a"]
+                        (\_ _ -> pure AssertionPass)
+                        (pure ())
+            outcome <- runSuiteSelection absentProductionData ownership suite [ownedVariant "v0", ownedVariant "v1"]
+            readIORef entered >>= (@?= ["v0"])
+            case outcome of
+                Right (Report rows) -> do
+                    assertBool ("no close row: " ++ show (map fst rows)) (closeRow `elem` map fst rows)
+                    case [r | ("[v1] a", r) <- rows] of
+                        [Refused _] -> pure ()
+                        other -> assertFailure ("v1 was not refused: " ++ show other)
+                Left err -> assertFailure ("expected Right, got Left " ++ err)
+    , testCase "a post-sweep safety refusal keeps completed rows and refuses the rest" $ do
+        probes <- newIORef (0 :: Int)
+        entered <- newIORef ([] :: [String])
+        let ownership =
+                HarnessRunOwnership $ \_safety body -> do
+                    modifyIORef' probes (+ 1)
+                    count <- readIORef probes
+                    if count > 1
+                        then throwIO (SafetyRefusal "production appeared")
+                        else Right . (\result -> (result, Nothing)) <$> body ("run-1" :: T.Text)
+            ownedVariant label =
+                ConfigVariant
+                    (vid label)
+                    (cid "a" :| [])
+                    ( \_ body -> do
+                        modifyIORef' entered (<> [T.unpack label])
+                        body (testingHarnessLifecycle (pure ()) (pure ()))
+                    )
+            suite =
+                TestSuite
+                    (pure (Right ()))
+                    (\_ -> pure)
+                    [fixtureCase "a"]
+                    (\_ _ -> pure AssertionPass)
+                    (pure ())
+        outcome <- runSuiteSelection absentProductionData ownership suite (map ownedVariant ["v0", "v1", "v2"])
+        readIORef entered >>= (@?= ["v0"])
+        case outcome of
+            Right (Report rows) -> do
+                map fst rows @?= ["[v0] a", "[v1] a", "[v2] a"]
+                case map snd rows of
+                    [Pass, Refused first, Refused second] -> do
+                        first @?= "test run refused: production appeared"
+                        second @?= first
+                    other -> assertFailure ("unexpected rows: " ++ show other)
+            Left err -> assertFailure ("expected Right, got Left " ++ err)
     , testCase "an ownership refusal is isolated to its variant" $ do
         attempts <- newIORef (0 :: Int)
         events <- newIORef []
@@ -445,9 +703,9 @@ suiteCases =
                     (pure (Right ()))
                     (\_ ident -> modifyIORef' events (variantIdText ident :) >> pure ident)
                     [fixtureCase "a"]
-                    (\_ _ -> pure Pass)
+                    (\_ _ -> pure AssertionPass)
                     (pure ())
-        outcome <- runSuiteSelection ownership suite [variant ["a"] "v0", variant ["a"] "v1"]
+        outcome <- runSuiteSelection absentProductionData ownership suite [variant ["a"] "v0", variant ["a"] "v1"]
         case outcome of
             Right (Report rs) -> do
                 lookup "[v0] a" rs @?= Just (Refused "ownership refused: project mode is held")
@@ -478,9 +736,9 @@ suiteCases =
                     (pure (Right ()))
                     (\_ -> pure)
                     [fixtureCase "a"]
-                    (\label _ -> record ("assert:" ++ T.unpack (variantIdText label)) >> pure Pass)
+                    (\label _ -> record ("assert:" ++ T.unpack (variantIdText label)) >> pure AssertionPass)
                     (pure ())
-        outcome <- runSuiteSelection passthroughOwnership suite [selectedVariant "v0", selectedVariant "v1"]
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership suite [selectedVariant "v0", selectedVariant "v1"]
         seen <- reverse <$> readIORef events
         case outcome of
             Right (Report rs) -> do
@@ -503,14 +761,14 @@ suiteCases =
                     (pure (Right ()))
                     (\_ -> pure)
                     [fixtureCase "a"]
-                    (\_ _ -> pure Pass)
+                    (\_ _ -> pure AssertionPass)
                     (modifyIORef' verifiedCount (+ 1))
             selectedVariant label =
                 ConfigVariant
                     (vid label)
                     (cid "a" :| [])
                     (\_ body -> body (testingHarnessLifecycle (pure ()) tearDown))
-        outcome <- runSuiteSelection passthroughOwnership suite [selectedVariant "v0", selectedVariant "v1"]
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership suite [selectedVariant "v0", selectedVariant "v1"]
         case outcome of
             Right (Report rs) -> do
                 -- The assertions themselves passed; the *teardown* is what broke,
@@ -537,7 +795,7 @@ suiteCases =
                             either (throwIO . SafetyRefusal) pure =<< safety
                             report <- body "owned-run"
                             pure (Right (report, Just failure))
-                outcome <- runSuiteSelection ownership twoCaseSuite [variant ["a"] "v0"]
+                outcome <- runSuiteSelection absentProductionData ownership twoCaseSuite [variant ["a"] "v0"]
                 case outcome of
                     Right report@(Report rs) -> do
                         lookup "[v0] a" rs @?= Just Pass
@@ -588,10 +846,11 @@ suiteCases =
                     (pure (Right ()))
                     (\_ -> pure)
                     [fixtureCase "a"]
-                    (\ident _ -> record ("assert:" ++ T.unpack (variantIdText ident)) >> pure Pass)
+                    (\ident _ -> record ("assert:" ++ T.unpack (variantIdText ident)) >> pure AssertionPass)
                     (pure ())
         outcome <-
             runSuiteSelection
+                absentProductionData
                 ownership
                 suite
                 [recordingVariant "v0", recordingVariant "v1"]
@@ -621,7 +880,7 @@ suiteCases =
                     (pure (Right ()))
                     (\_ -> pure)
                     [fixtureCase "a"]
-                    (\_ _ -> pure Pass)
+                    (\_ _ -> pure AssertionPass)
                     (pure ())
             withConfig _runName body = do
                 modifyIORef' configEntries (+ 1)
@@ -631,7 +890,7 @@ suiteCases =
                         (modifyIORef' teardownCalls (+ 1))
                     )
                     `finally` modifyIORef' configExits (+ 1)
-        outcome <- runSuiteSelection passthroughOwnership suite [ConfigVariant (vid "v0") (cid "a" :| []) withConfig]
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership suite [ConfigVariant (vid "v0") (cid "a" :| []) withConfig]
         case outcome of
             Right (Report rs) ->
                 -- A refusal is its own outcome: it is not an assertion failure and
@@ -649,7 +908,7 @@ suiteCases =
                     (pure (Right ()))
                     (\_ -> pure)
                     [fixtureCase "a"]
-                    (\_ _ -> pure Pass)
+                    (\_ _ -> pure AssertionPass)
                     (pure ())
             acquiredThenRefused =
                 ConfigVariant
@@ -662,12 +921,37 @@ suiteCases =
                                 (modifyIORef' teardownCalls (+ 1))
                             )
                     )
-        outcome <- runSuiteSelection passthroughOwnership suite [acquiredThenRefused]
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership suite [acquiredThenRefused]
         case outcome of
             Right (Report rs) ->
                 lookup "[v0] a" rs @?= Just (Refused reason)
             Left err -> assertFailure ("expected Right, got Left " ++ err)
         readIORef teardownCalls >>= (@?= 1)
+    , testCase "an assertion's pass or fail verdict becomes exactly the Pass or Fail row" $ do
+        let suite =
+                TestSuite
+                    (pure (Right ()))
+                    (\_ _ -> pure ())
+                    [fixtureCase "a", fixtureCase "b"]
+                    ( \_ chosen ->
+                        pure
+                            ( if caseIdText (caseId chosen) == "a"
+                                then AssertionPass
+                                else AssertionFail "no"
+                            )
+                    )
+                    (pure ())
+            verdictVariant =
+                ConfigVariant
+                    (vid "v0")
+                    (cid "a" :| [cid "b"])
+                    (\_ body -> body (testingHarnessLifecycle (pure ()) (pure ())))
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership suite [verdictVariant]
+        case outcome of
+            Right (Report rows) -> do
+                lookup "[v0] a" rows @?= Just Pass
+                lookup "[v0] b" rows @?= Just (Fail "no")
+            Left err -> assertFailure ("expected Right, got Left " ++ err)
     , testCase "a bring-up LifecycleFailure renders its cause, never a bare ExitFailure 1" $ do
         -- The peer of the SafetyRefusal case (development_plan_standards § CC): a
         -- lifecycle step that throws a structured 'LifecycleFailure' must reach the
@@ -679,7 +963,7 @@ suiteCases =
                     (pure (Right ()))
                     (\_ -> pure)
                     [fixtureCase "a"]
-                    (\_ _ -> pure Pass)
+                    (\_ _ -> pure AssertionPass)
                     (pure ())
             failingVariant =
                 ConfigVariant
@@ -692,12 +976,12 @@ suiteCases =
                                 (pure ())
                             )
                     )
-        outcome <- runSuiteSelection passthroughOwnership suite [failingVariant]
+        outcome <- runSuiteSelection absentProductionData passthroughOwnership suite [failingVariant]
         case outcome of
             Right (Report rs) ->
                 case lookup "[v0] a" rs of
                     Just (LifecycleFailed msg) -> do
-                        assertBool ("carries the cause: " ++ msg) (cause `isInfixOf` msg)
+                        msg @?= "bring-up failed: " ++ cause
                         assertBool ("no bare ExitFailure: " ++ msg) (not ("ExitFailure" `isInfixOf` msg))
                         assertBool ("no leaked marker: " ++ msg) (not (lifecycleFailureMarker `isInfixOf` msg))
                     other -> assertFailure ("expected a legible lifecycle failure, got " ++ show other)
@@ -711,7 +995,7 @@ suiteCases =
             (pure (Right ()))
             (\_ -> pure)
             [fixtureCase "a", fixtureCase "b"]
-            (\_ _ -> pure Pass)
+            (\_ _ -> pure AssertionPass)
             (pure ())
     variant :: [T.Text] -> T.Text -> ConfigVariant T.Text
     variant cases label =
@@ -757,10 +1041,11 @@ runHarnessAcquireProbe stateRoot reasonPath =
         $ \ownership -> do
             outcome <-
                 runWithOwnedRun ownership $ \_ ->
-                    -- Hold the reservation long enough that every competitor's attempt
-                    -- overlaps it. A reservation only one process can see at a time is
-                    -- not the property under test.
-                    threadDelay 3000000
+                    -- Hold the reservation until every competitor has written its refusal
+                    -- file, so each attempt provably overlapped it. A reservation only one
+                    -- process can see at a time is not the property under test. The bound is
+                    -- only a backstop against a competitor that never reports.
+                    holdUntilRefusals (2400 :: Int)
             case outcome of
                 Right ((), Nothing) -> exitSuccess
                 Right ((), Just failure) -> do
@@ -768,7 +1053,17 @@ runHarnessAcquireProbe stateRoot reasonPath =
                     exitWith (ExitFailure 4)
                 Left reason -> do
                     writeFile reasonPath reason
-                    exitWith (ExitFailure 3)
+                    -- Exit 3 is reserved for the stated live-run exclusion; any other
+                    -- refusal is a different failure and exits 5.
+                    exitWith (ExitFailure (if "liveness lock is held" `isInfixOf` reason then 3 else 5))
+  where
+    directory = takeDirectory reasonPath
+    holdUntilRefusals 0 = pure ()
+    holdUntilRefusals remaining = do
+        names <- listDirectory directory
+        if length (filter ("refusal-" `isPrefixOf`) names) >= 3
+            then pure ()
+            else threadDelay 25000 >> holdUntilRefusals (remaining - 1)
 
 {- | The abandonment half: take the whole typed run, install its generated
 config, announce readiness, and then block forever so the parent can hard-kill
@@ -784,8 +1079,8 @@ runHarnessAbandonProbe stateRoot readyPath = do
                         protectedProjectRunOwnership
                             project
                             canonicalRoot
-                            stateRoot
-                            (stateRoot </> ".test_data")
+                            (SiblingDirectory stateRoot)
+                            (DataParent (stateRoot </> ".test_data"))
                 runWithOwnedRun ownership $ \owned -> do
                     installed <- acquireOwnedRunConfig owned "-- generated by the abandoned run\n"
                     case installed of
@@ -796,14 +1091,40 @@ runHarnessAbandonProbe stateRoot readyPath = do
     outcome <- either (die . show) pure prepared
     die ("the abandon probe was expected to be killed, not to finish: " ++ show outcome)
 
--- | Use the invoked executable's real project identity for all three origin
--- families, then leave a bound, pre-effect run for exact successor recovery.
+{- | The bound-abandonment half: take the whole typed run, persist and bind its plan snapshot, announce the
+run's id, and block so the parent can hard-kill this process. Only a real kill leaves the bound lease the
+sweep must resolve, because an in-process exception still runs the bracket's finalizers and closes it.
+-}
+runHarnessBoundAbandonProbe :: FilePath -> FilePath -> IO ()
+runHarnessBoundAbandonProbe stateRoot readyPath = do
+    prepared <-
+        Fixture.withFixtureInstalledProject $ \project ->
+            withCanonicalProjectRoot stateRoot stateRoot $ \canonicalRoot -> do
+                let ownership = protectedProjectRunOwnership project canonicalRoot (SiblingDirectory stateRoot) (DataParent (stateRoot </> ".test_data"))
+                runWithOwnedRun ownership $ \owned ->
+                    withOwnedHarnessRoot owned $ \_store _project root _closeControl -> do
+                        let unbound = harnessRootUnboundLease root
+                        canonical <- canonicalHarnessSnapshot
+                        persisted <- persistCanonicalPlanSnapshot unbound 1 canonical
+                        either (die . show) pure persisted
+                        verified <- verifyPlanSnapshot unbound $ \snapshot -> do
+                            bound <- bindRunLease unbound snapshot (\_ -> pure ())
+                            either (die . T.unpack . leaseConflictMessage) (const (pure (Right ()))) bound
+                        either (die . show) pure verified
+                        writeFile readyPath (T.unpack (runIdText (harnessRootRunId root)))
+                        threadDelay 600000000
+    outcome <- either (die . show) pure prepared
+    die ("the bound-abandon probe was expected to be killed: " ++ show outcome)
+
+{- | Use the invoked executable's real project identity for all three origin
+families, then leave a bound, pre-effect run for exact successor recovery.
+-}
 runHarnessIdentityProbe :: FilePath -> FilePath -> IO ()
 runHarnessIdentityProbe stateRoot readyPath = do
     prepared <-
         Fixture.withFixtureInstalledProject $ \project ->
             withCanonicalProjectRoot stateRoot stateRoot $ \canonicalRoot -> do
-                let ownership = protectedProjectRunOwnership project canonicalRoot stateRoot (stateRoot </> ".test_data")
+                let ownership = protectedProjectRunOwnership project canonicalRoot (SiblingDirectory stateRoot) (DataParent (stateRoot </> ".test_data"))
                 runWithOwnedRun ownership $ \owned -> do
                     installed <- acquireOwnedRunConfig owned "-- generated for the project identity probe\n"
                     either die (const (pure ())) installed
@@ -837,24 +1158,21 @@ runRecoveryInterruptionProbe stateRoot readyPath boundary =
 runRecoveryInterruptionSuccessor :: FilePath -> FilePath -> String -> IO ()
 runRecoveryInterruptionSuccessor stateRoot resultPath boundary =
     recoveryInterruptionOwnership stateRoot $ \ownership -> case boundary of
-        "owned-resource-settled" -> do
+        _ | boundary `elem` ["owned-resource-settled", "owned-forest-partial"] -> do
             first <- runWithOwnedRun ownership (\_ -> pure ())
             second <- runWithOwnedRun ownership (\_ -> pure ())
             case (first, second) of
                 (Right ((), Nothing), Right ((), Nothing)) -> writeFile resultPath "converged\n"
                 other -> die ("owned-resource recovery did not converge: " ++ show other)
-        "migration-frozen" -> do
-            outcome <- runWithOwnedRun ownership (\_ -> pure ())
-            case outcome of
-                Right ((), Nothing) -> writeFile resultPath "converged\n"
-                other -> die ("frozen migration did not close: " ++ show other)
-        "migration-committed" -> do
+        -- Migration is Production-only: the harness sweep refuses a migration kind
+        -- by scope and leaves the records for Production recovery (the Production migration recovery sprint).
+        _ | boundary `elem` ["migration-frozen", "migration-committed"] -> do
             outcome <- runWithOwnedRun ownership (\_ -> pure ())
             case outcome of
                 Left reason
-                    | "plan snapshot is persisted" `isInfixOf` reason ->
+                    | "recovery cannot consume" `isInfixOf` reason ->
                         writeFile resultPath "refused-exactly\n"
-                other -> die ("committed migration lost its exact refusal: " ++ show other)
+                other -> die (boundary ++ " lost its exact wrong-scope refusal: " ++ show other)
         "closing-persisted" -> do
             store <- either (die . show) pure =<< openProtectedStore (stateRoot </> "closing-store")
             observed <- withProtectedEntry store $ \session -> do
@@ -862,9 +1180,18 @@ runRecoveryInterruptionSuccessor stateRoot resultPath boundary =
                 reopened <- openProjectJournal session "interruption-plan"
                 pure (Right (state, reopened))
             case observed of
-                Right (Right (ClosingProject 7), Left _) -> writeFile resultPath "converged\n"
+                Right (Right (ClosingProject 7), Left (SessionProjectClosing "interruption-plan")) -> writeFile resultPath "converged\n"
                 other -> die ("persisted Closing did not fence a successor permit: " ++ show other)
         _ -> die ("unknown recovery interruption boundary: " ++ boundary)
+
+-- | A host that owns a VM frame, so the recovered forest releases the vm before the host.
+twoFrameForestPlan :: StepPlan
+twoFrameForestPlan =
+    either (error . show) id $
+        mkStepPlan
+            [ descendsVia localContext (deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged)))
+            , deployKindStep "cluster" (StepFrame "vm" "VM") (const (pure StepChanged))
+            ]
 
 recoveryInterruptionSetup :: FilePath -> String -> IO () -> IO ()
 recoveryInterruptionSetup stateRoot boundary ready =
@@ -882,6 +1209,18 @@ recoveryInterruptionSetup stateRoot boundary ready =
                     withCanonicalResourceFixture $ \snapshot records -> do
                         abandonBoundRunWithResources store project snapshot records
                         ready
+                "owned-forest-partial" ->
+                    withCanonicalResourceFixtureFor twoFrameForestPlan $ \snapshot records -> do
+                        abandonBoundRunWithResources store project snapshot records
+                        -- Child first: the vm release is recorded, then the host release announces readiness and is killed.
+                        let eventsPath = stateRoot </> "recovery.events"
+                            executor = RecoveredResourceExecutor $ \frame _ _ _ _ ->
+                                if frame == "host"
+                                    then ready >> pure (Right ())
+                                    else appendFile eventsPath (T.unpack frame ++ "\n") >> pure (Right ())
+                            ownership = protectedProjectRunOwnershipWithRecovery executor project canonicalRoot (SiblingDirectory stateRoot) (DataParent (stateRoot </> ".test_data"))
+                        swept <- runWithOwnedRun ownership (\_ -> pure ())
+                        die ("the forest probe was expected to be killed: " ++ show (either id (const "settled") swept))
                 "migration-frozen" -> do
                     abandonBoundRunWithMigration store project (IncompleteMigration "migration-1") False
                     ready
@@ -892,6 +1231,8 @@ recoveryInterruptionSetup stateRoot boundary ready =
                         (CompletedMigration "production.plan-0.plan-1")
                         False
                     ready
+                "harness-terminal-close" ->
+                    interruptedHarnessClose project canonicalRoot stateRoot ready
                 "closing-persisted" -> do
                     closingStore <- either (die . show) pure =<< openProtectedStore (stateRoot </> "closing-store")
                     persisted <- withProtectedEntry closingStore $ \session -> do
@@ -905,6 +1246,83 @@ recoveryInterruptionSetup stateRoot boundary ready =
                     ready
                 _ -> die ("unknown recovery interruption boundary: " ++ boundary)
         either (die . show) pure prepared
+
+interruptedHarnessClose ::
+    Authority.InstalledProjectIdentity projectId ->
+    CanonicalProjectRoot rootScope rootId ->
+    FilePath ->
+    IO () ->
+    IO ()
+interruptedHarnessClose project canonicalRoot stateRoot ready = do
+    let ownership = protectedProjectRunOwnership project canonicalRoot (SiblingDirectory stateRoot) (DataParent (stateRoot </> ".test_data"))
+    outcome <- runWithOwnedRun ownership $ \owned -> do
+        _ <- expectRight =<< acquireOwnedRunConfig owned "-- interrupted Harness terminal close\n"
+        withOwnedHarnessRoot owned $ \store installed root _closeControl -> do
+            scoped <- withCanonicalProjectRoot (ownedHarnessConfigPath owned) stateRoot $ \runRoot -> do
+                let harness = harnessRootHarnessAuthority root
+                    unbound = harnessRootUnboundLease root
+                    value =
+                        Fixture.defaultProjectConfig
+                            (Authority.installedProjectName installed)
+                            (T.pack (canonicalProjectRootPath runRoot))
+                            Context.TestHarness
+                graph <-
+                    expectRight $
+                        mkStepPlan
+                            [contextInitStep "close fixture" (StepFrame "test-harness-0" "test-harness") (const (pure StepChanged))]
+                opened <- withHarnessLifecycleProfile
+                    (Authority.rootScopeAuthority (harnessRootAuthority root))
+                    harness
+                    (harnessRootRunId root)
+                    (harnessActiveMode (harnessRootModeLease root))
+                    unbound
+                    $ \profile ->
+                        withHarnessProjectCodec @Fixture.ProjectConfig (V.harnessConfigAuthority harness) $ \codec -> do
+                            validated <- withValidatedConfig codec value $ \_ config -> do
+                                drafts <- expectRight (planDraftsFromValidatedBuilder runRoot config (\_ _ -> Right graph))
+                                action <- expectRight $ withProjectPlan profile runRoot config drafts $ \plan -> do
+                                    persisted <- withPersistedPlanSnapshot (harnessRootAuthority root) unbound plan $ \_ _ _ bound _ -> do
+                                        closing <- expectRight $ withCurrentFrame plan (Fixture.context value) $ \current _ _ -> do
+                                            let projection = Teardown.teardownPlan plan current Authority.ProjectDestroy
+                                            forest <- expectRight (Teardown.openTeardownForest projection)
+                                            completed <-
+                                                expectRight
+                                                    =<< Teardown.driveTeardownForest
+                                                        forest
+                                                        (\_ -> pure Teardown.TeardownReleased)
+                                                        (\_ _ -> pure Teardown.TeardownReleased)
+                                                        (\_ _ -> pure (Left "unexpected child descent"))
+                                                        (\_ _ -> pure ())
+                                            subtree <- expectRight (Teardown.verifySubtreeSettled projection completed)
+                                            settled <- expectRight (Teardown.verifyDestroySettled plan current subtree)
+                                            _ <-
+                                                expectRight
+                                                    =<< withProtectedEntry
+                                                        store
+                                                        ( \session -> do
+                                                            sessions <- expectRight =<< verifyAllSessionsClosed session (stablePlanSnapshotDigest (renderSnapshot plan))
+                                                            closure <- expectRight (destroySettledClosure bound sessions settled)
+                                                            _ <-
+                                                                expectRight
+                                                                    =<< authorizeHarnessClose
+                                                                        session
+                                                                        installed
+                                                                        (currentHarnessCloseRoot root)
+                                                                        (harnessRootModeLease root)
+                                                                        bound
+                                                                        sessions
+                                                                        closure
+                                                                        7
+                                                            pure (Right ())
+                                                        )
+                                            ready
+                                        closing
+                                    expectRight persisted
+                                action
+                            expectRight validated
+                expectRight opened >>= id
+            expectRight scoped
+    assertFailure ("interruption probe returned after authorizing close: " <> show outcome)
 
 recoveryInterruptionOwnership ::
     FilePath ->
@@ -922,8 +1340,8 @@ recoveryInterruptionOwnership stateRoot use =
                     executor
                     project
                     canonicalRoot
-                    stateRoot
-                    (stateRoot </> ".test_data")
+                    (SiblingDirectory stateRoot)
+                    (DataParent (stateRoot </> ".test_data"))
                 )
         either (die . show) pure prepared
 
@@ -950,28 +1368,20 @@ withTypedOwnership action =
                         ( protectedProjectRunOwnership
                             project
                             canonicalRoot
-                            root
-                            (root </> ".test_data")
+                            (SiblingDirectory root)
+                            (DataParent (root </> ".test_data"))
                         )
         either (assertFailure . show) pure prepared
 
 {- | Leave one __abandoned bound__ run in the store the production ownership
-bracket will sweep, carrying the given migration side of the activation barrier,
-then hand that bracket to the body.
+bracket will sweep, carrying the given recorded revision kind (and, optionally,
+a recorded effect so the no-resources proof has something to refuse), then hand
+that bracket to the body.
 
 The run is abandoned the way a killed one is: its lease is bound to a persisted
 snapshot and never closed. Everything here goes through the same public openers
 production uses, so what the body exercises is the real sweep rather than a
 stand-in for it.
--}
-withAbandonedMigration ::
-    OpenRevisionKind ->
-    (forall projectId. HarnessRunOwnership (OwnedHarnessRoot projectId) -> IO ()) ->
-    IO ()
-withAbandonedMigration kind = withAbandonedMigrationRecording kind False
-
-{- | 'withAbandonedMigration', optionally recording an effect for the abandoned
-run so the no-resources proof has something to refuse.
 -}
 withAbandonedMigrationRecording ::
     OpenRevisionKind ->
@@ -1000,21 +1410,23 @@ withAbandonedMigrationRecording kind recordEffect body =
                         ( protectedProjectRunOwnership
                             project
                             canonicalRoot
-                            root
-                            (root </> ".test_data")
+                            (SiblingDirectory root)
+                            (DataParent (root </> ".test_data"))
                         )
         either (assertFailure . show) pure prepared
 
 withAbandonedResourceOwnership ::
     Bool ->
+    Maybe String ->
     ( forall projectId.
+      FilePath ->
       IORef [T.Text] ->
       HarnessRunOwnership (OwnedHarnessRoot projectId) ->
       HarnessRunOwnership (OwnedHarnessRoot projectId) ->
       IO ()
     ) ->
     IO ()
-withAbandonedResourceOwnership released body =
+withAbandonedResourceOwnership released replacementConfig body =
     withSystemTempDirectory "hostbootstrap-abandoned-resource" $ \root -> do
         prepared <-
             Fixture.withFixtureInstalledProject $ \project ->
@@ -1031,6 +1443,7 @@ withAbandonedResourceOwnership released body =
                             let deletedConfig = root </> T.unpack (Authority.installedProjectName project) ++ ".dhall"
                             writeFile deletedConfig "this config was edited after the kill"
                             removeFile deletedConfig
+                            mapM_ (writeFile deletedConfig) replacementConfig
                             observed <- newIORef []
                             let successfulExecutor = RecoveredResourceExecutor $ \frame _ _ _ _ -> do
                                     modifyIORef' observed (<> [frame])
@@ -1043,12 +1456,43 @@ withAbandonedResourceOwnership released body =
                                         executor
                                         project
                                         canonicalRoot
-                                        root
-                                        (root </> ".test_data")
-                            body observed (ownership refusingExecutor) (ownership successfulExecutor)
+                                        (SiblingDirectory root)
+                                        (DataParent (root </> ".test_data"))
+                            body deletedConfig observed (ownership refusingExecutor) (ownership successfulExecutor)
                     if released
                         then withCanonicalReleasedResourceFixture prepare
                         else withCanonicalResourceFixture prepare
+        either (assertFailure . show) pure prepared
+
+-- | One abandoned bound run holding an owned resource, with the store its sweep reads and an ownership bracket per executor.
+withAbandonedResourceStore ::
+    ( forall projectId.
+      ProtectedStore ->
+      (RecoveredResourceExecutor -> HarnessRunOwnership (OwnedHarnessRoot projectId)) ->
+      IO ()
+    ) ->
+    IO ()
+withAbandonedResourceStore body =
+    withSystemTempDirectory "hostbootstrap-abandoned-resource-store" $ \root -> do
+        prepared <-
+            Fixture.withFixtureInstalledProject $ \project ->
+                withCanonicalProjectRoot root root $ \canonicalRoot -> do
+                    store <-
+                        either (assertFailure . show) pure
+                            =<< openProtectedStore
+                                ( canonicalProjectRootPath canonicalRoot
+                                    </> harnessAuthorityStoreDirectory
+                                    </> T.unpack (Authority.installedProjectName project)
+                                )
+                    withCanonicalResourceFixture $ \snapshot records -> do
+                        abandonBoundRunWithResources store project snapshot records
+                        body store $ \executor ->
+                            protectedProjectRunOwnershipWithRecovery
+                                executor
+                                project
+                                canonicalRoot
+                                (SiblingDirectory root)
+                                (DataParent (root </> ".test_data"))
         either (assertFailure . show) pure prepared
 
 -- Obtain ordinary canonical data while its genuine plan fixture is alive, then
@@ -1135,7 +1579,7 @@ abandonBoundRunWithMigration store project kind recordEffect = do
                         case bound of
                             Left failure -> pure (Left failure)
                             Right () -> inModeEntry store $ \session -> do
-                                marked <- recordOpenRevisionMigration session project run kind
+                                marked <- either (Left . ModeStoreFailure) Right <$> writeRawOpenRevision session project (runIdText run) kind
                                 case marked of
                                     Left failure -> pure (Left failure)
                                     Right ()
@@ -1217,6 +1661,87 @@ ownershipCases =
             self <- getExecutablePath
             identities <- mapM (harnessIdentityRecoveryCase self directory) ["Build", "build", "a_b", "aB"]
             length (nub (map T.toCaseFold identities)) @?= 4
+    , testCase "a persisted Harness close reclaims both owned objects before the next run" $
+        withTypedOwnership $ \projectName root ownership -> do
+            self <- getExecutablePath
+            let readyPath = root </> "closing-ready"
+                parent = root </> ".test_data"
+                configPath = root </> T.unpack projectName ++ ".dhall"
+            child <-
+                spawnProcess
+                    self
+                    ["--hostbootstrap-recovery-interruption-probe", root, readyPath, "harness-terminal-close"]
+            run <-
+                ( do
+                    awaitFile child readyPath
+                    generations <- listDirectory parent
+                    case generations of
+                        [generation] -> pure generation
+                        _ -> assertFailure ("expected one abandoned data generation, got " <> show generations)
+                )
+                    `finally` (terminateProcess child >> waitForProcess child >> pure ())
+            doesDirectoryExist (parent </> run) >>= (@?= True)
+            doesFileExist configPath >>= (@?= True)
+            next <- runWithOwnedRun ownership $ \owned ->
+                withOwnedHarnessRoot owned $ \store project nextRoot _ -> do
+                    assertBool "a fresh Harness run was admitted" (runIdText (harnessRootRunId nextRoot) /= T.pack run)
+                    doesDirectoryExist (parent </> run) >>= (@?= False)
+                    doesFileExist configPath >>= (@?= False)
+                    encodedProject <- expectRight (mkRecordName (Authority.installedProjectName project))
+                    encodedRun <- expectRight (mkRecordName (T.pack run))
+                    key <- expectRight (mkRecordKey ("lease." <> encodedProject <> recordTupleSeparator <> encodedRun))
+                    lease <- expectRight =<< withProtectedEntry store (\session -> readProtectedRecord session key)
+                    case lease of
+                        Just record ->
+                            assertBool
+                                "the abandoned lease is Closed"
+                                ("closed\t" `ByteString.isPrefixOf` protectedRecordBytes record)
+                        Nothing -> assertFailure "the abandoned lease disappeared"
+            next @?= Right ((), Nothing)
+    , testCase "an escaped root cannot acquire a generated config after its run closed" $
+        withTypedOwnership $ \projectName root ownership -> do
+            escaped <- runWithOwnedRun ownership (\owned -> pure owned)
+            case escaped of
+                Right (owned, Nothing) -> do
+                    refused <- acquireOwnedRunConfig owned "-- must not install\n"
+                    case refused of
+                        Left reason -> assertBool reason ("no longer the open Harness run" `isInfixOf` reason)
+                        Right _ -> assertFailure "a closed run's root installed a config"
+                    doesFileExist (root </> T.unpack projectName ++ ".dhall") >>= (@?= False)
+                    leftover <-
+                        filter ("config." `isPrefixOf`)
+                            <$> listDirectory (root </> ".hostbootstrap" </> "authority" </> T.unpack projectName </> "records")
+                    leftover @?= []
+                other -> assertFailure ("the run did not close cleanly: " ++ either id (const "cleanup failure") other)
+    , testCase "a refused data-root acquisition closes its lease and releases the mode" $
+        withSystemTempDirectory "hostbootstrap-refused-data-root" $ \root -> do
+            prepared <-
+                Fixture.withFixtureInstalledProject $ \project ->
+                    withCanonicalProjectRoot root root $ \canonicalRoot -> do
+                        -- A regular file where the data parent belongs makes the
+                        -- run's own generation impossible to create.
+                        writeFile (root </> ".test_data") "not a directory"
+                        let ownership =
+                                protectedProjectRunOwnership project canonicalRoot (SiblingDirectory root) (DataParent (root </> ".test_data"))
+                        refused <- runWithOwnedRun ownership (\_ -> pure ())
+                        case refused of
+                            Left reason ->
+                                assertBool
+                                    ("the refusal does not name the data root: " <> reason)
+                                    ("data" `isInfixOf` map toLower reason)
+                            Right _ -> assertFailure "an impossible data root was admitted"
+                        -- No harness run in between: the production opener must be
+                        -- admitted rather than refused with ModeHeldByAnother.
+                        store <-
+                            either (assertFailure . show) pure
+                                =<< openProtectedStore
+                                    ( canonicalProjectRootPath canonicalRoot
+                                        </> harnessAuthorityStoreDirectory
+                                        </> T.unpack (Authority.installedProjectName project)
+                                    )
+                        admitted <- withProductionRoot store project Authority.ProjectUp (\_ -> pure (Right ()))
+                        either (assertFailure . show) pure admitted
+            either (assertFailure . show) pure prepared
     , testCase "typed ownership carries one exact project/root/store authority tuple" $
         withSystemTempDirectory "hostbootstrap-typed-ownership" $ \root -> do
             projectName <- Fixture.fixtureExecutableName
@@ -1232,8 +1757,8 @@ ownershipCases =
                                 protectedProjectRunOwnership
                                     project
                                     canonicalRoot
-                                    root
-                                    (root </> ".test_data")
+                                    (SiblingDirectory root)
+                                    (DataParent (root </> ".test_data"))
                         runWithOwnedRun ownership $ \owned ->
                             withOwnedHarnessRoot owned $ \store ownedProject harnessRoot _closeControl -> do
                                 protectedStoreRoot store @?= expectedStore
@@ -1263,14 +1788,16 @@ ownershipCases =
                 -- Observed from inside the bracket: the generation only exists while
                 -- the run holds it.
                 observed <-
-                    runWithOwnedRun ownership $ \_ -> do
+                    runWithOwnedRun ownership $ \runId -> do
                         generations <- listDirectory parent
                         kinds <-
                             mapM (\name -> doesDirectoryExist (parent </> name)) generations
-                        pure (generations, kinds)
+                        pure (generations, kinds, runId)
                 case observed of
                     Left err -> assertFailure ("the run was refused: " ++ err)
-                    Right ((generations, kinds), Nothing) -> do
+                    Right ((generations, kinds, runId), Nothing) -> do
+                        -- The generation is named by the run's own typed id.
+                        generations @?= [T.unpack runId]
                         -- Exactly one generation exists while the run holds it, and
                         -- it is named by the run's generative id, not by `.data` or
                         -- the shared parent (§ Z).
@@ -1278,60 +1805,55 @@ ownershipCases =
                         kinds @?= [True]
                     Right (_, Just failure) ->
                         assertFailure ("the run cleanup failed: " ++ show failure)
-    , {- The sweep's bound branch, driven through the *production* ownership
-      bracket rather than its pieces. An incomplete migration never crossed the
-      activation barrier, so once the run's own records prove it acquired
-      nothing there is nothing to follow through and the sweep closes it — which
-      is observable as the next run being admitted (the recovery phase). -}
-      testCase "the sweep resolves an abandoned run whose migration never activated" $
-        withAbandonedMigration (IncompleteMigration "migration-1") $ \ownership -> do
-            admitted <- runWithOwnedRun ownership (\_ -> pure ())
-            case admitted of
-                Right ((), Nothing) -> pure ()
-                Right ((), Just failure) ->
-                    assertFailure ("the successor run's cleanup failed: " ++ show failure)
-                Left reason ->
-                    assertFailure ("the successor run was refused: " ++ reason)
-    , {- A completed migration is the other side of the same barrier: its
-      activation compare-and-swap committed, so the project's live revision is
-      the new one and following it through is a resumption, not a close.
-
-      The stable key is well-formed here because a real one always is —
-      'stableMigrationKeyFor' builds @\<run\>.\<old\>.\<new\>@ — and the
-      configless recovery reads the superseded revision straight out of it
-      rather than from any config. -}
-      testCase "the sweep refuses a completed migration whose candidate snapshot is missing" $
-        withAbandonedMigration (CompletedMigration "production.plan-0.plan-1") $ \ownership -> do
-            admitted <- runWithOwnedRun ownership (\_ -> pure ())
-            case admitted of
-                Left reason -> assertBool "missing candidate refusal was not preserved" ("plan snapshot is persisted" `isInfixOf` reason)
-                Right result -> assertFailure ("a completed migration without its candidate was admitted: " ++ show result)
-    , {- The classification is not the safety gate: a staging that acquired
-      something wrote an effect record, and the proof refuses whichever side of
-      the barrier it is on. -}
-      testCase "an incomplete migration that recorded an effect is still refused"
-        $ withAbandonedMigrationRecording
-            (IncompleteMigration "migration-1")
-            True
-        $ \ownership -> do
-            admitted <- runWithOwnedRun ownership (\_ -> pure ())
-            case admitted of
-                Left reason ->
-                    assertBool
-                        ("the refusal names the recorded effect: " ++ reason)
-                        ("effect" `isInfixOf` reason)
-                Right _ ->
-                    assertFailure "a staging that acquired something must block the next run"
+    , {- Migration is Production-only, so a harness run recording either
+      migration kind is foreign evidence: the successor run is refused with the
+      wrong-recovery-scope error, with or without a recorded effect, rather than
+      the sweep closing or resuming it. -}
+      testGroup
+        "a harness run recording a migration kind is refused"
+        [ testCase label $
+            withAbandonedMigrationRecording kind recordEffect $ \ownership -> do
+                admitted <- runWithOwnedRun ownership (\_ -> pure ())
+                case admitted of
+                    Left reason ->
+                        assertBool
+                            ("the refusal names the wrong recovery scope: " ++ reason)
+                            ("recovery cannot consume" `isInfixOf` reason)
+                    Right result -> assertFailure ("a harness migration kind was admitted: " ++ show result)
+        | (label, kind, recordEffect) <-
+            [ ("an incomplete migration", IncompleteMigration "migration-1", False)
+            , ("an incomplete migration that recorded an effect", IncompleteMigration "migration-1", True)
+            , ("a completed migration", CompletedMigration "production.plan-0.plan-1", False)
+            ]
+        ]
     , testCase "an abandoned acquired resource is released and the settled run closes" $
-        withAbandonedResourceOwnership False $ \observed _refusing ownership -> do
+        withAbandonedResourceOwnership False Nothing $ \_config observed _refusing ownership -> do
             admitted <- runWithOwnedRun ownership (\_ -> pure ())
             case admitted of
                 Left reason -> assertFailure ("the recovered successor was refused: " ++ reason)
                 Right ((), Nothing) -> pure ()
                 Right ((), Just failure) -> assertFailure ("the recovered successor cleanup failed: " ++ show failure)
             readIORef observed >>= (@?= ["host"])
+    , testCase "a missing or corrupted project config yields the same abandoned resource release" $
+        forM_ [Nothing, Just "this is deliberately no longer valid config"] $ \replacementConfig ->
+            withAbandonedResourceOwnership False replacementConfig $ \config observed _refusing ownership -> do
+                admitted <- runWithOwnedRun ownership (\_ -> pure ())
+                readIORef observed >>= (@?= ["host"])
+                case replacementConfig of
+                    Nothing -> admitted @?= Right ((), Nothing)
+                    Just contents -> do
+                        case admitted of
+                            Left refusal ->
+                                assertBool "the recovered successor preserves the production config" $
+                                    "a production config already exists" `isInfixOf` refusal
+                            Right _ -> assertFailure "the successor overwrote the production config"
+                        readFile config >>= (@?= contents)
+                        removeFile config
+                        retried <- runWithOwnedRun ownership (\_ -> pure ())
+                        retried @?= Right ((), Nothing)
+                        readIORef observed >>= (@?= ["host"])
     , testCase "suite safety observes the world only after abandoned Harness recovery" $
-        withAbandonedResourceOwnership False $ \observed _refusing ownership -> do
+        withAbandonedResourceOwnership False Nothing $ \_config observed _refusing ownership -> do
             let safety = do
                     released <- readIORef observed
                     pure $
@@ -1343,20 +1865,20 @@ ownershipCases =
                         safety
                         (\_ -> pure)
                         [fixtureCase "a"]
-                        (\_ _ -> pure Pass)
+                        (\_ _ -> pure AssertionPass)
                         (pure ())
                 selected =
                     ConfigVariant
                         (vid "v0")
                         (cid "a" :| [])
                         (\_ body -> body (testingHarnessLifecycle (pure ()) (pure ())))
-            outcome <- runSuiteSelection ownership suite [selected]
+            outcome <- runSuiteSelection absentProductionData ownership suite [selected]
             case outcome of
                 Right (Report [("[v0] a", Pass)]) -> pure ()
                 other -> assertFailure ("post-recovery safety did not admit the successor: " ++ show other)
             readIORef observed >>= (@?= ["host"])
     , testCase "a failed recovered release retains ownership for an exact retry" $
-        withAbandonedResourceOwnership False $ \observed refusing succeeding -> do
+        withAbandonedResourceOwnership False Nothing $ \_config observed refusing succeeding -> do
             first <- runWithOwnedRun refusing (\_ -> pure ())
             case first of
                 Left reason -> assertBool ("the backend refusal was not retained: " ++ reason) ("seeded recovered backend refusal" `isInfixOf` reason)
@@ -1366,8 +1888,74 @@ ownershipCases =
                 Right ((), Nothing) -> pure ()
                 other -> assertFailure ("the exact recovered retry did not converge: " ++ show other)
             readIORef observed >>= (@?= ["host", "host"])
+    , testCase "a close refused after the forest settles is reported instead of the ownership refusal" $
+        withAbandonedResourceStore $ \store ownershipFor -> do
+            -- The forest settles, then a different Closing epoch is found persisted, so authorizing this close refuses.
+            let persistOtherEpoch = do
+                    outcome <- withProtectedEntry store $ \session -> do
+                        keys <- either (assertFailure . show) pure =<< listProtectedRecords session
+                        case filter (T.isPrefixOf "lease." . recordKeyText) keys of
+                            [only] -> do
+                                key <-
+                                    either
+                                        (assertFailure . show)
+                                        pure
+                                        (mkRecordKey ("invocation." <> T.drop (T.length "lease.") (recordKeyText only)))
+                                _ <-
+                                    either (assertFailure . show) pure
+                                        =<< compareAndSwapProtectedRecord session key ExpectAbsent "closing\t7"
+                                pure (Right ())
+                            other -> assertFailure ("expected exactly one lease, found " <> show (map recordKeyText other))
+                    either (assertFailure . show) pure outcome
+                executor = RecoveredResourceExecutor $ \_ _ _ _ _ -> Right () <$ persistOtherEpoch
+            swept <- runWithOwnedRun (ownershipFor executor) (\_ -> pure ())
+            case swept of
+                Left reason -> do
+                    assertBool
+                        ("the sweep reported something other than the refused close: " ++ reason)
+                        ("expected InvocationClosing 7 but observed InvocationClosing 1" `isInfixOf` reason)
+                Right other -> assertFailure ("a close the store refused was admitted: " ++ show other)
+    , testCase "a production cluster that appears after the first safety probe refuses inside the mode entry" $
+        withTypedOwnership $ \projectName root ownership -> do
+            probes <- newIORef (0 :: Int)
+            bodyRan <- newIORef False
+            let probe = do
+                    count <- atomicModifyIORef' probes (\n -> (n + 1, n + 1))
+                    pure (if count == 1 then Right () else Left "cluster appeared")
+            outcome <- runWithOwnedRunAfterRecovery ownership probe (\_ -> writeIORef bodyRan True)
+            outcome @?= Left "test run refused: a production cluster is already running; refusing to touch production state"
+            readIORef probes >>= (@?= 2)
+            readIORef bodyRan >>= (@?= False)
+            doesFileExist (root </> T.unpack projectName ++ ".dhall") >>= (@?= False)
+            parentExists <- doesDirectoryExist (root </> ".test_data")
+            generations <- if parentExists then listDirectory (root </> ".test_data") else pure []
+            generations @?= []
+            -- the refused entry wrote no mode, config, data-root or lease record
+            let records = root </> harnessAuthorityStoreDirectory </> T.unpack projectName </> "records"
+            recordsExist <- doesDirectoryExist records
+            names <- if recordsExist then listDirectory records else pure []
+            filter (\name -> any (`isPrefixOf` name) ["mode.", "config.", "dataroot.", "lease."]) names @?= []
+    , testCase "a post-sweep Production-state refusal runs after the sweep and leaves nothing behind" $
+        withAbandonedResourceOwnership False Nothing $ \config observed _refusing ownership -> do
+            raised <-
+                try (runWithOwnedRunAfterRecovery ownership (pure (Left "production cluster seeded")) (\_ -> pure ())) ::
+                    IO (Either SafetyRefusal (Either String ((), Maybe HarnessRunCleanupFailure)))
+            case raised of
+                Left refusal -> refusal @?= SafetyRefusal "production cluster seeded"
+                Right other -> assertFailure ("the refusal was not raised: " ++ show other)
+            readIORef observed >>= (@?= ["host"])
+            let root = takeDirectory config
+            doesFileExist config >>= (@?= False)
+            parentExists <- doesDirectoryExist (root </> ".test_data")
+            generations <- if parentExists then listDirectory (root </> ".test_data") else pure []
+            generations @?= []
+            runWithOwnedRun ownership (\_ -> pure ()) >>= (@?= Right ((), Nothing))
+    , testCase "the safety precondition names a running production cluster" $ do
+        testSafetyPreconditions (pure True)
+            >>= (@?= Left "a production cluster is already running; refusing to touch production state")
+        testSafetyPreconditions (pure False) >>= (@?= Right ())
     , testCase "an abandoned released tombstone closes without a backend call" $
-        withAbandonedResourceOwnership True $ \observed _refusing ownership -> do
+        withAbandonedResourceOwnership True Nothing $ \_config observed _refusing ownership -> do
             admitted <- runWithOwnedRun ownership (\_ -> pure ())
             case admitted of
                 Right ((), Nothing) -> pure ()
@@ -1384,7 +1972,13 @@ ownershipCases =
                                 SomeException
                                 (Either String ((), Maybe HarnessRunCleanupFailure))
                             )
-                assertBool "body exception propagated" (either (const True) (const False) outcome)
+                case outcome of
+                    Left raised -> case fromException raised of
+                        Just (HarnessRunAborted cause verdict) -> do
+                            fmap ioeGetErrorString (fromException cause) @?= Just "seeded failure"
+                            verdict @?= Nothing
+                        Nothing -> assertFailure ("the body's exception was not wrapped: " ++ show raised)
+                    Right other -> assertFailure ("the body's IOException did not propagate: " ++ show other)
                 -- The generation is gone; the shared parent is scaffolding the run
                 -- never owned, so it is neither bound to a receipt nor removed.
                 doesDirectoryExist parent >>= (@?= True)
@@ -1412,15 +2006,64 @@ ownershipCases =
                 takeMVar entered
                 throwTo worker ThreadKilled
                 outcome <- takeMVar completed
-                assertBool
-                    "the asynchronous exception is rethrown after cleanup"
-                    (either (const True) (const False) outcome)
+                case outcome of
+                    Left raised -> fromException raised @?= Just ThreadKilled
+                    Right other -> assertFailure ("the asynchronous cancellation was not rethrown: " ++ show other)
                 doesDirectoryExist parent >>= (@?= True)
                 listDirectory parent >>= (@?= [])
                 -- The mode and lease closed too, so a successor is admitted rather
                 -- than finding unresolved ownership after the thread cancellation.
                 successor <- runWithOwnedRun ownership (\_ -> pure ())
                 successor @?= Right ((), Nothing)
+    , testCase "an asynchronous cancellation after the data root was replaced keeps the owned root and the unresolved lease" $
+        withSystemTempDirectory "hostbootstrap-test-data" $ \root -> do
+            let parent = root </> ".test_data"
+            withProtectedRunOwnership root root parent $ \ownership -> do
+                entered <- newEmptyMVar
+                completed <- newEmptyMVar
+                worker <-
+                    forkIO $ do
+                        outcome <-
+                            try
+                                ( runWithOwnedRun ownership $ \_ -> do
+                                    generations <- listDirectory parent
+                                    case generations of
+                                        [generation] -> do
+                                            let ownedPath = parent </> generation
+                                            renameDirectory ownedPath (ownedPath <> "-original")
+                                            createDirectory ownedPath
+                                        _ -> assertFailure ("expected one owned generation, got " ++ show generations)
+                                    putMVar entered ()
+                                    threadDelay 60000000
+                                ) ::
+                                IO
+                                    ( Either
+                                        SomeException
+                                        (Either String ((), Maybe HarnessRunCleanupFailure))
+                                    )
+                        putMVar completed outcome
+                takeMVar entered
+                throwTo worker ThreadKilled
+                outcome <- takeMVar completed
+                case outcome of
+                    Left raised -> fromException raised @?= Just ThreadKilled
+                    Right other -> assertFailure ("the asynchronous cancellation was not rethrown: " ++ show other)
+                -- The release could not prove the root, so the original generation
+                -- stays on disk and a successor is refused rather than admitted.
+                remaining <- listDirectory parent
+                assertBool
+                    ("the owned generation and its original were retained: " ++ show remaining)
+                    (any ("-original" `isSuffixOf`) remaining)
+                entered' <- newIORef False
+                successor <- runWithOwnedRun ownership $ \_ -> modifyIORef' entered' (const True)
+                case successor of
+                    Left reason ->
+                        assertBool
+                            ("the successor names unresolved ownership: " ++ reason)
+                            ("still owns state" `isInfixOf` reason)
+                    Right result ->
+                        assertFailure ("a successor must not acquire the unresolved lease: " ++ show result)
+                readIORef entered' >>= (@?= False)
     , testCase "the production bracket reports a replaced data root and keeps the lease unresolved" $
         withSystemTempDirectory "hostbootstrap-test-data" $ \root -> do
             let parent = root </> ".test_data"
@@ -1455,12 +2098,36 @@ ownershipCases =
                         assertFailure
                             ("a successor must not acquire the unresolved lease: " ++ show result)
                 readIORef entered >>= (@?= False)
-    , testCase "a run interrupted mid-body does not block the next run" $
+    , testCase "a body exception keeps the finalizer's verdict on a replaced data root" $
         withSystemTempDirectory "hostbootstrap-test-data" $ \root -> do
             let parent = root </> ".test_data"
             withProtectedRunOwnership root root parent $ \ownership -> do
-                -- The first run dies inside the body: its mode and lease records are
-                -- left behind exactly as a hard kill leaves them.
+                outcome <-
+                    try
+                        ( runWithOwnedRun ownership $ \_ -> do
+                            generations <- listDirectory parent
+                            case generations of
+                                [generation] -> do
+                                    let ownedPath = parent </> generation
+                                    renameDirectory ownedPath (ownedPath <> "-original")
+                                    createDirectory ownedPath
+                                _ -> assertFailure ("expected one owned generation, got " ++ show generations)
+                            throwIO (userError "seeded failure")
+                        ) ::
+                        IO (Either SomeException (Either String ((), Maybe HarnessRunCleanupFailure)))
+                case outcome of
+                    Left raised -> case fromException raised of
+                        Just (HarnessRunAborted cause (Just (HarnessDataRootCleanupFailed _))) ->
+                            fmap ioeGetErrorString (fromException cause) @?= Just "seeded failure"
+                        _ -> assertFailure ("the verdict was not kept: " ++ show raised)
+                    Right other -> assertFailure ("the body's exception was swallowed: " ++ show other)
+    , testCase "an in-process body exception releases everything before a successor starts" $
+        withSystemTempDirectory "hostbootstrap-test-data" $ \root -> do
+            let parent = root </> ".test_data"
+            withProtectedRunOwnership root root parent $ \ownership -> do
+                -- The first run's body throws. The bracket's finalizers still run, so
+                -- its mode, lease, and generation are released before the exception
+                -- reaches here; this exercises those finalizers, not the sweep.
                 _ <-
                     try (runWithOwnedRun ownership (\_ -> throwIO (userError "killed"))) ::
                         IO
@@ -1468,12 +2135,9 @@ ownershipCases =
                                 SomeException
                                 (Either String ((), Maybe HarnessRunCleanupFailure))
                             )
-                -- The next run's sweep classifies and closes that abandoned lease
-                -- rather than refusing with an unrecoverable lock directory.
+                listDirectory parent >>= (@?= [])
                 second <- runWithOwnedRun ownership (\_ -> pure ("second run" :: String))
                 second @?= Right ("second run", Nothing)
-                -- The abandoned predecessor's generation was reclaimed by that
-                -- sweep, so no orphan generation accumulates across runs.
                 listDirectory parent >>= (@?= [])
     , -- The live 2026-08-03 Apple Silicon reproduction: a run killed mid-variant
       -- left its own generated <project>.dhall behind, and the next run refused
@@ -1523,36 +2187,21 @@ ownershipCases =
       testCase "an abandoned bound run that acquired nothing is closed by the next run's sweep" $
         withTypedOwnership $ \_projectName root ownership -> do
             let parent = root </> ".test_data"
-            _ <-
-                try
-                    ( runWithOwnedRun ownership $ \owned ->
-                        withOwnedHarnessRoot owned $ \_store _project harnessRoot _closeControl -> do
-                            let unbound = harnessRootUnboundLease harnessRoot
-                            bound <-
-                                do
-                                    persisted <-
-                                        canonicalHarnessSnapshot >>= persistCanonicalPlanSnapshot unbound 1
-                                    case persisted of
-                                        Left failure -> pure (Left failure)
-                                        Right () ->
-                                            verifyPlanSnapshot unbound $ \snapshot -> do
-                                                outcome <- bindRunLease unbound snapshot (\_ -> pure ())
-                                                either
-                                                    (assertFailure . T.unpack . leaseConflictMessage)
-                                                    (const (pure (Right ())))
-                                                    outcome
-                            case bound of
-                                Left failure -> assertFailure (show failure)
-                                Right () -> pure ()
-                            -- Bound, then killed: the state the reproduction had
-                            -- to resolve by deleting four protected records.
-                            throwIO (userError "killed after binding the plan")
-                    ) ::
-                    IO
-                        ( Either
-                            SomeException
-                            (Either String ((), Maybe HarnessRunCleanupFailure))
-                        )
+                readyPath = root </> "bound-abandon-ready"
+            self <- getExecutablePath
+            -- A real process, hard-killed after it bound its lease. An in-process
+            -- exception would still run the bracket's finalizers, close the lease, and
+            -- prove nothing about the sweep.
+            probe <-
+                spawnProcess
+                    self
+                    ["--hostbootstrap-harness-bound-abandon-probe", root, readyPath]
+            awaitFile probe readyPath
+            runId <- readFile readyPath
+            terminateProcess probe
+            _ <- waitForProcess probe
+            -- The predecessor's state is still present when the successor starts.
+            doesDirectoryExist (parent </> runId) >>= (@?= True)
             second <- runWithOwnedRun ownership (\_ -> pure ("second run" :: String))
             second @?= Right ("second run", Nothing)
             listDirectory parent >>= (@?= [])
@@ -1572,20 +2221,30 @@ ownershipCases =
                         </> "authority"
                         </> T.unpack projectName
                         </> "records"
-            _ <-
+            seen <- newIORef Nothing
+            killed <-
                 try
                     ( runWithOwnedRun ownership $ \owned -> do
                         installed <-
                             acquireOwnedRunConfig owned "-- generated, never released\n"
-                        either assertFailure (const (pure ())) installed
-                        doesFileExist (ownedHarnessConfigPath owned) >>= (@?= True)
-                        throwIO (userError "killed while holding the config")
+                        present <- doesFileExist (ownedHarnessConfigPath owned)
+                        writeIORef seen (Just (either Just (const Nothing) installed, present, ownedHarnessConfigPath owned))
+                        throwIO SeededKill
                     ) ::
-                    IO
-                        ( Either
-                            SomeException
-                            (Either String ((), Maybe HarnessRunCleanupFailure))
-                        )
+                    IO (Either HarnessRunAborted (Either String ((), Maybe HarnessRunCleanupFailure)))
+            case killed of
+                Left (HarnessRunAborted cause verdict) -> do
+                    assertBool "the cause is the seeded kill" (isJust (fromException cause :: Maybe SeededKill))
+                    verdict @?= Nothing
+                Right other -> assertFailure ("the seeded kill was not raised: " ++ show other)
+            -- Only the seeded kill is caught above, so a failed acquisition or a missing
+            -- file fails here instead of being swallowed with it.
+            readIORef seen >>= \observed -> case observed of
+                Just (Nothing, present, installedPath) -> do
+                    present @?= True
+                    installedPath @?= configPath
+                Just (Just refusal, _, _) -> assertFailure ("acquisition was refused: " ++ refusal)
+                Nothing -> assertFailure "the body never recorded its acquisition"
             -- Both halves settled: the file the run installed is gone, and its
             -- ownership record did not outlive the lease that indexes it.
             doesFileExist configPath >>= (@?= False)
@@ -1627,6 +2286,10 @@ ownershipCases =
                     )
                     [1 :: Int .. 4]
             length (filter (not . null) reasons) @?= 3
+            -- Each loser's stated reason is the live-run exclusion, not any other refusal.
+            mapM_
+                (\reason -> assertBool ("a loser was refused for another reason: " ++ reason) ("liveness lock is held" `isInfixOf` reason))
+                (filter (not . null) reasons)
             -- The winner released everything, so the parent is empty again.
             listDirectory (root </> ".test_data") >>= (@?= [])
     , testCase "consecutive runs own disjoint generations" $
@@ -1662,21 +2325,22 @@ harnessIdentityRecoveryCase self directory projectName = do
     let inspect attempt = do
             child <- spawnProcess uniqueBinary ["--hostbootstrap-harness-identity-probe", uniqueRoot, uniqueReady attempt]
             ( do
-                awaitFile child (uniqueReady attempt)
-                generations <- listDirectory (uniqueRoot </> ".test_data")
-                run <- case generations of
-                    [one] -> pure (T.pack one)
-                    other -> assertFailure ("expected one live generation, got " <> show other)
-                encodedRun <- either (assertFailure . show) pure (mkRecordName run)
-                files <- listDirectory uniqueRecords
-                let suffix = T.unpack (encodedProject <> recordTupleSeparator <> encodedRun) <> ".rec"
-                filter ("config." `isPrefixOf`) files @?= ["config." <> suffix]
-                filter ("dataroot." `isPrefixOf`) files @?= ["dataroot." <> suffix]
-                assertBool "the exact project/run snapshot is separately retained" (("snapshot." <> suffix) `elem` files)
-                listDirectory (uniqueRoot </> harnessAuthorityStoreDirectory </> T.unpack projectName </> "liveness")
-                    >>= (@?= [T.unpack encodedProject <> ".lock"])
-                pure run
-              ) `finally` (terminateProcess child >> waitForProcess child >> pure ())
+                    awaitFile child (uniqueReady attempt)
+                    generations <- listDirectory (uniqueRoot </> ".test_data")
+                    run <- case generations of
+                        [one] -> pure (T.pack one)
+                        other -> assertFailure ("expected one live generation, got " <> show other)
+                    encodedRun <- either (assertFailure . show) pure (mkRecordName run)
+                    files <- listDirectory uniqueRecords
+                    let suffix = T.unpack (encodedProject <> recordTupleSeparator <> encodedRun) <> ".rec"
+                    filter ("config." `isPrefixOf`) files @?= ["config." <> suffix]
+                    filter ("dataroot." `isPrefixOf`) files @?= ["dataroot." <> suffix]
+                    assertBool "the exact project/run snapshot is separately retained" (("snapshot." <> suffix) `elem` files)
+                    listDirectory (uniqueRoot </> harnessAuthorityStoreDirectory </> T.unpack projectName </> "liveness")
+                        >>= (@?= [T.unpack encodedProject <> ".lock"])
+                    pure run
+                )
+                `finally` (terminateProcess child >> waitForProcess child >> pure ())
     firstRun <- inspect "first"
     secondRun <- inspect "second"
     assertBool "the successor recovered the first exact identity and owns a new generation" (firstRun /= secondRun)
@@ -1744,13 +2408,17 @@ representationCases =
         demo <- TIO.readFile (root </> "demo" </> "src" </> "HostBootstrapDemo" </> "Commands.hs")
         publicModules <- either assertFailure pure (SourceGuard.effectiveMainExposedModules (T.unpack cabal))
         lifecycleComponent <-
-            maybe (assertFailure "the harness lifecycle component is absent") pure
+            maybe
+                (assertFailure "the harness lifecycle component is absent")
+                pure
                 (SourceGuard.namedStanza "library harness-lifecycle-internal" (T.unpack cabal))
         let ownershipExports = fst (T.breakOn ") where" ownership)
         assertBool "HarnessLifecycle stays abstract at the public facade" (not ("HarnessLifecycle (..)" `T.isInfixOf` harness))
         assertBool "the raw lifecycle constructor stays out of the facade" (not ("    harnessLifecycle," `T.isInfixOf` harness))
         assertBool "the raw lifecycle constructor exists only at the private-component boundary" ("data HarnessLifecycle = HarnessLifecycle" `T.isInfixOf` internal)
         assertBool "the constructor module is absent from the public library" ("HostBootstrap.Harness.Lifecycle.Internal" `notElem` publicModules)
+        assertBool "the harness lifecycle component slice is non-empty" (not (null (SourceGuard.fieldValues "name" lifecycleComponent) && T.null (T.pack lifecycleComponent)))
+        assertBool "the main library exposes at least one module, so the negative checks are not vacuous" (not (null publicModules))
         SourceGuard.fieldValues "visibility" lifecycleComponent @?= ["private"]
         assertBool "the close-control module is not exposed" ("HostBootstrap.Harness.Ownership.Internal" `notElem` publicModules)
         assertBool "the public ownership facade exposes no raw close action slot" (not ("stageOwnedHarnessClose" `T.isInfixOf` ownershipExports))
@@ -1932,3 +2600,13 @@ fixtureCase ident = Case (cid ident) AssertOnce
 nonEmptyCaseIds :: [T.Text] -> NonEmpty CaseId
 nonEmptyCaseIds (first : rest) = cid first :| map cid rest
 nonEmptyCaseIds [] = error "test ConfigVariant needs at least one case"
+
+-- | The one exception the generated-config case raises and catches, so no other failure is swallowed with it.
+data SeededKill = SeededKill
+    deriving (Show)
+
+instance Exception SeededKill
+
+-- | A production @.data@ path that does not exist, so the tripwire watches nothing for the cases that do not exercise it.
+absentProductionData :: FilePath
+absentProductionData = "/nonexistent-hostbootstrap-production-data"

@@ -104,6 +104,73 @@ tests =
             assertBool "a replayed nonce accepted the refusal" (isLeft (verifyRuntimeDependencyProbeOutcome package "nonce-2" refusal))
             assertBool "an empty refusal was encoded" (isLeft (renderRuntimeDependencyProbeRefusal package "nonce-1" ""))
             assertBool "an oversized nonce was encoded" (isLeft (runtimeDependencyProbeRequest package (Text.replicate 129 "n")))
+        , testCase "bundle and package decoders name each canonical refusal" $ do
+            package <- expectRight providerPackage
+            let frame :: String -> String
+                frame value = show (length value) ++ ":" ++ value
+                framed = ByteString.pack . concatMap frame
+                bundleDomain = "hostbootstrap/runtime-dependency-bundle/v1"
+                packageText = ByteString.unpack (runtimeDependencyPackageWire package)
+                refusedWith wire reason decode =
+                    case decode wire of
+                        Left message ->
+                            assertBool ("expected " ++ reason ++ ", got " ++ Text.unpack message) (reason `isInfixOf` Text.unpack message)
+                        Right _ -> assertFailure ("accepted a refused wire: " ++ reason)
+                bundleOf = runtimeDependencyPackagesFromBundleWire :: ByteString.ByteString -> Either Text.Text [RuntimeDependencyPackage Scope Plan]
+                packageOf = runtimeDependencyPackageFromWire :: ByteString.ByteString -> Either Text.Text (RuntimeDependencyPackage Scope Plan)
+                twelve version domain =
+                    framed [version, domain, "plan", "scope", "resource", "frame", "origin", "7", "journal", "receipt", "runtime://provider/reprobe", "100"]
+            refusedWith (framed [bundleDomain]) "runtime dependency package bundle is empty" bundleOf
+            refusedWith (framed (bundleDomain : replicate 17 "x")) "runtime dependency package bundle has too many packages" bundleOf
+            refusedWith (framed ["hostbootstrap/runtime-dependency-bundle/v2", packageText]) "runtime dependency package bundle domain mismatch" bundleOf
+            refusedWith
+                (ByteString.pack "0" <> framed [bundleDomain, packageText])
+                "runtime dependency package bundle is not canonical"
+                bundleOf
+            refusedWith
+                (framed [bundleDomain, replicate (512 * 1024 + 1) 'x'])
+                "runtime dependency package bundle exceeds its canonical bound"
+                bundleOf
+            refusedWith (twelve "hostbootstrap/runtime-dependency/v2" "provider") "runtime dependency package version mismatch" packageOf
+            refusedWith (twelve "hostbootstrap/runtime-dependency/v1" "other") "runtime dependency package domain is unknown" packageOf
+            refusedWith (framed [replicate (64 * 1024 + 1) 'x']) "runtime dependency package exceeds its canonical bound" packageOf
+            refusedWith (ByteString.pack "abc") "frame lacks a delimiter" packageOf
+            refusedWith (ByteString.pack "35:short") "frame is truncated" packageOf
+            refusedWith (ByteString.pack "1:\255") "field is not UTF-8" packageOf
+            assertBool "an empty bundle was encoded" (isLeft (runtimeDependencyPackageBundleWire ([] :: [RuntimeDependencyPackage Scope Plan])))
+            assertBool "a bundle with too many packages was encoded" (isLeft (runtimeDependencyPackageBundleWire (replicate 17 package)))
+            other <- expectRight clusterPackage
+            let commitmentOf = Text.unpack . runtimeDependencyPackageCommitment
+                chartResponse = framed ["hostbootstrap/runtime-dependency-chart-response/v1", commitmentOf package, "call-1", "created"]
+                chartResponseOf = verifyRuntimeDependencyChartResponse package "call-1"
+                chartRequestFields domain commitment = framed [domain, commitment, "call-1", "artifact", "release", "ns", "image", "deployment", "", "values"]
+                chartRequestOf raw = withRuntimeDependencyChartRequest package raw (\_ _ _ _ _ _ _ _ -> ())
+            rendered <- expectRight (renderRuntimeDependencyChartResponse package "call-1" "created")
+            rendered @?= chartResponse
+            verifyRuntimeDependencyChartResponse package "call-1" rendered @?= Right "created"
+            refusedWith rendered "runtime dependency chart response call digest mismatch" (verifyRuntimeDependencyChartResponse package "call-2")
+            refusedWith rendered "runtime dependency chart response commitment mismatch" (verifyRuntimeDependencyChartResponse other "call-1")
+            refusedWith (framed ["hostbootstrap/runtime-dependency-chart-response/v1", commitmentOf package, "call-1", "deleted"]) "runtime dependency chart response outcome is not closed" chartResponseOf
+            refusedWith (ByteString.pack "0" <> rendered) "runtime dependency chart response is not canonical" chartResponseOf
+            refusedWith (framed ["hostbootstrap/runtime-dependency-chart-response/v1", commitmentOf package, "call-1"]) "runtime dependency chart response field count differs" chartResponseOf
+            refusedWith (framed ["hostbootstrap/runtime-dependency-chart-response/v2", commitmentOf package, "call-1", "created"]) "runtime dependency chart response domain mismatch" chartResponseOf
+            refusedWith (chartRequestFields "hostbootstrap/runtime-dependency-chart/v1" (commitmentOf package)) "runtime dependency chart request domain mismatch" chartRequestOf
+            refusedWith (chartRequestFields "hostbootstrap/runtime-dependency-chart/v2" (commitmentOf other)) "runtime dependency chart request commitment mismatch" chartRequestOf
+            refusedWith (framed [replicate (256 * 1024 + 1) 'x']) "runtime dependency chart request exceeds its canonical bound" (\raw -> withRuntimeDependencyChartRequest package raw (\_ _ _ _ _ _ _ _ -> ()))
+        , testCase "carried openers check every coordinate and the exclusive expiry" $ do
+            provider <- expectRight providerPackage
+            providerShare <- expectRight providerSharePackage
+            let table opener package route =
+                    do
+                        opener "scope" "resource" "frame" 7 route 99 package (,) @?= Right ("origin", route)
+                        opener "other" "resource" "frame" 7 route 99 package (,) @?= Left "runtime dependency scope mismatch"
+                        opener "scope" "other" "frame" 7 route 99 package (,) @?= Left "runtime dependency resource mismatch"
+                        opener "scope" "resource" "other" 7 route 99 package (,) @?= Left "runtime dependency frame mismatch"
+                        opener "scope" "resource" "frame" 8 route 99 package (,) @?= Left "runtime dependency generation mismatch"
+                        opener "scope" "resource" "frame" 7 "runtime://other/route" 99 package (,) @?= Left "runtime dependency route mismatch"
+                        opener "scope" "resource" "frame" 7 route 100 package (,) @?= Left "runtime dependency package is expired"
+            table withCarriedProviderRuntimeDependencyCoordinates provider providerRoute
+            table withCarriedProviderShareRuntimeDependencyCoordinates providerShare providerShareRoute
         , testCase "every commitment and the exclusive expiry are checked before opening" $ do
             package <- expectRight providerPackage
             let opens plan scope resource frame origin generation journal receipt route now =

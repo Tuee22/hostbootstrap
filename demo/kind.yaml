@@ -1,8 +1,11 @@
-# The kind cluster config for the demo's persistent stack, in-cluster and
-# host-resident accelerator lanes alike. Local-only endpoints are allocated by
-# the cluster exposure runtime after reconciliation, so the rendered cluster
-# never reserves or publishes host ports — which is exactly why the two lanes do
-# not need different clusters, and why there is no second copy of this file.
+# Reference copy of the Kind cluster config the demo applies on its Kind lanes
+# (the Linux CPU in-cluster lane and the Apple and Windows host-resident
+# accelerator lane). The authority for the bytes the plan-owned path applies is
+# HostBootstrapDemo.ClusterConfig.renderYaml; a ClusterConfigSpec case holds
+# this file equal to that renderer's output. The Linux GPU lane uses
+# nvkind-in-cluster.yaml instead. Local-only endpoints are allocated by the
+# cluster exposure runtime after reconciliation, so the rendered cluster never
+# reserves or publishes host ports.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:

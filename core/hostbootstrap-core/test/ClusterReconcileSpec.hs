@@ -31,10 +31,10 @@ import HostBootstrap.Cluster.Lifecycle (
     ClusterPackageError (..),
     mkPlanExposureIntent,
     planOwnedClusterConfigBase,
-    planOwnedClusterDurableRoot,
-    planOwnedClusterName,
     planOwnedClusterConfigDriver,
     planOwnedClusterDriver,
+    planOwnedClusterDurableRoot,
+    planOwnedClusterName,
     withPlanOwnedCluster,
     withPlanOwnedClusterConfig,
     withPlanOwnedClusterPreparation,
@@ -66,7 +66,7 @@ import HostBootstrap.Step
 import HostBootstrap.Substrate (Arch (Arm64), Substrate (..), SubstrateName (LinuxCpu))
 import HostBootstrap.Substrate.Provider.Backend
 import HostBootstrap.Substrate.Provider.Reconcile
-import PrepareFixture (assertPackageGateCommitment, gateFor)
+import PrepareFixture (assertPackageGateCommitment, describedGateFor, reservationGateFor)
 import System.Directory (canonicalizePath, createDirectory)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
@@ -389,7 +389,8 @@ inFrameReconcileCases =
     , testCase "a driver that contradicts its own listing fails closed" $
         withClusterFixture settleContradictoryListing >>= \case
             Right (Left (Failure detail), paths, records) -> do
-                assertBool "the exact contradictory listing cause is missing"
+                assertBool
+                    "the exact contradictory listing cause is missing"
                     ("the driver listed the same cluster more than once" `Text.isInfixOf` failureCause detail)
                 paths @?= []
                 records @?= []
@@ -919,9 +920,6 @@ withHarnessClusterFixtureM ::
 withHarnessClusterFixtureM consume =
     Fixture.withFixtureHarnessProjectPlanConfig selectExactResources testPlan $ \plan value -> do
         Fixture.resources value @?= exactResources
-        let planDigest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
-        providerGate <- gateFor planDigest "core:deploy-vm"
-        clusterGate <- gateFor planDigest "core:deploy-kind"
         providerKey <- requireOperationKey "core:deploy-vm" plan
         clusterKey <- requireOperationKey "core:deploy-kind" plan
         projected <-
@@ -938,8 +936,6 @@ withHarnessClusterFixtureM consume =
                             ( \cluster ->
                                 prepareExactFixture
                                     ReprobeAnswers
-                                    providerGate
-                                    clusterGate
                                     plan
                                     provider
                                     cluster
@@ -960,9 +956,6 @@ withChartWorkloadFixture ::
 withChartWorkloadFixture consume =
     Fixture.withFixtureProjectPlanConfig selectExactResources chartWorkloadPlan $ \plan value -> do
         Fixture.resources value @?= exactResources
-        let planDigest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
-        providerGate <- gateFor planDigest "core:deploy-vm"
-        clusterGate <- gateFor planDigest "core:deploy-kind"
         providerKey <- requireOperationKey "core:deploy-vm" plan
         clusterKey <- requireOperationKey "core:deploy-kind" plan
         chartKey <- requireOperationKey "core:deploy-chart" plan
@@ -973,7 +966,7 @@ withChartWorkloadFixture consume =
                         joinProject $
                             ProjectPlan.withPlannedResourceOfKind plan ProjectPlan.ClusterResourceKind clusterKey $ \cluster ->
                                 ProjectPlan.withChartWorkloadResource plan chartKey $ \chart ->
-                                    prepareExactFixtureWithDriver KindDriver ReprobeAnswers providerGate clusterGate plan provider cluster $ \workloads partition prepared ->
+                                    prepareExactFixtureWithDriver KindDriver ReprobeAnswers plan provider cluster $ \workloads partition clusterGate prepared ->
                                         withClusterClient prepared $ \backend root ->
                                             withAppliedFixtureSettlement backend prepared $ \managed receipt applied -> do
                                                 carrier <- ExecutionCore.newResourceCarrierCore
@@ -1060,9 +1053,6 @@ withClusterFixtureUsingPlanDriverM ::
 withClusterFixtureUsingPlanDriverM driver providerReprobe consume =
     Fixture.withFixtureProjectPlanConfig selectExactResources testPlan $ \plan value -> do
         Fixture.resources value @?= exactResources
-        let planDigest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
-        providerGate <- gateFor planDigest "core:deploy-vm"
-        clusterGate <- gateFor planDigest "core:deploy-kind"
         providerKey <- requireOperationKey "core:deploy-vm" plan
         clusterKey <- requireOperationKey "core:deploy-kind" plan
         projected <-
@@ -1080,12 +1070,10 @@ withClusterFixtureUsingPlanDriverM driver providerReprobe consume =
                                 prepareExactFixtureWithDriver
                                     driver
                                     providerReprobe
-                                    providerGate
-                                    clusterGate
                                     plan
                                     provider
                                     cluster
-                                    (\_ _ prepared -> consume plan prepared)
+                                    (\_ _ _ prepared -> consume plan prepared)
                             )
                     )
         action <- requirePlanProjection projected
@@ -1093,8 +1081,6 @@ withClusterFixtureUsingPlanDriverM driver providerReprobe consume =
 
 prepareExactFixture ::
     ProviderReprobe ->
-    PreparedGate ->
-    PreparedGate ->
     ProjectPlan.ProjectPlan scope specDigest planId configId Fixture.ProjectConfig ->
     PlannedResource scope planId providerId ProviderResource providerFrame ->
     PlannedResource scope planId clusterId ClusterResource clusterFrame ->
@@ -1122,20 +1108,19 @@ prepareExactFixture ::
       IO (Either ReconcileError summary)
     ) ->
     IO (Either ReconcileError summary)
-prepareExactFixture providerReprobe providerGate clusterGate plan provider cluster consume =
-    prepareExactFixtureWithDriver KindDriver providerReprobe providerGate clusterGate plan provider cluster (\_ _ prepared -> consume prepared)
+prepareExactFixture providerReprobe plan provider cluster consume =
+    prepareExactFixtureWithDriver KindDriver providerReprobe plan provider cluster (\_ _ _ prepared -> consume prepared)
 
 prepareExactFixtureWithDriver ::
     ClusterDriver ->
     ProviderReprobe ->
-    PreparedGate ->
-    PreparedGate ->
     ProjectPlan.ProjectPlan scope specDigest planId configId Fixture.ProjectConfig ->
     PlannedResource scope planId providerId ProviderResource providerFrame ->
     PlannedResource scope planId clusterId ClusterResource clusterFrame ->
     ( forall budgetId capabilityId wallSpecId workloadSetId partitionId operationKey callDigest attempt journalVersion.
       PlannedWorkloadSet scope planId workloadSetId ->
       BudgetPartition scope planId budgetId LimaProvider capabilityId wallSpecId workloadSetId partitionId ->
+      PreparedGate ->
       PreparedClusterReconcile
         scope
         specDigest
@@ -1159,8 +1144,8 @@ prepareExactFixtureWithDriver ::
       IO (Either ReconcileError summary)
     ) ->
     IO (Either ReconcileError summary)
-prepareExactFixtureWithDriver driver providerReprobe providerGate clusterGate plan provider cluster consume =
-    withRunningProviderDependencyFixture providerReprobe providerGate plan provider $ \runningProvider -> do
+prepareExactFixtureWithDriver driver providerReprobe plan provider cluster consume =
+    withRunningProviderDependencyFixture providerReprobe plan provider $ \runningProvider -> do
         workload <- requireBudget (mkWorkload cluster 1 1 gib gib)
         overhead <- requireQuantity (mkResourceBudget 1 gib gib)
         sliceBudget <- requireQuantity (mkResourceBudget 6 (10 * gib) (80 * gib))
@@ -1205,7 +1190,9 @@ prepareExactFixtureWithDriver driver providerReprobe providerGate clusterGate pl
                                                                     Left packageError -> pure (Left (fixtureFailure (Text.pack (show packageError))))
                                                                     Right configured -> do
                                                                         planOwnedClusterConfigDriver configured @?= planOwnedClusterDriver base
-                                                                        prepared <- withPreparedClusterReconcile configured runningProvider Nothing clusterGate (consume workloads _partition)
+                                                                        let digest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
+                                                                        clusterGate <- reservationGateFor digest (plannedResourceKey cluster) (configuredClusterCallDigest configured)
+                                                                        prepared <- withPreparedClusterReconcile configured runningProvider Nothing clusterGate (consume workloads _partition clusterGate)
                                                                         either (pure . Left) id prepared
         case budgetAction of
             Left err -> pure (Left (fixtureFailure (Text.pack (show err))))
@@ -1227,12 +1214,11 @@ data ProviderReprobe
 
 withRunningProviderDependencyFixture ::
     ProviderReprobe ->
-    PreparedGate ->
     ProjectPlan.ProjectPlan scope specDigest planId configId cfg ->
     PlannedResource scope planId providerId ProviderResource providerFrame ->
     (RunningProviderDependency scope planId providerId -> IO (Either ReconcileError result)) ->
     IO (Either ReconcileError result)
-withRunningProviderDependencyFixture reprobe gate plan planned consume =
+withRunningProviderDependencyFixture reprobe plan planned consume =
     withProviderHostConfig reprobe $ \providerHostConfig directRoot ->
         case mkDirectHostBackendSpec providerHostConfig directRoot "alpine:3.22" of
             Left err -> pure (Left err)
@@ -1247,6 +1233,12 @@ withRunningProviderDependencyFixture reprobe gate plan planned consume =
                                 pure
                                 (find ((== "core:deploy-vm") . ProjectPlan.operationKeyText . ProjectPlan.plannedStepOperationKey) (ProjectPlan.forward plan))
                         let execution = stepExecutionFor plan providerHostConfig runtime providerNode
+                            digest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
+                        provisionGate <-
+                            reservationGateFor
+                                digest
+                                (plannedResourceKey planned)
+                                (providerProvisionCallDigest (providerBackendBinding backend))
                         case withObservedProjectResource plan planned 5 7 id of
                             Left err -> pure (Left err)
                             Right observed ->
@@ -1255,7 +1247,7 @@ withRunningProviderDependencyFixture reprobe gate plan planned consume =
                                     (providerBackendBinding backend)
                                     planned
                                     observed
-                                    gate
+                                    provisionGate
                                     ( \preparedProvision -> do
                                         provisionCall <- runProviderProvisionCall backend preparedProvision
                                         case settleProviderProvision Nothing preparedProvision provisionCall of
@@ -1263,13 +1255,15 @@ withRunningProviderDependencyFixture reprobe gate plan planned consume =
                                             Right provisioned ->
                                                 withProviderProvisionSettlement
                                                     provisioned
-                                                    ( \managed _ ->
+                                                    ( \managed _ -> do
+                                                        let startable = providerStartableAfterProvision managed
+                                                        readyGate <- describedGateFor digest (describeProviderReadyEffect execution planned managed startable)
                                                         case withPreparedProviderReady
                                                             execution
                                                             planned
                                                             managed
-                                                            (providerStartableAfterProvision managed)
-                                                            gate
+                                                            startable
+                                                            readyGate
                                                             ( \preparedReady -> do
                                                                 readyCall <- runProviderReadyCall backend preparedReady
                                                                 case settleProviderReady preparedReady readyCall of
@@ -1379,9 +1373,6 @@ harnessPackageSummary ::
 harnessPackageSummary =
     Fixture.withFixtureHarnessProjectPlanConfig selectExactResources testPlan $ \plan value -> do
         Fixture.resources value @?= exactResources
-        let planDigest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
-        providerGate <- gateFor planDigest "core:deploy-vm"
-        clusterGate <- gateFor planDigest "core:deploy-kind"
         providerKey <- requireOperationKey "core:deploy-vm" plan
         clusterKey <- requireOperationKey "core:deploy-kind" plan
         projected <-
@@ -1398,8 +1389,6 @@ harnessPackageSummary =
                             ( \cluster ->
                                 prepareExactFixture
                                     ReprobeAnswers
-                                    providerGate
-                                    clusterGate
                                     plan
                                     provider
                                     cluster

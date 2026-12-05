@@ -1,9 +1,9 @@
 {-# LANGUAGE CPP #-}
-{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 {- | Build-invocation authority for the in-Dockerfile gate.
 
@@ -27,13 +27,13 @@ import Data.List (sort)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
+import GHC.IO.Exception (IOErrorType (InvalidArgument))
 import HostBootstrap.Build
 import HostBootstrap.Handoff (frameWire)
 import HostBootstrap.Ownership.Object (OwnershipFault (OwnershipUnsupported))
 import HostBootstrap.Ownership.Posix (posixOwnershipRow)
 import HostBootstrap.Ownership.Primitive (OwnershipPrimitive (rowCreateFile), withOwnershipRow)
 import HostBootstrap.Ownership.Windows (windowsOwnershipRow)
-import GHC.IO.Exception (IOErrorType (InvalidArgument))
 import qualified SourceGuard
 import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory, removeFile, removePathForcibly, renameFile)
 import qualified System.Directory.OsPath as NativeDirectory
@@ -346,42 +346,422 @@ literalBuildBinding =
 literalBuildBindingWire :: ByteString
 literalBuildBindingWire =
     ByteString.pack
-        [ 0, 0, 0, 0, 0, 0, 0, 18, 104, 111, 115, 116, 98, 111, 111, 116
-        , 115, 116, 114, 97, 112, 45, 100, 101, 109, 111, 0, 0, 0, 0, 0, 0
-        , 0, 6, 115, 112, 101, 99, 45, 49, 0, 0, 0, 0, 0, 0, 0, 8
-        , 99, 111, 110, 102, 105, 103, 45, 49, 0, 0, 0, 0, 0, 0, 0, 7
-        , 98, 117, 105, 108, 100, 45, 55, 0, 0, 0, 0, 0, 0, 0, 13, 115
-        , 111, 117, 114, 99, 101, 45, 100, 105, 103, 101, 115, 116, 0, 0, 0, 0
-        , 0, 0, 0, 18, 99, 111, 111, 114, 100, 105, 110, 97, 116, 111, 114, 45
-        , 100, 105, 103, 101, 115, 116, 0, 0, 0, 0, 0, 0, 0, 14, 98, 117
-        , 105, 108, 100, 101, 114, 45, 100, 105, 103, 101, 115, 116, 0, 0, 0, 0
-        , 0, 0, 0, 23, 105, 109, 97, 103, 101, 45, 98, 117, 105, 108, 100, 45
-        , 99, 111, 110, 116, 97, 105, 110, 101, 114, 45, 48
+        [ 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 18
+        , 104
+        , 111
+        , 115
+        , 116
+        , 98
+        , 111
+        , 111
+        , 116
+        , 115
+        , 116
+        , 114
+        , 97
+        , 112
+        , 45
+        , 100
+        , 101
+        , 109
+        , 111
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 6
+        , 115
+        , 112
+        , 101
+        , 99
+        , 45
+        , 49
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 8
+        , 99
+        , 111
+        , 110
+        , 102
+        , 105
+        , 103
+        , 45
+        , 49
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 7
+        , 98
+        , 117
+        , 105
+        , 108
+        , 100
+        , 45
+        , 55
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 13
+        , 115
+        , 111
+        , 117
+        , 114
+        , 99
+        , 101
+        , 45
+        , 100
+        , 105
+        , 103
+        , 101
+        , 115
+        , 116
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 18
+        , 99
+        , 111
+        , 111
+        , 114
+        , 100
+        , 105
+        , 110
+        , 97
+        , 116
+        , 111
+        , 114
+        , 45
+        , 100
+        , 105
+        , 103
+        , 101
+        , 115
+        , 116
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 14
+        , 98
+        , 117
+        , 105
+        , 108
+        , 100
+        , 101
+        , 114
+        , 45
+        , 100
+        , 105
+        , 103
+        , 101
+        , 115
+        , 116
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 23
+        , 105
+        , 109
+        , 97
+        , 103
+        , 101
+        , 45
+        , 98
+        , 117
+        , 105
+        , 108
+        , 100
+        , 45
+        , 99
+        , 111
+        , 110
+        , 116
+        , 97
+        , 105
+        , 110
+        , 101
+        , 114
+        , 45
+        , 48
         ]
 
 literalEscapedBuildBindingWire :: ByteString
 literalEscapedBuildBindingWire =
     ByteString.pack
-        [ 0, 0, 0, 0, 0, 0, 0, 18, 112, 114, 111, 106, 101, 99, 116, 34
-        , 108, 105, 110, 101, 10, 92, 112, 97, 116, 104, 0, 0, 0, 0, 0, 0
-        , 0, 6, 115, 112, 101, 99, 45, 49, 0, 0, 0, 0, 0, 0, 0, 8
-        , 99, 111, 110, 102, 105, 103, 45, 49, 0, 0, 0, 0, 0, 0, 0, 7
-        , 98, 117, 105, 108, 100, 45, 55, 0, 0, 0, 0, 0, 0, 0, 13, 115
-        , 111, 117, 114, 99, 101, 45, 100, 105, 103, 101, 115, 116, 0, 0, 0, 0
-        , 0, 0, 0, 18, 99, 111, 111, 114, 100, 105, 110, 97, 116, 111, 114, 45
-        , 100, 105, 103, 101, 115, 116, 0, 0, 0, 0, 0, 0, 0, 14, 98, 117
-        , 105, 108, 100, 101, 114, 45, 100, 105, 103, 101, 115, 116, 0, 0, 0, 0
-        , 0, 0, 0, 23, 105, 109, 97, 103, 101, 45, 98, 117, 105, 108, 100, 45
-        , 99, 111, 110, 116, 97, 105, 110, 101, 114, 45, 48
+        [ 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 18
+        , 112
+        , 114
+        , 111
+        , 106
+        , 101
+        , 99
+        , 116
+        , 34
+        , 108
+        , 105
+        , 110
+        , 101
+        , 10
+        , 92
+        , 112
+        , 97
+        , 116
+        , 104
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 6
+        , 115
+        , 112
+        , 101
+        , 99
+        , 45
+        , 49
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 8
+        , 99
+        , 111
+        , 110
+        , 102
+        , 105
+        , 103
+        , 45
+        , 49
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 7
+        , 98
+        , 117
+        , 105
+        , 108
+        , 100
+        , 45
+        , 55
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 13
+        , 115
+        , 111
+        , 117
+        , 114
+        , 99
+        , 101
+        , 45
+        , 100
+        , 105
+        , 103
+        , 101
+        , 115
+        , 116
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 18
+        , 99
+        , 111
+        , 111
+        , 114
+        , 100
+        , 105
+        , 110
+        , 97
+        , 116
+        , 111
+        , 114
+        , 45
+        , 100
+        , 105
+        , 103
+        , 101
+        , 115
+        , 116
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 14
+        , 98
+        , 117
+        , 105
+        , 108
+        , 100
+        , 101
+        , 114
+        , 45
+        , 100
+        , 105
+        , 103
+        , 101
+        , 115
+        , 116
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 0
+        , 23
+        , 105
+        , 109
+        , 97
+        , 103
+        , 101
+        , 45
+        , 98
+        , 117
+        , 105
+        , 108
+        , 100
+        , 45
+        , 99
+        , 111
+        , 110
+        , 116
+        , 97
+        , 105
+        , 110
+        , 101
+        , 114
+        , 45
+        , 48
         ]
 
 literalBuildBindingSignature :: ByteString
 literalBuildBindingSignature =
     ByteString.pack
-        [ 36, 175, 178, 224, 22, 163, 6, 245, 171, 173, 63, 179, 89, 121, 130, 206
-        , 108, 243, 4, 117, 17, 117, 160, 100, 122, 75, 80, 129, 54, 245, 146, 171
-        , 237, 204, 129, 42, 191, 112, 79, 163, 110, 186, 41, 246, 191, 22, 237, 167
-        , 138, 64, 77, 250, 228, 59, 61, 174, 89, 74, 68, 48, 213, 202, 236, 11
+        [ 36
+        , 175
+        , 178
+        , 224
+        , 22
+        , 163
+        , 6
+        , 245
+        , 171
+        , 173
+        , 63
+        , 179
+        , 89
+        , 121
+        , 130
+        , 206
+        , 108
+        , 243
+        , 4
+        , 117
+        , 17
+        , 117
+        , 160
+        , 100
+        , 122
+        , 75
+        , 80
+        , 129
+        , 54
+        , 245
+        , 146
+        , 171
+        , 237
+        , 204
+        , 129
+        , 42
+        , 191
+        , 112
+        , 79
+        , 163
+        , 110
+        , 186
+        , 41
+        , 246
+        , 191
+        , 22
+        , 237
+        , 167
+        , 138
+        , 64
+        , 77
+        , 250
+        , 228
+        , 59
+        , 61
+        , 174
+        , 89
+        , 74
+        , 68
+        , 48
+        , 213
+        , 202
+        , 236
+        , 11
         ]
 
 literalBuildBindingObservations :: [(String, String)]
@@ -423,8 +803,9 @@ posixFileTests =
             bounded <- timeout 5000000 (measureSourceDigest root)
             case bounded of
                 Nothing -> assertFailure "source FIFO measurement exceeded five seconds"
-                Just outcome -> outcome
-                    @?= Left (BuildSourceUnavailable "non-regular source entry: \"pipe\"")
+                Just outcome ->
+                    outcome
+                        @?= Left (BuildSourceUnavailable "non-regular source entry: \"pipe\"")
     , row "a builder FIFO refuses before a blocking read" $
         withSystemTempDirectory "hostbootstrap-build-binary-fifo" $ \root -> do
             let path = root </> "builder-pipe"
@@ -432,18 +813,26 @@ posixFileTests =
             bounded <- timeout 5000000 (measureBinaryDigest path)
             case bounded of
                 Nothing -> assertFailure "builder FIFO measurement exceeded five seconds"
-                Just outcome -> outcome
-                    @?= Left (BuildBinaryUnavailable ("non-regular binary path: " <> Text.pack path))
+                Just outcome ->
+                    outcome
+                        @?= Left (BuildBinaryUnavailable ("non-regular binary path: " <> Text.pack path))
     ]
   where
     row label action = conditionalCase
-        ["BuildAuthoritySpec", "POSIX native source files"] buildPosixFilesSupported label action $ do
+        ["BuildAuthoritySpec", "POSIX native source files"]
+        buildPosixFilesSupported
+        label
+        action
+        $ do
             os @?= "mingw32"
             withSystemTempDirectory "hostbootstrap-build-posix-refusal" $ \root -> do
                 outcome <- withOwnershipRow posixOwnershipRow $ \primitive ->
                     rowCreateFile primitive (root </> "posix-capability-control") "x"
-                outcome @?= Left (OwnershipUnsupported
-                    "the POSIX ownership row needs lstat identity, O_NOFOLLOW opens, fcntl record locks, and link(2), none of which this host supplies")
+                outcome
+                    @?= Left
+                        ( OwnershipUnsupported
+                            "the POSIX ownership row needs lstat identity, O_NOFOLLOW opens, fcntl record locks, and link(2), none of which this host supplies"
+                        )
                 doesFileExist (root </> "posix-capability-control") >>= (@?= False)
             putStrLn "Unsupported: the actual POSIX capability row refuses this host; no Build FIFO or raw-byte case ran"
 
@@ -460,10 +849,11 @@ withNativeSourceName units use =
         nativeRoot <- OsPath.encodeFS root
         let path = nativeRoot OsPath.</> OsPath.pack (map OsPath.unsafeFromChar units)
         NativeFile.writeFile' path "x"
-        (do
-            names <- NativeDirectory.listDirectory nativeRoot
-            let actualUnits = sort (map (map (ord . OsPath.toChar) . OsPath.unpack) names)
-            use root actualUnits)
+        ( do
+                names <- NativeDirectory.listDirectory nativeRoot
+                let actualUnits = sort (map (map (ord . OsPath.toChar) . OsPath.unpack) names)
+                use root actualUnits
+            )
             `finally` NativeDirectory.removeFile path
 
 data BuildNameCapability
@@ -474,41 +864,46 @@ data BuildNameCapability
 
 {-# NOINLINE buildNameCapability #-}
 buildNameCapability :: BuildNameCapability
-buildNameCapability = unsafePerformIO $
-    if os /= "mingw32"
-        then pure BuildNameNotWindows
-        else do
-            result <- try @IOException $
-                withSystemTempDirectory "hostbootstrap-build-name-capability" $ \root -> do
-                    nativeRoot <- OsPath.encodeFS root
-                    let name units = nativeRoot OsPath.</> OsPath.pack (map OsPath.unsafeFromChar units)
-                        control = name "ascii-control"
-                        replacement = name ['\xfffd']
-                        unpaired = name ['\xd800']
-                    NativeFile.writeFile' control "x"
-                    (do
-                        contents <- NativeFile.readFile' control
-                        unless (contents == "x") (ioError (userError "native ASCII filename control changed bytes"))
-                        NativeFile.writeFile' replacement "x"
-                        (do
-                            created <- try @IOException (NativeFile.writeFile' unpaired "x")
-                            case created of
-                                Left failure
-                                    | ioeGetErrorType failure == InvalidArgument ->
-                                        pure (BuildNameRefused [0xd800] failure)
-                                    | otherwise -> pure (BuildNameProbeFailed (show failure))
-                                Right () ->
-                                    (do
-                                        names <- NativeDirectory.listDirectory nativeRoot
-                                        let observed = sort (map (map (ord . OsPath.toChar) . OsPath.unpack) names)
-                                            expected = sort [map ord "ascii-control", [0xd800], [0xfffd]]
-                                        unless (observed == expected)
-                                            (ioError (userError "native enumeration conflated the unpaired and replacement names"))
-                                        pure BuildNameAvailable)
-                                        `finally` NativeDirectory.removeFile unpaired)
-                            `finally` NativeDirectory.removeFile replacement)
-                        `finally` NativeDirectory.removeFile control
-            pure (either (BuildNameProbeFailed . show) id result)
+buildNameCapability =
+    unsafePerformIO $
+        if os /= "mingw32"
+            then pure BuildNameNotWindows
+            else do
+                result <- try @IOException $
+                    withSystemTempDirectory "hostbootstrap-build-name-capability" $ \root -> do
+                        nativeRoot <- OsPath.encodeFS root
+                        let name units = nativeRoot OsPath.</> OsPath.pack (map OsPath.unsafeFromChar units)
+                            control = name "ascii-control"
+                            replacement = name ['\xfffd']
+                            unpaired = name ['\xd800']
+                        NativeFile.writeFile' control "x"
+                        ( do
+                                contents <- NativeFile.readFile' control
+                                unless (contents == "x") (ioError (userError "native ASCII filename control changed bytes"))
+                                NativeFile.writeFile' replacement "x"
+                                ( do
+                                        created <- try @IOException (NativeFile.writeFile' unpaired "x")
+                                        case created of
+                                            Left failure
+                                                | ioeGetErrorType failure == InvalidArgument ->
+                                                    pure (BuildNameRefused [0xd800] failure)
+                                                | otherwise -> pure (BuildNameProbeFailed (show failure))
+                                            Right () ->
+                                                ( do
+                                                    names <- NativeDirectory.listDirectory nativeRoot
+                                                    let observed = sort (map (map (ord . OsPath.toChar) . OsPath.unpack) names)
+                                                        expected = sort [map ord "ascii-control", [0xd800], [0xfffd]]
+                                                    unless
+                                                        (observed == expected)
+                                                        (ioError (userError "native enumeration conflated the unpaired and replacement names"))
+                                                    pure BuildNameAvailable
+                                                )
+                                                    `finally` NativeDirectory.removeFile unpaired
+                                    )
+                                    `finally` NativeDirectory.removeFile replacement
+                            )
+                            `finally` NativeDirectory.removeFile control
+                pure (either (BuildNameProbeFailed . show) id result)
 
 buildUnpairedNameSupported :: Bool
 buildUnpairedNameSupported = case buildNameCapability of
@@ -517,26 +912,32 @@ buildUnpairedNameSupported = case buildNameCapability of
 
 unpairedNameTests :: [TestTree]
 unpairedNameTests =
-    [ conditionalCase ["BuildAuthoritySpec", "Windows unpaired source names"] buildUnpairedNameSupported
-        "an actual unpaired UTF-16 name differs from the replacement character" (
-            withNativeSourceName ['\xd800'] $ \first firstUnits ->
-                withNativeSourceName ['\xfffd'] $ \second secondUnits -> do
-                    firstUnits @?= [[0xd800]]
-                    secondUnits @?= [[0xfffd]]
-                    assertBool "enumerated actual native names are distinct" (firstUnits /= secondUnits)
-                    one <- expectIO =<< measureSourceDigest first
-                    two <- expectIO =<< measureSourceDigest second
-                    one @?= "b7c6df9b518e26f98f22edd7e81a6085b9dde04488b3c17b93afb43d19e4e27e"
-                    two @?= "8c649f29c32a64ad84f015b4a57d4ef2caf482ea490774e80b261b9a0e8d2a72"
-                    assertBool "unpaired native units are not replaced in the digest" (one /= two)
-        ) $ case buildNameCapability of
+    [ conditionalCase
+        ["BuildAuthoritySpec", "Windows unpaired source names"]
+        buildUnpairedNameSupported
+        "an actual unpaired UTF-16 name differs from the replacement character"
+        ( withNativeSourceName ['\xd800'] $ \first firstUnits ->
+            withNativeSourceName ['\xfffd'] $ \second secondUnits -> do
+                firstUnits @?= [[0xd800]]
+                secondUnits @?= [[0xfffd]]
+                assertBool "enumerated actual native names are distinct" (firstUnits /= secondUnits)
+                one <- expectIO =<< measureSourceDigest first
+                two <- expectIO =<< measureSourceDigest second
+                one @?= "b7c6df9b518e26f98f22edd7e81a6085b9dde04488b3c17b93afb43d19e4e27e"
+                two @?= "8c649f29c32a64ad84f015b4a57d4ef2caf482ea490774e80b261b9a0e8d2a72"
+                assertBool "unpaired native units are not replaced in the digest" (one /= two)
+        )
+        $ case buildNameCapability of
             BuildNameNotWindows -> do
                 assertBool "the Windows-only row was refused on Windows" (os /= "mingw32")
                 withSystemTempDirectory "hostbootstrap-build-windows-refusal" $ \root -> do
                     outcome <- withOwnershipRow windowsOwnershipRow $ \primitive ->
                         rowCreateFile primitive (root </> "windows-capability-control") "x"
-                    outcome @?= Left (OwnershipUnsupported
-                        "the Windows ownership row needs GetFileInformationByHandle identity, LockFileEx byte-range locks, reparse-point opens, and CreateHardLinkW, none of which this host supplies")
+                    outcome
+                        @?= Left
+                            ( OwnershipUnsupported
+                                "the Windows ownership row needs GetFileInformationByHandle identity, LockFileEx byte-range locks, reparse-point opens, and CreateHardLinkW, none of which this host supplies"
+                            )
                     doesFileExist (root </> "windows-capability-control") >>= (@?= False)
                 putStrLn "Unsupported: the actual Windows capability row refuses this host; no UTF-16 source-name case ran"
             BuildNameRefused units failure -> do
@@ -587,11 +988,17 @@ channelTests =
                 cases =
                     [ ("short header", ByteString.take 3 full, "truncated channel")
                     , ("truncated field body", ByteString.pack [0, 0, 0, 0, 0, 0, 0, 2] <> "x", "truncated channel field")
-                    , ("maximum Word64 length", ByteString.replicate 8 255,
-                        "handoff: declared frame of 18446744073709551615 bytes exceeds the 8388608-byte limit")
-                    , ("non-UTF-8 field", frameWire (ByteString.singleton 255)
-                            <> ByteString.drop (ByteString.length projectPrefix) full,
-                        "a channel field is not valid UTF-8")
+                    ,
+                        ( "maximum Word64 length"
+                        , ByteString.replicate 8 255
+                        , "handoff: declared frame of 18446744073709551615 bytes exceeds the 8388608-byte limit"
+                        )
+                    ,
+                        ( "non-UTF-8 field"
+                        , frameWire (ByteString.singleton 255)
+                            <> ByteString.drop (ByteString.length projectPrefix) full
+                        , "a channel field is not valid UTF-8"
+                        )
                     , ("trailing signature bytes", full <> "xyz", "missing or malformed signature frame")
                     ]
             ByteString.writeFile path full
@@ -602,7 +1009,8 @@ channelTests =
                 ByteString.writeFile path bytes
                 outcome <- readBuildChannel path
                 let observed = () <$ outcome
-                assertBool (label <> ": " <> show observed)
+                assertBool
+                    (label <> ": " <> show observed)
                     (observed == Left (BuildChannelMalformed expected))
     , testCase "an absent channel is exactly BuildChannelUnavailable" $
         withSystemTempDirectory "hostbootstrap-build" $ \directory -> do
@@ -757,8 +1165,11 @@ verificationTests =
             _ <- expectIO accepted
             removeFile (fixtureBuilder fixture)
             calls <- newIORef (0 :: Int)
-            refused <- verifyFixture fixture (fixtureChannel fixture)
-                (\_ _ -> modifyIORef' calls (+ 1))
+            refused <-
+                verifyFixture
+                    fixture
+                    (fixtureChannel fixture)
+                    (\_ _ -> modifyIORef' calls (+ 1))
             refused @?= Left (BuildBinaryUnavailable (Text.pack (fixtureBuilder fixture)))
             readIORef calls >>= (@?= 0)
     , testCase "removing the source root after a valid signed setup is an exact refusal" $
@@ -767,8 +1178,11 @@ verificationTests =
             _ <- expectIO accepted
             removePathForcibly (fixtureSource fixture)
             calls <- newIORef (0 :: Int)
-            refused <- verifyFixture fixture (fixtureChannel fixture)
-                (\_ _ -> modifyIORef' calls (+ 1))
+            refused <-
+                verifyFixture
+                    fixture
+                    (fixtureChannel fixture)
+                    (\_ _ -> modifyIORef' calls (+ 1))
             refused @?= Left (BuildSourceUnavailable (Text.pack (fixtureSource fixture)))
             readIORef calls >>= (@?= 0)
     , testCase "the reader accepts an empty frame name and verification refuses it exactly" $
@@ -787,8 +1201,11 @@ verificationTests =
     , testCase "a 63-byte signature reaches the verifier's exact parse refusal" $
         withFixture $ \fixture -> do
             acceptedCalls <- newIORef (0 :: Int)
-            accepted <- verifyFixture fixture (fixtureChannel fixture)
-                (\_ _ -> modifyIORef' acceptedCalls (+ 1))
+            accepted <-
+                verifyFixture
+                    fixture
+                    (fixtureChannel fixture)
+                    (\_ _ -> modifyIORef' acceptedCalls (+ 1))
             accepted @?= Right ()
             readIORef acceptedCalls >>= (@?= 1)
             let original = fixtureChannel fixture

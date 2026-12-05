@@ -69,7 +69,7 @@ import HostBootstrap.Handoff.Recovery (withRecoveryChildPackageKernel)
 import HostBootstrap.Handoff.Rooted (
     renderRootedLifecycleRequestKernel,
     rootedOpenFrameRequestKernel,
-    withRootedLifecycleResponseKernel,
+    withCheckedRootedLifecycleResponseKernel,
  )
 import HostBootstrap.Handoff.Runtime (
     RecursiveHandoffRuntime,
@@ -273,7 +273,8 @@ derive verb phase route input targetBinary = do
     require
         ("the admitted edge is not a " <> phase <> "-phase descent")
         (requestedPhase input == phase)
-    require "a forward process route must carry exactly one lift layer"
+    require
+        "a forward process route must carry exactly one lift layer"
         (phase /= "execute" || length (liftLayers route) == 1)
     launch <- sanitizedLaunch route child targetBinary (subcommand verb)
     pure (AdmittedEdge parent child launch)
@@ -507,7 +508,7 @@ withLifecycleChildOpeningKernel runtime key nonce carry use =
 
     admit request signedOpened = do
         verified <- verifiedResponse key request signedOpened
-        withRootedLifecycleResponseKernel
+        withCheckedRootedLifecycleResponseKernel
             verified
             (\_ _ _ _ _ _ -> Right signedOpened)
             (\_ _ _ _ _ _ _ _ _ _ _ -> beforeOpened)

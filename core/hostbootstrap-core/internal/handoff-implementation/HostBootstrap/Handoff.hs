@@ -56,10 +56,13 @@ module HostBootstrap.Handoff (
     handoffScopeTag,
     productionScopeTag,
     harnessScopeTagFor,
+    stableScopeFromHandoffScope,
+    handoffScopeFromStableScope,
 
     -- * Root-authenticated project scope
     AuthenticatedRootScope,
     renderAuthenticatedRootScope,
+    harnessScopeCapsuleRun,
     signAuthenticatedRootScopeKernel,
     withAuthenticatedRootScopeFromWire,
     HandoffPayloadKind (..),
@@ -244,8 +247,8 @@ import Data.Word (Word64, Word8)
 import HostBootstrap.Authority (
     InstalledProjectIdentity,
     ProjectVerb,
-    VerbUp,
     RootInvocationAuthority,
+    VerbUp,
     brokerEpochWord,
     installedProjectName,
     projectVerbName,
@@ -262,8 +265,8 @@ import HostBootstrap.Config.Vocab (
  )
 import HostBootstrap.Digest (frameWire, sha256Hex)
 import HostBootstrap.Handoff.Internal (
-    RecoverySigningKernel,
     RecoveryExactReadback (..),
+    RecoverySigningKernel,
     RecoveryTokenReadback (..),
     RegisteredEdgeRereadResult (..),
     classifyRecoveryExactReadback,
@@ -850,14 +853,14 @@ rehydrateAdoptedLifecycleReportKernel kernel =
                         | key == ownKey -> lifecycleRowConflict
                         | otherwise -> Right Nothing
                     Just (bindingBytes, binding) ->
-                      if not (sameLifecycleEdge expected binding)
-                        then Right Nothing
-                        else do
-                            requireLifecycle (recordVersionWord (protectedRecordVersion record) == 3) "the adopted lifecycle row version differs"
-                            row <- adoptedReport (protectedRecordBytes record)
-                            expectedKey <- lifecycleRecordKey "parent" bindingBytes
-                            requireLifecycle (key == expectedKey) "the adopted lifecycle row key differs"
-                            pure (Just row)
+                        if not (sameLifecycleEdge expected binding)
+                            then Right Nothing
+                            else do
+                                requireLifecycle (recordVersionWord (protectedRecordVersion record) == 3) "the adopted lifecycle row version differs"
+                                row <- adoptedReport (protectedRecordBytes record)
+                                expectedKey <- lifecycleRecordKey "parent" bindingBytes
+                                requireLifecycle (key == expectedKey) "the adopted lifecycle row key differs"
+                                pure (Just row)
 
     -- The row's own binding, when its frames and binding decode.
     storedEdgeBinding raw = case takeExactFrames 7 raw of
@@ -1048,7 +1051,8 @@ prepareParentRow session key reported acknowledged adopted = do
                                 Left _ -> Right False
                                 _ -> lifecycleRowConflict
                             | exactLifecycleRow 3 adopted row -> Right True
-                            | exactLifecycleRow 1 reported row, Left writeFailure <- written ->
+                            | exactLifecycleRow 1 reported row
+                            , Left writeFailure <- written ->
                                 Left (HandoffStoreFailure writeFailure)
                         _ -> lifecycleRowConflict
                 | exactLifecycleRow 2 acknowledged record -> pure (Right False)
@@ -1102,7 +1106,8 @@ adoptParentRow session key acknowledged adopted = do
                         Left _ -> Right False
                         _ -> lifecycleRowConflict
                     Right (Just row)
-                        | exactLifecycleRow 2 acknowledged row, Left writeFailure <- written ->
+                        | exactLifecycleRow 2 acknowledged row
+                        , Left writeFailure <- written ->
                             Left (HandoffStoreFailure writeFailure)
                     _ -> lifecycleRowConflict
             | otherwise -> pure lifecycleRowConflict
@@ -1254,6 +1259,22 @@ productionScopeTag :: Text
 productionScopeTag = "Production"
 
 -- | The descriptive tag a Harness binding carries for one named run.
+-- | The stable mode spelling (@production@, @harness:<run>@) of a signed handoff scope tag.
+stableScopeFromHandoffScope :: Text -> Either Text Text
+stableScopeFromHandoffScope scope
+    | scope == productionScopeTag = Right "production"
+    | Just runName <- Text.stripPrefix (harnessScopeTagFor "") scope
+    , not (Text.null runName) =
+        Right ("harness:" <> runName)
+    | otherwise = Left "reverse child: the authenticated handoff carries an unknown lifecycle scope"
+
+-- | The inverse of 'stableScopeFromHandoffScope' on its two shapes; any other text is returned unchanged.
+handoffScopeFromStableScope :: Text -> Text
+handoffScopeFromStableScope stable
+    | stable == "production" = productionScopeTag
+    | Just runName <- Text.stripPrefix "harness:" stable = harnessScopeTagFor runName
+    | otherwise = stable
+
 harnessScopeTagFor :: Text -> Text
 harnessScopeTagFor runName = "Harness " <> runName
 
@@ -1830,15 +1851,17 @@ type role RecoveryProjectionBindingInput nominal nominal nominal
 
 instance Show (RecoveryProjectionBindingInput planDigest parentFrame childFrame) where
     showsPrec precedence input =
-        input `seq` showParen (precedence > 10)
-            ( showString "RecoveryProjectionBindingInput {requestedRecoveryPlanDigest = "
-                . shows (requestedRecoveryPlanDigest input)
-                . showString ", requestedRecoveryParentFrame = "
-                . shows (requestedRecoveryParentFrame input)
-                . showString ", requestedRecoveryChildFrame = "
-                . shows (requestedRecoveryChildFrame input)
-                . showString "}"
-            )
+        input `seq`
+            showParen
+                (precedence > 10)
+                ( showString "RecoveryProjectionBindingInput {requestedRecoveryPlanDigest = "
+                    . shows (requestedRecoveryPlanDigest input)
+                    . showString ", requestedRecoveryParentFrame = "
+                    . shows (requestedRecoveryParentFrame input)
+                    . showString ", requestedRecoveryChildFrame = "
+                    . shows (requestedRecoveryChildFrame input)
+                    . showString "}"
+                )
 
 -- | Read the coordinates retained by the generative recovery-input bracket.
 requestedRecoveryPlanDigest :: RecoveryProjectionBindingInput planDigest parentFrame childFrame -> Text
@@ -4375,6 +4398,28 @@ message boundary and wrong for the three-frame offer wire. This is the reader
 that walks such a concatenation, and it is the same one every parser in this
 module uses, so no consumer invents a second framing.
 -}
+
+{- | The run named by a rendered Harness root-scope capsule: exactly seven frames whose kind
+field is @harness@ and whose run field is UTF-8. This is the pure parse a child performs on the
+capsule its parent authenticated, reachable here so a unit test can drive it.
+-}
+harnessScopeCapsuleRun :: ByteString -> Either Text Text
+harnessScopeCapsuleRun capsule = do
+    fields <- takeFrames (7 :: Int) capsule
+    case fields of
+        [_domain, _version, _project, "harness", runBytes, _keyDigest, _signature] ->
+            case TextEncoding.decodeUtf8' runBytes of
+                Left _ -> Left "the authenticated Harness scope run is not UTF-8"
+                Right runName -> Right runName
+        _ -> Left "the authenticated Harness scope capsule differs"
+  where
+    takeFrames 0 trailing
+        | ByteString.null trailing = Right []
+        | otherwise = Left "the authenticated Harness scope capsule has trailing bytes"
+    takeFrames count raw = do
+        (field, trailing) <- either (Left . Text.pack . handoffErrorMessage) Right (takeHandoffFrame raw)
+        (field :) <$> takeFrames (count - 1) trailing
+
 takeHandoffFrame :: ByteString -> Either HandoffError (ByteString, ByteString)
 takeHandoffFrame = takeFrame
 

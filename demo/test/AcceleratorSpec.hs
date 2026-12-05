@@ -2,7 +2,7 @@
 
 module AcceleratorSpec (tests) where
 
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, nub)
 import qualified Data.Text as T
 import HostBootstrapDemo.Accelerator
 import System.FilePath ((</>))
@@ -49,6 +49,8 @@ sourceCases =
         assertText "CUDA_CHECK(cudaMalloc" (workerSource LinuxGpuBackend)
         assertText "CUDA_CHECK(cudaGetLastError())" (workerSource LinuxGpuBackend)
         assertText "CUDA_CHECK(cudaDeviceSynchronize())" (workerSource LinuxGpuBackend)
+        assertText "if (status != cudaSuccess)" (workerSource LinuxGpuBackend)
+        assertText "return 5;" (workerSource LinuxGpuBackend)
     , testCase "C++ source performs the worker add outside the web server" $
         assertText "std::cin >> left >> right" (workerSource LinuxCpuBackend)
     ]
@@ -70,6 +72,11 @@ hashCases :: [TestTree]
 hashCases =
     [ testCase "source hashes are deterministic" $
         stableSourceHash (workerSource LinuxGpuBackend) @?= stableSourceHash (workerSource WindowsGpuBackend)
+    , testCase "the C++, CUDA, and Swift sources hash apart" $ do
+        let hashes = map (stableSourceHash . workerSource) [LinuxCpuBackend, LinuxGpuBackend, AppleMetalBackend]
+        length (nub hashes) @?= 3
+    , testCase "the source hash is the pinned FNV-1a rendering" $
+        stableSourceHash "hostbootstrap" @?= "65f435d314cdd303"
     , testCase "workerSpec paths include backend and hash" $ do
         let spec = workerSpec "/tmp/accel" LinuxCpuBackend
             hash = T.unpack (workerArtifactHash spec)

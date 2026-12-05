@@ -619,6 +619,7 @@ commandAuthorityMatchesStore
 
 -- | Descriptive coordinates retained at the command-reservation boundary.
 newtype CommandPlanDigest = CommandPlanDigest Text deriving (Eq, Show)
+
 newtype CommandFrameName = CommandFrameName Text deriving (Eq, Show)
 newtype CommandProjectName = CommandProjectName Text deriving (Eq, Show)
 newtype CommandStoreIdentity = CommandStoreIdentity Text deriving (Eq, Show)
@@ -688,15 +689,15 @@ reserveCommandInvocationKernel
     session
     project
     ( CommandReservation
-        projectName@(CommandProjectName rootProject)
-        storeIdentity@(CommandStoreIdentity rootStore)
-        planDigest
-        frameCoordinate@(CommandFrameName frameName)
-        epoch
-        verb
-        phase
-        replayEligible
-    )
+            projectName@(CommandProjectName rootProject)
+            storeIdentity@(CommandStoreIdentity rootStore)
+            planDigest
+            frameCoordinate@(CommandFrameName frameName)
+            epoch
+            verb
+            phase
+            replayEligible
+        )
     use
         | rootProject /= installedProjectName project =
             pure
@@ -805,11 +806,11 @@ reservationIdentity
             , field (TextEncoding.encodeUtf8 (projectVerbName verb))
             , field (TextEncoding.encodeUtf8 (lifecyclePhaseName phase))
             ]
-  where
-    field bytes =
-        ByteStringChar8.pack (show (ByteStringChar8.length bytes))
-            <> ":"
-            <> bytes
+      where
+        field bytes =
+            ByteStringChar8.pack (show (ByteStringChar8.length bytes))
+                <> ":"
+                <> bytes
 
 brokerCounterKey :: Text -> Either AuthorityError RecordKey
 brokerCounterKey project = do

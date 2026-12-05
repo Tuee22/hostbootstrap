@@ -13,17 +13,17 @@ module ClusterShippedSpec (tests) where
 
 import qualified Data.ByteString as ByteString
 import qualified Data.Map.Strict as Map
-import qualified FakeCluster
-import HostBootstrap.HostTool (HostTool (Kubectl), mkAbsExe)
-import System.FilePath ((</>))
 import qualified Data.Text as Text
+import qualified FakeCluster
 import HostBootstrap.Cluster.Shipped
 import HostBootstrap.Handoff.Transaction (withFrameChildTransaction)
 import HostBootstrap.HostConfig (HostConfig (..))
+import HostBootstrap.HostTool (HostTool (Kubectl), mkAbsExe)
 import HostBootstrap.Lift (InVMSelfPath (InVMSelfPath), LocalSelfPath (LocalSelfPath), localContext, mkSelfRef)
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
 import System.Directory (canonicalizePath, createDirectoryIfMissing)
 import System.Environment (getExecutablePath)
+import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
 import Test.Tasty (TestTree, testGroup)
@@ -142,24 +142,34 @@ objectCases =
                 ]
         assertBool "an invalid object request was admitted" (all (either (const True) (const False)) invalid)
     , testCase "an object request with an unknown kind or trailing field is refused" $ do
-        request <- either (assertFailure . Text.unpack) pure
-            (encodeShippedClusterObjectRequest "/var/tmp/state" "demo" "storage" ClusterDeployment "object-store")
-        assertBool "a trailing field was admitted"
+        request <-
+            either
+                (assertFailure . Text.unpack)
+                pure
+                (encodeShippedClusterObjectRequest "/var/tmp/state" "demo" "storage" ClusterDeployment "object-store")
+        assertBool
+            "a trailing field was admitted"
             (either (const True) (const False) (decodeShippedClusterObjectRequest (request <> "\0extra")))
         let (prefix, _) = ByteString.breakSubstring "deployment" request
-        assertBool "an unknown kind was admitted"
+        assertBool
+            "an unknown kind was admitted"
             (either (const True) (const False) (decodeShippedClusterObjectRequest (prefix <> "daemonset\0object-store")))
     , testCase "foreign prefixes fall through both cluster interpreters" $ do
         interpretShippedClusterObject "hostbootstrap/ownership/request/v1" >>= (@?= Nothing)
-        request <- either (assertFailure . Text.unpack) pure
-            (encodeShippedClusterObjectRequest "/var/tmp/state" "demo" "storage" ClusterDeployment "object-store")
+        request <-
+            either
+                (assertFailure . Text.unpack)
+                pure
+                (encodeShippedClusterObjectRequest "/var/tmp/state" "demo" "storage" ClusterDeployment "object-store")
         interpretShippedClusterExposure request >>= (@?= Nothing)
     , testCase "only a two-field bounded identity is an object response" $ do
         decodeShippedClusterObjectResponse "hostbootstrap/cluster-object/response/v1\0uid-1\0\&7"
             @?= Right (ClusterObjectIdentity "uid-1" "7")
-        assertBool "a one-field response decoded"
+        assertBool
+            "a one-field response decoded"
             (either (const True) (const False) (decodeShippedClusterObjectResponse "hostbootstrap/cluster-object/response/v1\0uid-1"))
-        assertBool "a foreign response decoded"
+        assertBool
+            "a foreign response decoded"
             (either (const True) (const False) (decodeShippedClusterObjectResponse "uid-1 7"))
     , testCase "the object query reads the cluster's own kubeconfig and refuses absent, missing and malformed answers" $
         withSystemTempDirectory "hostbootstrap-cluster-object" $ \temporary -> do

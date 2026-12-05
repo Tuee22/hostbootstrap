@@ -5,6 +5,7 @@
 
 module HostBootstrap.Cluster.Workload (
     PreparedChartWorkload,
+    describeChartWorkloadEffect,
     withPreparedChartWorkload,
     withPreparedActivatedChartWorkload,
     withPreparedChartWorkloadParts,
@@ -25,7 +26,7 @@ import HostBootstrap.Cluster.Reconcile (
     withClusterReadinessResourceHandle,
  )
 import HostBootstrap.Lifecycle.Execution (StepExecution)
-import HostBootstrap.Lifecycle.Plan (ChartWorkloadResource, ClusterResource, PlannedResource, withChartWorkloadResourceDetailsKernel)
+import HostBootstrap.Lifecycle.Plan (ChartWorkloadResource, ClusterResource, PlannedResource, chartWorkloadResourceKeyKernel, withChartWorkloadResourceDetailsKernel)
 import HostBootstrap.Lifecycle.Prepared (PreparedGate)
 import HostBootstrap.Reconcile (
     BackendReconcileObservation,
@@ -43,7 +44,7 @@ import HostBootstrap.Reconcile (
     completePreparedUnchanged,
     completeReconcile,
     plannedResourceKey,
-    withPreparedChartWorkloadOperation,
+    withPreparedStepChartWorkloadOperation,
     withReconcileResult,
  )
 
@@ -71,6 +72,27 @@ data PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhas
 
 type role PreparedChartWorkload nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal
 
+-- | Describe the exact release revision to journal for the admitted workload.
+describeChartWorkloadEffect ::
+    ChartWorkloadResource scope planId chartId chartFrame ->
+    ByteString ->
+    Maybe Text ->
+    Either ReconcileError (Text, Text, Text)
+describeChartWorkloadEffect chart values revision
+    | Just activationRevision <- revision
+    , not (validActivationRevision activationRevision) =
+        chartPreparationFailure "activation revision is not a canonical SHA-256 basename"
+    | otherwise =
+        withChartWorkloadResourceDetailsKernel chart $ \artifact release namespace valuesDigest image workloadKey _ _ role effects planDigest _ ->
+            if digestText values /= valuesDigest
+                then chartPreparationFailure "canonical values bytes differ from the admitted digest"
+                else
+                    let details = (artifact, release, namespace, valuesDigest, image, workloadKey, role, effects, planDigest)
+                     in Right (chartWorkloadResourceKeyKernel chart, "ReservationOutcomeUnknown", callDigest details values revision)
+
+chartPreparationFailure :: Text -> Either ReconcileError result
+chartPreparationFailure reason = Left (Failure (FailureDetail "prepare chart workload" reason DoNotRetry))
+
 withPreparedChartWorkload ::
     ChartWorkloadResource scope planId chartId chartFrame ->
     PlannedResource scope planId clusterId ClusterResource clusterFrame ->
@@ -94,10 +116,8 @@ withPreparedActivatedChartWorkload ::
     (forall operationKey callDigest attempt journalVersion. PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhase operationKey callDigest attempt journalVersion -> result) ->
     IO (Either ReconcileError result)
 withPreparedActivatedChartWorkload chart cluster readiness execution valuesBytes activationRevision gate consume
-    | not (validActivationRevision activationRevision) = pure (failure "activation revision is not a canonical SHA-256 basename")
+    | not (validActivationRevision activationRevision) = pure (chartPreparationFailure "activation revision is not a canonical SHA-256 basename")
     | otherwise = withPreparedChartWorkloadInternal chart cluster readiness execution valuesBytes (Just activationRevision) gate consume
-  where
-    failure reason = Left (Failure (FailureDetail "prepare chart workload" reason DoNotRetry))
 
 withPreparedChartWorkloadInternal ::
     ChartWorkloadResource scope planId chartId chartFrame ->
@@ -110,23 +130,20 @@ withPreparedChartWorkloadInternal ::
     (forall operationKey callDigest attempt journalVersion. PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhase operationKey callDigest attempt journalVersion -> result) ->
     IO (Either ReconcileError result)
 withPreparedChartWorkloadInternal chart cluster readiness execution valuesBytes activationRevision gate consume =
-    withChartWorkloadResourceDetailsKernel chart $ \artifact release namespace valuesDigest image workloadKey _workloadDigest _activationFrame role effects planDigest clusterKey ->
-        let details = (artifact, release, namespace, valuesDigest, image, workloadKey, role, effects, planDigest)
-         in if plannedResourceKey cluster /= clusterKey
-                then pure (failure "chart declaration names another cluster resource")
-                else
-                    if digestText valuesBytes /= valuesDigest
-                        then pure (failure "canonical values bytes differ from the admitted digest")
-                        else withClusterReadinessResourceHandle readiness $ \clusterHandle ->
-                            withPreparedChartWorkloadOperation
-                                chart
-                                clusterHandle
-                                (clusterReadinessProbe readiness)
-                                (callDigest details valuesBytes activationRevision)
-                                gate
-                                (\_dependencyKeys observed prepared preconditions -> consume (PreparedChartWorkload chart readiness execution valuesBytes activationRevision artifact release namespace valuesDigest image workloadKey role effects (plannedResourceKey cluster) (callDigest details valuesBytes activationRevision) observed prepared preconditions))
-  where
-    failure reason = Left (Failure (FailureDetail "prepare chart workload" reason DoNotRetry))
+    withChartWorkloadResourceDetailsKernel chart $ \artifact release namespace valuesDigest image workloadKey _ _ role effects _ clusterKey ->
+        if plannedResourceKey cluster /= clusterKey
+            then pure (chartPreparationFailure "chart declaration names another cluster resource")
+            else case describeChartWorkloadEffect chart valuesBytes activationRevision of
+                Left failure -> pure (Left failure)
+                Right (_, _, digest) -> withClusterReadinessResourceHandle readiness $ \clusterHandle ->
+                    withPreparedStepChartWorkloadOperation
+                        execution
+                        chart
+                        clusterHandle
+                        (clusterReadinessProbe readiness)
+                        digest
+                        gate
+                        (\_dependencyKeys observed prepared preconditions -> consume (PreparedChartWorkload chart readiness execution valuesBytes activationRevision artifact release namespace valuesDigest image workloadKey role effects clusterKey digest observed prepared preconditions))
 
 withPreparedChartWorkloadParts ::
     PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhase operationKey callDigest attempt journalVersion ->

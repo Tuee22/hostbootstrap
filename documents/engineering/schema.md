@@ -311,7 +311,7 @@ commands do not silently create a missing config. The shared sibling loader behi
 `withSiblingProjectConfigContext` reports a missing sibling with the recovery `<project> project init`,
 which is the right writer for the root-lifecycle and inspection commands that use it. `service run` does
 not use that loader: it requires the absolute runtime coordinates `HOSTBOOTSTRAP_SERVICE_ACTIVATION`,
-`HOSTBOOTSTRAP_ACTIVATION_KEY`, and `HOSTBOOTSTRAP_AUTHORITY_STORE`, refuses a missing one by name, and
+`HOSTBOOTSTRAP_ACTIVATION_KEY`, `HOSTBOOTSTRAP_AUTHORITY_STORE`, and `HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT`, refuses a missing one by name, and
 verifies the signed activation revision rather than any sibling `<project>.dhall`. A broken service pod is
 diagnosed from its activation revision and runtime coordinates, not from a sibling config.
 

@@ -576,8 +576,9 @@ measureSourceDigest root = do
                         pure (Right [(relative, contents)])
                     else pure (Left (BuildSourceUnavailable ("non-regular source entry: " <> Text.pack (show relative))))
 
--- | Digest only a regular builder/coordinator file. Metadata is read before
--- file contents, so a FIFO or device cannot block a measurement read.
+{- | Digest only a regular builder/coordinator file. Metadata is read before
+file contents, so a FIFO or device cannot block a measurement read.
+-}
 measureBinaryDigest :: FilePath -> IO (Either BuildError Text)
 measureBinaryDigest path = do
     measured <- try measure :: IO (Either IOException (Either BuildError Text))
@@ -726,7 +727,7 @@ takeFrames count raw = go count raw []
         Left _ -> Left (BuildChannelMalformed "missing or malformed signature frame")
         Right signature -> Right (reverse acc, signature)
     go remaining rest acc = case takeHandoffFrame rest of
-        Left (HandoffWireTruncated {})
+        Left (HandoffWireTruncated{})
             | ByteString.length rest < 8 -> Left (BuildChannelMalformed "truncated channel")
             | otherwise -> Left (BuildChannelMalformed "truncated channel field")
         Left failure -> Left (BuildChannelMalformed (Text.pack (handoffErrorMessage failure)))

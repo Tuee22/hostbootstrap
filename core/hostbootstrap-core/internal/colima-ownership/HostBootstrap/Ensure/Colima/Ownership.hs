@@ -40,7 +40,12 @@ module HostBootstrap.Ensure.Colima.Ownership (
     admitColimaCleanupLineage,
     ColimaCleanupResume (..),
     admitColimaCleanupResume,
-    ColimaCleanupProfileObservation (..), classifyColimaCleanupProfile, admitColimaCleanupMachine, colimaCleanupDeleteResult, admitColimaCleanupProfileAbsence, admitColimaReleaseManifest,
+    ColimaCleanupProfileObservation (..),
+    classifyColimaCleanupProfile,
+    admitColimaCleanupMachine,
+    colimaCleanupDeleteResult,
+    admitColimaCleanupProfileAbsence,
+    admitColimaReleaseManifest,
     runManagedColimaDockerWith,
     admitColimaManagedDockerRoute,
     colimaDockerCommandResult,
@@ -58,35 +63,24 @@ module HostBootstrap.Ensure.Colima.Ownership (
 )
 where
 
-import Data.Bifunctor (first)
 import qualified Crypto.Hash as Hash
-import qualified Data.ByteString.Builder as Builder
-import qualified Data.ByteString.Lazy as LazyByteString
+import Data.Bifunctor (first)
 import qualified Data.ByteString as ByteString
+import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Char8 as ByteString.Char8
+import qualified Data.ByteString.Lazy as LazyByteString
 import Data.List (inits, sortOn)
 import Data.Ord (Down (Down))
 import qualified Data.Text as Text
 import Data.Word (Word64)
 import HostBootstrap.Cluster.Budget.Observation (WallAcquireObservation (..))
-import HostBootstrap.Reconcile.Error (ConflictDetail (..), FailureDetail (..), RecoveryDisposition (ReprobeBeforeRetry))
 import HostBootstrap.Effect.Run (CapturedRun (capturedExit))
 import HostBootstrap.Effect.Vocabulary (HostCommand)
 import HostBootstrap.Ensure.Colima.Backend.Stage (
-    managedMachineIdentity,
-    managedMachineEpoch,
-    managedContextDigest,
-    managedManifestDigest,
-    managedDirectoryChainDigest,
-    managedCpu,
-    managedMemoryBytes,
-    managedDiskBytes,
-    managedRootDiskBytes,
     ColimaStage (..),
+    ColimaStageDecision (AdvanceColimaStage, BeginColimaLineage, DeleteColimaProfile, KeepColimaStage, ReleaseColimaNamespace, StartColimaProfile),
     ColimaStageIntent (AcquireColima, ReleaseColima),
-    ColimaStageObservation (ColimaNamespaceAbsent, ColimaHomeStageExact, ColimaHomeExact, ColimaContextStageExact, ColimaProfileAbsent, ColimaProfileExact, ColimaReleasedNamespaceExact),
-    ColimaStageDecision (AdvanceColimaStage, BeginColimaLineage, KeepColimaStage, StartColimaProfile, DeleteColimaProfile, ReleaseColimaNamespace),
-    decideColimaStage,
+    ColimaStageObservation (ColimaContextStageExact, ColimaHomeExact, ColimaHomeStageExact, ColimaNamespaceAbsent, ColimaProfileAbsent, ColimaProfileExact, ColimaReleasedNamespaceExact),
     ColimaStageRecord,
     advanceSettledColimaStageRecord,
     beginColimaReleaseRecord,
@@ -96,33 +90,43 @@ import HostBootstrap.Ensure.Colima.Backend.Stage (
     colimaStageRecordLineage,
     colimaStageRecordOwner,
     colimaStageRecordStage,
+    decideColimaStage,
+    managedContextDigest,
+    managedCpu,
+    managedDirectoryChainDigest,
+    managedDiskBytes,
+    managedMachineEpoch,
+    managedMachineIdentity,
+    managedManifestDigest,
+    managedMemoryBytes,
+    managedRootDiskBytes,
     mkColimaManagedEvidence,
     mkColimaStageRecord,
     parseColimaStageRecord,
+    refreshColimaManifestRecord,
     renderColimaStageRecord,
     settleColimaStageRecord,
-    refreshColimaManifestRecord,
  )
 import HostBootstrap.Ensure.Colima.Command (
     ColimaProfile,
     ColimaStartArguments,
     colimaStartProfile,
-    mkColimaProfile,
+    deleteColimaProfileCommand,
     dockerContextForProfile,
     dockerContextNameText,
-    deleteColimaProfileCommand,
     inspectDockerContextCommand,
     listColimaProfilesCommand,
     listDockerContextsCommand,
     listLimaDisksCommand,
+    mkColimaProfile,
     readColimaMachineIdCommand,
     removeDockerContextCommand,
     routedDockerCommand,
     startColimaProfileCommand,
  )
 import HostBootstrap.Ensure.Colima.Report (
-    ColimaReportFault,
     ColimaInstance,
+    ColimaReportFault,
     ciCpus,
     ciDiskBytes,
     ciMemoryBytes,
@@ -145,7 +149,6 @@ import HostBootstrap.Ownership.Clause (enteredEvidence, recordedEvidence)
 import HostBootstrap.Ownership.Manifest (
     OwnershipManifest,
     admitOwnershipManifestRemainders,
-    projectOwnershipManifest,
     manifestEntryPath,
     mergeOwnershipManifests,
     ownershipDirectoryChainDigest,
@@ -153,14 +156,15 @@ import HostBootstrap.Ownership.Manifest (
     ownershipManifestEntries,
     parseOwnershipManifest,
     prefixOwnershipManifest,
+    projectOwnershipManifest,
     renderOwnershipManifest,
  )
 import HostBootstrap.Ownership.Object (
     ConflictReport (..),
     ObjectIdentity,
-    OriginRecord,
     ObjectKind (OwnedDirectory, ReportedObject),
     Origin (OriginAbsent, OriginPresent),
+    OriginRecord,
     OwnershipFault (..),
     mkOwnerClaim,
     originRecord,
@@ -172,11 +176,9 @@ import HostBootstrap.Ownership.Object (
  )
 import HostBootstrap.Ownership.Primitive (
     OwnershipClause (ClauseRecord, ClauseRelease),
-    clauseRefusal,
-    rowCapabilities,
-    withOwnershipRow,
     bindOwnedIdentity,
     bindReportedIdentity,
+    clauseRefusal,
     createOwnedDirectory,
     enterOwnedObject,
     enterReportedObject,
@@ -185,11 +187,13 @@ import HostBootstrap.Ownership.Primitive (
     reenterStoredOwnedObject,
     reenterStoredReportedObject,
     releaseOwnedObject,
-    resumeOwnedRemoval,
     releaseReportedObject,
-    resumeReportedRemoval,
     reobserveOwnedIdentity,
     reobserveReportedIdentity,
+    resumeOwnedRemoval,
+    resumeReportedRemoval,
+    rowCapabilities,
+    withOwnershipRow,
  )
 import HostBootstrap.Ownership.Remainder (releaseManifestRemainder)
 import HostBootstrap.Ownership.Row (observeOwnershipManifestForHost, ownershipRowForHost)
@@ -197,14 +201,14 @@ import HostBootstrap.Ownership.Tape (
     RecordSubject (RecordSubject, subjectBinding, subjectRecord),
     RecordTape,
     forgetRecordAtVersion,
+    publishBoundRecord,
+    publishFreshRecord,
     readRawRecordUnder,
     readRecordUnder,
     readStoredRecordUnder,
+    recordTape,
     storedOriginRecord,
     storedRecordVersion,
-    publishBoundRecord,
-    publishFreshRecord,
-    recordTape,
  )
 import HostBootstrap.Protected (
     Expectation (ExpectAbsent, ExpectVersion),
@@ -222,6 +226,7 @@ import HostBootstrap.Protected (
     sessionStoreRoot,
     withProtectedEntry,
  )
+import HostBootstrap.Reconcile.Error (ConflictDetail (..), FailureDetail (..), RecoveryDisposition (ReprobeBeforeRetry))
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (dropTrailingPathSeparator, isAbsolute, makeRelative, splitDirectories, takeDirectory, takeFileName, (</>))
 
@@ -376,8 +381,9 @@ prepareColimaNamespacesInside session keys owner lineage invocation home context
   where
     owned action = first ColimaNativeOwnershipRefused <$> action
     mkRecord stage = first ColimaNativeStageRefused (mkColimaStageRecord stage owner lineage invocation)
-    decision record observation = first ColimaNativeStageRefused $
-        decideColimaStage AcquireColima (colimaStageRecordStage record) observation
+    decision record observation =
+        first ColimaNativeStageRefused $
+            decideColimaStage AcquireColima (colimaStageRecordStage record) observation
 
     drive = do
         current <- owned (readColimaStage session keys)
@@ -389,10 +395,11 @@ prepareColimaNamespacesInside session keys owner lineage invocation home context
                 Right expected
                     | record /= expected -> pure (Left (ColimaNativeStageRefused "Colima stage lineage does not match this invocation"))
                     | otherwise -> do
-                        parents <- owned $
-                            if colimaStageRecordStage record == ColimaReserved
-                                then ensureColimaContextParents session context
-                                else revalidateColimaContextParents session context
+                        parents <-
+                            owned $
+                                if colimaStageRecordStage record == ColimaReserved
+                                    then ensureColimaContextParents session context
+                                    else revalidateColimaContextParents session context
                         case parents of
                             Left fault -> pure (Left fault)
                             Right () -> case colimaStageRecordStage record of
@@ -437,8 +444,10 @@ prepareColimaNamespacesInside session keys owner lineage invocation home context
                                 _ -> pure (Left (ColimaNativeStageRefused "Colima namespace preparation reached a non-acquisition stage"))
 
     namespaces =
-        [ (colimaHomeKey keys, home), (colimaCacheKey keys, home </> "cache")
-        , (colimaTemporaryKey keys, home </> "tmp"), (colimaContextKey keys, context)
+        [ (colimaHomeKey keys, home)
+        , (colimaCacheKey keys, home </> "cache")
+        , (colimaTemporaryKey keys, home </> "tmp")
+        , (colimaContextKey keys, context)
         ]
     verify [] = pure (Right ())
     verify ((key, target) : remaining) = do
@@ -492,12 +501,12 @@ startPreparedColimaProfileWith ::
 startPreparedColimaProfileWith interpret stateRoot profile owner lineage invocation home context diskPath expectedCpu expectedMemory expectedDisk startArguments
     | mkColimaProfile profile /= Right (colimaStartProfile startArguments) = pure (Left (ColimaMutationEntryRefused "start arguments do not match the owned profile"))
     | otherwise = do
-    entered <-
-        withColimaOwnershipEntry stateRoot profile $ \session keys ->
-            Right <$> startPreparedColimaProfileInside interpret session keys profile owner lineage invocation home context diskPath expectedCpu expectedMemory expectedDisk startArguments
-    pure $ case entered of
-        Left refusal -> Left (ColimaMutationEntryRefused refusal)
-        Right outcome -> outcome
+        entered <-
+            withColimaOwnershipEntry stateRoot profile $ \session keys ->
+                Right <$> startPreparedColimaProfileInside interpret session keys profile owner lineage invocation home context diskPath expectedCpu expectedMemory expectedDisk startArguments
+        pure $ case entered of
+            Left refusal -> Left (ColimaMutationEntryRefused refusal)
+            Right outcome -> outcome
 
 startPreparedColimaProfileInside ::
     (HostCommand -> IO (Either String CapturedRun)) ->
@@ -528,10 +537,14 @@ startPreparedColimaProfileInside interpret session keys profile owner lineage in
                     Right expected
                         | observed /= expected -> pure (Left (ColimaMutationProfileConflict "prepared stage belongs to another lineage"))
                         | otherwise -> do
-                            directories <- traverse (uncurry (readRetainedColimaDirectoryIdentity session))
-                                [ (colimaHomeKey keys, home), (colimaContextKey keys, context)
-                                , (colimaCacheKey keys, home </> "cache"), (colimaTemporaryKey keys, home </> "tmp")
-                                ]
+                            directories <-
+                                traverse
+                                    (uncurry (readRetainedColimaDirectoryIdentity session))
+                                    [ (colimaHomeKey keys, home)
+                                    , (colimaContextKey keys, context)
+                                    , (colimaCacheKey keys, home </> "cache")
+                                    , (colimaTemporaryKey keys, home </> "tmp")
+                                    ]
                             case sequence directories of
                                 Left fault -> pure (Left (ColimaMutationOwnershipRefused fault))
                                 Right _ -> observeOrStart
@@ -575,8 +588,13 @@ startPreparedColimaProfileInside interpret session keys profile owner lineage in
                         if actual == expected
                             then Right (ColimaStartedObservation identity epoch)
                             else Left (ColimaMutationProfileConflict "the bound Prepared profile identity changed")
-            _ -> pure (Left (ColimaMutationProfileConflict
-                ("profile " ++ profile ++ " is already present under Prepared; its start outcome is unknown")))
+            _ ->
+                pure
+                    ( Left
+                        ( ColimaMutationProfileConflict
+                            ("profile " ++ profile ++ " is already present under Prepared; its start outcome is unknown")
+                        )
+                    )
 
     settleRunning = do
         after <- observeProfiles
@@ -655,6 +673,7 @@ observeColimaArtifactsWith interpret stateRoot profile owner lineage invocation 
     pure $ case entered of
         Left refusal -> Left (ColimaMutationEntryRefused refusal)
         Right outcome -> outcome
+
 observeColimaArtifactsInside ::
     (HostCommand -> IO (Either String CapturedRun)) ->
     ProtectedSession session ->
@@ -846,13 +865,19 @@ bindColimaCreationIdentitiesInside session keys profile owner lineage invocation
                 _ -> Left (OwnershipMalformed "reported origin cannot be re-entered for binding")
         publishBinding = publishBoundRecord (reportedTape session) key
 
--- | Reconcile only a Managed lineage's manifest under its actual protected entry.
--- Publish the canonical manifest first, then its evidence at the exact stage
--- version. A crash between these writes leaves Managed and can be reconciled;
--- every ordinary reader refuses incoherent proof until that repair completes.
+{- | Reconcile only a Managed lineage's manifest under its actual protected entry.
+Publish the canonical manifest first, then its evidence at the exact stage
+version. A crash between these writes leaves Managed and can be reconciled;
+every ordinary reader refuses incoherent proof until that repair completes.
+-}
 refreshManagedColimaManifest ::
-    ProtectedSession session -> ColimaOwnershipKeys -> RecordVersion -> ColimaStageRecord ->
-    FilePath -> FilePath -> IO (Either OwnershipFault (RecordVersion, ColimaStageRecord))
+    ProtectedSession session ->
+    ColimaOwnershipKeys ->
+    RecordVersion ->
+    ColimaStageRecord ->
+    FilePath ->
+    FilePath ->
+    IO (Either OwnershipFault (RecordVersion, ColimaStageRecord))
 refreshManagedColimaManifest session keys version record home context =
     withOwnershipRow ownershipRowForHost $ \primitives ->
         case clauseRefusal (rowCapabilities primitives) ClauseRelease of
@@ -869,11 +894,14 @@ refreshManagedColimaManifest session keys version record home context =
   where
     request = case colimaStageRecordEvidence record of
         Nothing -> Left (OwnershipMalformed "the manifest refresh lacks Managed evidence")
-        Just evidence -> first (OwnershipMalformed . Text.pack) $
-            refreshColimaManifestRecord record (managedManifestDigest evidence) (managedDirectoryChainDigest evidence)
+        Just evidence ->
+            first (OwnershipMalformed . Text.pack) $
+                refreshColimaManifestRecord record (managedManifestDigest evidence) (managedDirectoryChainDigest evidence)
     roots =
-        [ (colimaHomeKey keys, home), (colimaContextKey keys, context)
-        , (colimaCacheKey keys, home </> "cache"), (colimaTemporaryKey keys, home </> "tmp")
+        [ (colimaHomeKey keys, home)
+        , (colimaContextKey keys, context)
+        , (colimaCacheKey keys, home </> "cache")
+        , (colimaTemporaryKey keys, home </> "tmp")
         ]
     readRoots = sequence <$> traverse (uncurry (readRetainedColimaDirectoryIdentity session)) roots
     refreshInside = do
@@ -907,15 +935,21 @@ refreshManagedColimaManifest session keys version record home context =
                                                     if protectedRecordBytes stored == renderOwnershipManifest manifest
                                                         then pure (Right ())
                                                         else do
-                                                            written <- compareAndSwapProtectedRecord session (colimaManifestKey keys)
-                                                                (ExpectVersion (protectedRecordVersion stored)) (renderOwnershipManifest manifest)
+                                                            written <-
+                                                                compareAndSwapProtectedRecord
+                                                                    session
+                                                                    (colimaManifestKey keys)
+                                                                    (ExpectVersion (protectedRecordVersion stored))
+                                                                    (renderOwnershipManifest manifest)
                                                             pure (either (Left . storeFault "refresh the Managed Colima manifest") (const (Right ())) written)
                                                 case published of
                                                     Left fault -> pure (Left fault)
                                                     Right ()
                                                         | successor == record -> pure (Right (version, record))
-                                                        | otherwise -> fmap (fmap (\next -> (next, successor)))
-                                                            (writeColimaStage session keys (ExpectVersion version) successor)
+                                                        | otherwise ->
+                                                            fmap
+                                                                (fmap (\next -> (next, successor)))
+                                                                (writeColimaStage session keys (ExpectVersion version) successor)
 
 {- | Publish Managed only after the profile and disk origins are identity-bound,
 the context directory re-enters exactly, and the complete managed evidence
@@ -1228,8 +1262,9 @@ colimaManagedLineageMatches owner lineage invocation record =
         && colimaStageRecordLineage record == lineage
         && colimaStageRecordInvocation record == invocation
 
--- | Pure lineage admission precedes every cleanup replay or mutation branch.
--- It grants no cleanup authority and leaves stage policy to the driver.
+{- | Pure lineage admission precedes every cleanup replay or mutation branch.
+It grants no cleanup authority and leaves stage policy to the driver.
+-}
 admitColimaCleanupLineage :: String -> String -> String -> ColimaStageRecord -> Either ColimaProfileMutationFault ()
 admitColimaCleanupLineage owner lineage invocation record
     | colimaManagedLineageMatches owner lineage invocation record = Right ()
@@ -1246,10 +1281,12 @@ classifyColimaCleanupProfile profile record values = case filter ((== profile) .
             | ciCpus value == managedCpu evidence
             , ciMemoryBytes value == managedMemoryBytes evidence
             , ciDiskBytes value == managedDiskBytes evidence
-            , ciRuntime value == "docker" -> Right ColimaCleanupProfilePresent
+            , ciRuntime value == "docker" ->
+                Right ColimaCleanupProfilePresent
         _ -> Left (ColimaMutationProfileConflict "managed profile wall or runtime changed before delete")
-    [] | colimaStageRecordStage record == ColimaReleasing -> Right ColimaCleanupProfileAbsent
-       | otherwise -> Left (ColimaMutationProfileConflict "profile is absent before delete")
+    []
+        | colimaStageRecordStage record == ColimaReleasing -> Right ColimaCleanupProfileAbsent
+        | otherwise -> Left (ColimaMutationProfileConflict "profile is absent before delete")
     _ -> Left (ColimaMutationProfileConflict "profile listing is duplicated")
 
 admitColimaCleanupMachine :: ColimaStageRecord -> Maybe ObjectIdentity -> String -> Word64 -> Either ColimaProfileMutationFault ObjectIdentity
@@ -1258,7 +1295,8 @@ admitColimaCleanupMachine record binding machine epoch = do
         Just evidence | managedMachineIdentity evidence == machine && managedMachineEpoch evidence == epoch -> Right ()
         _ -> Left (ColimaMutationProfileConflict "managed machine evidence changed before delete")
     identity <- first ColimaMutationOwnershipRefused (parseObjectIdentityHex (Text.pack machine))
-    if binding == Just identity then Right identity
+    if binding == Just identity
+        then Right identity
         else Left (ColimaMutationProfileConflict "profile identity changed before delete")
 
 colimaCleanupDeleteResult :: Either ColimaProfileMutationFault CapturedRun -> Either ColimaProfileMutationFault ()
@@ -1278,7 +1316,8 @@ admitColimaReleaseManifest record retained current = do
         Just evidence
             | colimaStageRecordStage record `elem` [ColimaReleasing, ColimaContextReleased, ColimaReleased]
             , managedManifestDigest evidence == ownershipManifestDigest retained
-            , managedDirectoryChainDigest evidence == ownershipDirectoryChainDigest retained -> Right ()
+            , managedDirectoryChainDigest evidence == ownershipDirectoryChainDigest retained ->
+                Right ()
         _ -> Left (OwnershipMalformed "the frozen Colima release manifest differs from its committed evidence")
     _ <- admitOwnershipManifestRemainders [] retained current
     Right retained
@@ -1340,10 +1379,12 @@ cleanupManagedColimaProfileWith interpret stateRoot profile owner lineage invoca
                     Right ColimaCleanupFromManaged -> withValidatedColimaContextParents session context $ do
                         refreshed <- refreshManagedColimaManifest session keys version record home context
                         continueRelease session keys refreshed
-                    Right ColimaCleanupFromReleasing -> withValidatedColimaContextParents session context $
-                        continueRelease session keys (Right (version, record))
-                    Right ColimaCleanupFromContextReleased -> withValidatedColimaContextParents session context $
-                        finishContextRelease session keys version record
+                    Right ColimaCleanupFromReleasing ->
+                        withValidatedColimaContextParents session context $
+                            continueRelease session keys (Right (version, record))
+                    Right ColimaCleanupFromContextReleased ->
+                        withValidatedColimaContextParents session context $
+                            finishContextRelease session keys version record
 
     continueRelease session keys releasing = case releasing of
         Left fault -> pure (ownershipFailure fault)
@@ -1358,8 +1399,10 @@ cleanupManagedColimaProfileWith interpret stateRoot profile owner lineage invoca
     releaseManifest session keys record = do
         retained <- readRetainedColimaManifest session keys
         observed <- observeColimaNamespaceManifest home context
-        roots <- traverse (uncurry (readRetainedColimaDirectoryIdentity session))
-            [(colimaHomeKey keys, home), (colimaContextKey keys, context)]
+        roots <-
+            traverse
+                (uncurry (readRetainedColimaDirectoryIdentity session))
+                [(colimaHomeKey keys, home), (colimaContextKey keys, context)]
         pure $ do
             (_, expected) <- retained
             _ <- sequence roots
@@ -1385,8 +1428,9 @@ cleanupManagedColimaProfileWith interpret stateRoot profile owner lineage invoca
                                 (Left fault, _) -> pure (ownershipFailure fault)
                                 (_, Left fault) -> pure (ownershipFailure fault)
                                 (Right profileOrigin, Right diskOrigin) ->
-                                    case (validateRetainedReported profileOrigin >> validateRetainedReported diskOrigin,
-                                          colimaStageRecordEvidence heldRecord) of
+                                    case ( validateRetainedReported profileOrigin >> validateRetainedReported diskOrigin
+                                         , colimaStageRecordEvidence heldRecord
+                                         ) of
                                         (Left fault, _) -> pure (ownershipFailure fault)
                                         (_, Nothing) -> pure (conflict "the committed release lacks machine evidence")
                                         (Right (), Just evidence) ->
@@ -1417,7 +1461,9 @@ cleanupManagedColimaProfileWith interpret stateRoot profile owner lineage invoca
     resumeOrigin _session _key _target Nothing = pure (Right ())
     resumeOrigin session key target (Just stored) =
         reenterStoredReportedObject session target stored $ \bound ->
-            resumeReportedRemoval bound OriginAbsent
+            resumeReportedRemoval
+                bound
+                OriginAbsent
                 (const (forgetRecordAtVersion (reportedTape session) key (storedRecordVersion stored)))
 
     releaseDecision record observation =
@@ -1446,8 +1492,9 @@ cleanupManagedColimaProfileWith interpret stateRoot profile owner lineage invoca
         vacant <- observeVacantColimaNamespaces session keys home context
         case vacant of
             Left fault -> pure (ownershipFailure fault)
-            Right ColimaNamespaceAbsent -> first ColimaMutationOwnershipRefused <$>
-                releaseColimaReleasedNamespaces session keys version record home context
+            Right ColimaNamespaceAbsent ->
+                first ColimaMutationOwnershipRefused
+                    <$> releaseColimaReleasedNamespaces session keys version record home context
             Right _ -> pure (ownershipFailure (OwnershipMalformed "released namespaces are not vacant"))
 
     -- An observation becomes ProfileExact only after the live wall, machine,
@@ -1523,12 +1570,12 @@ cleanupManagedColimaProfileWith interpret stateRoot profile owner lineage invoca
                         current <- readColimaStage session keys
                         case current of
                             Right (Just (version, currentRecord))
-                              | version /= releaseVersion || currentRecord /= releasingRecord -> pure (conflict "cleanup stage changed before namespace settlement")
-                              | otherwise -> do
-                                written <- writeColimaStage session keys (ExpectVersion version) contextReleased
-                                case written of
-                                    Left fault -> pure (ownershipFailure fault)
-                                    Right nextVersion -> finishContextRelease session keys nextVersion contextReleased
+                                | version /= releaseVersion || currentRecord /= releasingRecord -> pure (conflict "cleanup stage changed before namespace settlement")
+                                | otherwise -> do
+                                    written <- writeColimaStage session keys (ExpectVersion version) contextReleased
+                                    case written of
+                                        Left fault -> pure (ownershipFailure fault)
+                                        Right nextVersion -> finishContextRelease session keys nextVersion contextReleased
                             Left fault -> pure (ownershipFailure fault)
                             Right Nothing -> pure (conflict "cleanup stage vanished")
 
@@ -1606,8 +1653,6 @@ cleanupManagedColimaProfileWith interpret stateRoot profile owner lineage invoca
                 Nothing -> Left (OwnershipMalformed "cleanup binding is unbound")
                 Just _ -> Right record
 
-
-
 -- | Settle only the retained roots of the exact Released stage, including retries.
 releaseColimaReleasedNamespaces :: ProtectedSession session -> ColimaOwnershipKeys -> RecordVersion -> ColimaStageRecord -> FilePath -> FilePath -> IO (Either OwnershipFault ())
 releaseColimaReleasedNamespaces session keys heldVersion heldRecord home context = do
@@ -1620,7 +1665,8 @@ releaseColimaReleasedNamespaces session keys heldVersion heldRecord home context
             case current of
                 Just (version, record)
                     | version == heldVersion && record == heldRecord
-                    , colimaStageRecordStage record `elem` [ColimaContextReleased, ColimaReleased] -> Right ()
+                    , colimaStageRecordStage record `elem` [ColimaContextReleased, ColimaReleased] ->
+                        Right ()
                 _ -> Left (OwnershipMalformed "the held Released stage changed before namespace settlement")
             records <- first (storeFault "read released Colima bindings") (sequence artifacts)
             origin <- contextOrigin
@@ -1632,28 +1678,28 @@ releaseColimaReleasedNamespaces session keys heldVersion heldRecord home context
         Right Nothing -> completed
         Right (Just stored) -> case parseOwnershipManifest (protectedRecordBytes stored)
             >>= (\manifest -> admitColimaReleaseManifest heldRecord manifest manifest) of
-                Left fault -> pure (Left fault)
-                Right manifest -> do
-                    roots <- traverse verifyRoot namespaceRoots
-                    case sequence roots >> choose ColimaReleasedNamespaceExact ReleaseColimaNamespace of
-                        Left fault -> pure (Left fault)
-                        Right () -> do
-                            observed <- observeKernelOrigin session home
-                            cleared <- case observed of
-                                Left fault -> pure (Left fault)
-                                Right OriginAbsent -> pure (Right ())
-                                Right (OriginPresent _) -> releaseNamespaceRemainders session (colimaHomeKey keys) home True "colima" [] manifest
-                            case cleared of
-                                Left fault -> pure (Left fault)
-                                Right () -> do
-                                    released <- releaseRoots (reverse namespaceRoots)
-                                    case released of
-                                        Left fault -> pure (Left fault)
-                                        Right () -> do
-                                            forgotten <- compareAndDeleteProtectedRecord session (colimaManifestKey keys) (ExpectVersion (protectedRecordVersion stored))
-                                            case forgotten of
-                                                Left fault -> pure (Left (storeFault "forget released Colima manifest" fault))
-                                                Right () -> completed
+            Left fault -> pure (Left fault)
+            Right manifest -> do
+                roots <- traverse verifyRoot namespaceRoots
+                case sequence roots >> choose ColimaReleasedNamespaceExact ReleaseColimaNamespace of
+                    Left fault -> pure (Left fault)
+                    Right () -> do
+                        observed <- observeKernelOrigin session home
+                        cleared <- case observed of
+                            Left fault -> pure (Left fault)
+                            Right OriginAbsent -> pure (Right ())
+                            Right (OriginPresent _) -> releaseNamespaceRemainders session (colimaHomeKey keys) home True "colima" [] manifest
+                        case cleared of
+                            Left fault -> pure (Left fault)
+                            Right () -> do
+                                released <- releaseRoots (reverse namespaceRoots)
+                                case released of
+                                    Left fault -> pure (Left fault)
+                                    Right () -> do
+                                        forgotten <- compareAndDeleteProtectedRecord session (colimaManifestKey keys) (ExpectVersion (protectedRecordVersion stored))
+                                        case forgotten of
+                                            Left fault -> pure (Left (storeFault "forget released Colima manifest" fault))
+                                            Right () -> completed
   where
     namespaceRoots = [(colimaHomeKey keys, home), (colimaCacheKey keys, home </> "cache"), (colimaTemporaryKey keys, home </> "tmp")]
     missing Nothing = True
@@ -1665,9 +1711,10 @@ releaseColimaReleasedNamespaces session keys heldVersion heldRecord home context
         vacant <- observeVacantColimaNamespaces session keys home context
         case vacant >>= (\observation -> choose observation expectedVacancy) of
             Left fault -> pure (Left fault)
-            Right () -> if colimaStageRecordStage heldRecord == ColimaReleased
-                then releaseColimaContextParents session context
-                else pure (Right ())
+            Right () ->
+                if colimaStageRecordStage heldRecord == ColimaReleased
+                    then releaseColimaContextParents session context
+                    else pure (Right ())
     expectedVacancy = case colimaStageRecordStage heldRecord of
         ColimaContextReleased -> AdvanceColimaStage ColimaReleased
         _ -> KeepColimaStage
@@ -1699,7 +1746,8 @@ releaseColimaContextNamespace session keys heldVersion heldRecord context = do
             case actual of
                 Just (version, record)
                     | version == heldVersion && record == heldRecord
-                    , colimaStageRecordStage record == ColimaContextReleased -> Right ()
+                    , colimaStageRecordStage record == ColimaContextReleased ->
+                        Right ()
                 _ -> Left (OwnershipMalformed "the held ContextReleased stage changed before namespace settlement")
             (_, manifest) <- retained
             _ <- admitColimaReleaseManifest heldRecord manifest manifest
@@ -1792,14 +1840,14 @@ runManagedColimaDockerWith interpret stateRoot profile owner lineage invocation 
     case mkColimaProfile profile of
         Left refusal -> pure (Left (ColimaMutationEntryRefused refusal))
         Right commandProfile -> case routedDockerCommand (dockerContextForProfile commandProfile) arguments of
-          Left refusal -> pure (Left (ColimaMutationProfileConflict refusal))
-          Right dockerCommand -> do
-            entered <-
-                withColimaOwnershipEntry stateRoot profile $ \session keys ->
-                    Right <$> runInside session keys dockerCommand
-            pure $ case entered of
-                Left refusal -> Left (ColimaMutationEntryRefused refusal)
-                Right outcome -> outcome
+            Left refusal -> pure (Left (ColimaMutationProfileConflict refusal))
+            Right dockerCommand -> do
+                entered <-
+                    withColimaOwnershipEntry stateRoot profile $ \session keys ->
+                        Right <$> runInside session keys dockerCommand
+                pure $ case entered of
+                    Left refusal -> Left (ColimaMutationEntryRefused refusal)
+                    Right outcome -> outcome
   where
     runInside session keys dockerCommand = do
         admitted <- validateStanding session keys
@@ -1910,10 +1958,17 @@ acquireColimaDirectory session key target = do
 observeVacantColimaNamespaces :: ProtectedSession session -> ColimaOwnershipKeys -> FilePath -> FilePath -> IO (Either OwnershipFault ColimaStageObservation)
 observeVacantColimaNamespaces session keys home context = do
     namespaces <- traverse (observeKernelOrigin session) [home, context]
-    records <- traverse (readProtectedRecord session)
-        [ colimaHomeKey keys, colimaContextKey keys, colimaCacheKey keys
-        , colimaTemporaryKey keys, colimaProfileKey keys, colimaDiskKey keys, colimaManifestKey keys
-        ]
+    records <-
+        traverse
+            (readProtectedRecord session)
+            [ colimaHomeKey keys
+            , colimaContextKey keys
+            , colimaCacheKey keys
+            , colimaTemporaryKey keys
+            , colimaProfileKey keys
+            , colimaDiskKey keys
+            , colimaManifestKey keys
+            ]
     pure $ do
         origins <- sequence namespaces
         retained <- first (storeFault "read vacant Colima artifact records") (sequence records)
@@ -1963,7 +2018,8 @@ revalidateColimaManifest session keys home context = do
                 | colimaStageRecordStage record <= ColimaPrepared -> Right ()
             Just evidence
                 | managedManifestDigest evidence == ownershipManifestDigest expected
-                    && managedDirectoryChainDigest evidence == ownershipDirectoryChainDigest expected -> Right ()
+                    && managedDirectoryChainDigest evidence == ownershipDirectoryChainDigest expected ->
+                    Right ()
             _ -> Left (OwnershipMalformed "the retained Colima manifest differs from its managed evidence")
         actual <- observed
         if actual == expected
@@ -1990,30 +2046,34 @@ ensureColimaDirectory session key target = do
         | originRecordKind (storedOriginRecord stored) /= OwnedDirectory =
             pure (Left (OwnershipOccupied (Text.pack target)))
         | otherwise = enterOwnedObject ownershipRowForHost session target $ \entered ->
-            enteredEvidence (\_ observed -> case observed of
-                OriginPresent _ -> pure (Left (OwnershipOccupied (Text.pack target)))
-                OriginAbsent -> case originRecordOrigin (storedOriginRecord stored) of
-                    OriginPresent _ -> do
-                        forgotten <- forgetRecordAtVersion (directoryTape session) key (storedRecordVersion stored)
-                        case forgotten of
-                            Left fault -> pure (Left fault)
-                            Right () -> acquireColimaDirectory session key target
-                    OriginAbsent -> do
-                        recorded <- recordOwnedOrigin ownershipRowForHost entered OwnedDirectory (publishFreshRecord (directoryTape session) key)
-                        case recorded of
-                            Left fault -> pure (Left fault)
-                            Right token -> do
-                                created <- createOwnedDirectory ownershipRowForHost token
-                                case created of
-                                    Left fault -> pure (Left fault)
-                                    Right identity -> do
-                                        bound <- bindOwnedIdentity ownershipRowForHost token identity (publishBoundRecord (directoryTape session) key)
-                                        pure (identity <$ bound)) entered
+            enteredEvidence
+                ( \_ observed -> case observed of
+                    OriginPresent _ -> pure (Left (OwnershipOccupied (Text.pack target)))
+                    OriginAbsent -> case originRecordOrigin (storedOriginRecord stored) of
+                        OriginPresent _ -> do
+                            forgotten <- forgetRecordAtVersion (directoryTape session) key (storedRecordVersion stored)
+                            case forgotten of
+                                Left fault -> pure (Left fault)
+                                Right () -> acquireColimaDirectory session key target
+                        OriginAbsent -> do
+                            recorded <- recordOwnedOrigin ownershipRowForHost entered OwnedDirectory (publishFreshRecord (directoryTape session) key)
+                            case recorded of
+                                Left fault -> pure (Left fault)
+                                Right token -> do
+                                    created <- createOwnedDirectory ownershipRowForHost token
+                                    case created of
+                                        Left fault -> pure (Left fault)
+                                        Right identity -> do
+                                            bound <- bindOwnedIdentity ownershipRowForHost token identity (publishBoundRecord (directoryTape session) key)
+                                            pure (identity <$ bound)
+                )
+                entered
 
 {- | Clause 4 for an empty Colima-owned directory. The caller first validates
 and removes the directory's admitted manifest; this operation then proves
 the directory identity, removes that exact object, and forgets its record.
 -}
+
 -- | The same created-directory policy is used by readers and release.
 colimaDirectoryBinding :: OriginRecord -> Either OwnershipFault ObjectIdentity
 colimaDirectoryBinding record
@@ -2053,8 +2113,8 @@ releaseColimaDirectory session key target =
                                             case retained of
                                                 Left fault -> pure (Left fault)
                                                 Right releasable -> releaseOwnedObject ownershipRowForHost releasable forget
-                                  where
-                                    forget _ = forgetRecordAtVersion (directoryTape session) key (storedRecordVersion record)
+                              where
+                                forget _ = forgetRecordAtVersion (directoryTape session) key (storedRecordVersion record)
 
 -- A listed context can be inspected/removed only through its existing origin.
 -- Both identity and stored-record version are retained across inspection.
@@ -2083,7 +2143,9 @@ readRetainedColimaDirectoryIdentity session key target = do
 -- lossless even when a FilePath contains filesystem-decoding escape characters.
 colimaContextParentRecords :: ProtectedSession session -> FilePath -> Either OwnershipFault [(RecordKey, FilePath)]
 colimaContextParentRecords session context
-    | not (isAbsolute target) || isAbsolute relative || elem '\NUL' target
+    | not (isAbsolute target)
+        || isAbsolute relative
+        || elem '\NUL' target
         || elem (takeFileName target) ["", ".", ".."]
         || any (\part -> elem part ["", ".", ".."] || elem '\NUL' part) components =
         Left (OwnershipMalformed "the Docker-config namespace must be strictly below its protected plan root")
@@ -2094,9 +2156,14 @@ colimaContextParentRecords session context
     relative = makeRelative root (takeDirectory target)
     components = if relative == "." then [] else splitDirectories relative
     parentRecord (parts, path) = do
-        let bytes = LazyByteString.toStrict . Builder.toLazyByteString $
-                foldMap (\part -> Builder.word64BE (fromIntegral (length part))
-                    <> foldMap (Builder.word32BE . fromIntegral . fromEnum) part) parts
+        let bytes =
+                LazyByteString.toStrict . Builder.toLazyByteString $
+                    foldMap
+                        ( \part ->
+                            Builder.word64BE (fromIntegral (length part))
+                                <> foldMap (Builder.word32BE . fromIntegral . fromEnum) part
+                        )
+                        parts
             name = "colima-parent-" <> Text.pack (show (Hash.hashWith Hash.SHA256 bytes))
         key <- either (Left . storeFault "derive Colima parent record") Right (mkRecordKey name)
         pure (key, path)

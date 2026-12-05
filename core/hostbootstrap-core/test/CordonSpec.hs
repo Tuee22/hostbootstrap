@@ -15,8 +15,8 @@ import qualified HostBootstrap.Cluster.Cordon.Foundation as Foundation
 import qualified HostBootstrap.Cluster.Cordon.WindowsCapacity as WindowsCapacity
 import qualified HostBootstrap.Config.Vocab as V
 import HostBootstrap.Context (ResourceEnvelope (..))
-import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Dhall.Gen (autoCodecWitness, renderValue)
+import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.HostConfig (HostConfig (..), buildHostConfig)
 import HostBootstrap.HostTool (HostTool (Sysctl), mkAbsExe)
 import HostBootstrap.Substrate (Arch (..), Substrate (..), SubstrateName (..), classify, detectHere)
@@ -460,15 +460,17 @@ windowsCapacitySupported = Info.os == "mingw32"
 
 nativeCapacityCases :: [TestTree]
 nativeCapacityCases =
-    [ conditionalCase ["CordonSpec", "native capacity"] nativeCapacitySupported
+    [ conditionalCase
+        ["CordonSpec", "native capacity"]
+        nativeCapacitySupported
         "the native host reports positive CPU, memory, and storage"
-        (do
+        ( do
             substrate <- detectHere >>= either (assertFailure . ("supported native detection failed: " <>)) pure
             configuration <- buildHostConfig substrate
             capacity <- resolveHostCapacity configuration >>= either (assertFailure . ("supported native capacity failed: " <>)) pure
             assertPositiveCapacity capacity
         )
-        (case classify Info.os Info.arch False of
+        ( case classify Info.os Info.arch False of
             Left refusal -> detectHere >>= (@?= Left refusal)
             Right substrate -> assertFailure ("the supported host selected its refusal branch: " <> show substrate)
         )
@@ -479,7 +481,9 @@ windowsCapacityCases =
     [ kernelCase "native logical processor count" WindowsCapacity.readWindowsLogicalProcessors
     , kernelCase "native total physical memory" WindowsCapacity.readWindowsTotalMemory
     , kernelCase "native system-volume available bytes" WindowsCapacity.readWindowsSystemDriveFreeSpace
-    , conditionalCase family windowsCapacitySupported
+    , conditionalCase
+        family
+        windowsCapacitySupported
         "Windows capacity does not need any resolved PowerShell tool"
         (resolveHostCapacity noTools >>= either (assertFailure . ("native Windows capacity failed: " <>)) assertPositiveCapacity)
         (resolveHostCapacity noTools >>= (@?= Left (WindowsCapacity.renderWindowsCapacityError WindowsCapacity.WindowsCapacityUnsupported)))
@@ -487,9 +491,13 @@ windowsCapacityCases =
   where
     family = ["CordonSpec", "Windows capacity"]
     noTools = HostConfig (Substrate WindowsCpu Amd64) Map.empty
-    kernelCase label readCapacity = conditionalCase family windowsCapacitySupported label
-        (readCapacity >>= either (\failure -> assertFailure (label <> ": " <> show failure)) (\value -> assertBool (label <> " must be positive") (value > 0)))
-        (readCapacity >>= (@?= Left WindowsCapacity.WindowsCapacityUnsupported))
+    kernelCase label readCapacity =
+        conditionalCase
+            family
+            windowsCapacitySupported
+            label
+            (readCapacity >>= either (\failure -> assertFailure (label <> ": " <> show failure)) (\value -> assertBool (label <> " must be positive") (value > 0)))
+            (readCapacity >>= (@?= Left WindowsCapacity.WindowsCapacityUnsupported))
 
 assertPositiveCapacity :: HostCapacity -> IO ()
 assertPositiveCapacity capacity =
@@ -529,9 +537,13 @@ assertFitsBudgetParity budget pods expected = do
         podsCodec <- either (assertFailure . show) pure (autoCodecWitness @[V.PodResources])
         observed <-
             Dhall.input Dhall.bool $
-                "let C = " <> Text.pack coreImport
-                    <> " in C.fitsWithin (" <> renderValue budgetCodec budget
-                    <> ") (" <> renderValue podsCodec pods <> ")"
+                "let C = "
+                    <> Text.pack coreImport
+                    <> " in C.fitsWithin ("
+                    <> renderValue budgetCodec budget
+                    <> ") ("
+                    <> renderValue podsCodec pods
+                    <> ")"
         observed @?= either (const False) (const True) expected
 
 sizingCases :: [TestTree]

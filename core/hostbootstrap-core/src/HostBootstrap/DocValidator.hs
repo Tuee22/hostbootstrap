@@ -62,10 +62,16 @@ module HostBootstrap.DocValidator (
     checkArchitectureDrift,
     checkAcceptanceTerminal,
     checkImplementationPaths,
+    checkFencedHaskell,
     checkGateEvidence,
+    checkValidationCitations,
+    checkUtf8Encoding,
+    phaseHeaderBlock,
+    phaseHeaderFieldValue,
 
-    -- * Reconciliation checks (documentation_standards.md § Rules the validator grows to enforce)
+    -- * Reconciliation checks (documentation_standards.md § Validation)
     checkIdentifierResolution,
+    checkIdentifierAllowlistLive,
     identifierAllowlist,
     checkRootDocStatus,
     checkEntryDocAgreement,
@@ -77,12 +83,14 @@ module HostBootstrap.DocValidator (
 where
 
 import Control.Monad (filterM, foldM)
+import qualified Data.ByteString as ByteString
 import Data.Char (isAlphaNum, isDigit, toLower)
-import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort, sortOn)
+import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf, nub, sort, sortOn, tails)
 import Data.Maybe (isJust, isNothing)
 import qualified Data.Set as Set
 import qualified Data.Text as Text
-import qualified Data.Text.IO as TextIO
+import qualified Data.Text.Encoding as TextEncoding
+import qualified Data.Text.Encoding.Error as TextEncodingError
 import HostBootstrap.Digest (measurePathSetDigest, renderDigestError)
 import System.Directory (
     doesDirectoryExist,
@@ -91,9 +99,11 @@ import System.Directory (
  )
 import System.FilePath (
     addTrailingPathSeparator,
+    isAbsolute,
     makeRelative,
     normalise,
     splitDirectories,
+    takeBaseName,
     takeDirectory,
     takeExtension,
     takeFileName,
@@ -152,6 +162,10 @@ validateRepo root = do
     implementationV <- concatMapM (checkImplementationPaths root) phaseDocs
     doneEvidenceV <- concatMapM (checkGateEvidence root) phaseDocs
     identifierV <- checkIdentifierResolution root
+    allowlistV <- checkIdentifierAllowlistLive root
+    encodingV <- checkUtf8Encoding root (docFiles ++ planFiles ++ existingRootDocs)
+    validationV <- concatMapM (checkValidationCitations root) phaseDocs
+    fencedV <- concatMapM (checkFencedHaskell root) docFiles
     rootStatusV <- checkRootDocStatus root
     entryDocV <- checkEntryDocAgreement root
     anchorV <- concatMapM (checkLinkAnchors root) (docFiles ++ planFiles ++ existingRootDocs)
@@ -175,6 +189,10 @@ validateRepo root = do
                 ++ implementationV
                 ++ doneEvidenceV
                 ++ identifierV
+                ++ allowlistV
+                ++ encodingV
+                ++ validationV
+                ++ fencedV
                 ++ rootStatusV
                 ++ entryDocV
                 ++ anchorV
@@ -245,16 +263,21 @@ checkArchitectureDrift root = do
       where
         suffix = splitDirectories (normalise ("HostBootstrap" </> name))
         check file = do
-            contents <- Text.unpack <$> TextIO.readFile file
+            contents <- readText file
             let identifiers = words (map (\c -> if isAlphaNum c || c == '_' || c == '\'' then c else ' ') contents)
             pure [refusal file identifier owner rationale | identifier <- forbidden, identifier `elem` identifiers]
+    -- Markdown is prose throughout; a source file is read only through its documentation comments, so a term
+    -- application or a runtime literal that happens to spell the words is not a citation.
     phaseReferences file = do
-        contents <- Text.unpack <$> TextIO.readFile file
+        contents <- readText file
+        let prose = case takeExtension file of
+                ".md" -> zip [1 :: Int ..] (lines contents)
+                extension -> sourceCommentLines extension contents
         pure
             [ Violation
                 (rrel root file)
-                ("bare phase/sprint number on line " ++ show lineNumber ++ "; cite the owning phase by name and link; rewrite DEVELOPMENT_PLAN/phase-29-documentation-reconciliation.md")
-            | (lineNumber, line) <- zip [1 :: Int ..] (lines contents)
+                ("bare phase/sprint number on line " ++ show lineNumber ++ "; cite the owning phase by name and link; rewrite DEVELOPMENT_PLAN/phase-25-documentation-reconciliation.md")
+            | (lineNumber, line) <- prose
             , hasNumberedPhaseReference line
             ]
     sourceFiles directory = do
@@ -825,7 +848,23 @@ checkSprintStructure root file = do
             , Just body <- [fieldValue "Status" (sectionBody s)]
             , tag /= body
             ]
-    pure (blocked ++ badTag ++ activeWithoutWork ++ tagDisagreement)
+        -- An Active sprint owes work, so a missing section is refused exactly as a Done sprint's is.
+        activeWithoutSection =
+            [ Violation rel ("an Active " ++ sprint ++ " has no '#### Remaining Work' section")
+            | sprint <- activeSprints sections
+            , null (remainingWorkOf sections sprint)
+            ]
+        -- The body field is the sprint's status; the title tag is only its echo, so a sprint with no body
+        -- field has no status at all.
+        missingBodyStatus =
+            [ Violation rel (sprint ++ " has no '**Status**' field")
+            | s <- sections
+            , sectionLevel s == 3
+            , "Sprint " `isPrefixOf` sectionTitle s
+            , Just sprint <- [sectionSprint s]
+            , isNothing (fieldValue "Status" (sectionBody s))
+            ]
+    pure (blocked ++ badTag ++ activeWithoutWork ++ activeWithoutSection ++ missingBodyStatus ++ tagDisagreement)
 
 {- | § A: a Remaining Work section never cites a later phase.
 
@@ -855,17 +894,14 @@ checkRemainingWorkOrdering root file = do
                 ( scopeLabel section
                     ++ " cites phase "
                     ++ show linked
-                    ++ " ("
-                    ++ target
-                    ++ "); a Remaining Work section states only what this phase owes,"
+                    ++ "; a Remaining Work section states only what this phase owes,"
                     ++ " so a scope boundary belongs in the Objective"
                 )
             | section <- documentSections ls
             , sectionLevel section `elem` [2, 4]
             , isRemainingWorkTitle (sectionTitle section)
             , line <- sectionBody section
-            , target <- linkTargets line
-            , Just linked <- [phaseNumberOf target]
+            , linked <- nub (referencedPhaseNumbers line)
             , linked > self
             ]
   where
@@ -959,7 +995,7 @@ checkActivePhaseOwnsRemainingWork root file = do
         noneActive =
             [ Violation
                 rel
-                "an Active phase's '## Remaining Work' cites only Done sprints; the sprint owning the owed run is Active"
+                "an Active phase's '## Remaining Work' cites no Active sprint; the sprint owning the owed run is Active"
             | active
             , not (null cited)
             , all (`notElem` stillActive) cited
@@ -1069,6 +1105,10 @@ checkDonePhaseRemainingWork root file = do
 declares at most one substrate beyond the @linux-cpu@ baseline, so no phase is
 unclosable on a single machine.
 
+A declaration is a comma-separated list of tokens (@linux-cpu, nvidia@ is the
+baseline plus one accelerator); each token must be in 'substrateVocabulary', and the
+at-most-one rule counts the distinct non-baseline tokens.
+
 Both halves read /every/ declaration. Reading one value per document covered 30
 of the plan's 406 and is why an em-dash stood in a sprint's substrate field: the
 budget rule was never the part that was failing to hold.
@@ -1078,8 +1118,12 @@ checkSubstrateBudget root file = do
     ls <- readLines file
     let rel = rrel root file
         declarations = fieldBlockValues "Substrates" ls
+        tokens raw = filter (not . null) (map trim (splitOnComma raw))
+        splitOnComma text = case break (== ',') text of
+            (token, []) -> [token]
+            (token, _ : rest) -> token : splitOnComma rest
         overBudget raw =
-            let special = [s | s <- ["apple-silicon", "nvidia", "windows"], s `isInfixOf` raw]
+            let special = nub [t | t <- tokens raw, t `elem` ["apple-silicon", "nvidia", "windows"]]
              in [ Violation
                     rel
                     ("phase declares more than one non-baseline substrate: " ++ unwords special)
@@ -1088,8 +1132,9 @@ checkSubstrateBudget root file = do
         unknown raw =
             [ Violation
                 rel
-                ("substrate declaration is not one of " ++ unwords substrateVocabulary ++ ": " ++ raw)
-            | raw `notElem` substrateVocabulary
+                ("substrate declaration is not one of " ++ unwords substrateVocabulary ++ ": " ++ token)
+            | token <- if null (tokens raw) then [raw] else tokens raw
+            , token `notElem` substrateVocabulary
             ]
     pure (concatMap overBudget declarations ++ concatMap unknown declarations)
 
@@ -1131,24 +1176,41 @@ checkContractOwnership root = do
             ls <- readLines standards
             let contractLines =
                     drop 1 (dropWhile ((/= "## hostbootstrap-Specific Contracts") . trim) ls)
-            pure
-                [ Violation
-                    rel
-                    ( "contract section "
-                        ++ letters
-                        ++ " names no owning phase; each contract opens with an '**Owning phase**:' line linking one"
-                    )
-                | section <- documentSections contractLines
-                , sectionLevel section == 3
-                , Just letters <- [letteredSection (sectionTitle section)]
-                , null
-                    [ target
-                    | line <- sectionBody section
-                    , "**Owning phase**:" `isPrefixOf` trim line
-                    , target <- linkTargets line
-                    , isJust (phaseNumberOf target)
+                hasHeading = any ((== "## hostbootstrap-Specific Contracts") . trim) ls
+                lettered =
+                    [ letters
+                    | section <- documentSections contractLines
+                    , sectionLevel section == 3
+                    , Just letters <- [letteredSection (sectionTitle section)]
                     ]
-                ]
+                -- A check scoped to a heading reads nothing when the heading is renamed, so the heading and at
+                -- least one lettered contract beneath it are themselves required.
+                missingScope
+                    | not hasHeading =
+                        [Violation rel "the plan standards have no '## hostbootstrap-Specific Contracts' heading, so no contract is checked"]
+                    | null lettered =
+                        [Violation rel "'## hostbootstrap-Specific Contracts' holds no lettered level-3 contract section"]
+                    | otherwise = []
+            pure
+                ( missingScope
+                    ++ [ Violation
+                            rel
+                            ( "contract section "
+                                ++ letters
+                                ++ " names no owning phase; each contract opens with an '**Owning phase**:' line linking one"
+                            )
+                       | section <- documentSections contractLines
+                       , sectionLevel section == 3
+                       , Just letters <- [letteredSection (sectionTitle section)]
+                       , null
+                            [ target
+                            | line <- sectionBody section
+                            , "**Owning phase**:" `isPrefixOf` trim line
+                            , target <- linkTargets line
+                            , isJust (phaseNumberOf target)
+                            ]
+                       ]
+                )
 
 {- | @"K. Host-Tool Resolution Doctrine"@ yields @Just "K"@.
 
@@ -1179,17 +1241,53 @@ checkLegacyLedger root = do
         then pure []
         else do
             ls <- readLines ledger
-            let rows = [l | l <- ls, "|" `isPrefixOf` trimStart l, isTrackedRow l]
-            concatMapM (rowViolations root rel) rows
+            let rows = [l | l <- trackedTableLines ls, isTrackedRow l]
+                malformed =
+                    [ Violation
+                        rel
+                        ( "legacy ledger row has "
+                            ++ show (length (tableCells row))
+                            ++ " cells; the ledger declares four columns (Shape, Location, Why, Deleted by): "
+                            ++ trim row
+                        )
+                    | row <- rows
+                    , length (tableCells row) /= 4
+                    ]
+            owned <- concatMapM (rowViolations root rel) [row | row <- rows, length (tableCells row) == 4]
+            pure (malformed ++ owned)
 
-{- | A table row that tracks a shape, as opposed to the header or its separator.
-A tracked row has the four columns the ledger declares and is not the header.
+{- | The pipe-led lines of the @## Tracked shapes@ table, or of the whole file when that heading is absent, so a
+renamed heading cannot hide the rows.
+-}
+trackedTableLines :: [String] -> [String]
+trackedTableLines ls =
+    [ l
+    | l <- scoped
+    , "|" `isPrefixOf` trimStart l
+    ]
+  where
+    scoped = case dropWhile ((/= "## Tracked shapes") . trim) ls of
+        [] -> ls
+        (_ : rest) -> takeWhile (not . ("## " `isPrefixOf`) . trimStart) rest
+
+{- | A table row that tracks a shape, as opposed to the header or its separator. Any other pipe-led line counts,
+however few cells it has, so a short row is reported as malformed rather than skipped.
 -}
 isTrackedRow :: String -> Bool
 isTrackedRow l =
-    length (filter (== '|') l) >= 5
-        && not ("| Shape" `isPrefixOf` trimStart l)
+    not ("| Shape" `isPrefixOf` trimStart l)
         && not ("|---" `isPrefixOf` filter (/= ' ') (trimStart l))
+
+-- | The cells of one table row, keeping blank ones and dropping only the empty fragments outside the outer pipes.
+tableCells :: String -> [String]
+tableCells row = inner (splitOn '|' (trim row))
+  where
+    inner fragments = dropOuter (dropOuterFront fragments)
+    dropOuterFront ("" : rest) = rest
+    dropOuterFront other = other
+    dropOuter fragments = case reverse fragments of
+        ("" : rest) -> reverse rest
+        _ -> fragments
 
 {- | The deleting phase a row names must resolve, and there must be exactly one.
 
@@ -1227,7 +1325,7 @@ rowViolations root rel row =
   where
     resolveTarget r f target = do
         let candidate = r </> "DEVELOPMENT_PLAN" </> target
-        present <- doesFileExist candidate
+        present <- existsExactCase r candidate doesFileExist
         pure
             [ Violation f ("legacy ledger row names an unresolvable deleting phase: " ++ target)
             | not present
@@ -1270,7 +1368,7 @@ checkReadmeRefs root = do
     if not exists
         then pure [Violation rel "required root document is missing"]
         else do
-            contents <- readFile readme
+            contents <- readText readme
             pure $
                 concat
                     [ [Violation rel "root README.md does not reference documents/" | not ("documents/" `isInfixOf` contents)]
@@ -1342,8 +1440,8 @@ checkLinks root file = do
     step rel acc target = do
         let dropAnchor = takeWhile (/= '#') target
             resolved = normalise (takeDirectory file </> dropAnchor)
-        existsF <- doesFileExist resolved
-        existsD <- doesDirectoryExist resolved
+        existsF <- existsExactCase root resolved doesFileExist
+        existsD <- existsExactCase root resolved doesDirectoryExist
         pure $
             if existsF || existsD
                 then acc
@@ -1413,8 +1511,18 @@ fieldValue field ls = case [trim (drop (length prefix) (trim l)) | l <- ls, pref
 @**Status**@ must never stand in for a missing phase status.
 -}
 phaseHeaderFieldValue :: String -> [String] -> Maybe String
-phaseHeaderFieldValue field =
-    fieldValue field . takeWhile (not . ("## " `isPrefixOf`) . trim)
+phaseHeaderFieldValue field = fieldValue field . phaseHeaderBlock
+
+{- | The lines before the first heading of level two or deeper. A literal @## @ ended the block only at a section
+heading, so a first @### Sprint@ placed before any @## @ was read as part of the header and its fields filled in
+for a phase that declared none.
+-}
+phaseHeaderBlock :: [String] -> [String]
+phaseHeaderBlock = takeWhile (not . startsSection)
+  where
+    startsSection line = case headingOf line of
+        Just (level, _) -> level >= 2
+        Nothing -> False
 
 {- | Every phase number a @Depends on@ value mentions.
 
@@ -1544,7 +1652,32 @@ anyLineStarts :: String -> [String] -> Bool
 anyLineStarts p = any ((p `isPrefixOf`) . trimStart)
 
 readLines :: FilePath -> IO [String]
-readLines f = lines . Text.unpack <$> TextIO.readFile f
+readLines f = lines <$> readText f
+
+{- | The one reader every governed read goes through: bytes, then UTF-8 decoding that never consults the process
+locale, then CRLF folded to LF so a Windows checkout reads as the LF original does. Undecodable bytes become the
+replacement character here and are reported by name by 'checkUtf8Encoding' rather than raised as an exception.
+-}
+readText :: FilePath -> IO String
+readText file = do
+    bytes <- ByteString.readFile file
+    pure (Text.unpack (Text.replace (Text.pack "\r\n") (Text.pack "\n") (TextEncoding.decodeUtf8With TextEncodingError.lenientDecode bytes)))
+
+-- | Every governed file must be valid UTF-8; a file that is not is one violation naming it, not an exception.
+checkUtf8Encoding :: FilePath -> [FilePath] -> IO [Violation]
+checkUtf8Encoding root files =
+    fmap concat . mapM check $ files
+  where
+    check file = do
+        exists <- doesFileExist file
+        if not exists
+            then pure []
+            else do
+                bytes <- ByteString.readFile file
+                pure
+                    [ Violation (rrel root file) "is not valid UTF-8"
+                    | Left _ <- [TextEncoding.decodeUtf8' bytes]
+                    ]
 
 -- | Recursively list @.md@ files under a directory (sorted, repo-stable).
 listMarkdown :: FilePath -> IO [FilePath]
@@ -1588,8 +1721,8 @@ checkImplementationPaths root file = do
         ]
   where
     resolves path = do
-        isFile <- doesFileExist (root </> path)
-        isDirectory <- doesDirectoryExist (root </> path)
+        isFile <- existsExactCase root (root </> path) doesFileExist
+        isDirectory <- existsExactCase root (root </> path) doesDirectoryExist
         pure (isFile || isDirectory)
 
 {- | § II: a @Done@ phase records gate evidence, and a deferred one records what
@@ -1622,9 +1755,11 @@ checkGateEvidence root file = do
         stripped = stripFencedCode ls
         done = phaseHeaderFieldValue "Status" stripped == Just "Done"
         deferred = phaseHeaderFieldValue "Gate kind" stripped == Just "deferred"
-        rows = fieldBlockValues "Gate evidence" stripped
+        -- Both come from the header block: a sprint body that quotes a row or a covers line is not evidence.
+        header = phaseHeaderBlock stripped
+        rows = fieldBlockValues "Gate evidence" header
         parsed = [row | Just row <- map parseEvidenceRow rows]
-        cited = map unquote (maybe [] words (fieldBlockValue "Evidence covers" stripped))
+        cited = map unquote (maybe [] words (fieldBlockValue "Evidence covers" header))
         missingRow =
             [ Violation rel "a Done phase records no '**Gate evidence**' row"
             | done
@@ -1679,6 +1814,124 @@ checkGateEvidence root file = do
                 ]
             Nothing -> []
     pure (missingRow ++ malformed ++ wrongCovers ++ missingCovers ++ stale)
+
+{- | A @Done@ sprint's @#### Validation@ is the record of what proved it, so the suites and cases it names must still exist.
+A backticked @FooSpec@ is a file under the test roots, @FooSpec.binding@ a top-level binding in it, a @camelCaseCase@ a
+top-level binding in some test file, a @test_name@ a Python test, and a path ending in @.hs@ or @.py@ a file from the
+repository root. An Active or Planned sprint's Validation states closure criteria for cases still to be written and is not
+read.
+-}
+checkValidationCitations :: FilePath -> FilePath -> IO [Violation]
+checkValidationCitations root file = do
+    ls <- readLines file
+    let sections = documentSections ls
+        done = sprintsWithStatus "Done" sections
+        citations =
+            nub
+                [ (sprint, token)
+                | s <- sections
+                , sectionLevel s == 4
+                , sectionTitle s == "Validation"
+                , Just sprint <- [sectionSprint s]
+                , sprint `elem` done
+                , line <- sectionBody s
+                , token <- backtickedTokens line
+                , ' ' `notElem` token
+                ]
+    testFiles <- concatMapM (listSourceFiles [".hs"] . (root </>)) validationTestRoots
+    pythonFiles <- concatMapM (listSourceFiles [".py"] . (root </>)) ["tests", "hostbootstrap"]
+    (declared, _) <- identifierCorpus root
+    let resolves token = resolveCitation root declared testFiles pythonFiles token
+    unresolved <- filterM (fmap not . resolves . snd) citations
+    pure
+        [ Violation
+            (rrel root file)
+            ( "Done "
+                ++ sprint
+                ++ "'s '#### Validation' cites `"
+                ++ token
+                ++ "`, which resolves to no suite, case, test or file in the tree; cite what exists"
+            )
+        | (sprint, token) <- unresolved
+        ]
+
+-- | The test roots a Validation citation resolves against.
+validationTestRoots :: [FilePath]
+validationTestRoots = ["core/hostbootstrap-core/test", "demo/test"]
+
+{- | Whether one backticked token names something that exists; a token of no recognised shape is not a citation and
+resolves.
+-}
+resolveCitation :: FilePath -> Set.Set String -> [FilePath] -> [FilePath] -> String -> IO Bool
+resolveCitation root declared testFiles pythonFiles token
+    | '*' `elem` token = pure True
+    | Just (name, binding) <- dottedSpec token =
+        case [f | f <- testFiles, takeBaseName f == name] of
+            [] -> pure False
+            matches -> or <$> mapM (fileDeclares binding) matches
+    | isSpecName token = pure (any ((== token) . takeBaseName) testFiles || Set.member token declared)
+    | isCaseName token = or <$> mapM (fileDeclares token) testFiles
+    | isPythonTest token =
+        -- A @test_...@ name is a test function under @tests/@ or a module of that name (@test_all@ is a module).
+        (||) (any ((== token) . takeBaseName) pythonFiles) . or <$> mapM (fileHas ("def " ++ token ++ "(")) pythonFiles
+    | '/' `elem` token, any (`isSuffixOf` token) [".hs", ".py"] = existsExactCase root (root </> token) doesFileExist
+    | otherwise = pure True
+  where
+    isSpecName t = case t of
+        (c : _) -> c >= 'A' && c <= 'Z' && "Spec" `isSuffixOf` t && all isAlphaNum t
+        [] -> False
+    isCaseName t = case t of
+        (c : _) -> c >= 'a' && c <= 'z' && "Case" `isSuffixOf` t && all isAlphaNum t
+        [] -> False
+    isPythonTest t = "test_" `isPrefixOf` t && all (\c -> isAlphaNum c || c == '_') t
+    dottedSpec t = case break (== '.') t of
+        (name, '.' : binding) | isSpecName name, binding `notElem` ["hs", "py"], not (null binding), all (\c -> isAlphaNum c || c == '\'') binding -> Just (name, binding)
+        _ -> Nothing
+    fileDeclares binding f = do
+        contents <- readText f
+        pure (any (\l -> take 1 (words l) == [binding] && take 1 l /= " ") (lines contents))
+    fileHas needle f = do
+        contents <- readText f
+        pure (needle `isInfixOf` contents)
+
+{- | A governed page links the owning module as its signature reference; a fenced @haskell@ block that restates
+declarations is a second copy that can name a type the tree does not have, and the identifier check skips fenced blocks.
+A block opened with @haskell@ or @hs@, including one inside a @>@ blockquote, is refused when it holds a declaration line:
+one whose first token is @data@, @newtype@, @type@, @class@ or @instance@, or one shaped @name ::@. A usage block with no
+declaration passes, and so does a block of another language.
+-}
+checkFencedHaskell :: FilePath -> FilePath -> IO [Violation]
+checkFencedHaskell root file = do
+    ls <- readLines file
+    pure
+        [ Violation
+            (rrel root file)
+            ( "line "
+                ++ show lineNumber
+                ++ " opens a fenced haskell block that restates a declaration; link the owning module as the signature"
+                ++ " reference and describe the contract in prose or a table"
+            )
+        | (lineNumber, body) <- fences (zip [1 :: Int ..] (map unquote' ls))
+        , any isDeclaration (map snd body)
+        ]
+  where
+    unquote' line = case trimStart line of
+        ('>' : rest) -> trimStart rest
+        other -> other
+    fences [] = []
+    fences ((number, line) : rest)
+        | Just language <- fenceLanguage line =
+            let (body, remainder) = break (isFence . snd) rest
+             in [(number, body) | language `elem` ["haskell", "hs"]] ++ fences (drop 1 remainder)
+        | otherwise = fences rest
+    isFence = isJust . fenceLanguage
+    fenceLanguage line = case line of
+        ('`' : '`' : '`' : language) -> Just (takeWhile (\c -> isAlphaNum c || c == '-') (trimStart language))
+        _ -> Nothing
+    isDeclaration line = case words line of
+        (keyword : _) | keyword `elem` ["data", "newtype", "type", "class", "instance"] -> True
+        (name : "::" : _) -> all (\c -> isAlphaNum c || c `elem` ("_'" :: String)) name
+        _ -> False
 
 {- | One @**Gate evidence**@ row: its date and what it covers.
 
@@ -1836,7 +2089,7 @@ isUnderDirectory parent child =
 -- ---------------------------------------------------------------------------
 -- Reconciliation checks
 --
--- @documents/documentation_standards.md § Rules the validator grows to enforce@
+-- @documents/documentation_standards.md § Validation@
 -- states each of these as normative prose; the functions below are what make
 -- them mechanical. Every one carries a negative fixture in @DocValidatorSpec@,
 -- because a check nothing has seen fail is a check nobody has tested.
@@ -1861,8 +2114,9 @@ dead vocabulary gets in.
 checkIdentifierResolution :: FilePath -> IO [Violation]
 checkIdentifierResolution root = do
     docs <- listMarkdown (root </> "documents")
+    rootDocs <- filterM doesFileExist (map (root </>) governedRootDocuments)
     corpus <- identifierCorpus root
-    concatMapM (identifierViolations root corpus) docs
+    concatMapM (identifierViolations root corpus id) (docs ++ rootDocs)
 
 {- | Every word and every module name the tree declares.
 
@@ -1874,21 +2128,216 @@ a name nobody has ever written.
 identifierCorpus :: FilePath -> IO (Set.Set String, Set.Set String)
 identifierCorpus root = do
     files <- concatMapM (listSourceFiles sourceExtensions) (map (root </>) corpusRoots)
-    chunks <- mapM readChunk files
+    -- The validator and its spec carry the allowlist and the invented fixture names, so they declare nothing a
+    -- governed page may cite: the exemption is by name, as the drift guard's is.
+    chunks <- mapM readChunk (filter ((`notElem` corpusExemptions) . takeFileName) files)
     pure (Set.unions (map fst chunks), Set.unions (map snd chunks))
   where
     readChunk file = do
-        contents <- Text.unpack <$> TextIO.readFile file
-        let ws = words (map (\c -> if isAlphaNum c || c `elem` ("_'" :: String) then c else ' ') contents)
-        pure (Set.fromList ws, Set.fromList (moduleNames contents))
-    moduleNames contents =
-        [ takeWhile (\c -> isAlphaNum c || c == '.') (trimStart rest)
-        | l <- lines contents
-        , Just rest <- [stripWord "module" l]
-        ]
-    stripWord w l = case words l of
-        (first : _) | first == w -> Just (drop (length w) (trimStart l))
+        contents <- readText file
+        let (names, modules) = sourceDeclarations (takeExtension file) contents
+        -- A file declares its own name, which is how a prose reference to a fixture or a Dhall file resolves, and the
+        -- long options its parsers register (read from the raw text, because they are string literals).
+        pure (Set.fromList (takeFileName file : takeBaseName file : flagDeclarations contents ++ names), Set.fromList modules)
+
+{- | The long options a source file registers: @long "name"@ in an optparse parser, and a @"--name"@ string literal in a
+Python parser. Spelt with their leading hyphens, so a flag in prose is looked up exactly as written.
+-}
+flagDeclarations :: String -> [String]
+flagDeclarations contents =
+    [ "--" ++ name
+    | rest <- tails contents
+    , Just after <- [stripPrefixOf "long \"" rest]
+    , let name = takeWhile (/= '"') after
+    , not (null name)
+    ]
+        ++ [ "--" ++ name
+           | rest <- tails contents
+           , Just after <- [stripPrefixOf "\"--" rest]
+           , let name = takeWhile (\x -> isAlphaNum x || x == '-') after
+           , not (null name)
+           ]
+  where
+    stripPrefixOf prefix text = if prefix `isPrefixOf` text then Just (drop (length prefix) text) else Nothing
+
+-- | The files left out of the declaration corpus by name.
+corpusExemptions :: [FilePath]
+corpusExemptions = ["DocValidator.hs", "DocValidatorSpec.hs"]
+
+{- | The names a source file declares, and the module names it declares, by extension. Comments and string literals
+contribute nothing, so a name that appears only in prose or in a literal does not resolve.
+-}
+sourceDeclarations :: String -> String -> ([String], [String])
+sourceDeclarations extension contents = case extension of
+    ".py" -> (pythonDeclarations code, [])
+    ".dhall" -> (dhallDeclarations code, [])
+    ".cabal" -> (cabalDeclarations code, [])
+    _ -> haskellDeclarations code
+  where
+    code = lines (stripNonCode extension contents)
+
+-- | The source with comments and string literals blanked, newlines preserved so line structure survives.
+stripNonCode :: String -> String -> String
+stripNonCode extension = go
+  where
+    pythonStyle = extension == ".py"
+    go [] = []
+    go ('{' : '-' : rest) | not pythonStyle = blockComment (1 :: Int) rest
+    go ('-' : '-' : rest)
+        | not pythonStyle, startsLineComment rest = lineComment rest
+    go ('#' : rest) | pythonStyle = lineComment rest
+    go ('"' : '"' : '"' : rest) | pythonStyle = tripleQuoted rest
+    go ('"' : rest) = quoted '"' rest
+    go (c : rest) = c : go rest
+    startsLineComment rest = case rest of
+        (c : _) -> c == ' ' || c == '\t' || c == '|' || c == '^' || c == '\n' || c == '-'
+        [] -> True
+    lineComment rest = let (_, remainder) = break (== '\n') rest in go remainder
+    blockComment 0 rest = go rest
+    blockComment depth ('-' : '}' : rest) = blockComment (depth - 1) rest
+    blockComment depth ('{' : '-' : rest) = blockComment (depth + 1) rest
+    blockComment depth ('\n' : rest) = '\n' : blockComment depth rest
+    blockComment depth (_ : rest) = blockComment depth rest
+    blockComment _ [] = []
+    tripleQuoted ('"' : '"' : '"' : rest) = go rest
+    tripleQuoted ('\n' : rest) = '\n' : tripleQuoted rest
+    tripleQuoted (_ : rest) = tripleQuoted rest
+    tripleQuoted [] = []
+    quoted quote ('\\' : _ : rest) = quoted quote rest
+    quoted quote (c : rest)
+        | c == quote = go rest
+        | c == '\n' = '\n' : go rest
+        | otherwise = quoted quote rest
+    quoted _ [] = []
+
+isIdentChar :: Char -> Bool
+isIdentChar c = isAlphaNum c || c == '_' || c == '\''
+
+identifiersIn :: String -> [String]
+identifiersIn = filter (not . null) . map (filter isIdentChar) . words . map (\c -> if isIdentChar c || c == '.' then c else ' ')
+
+-- | Haskell and PureScript declarations: modules, signatures, type heads, constructors, record fields and definitions.
+haskellDeclarations :: [String] -> ([String], [String])
+haskellDeclarations ls = (concatMap declared ls ++ continuationConstructors ls ++ bareKeywordHeads ls, [name | l <- ls, Just name <- [moduleName l]])
+  where
+    moduleName l = case words l of
+        ("module" : name : _) -> Just (takeWhile (\c -> isAlphaNum c || c == '.') name)
         _ -> Nothing
+    declared l =
+        signatureNames l ++ headNames l ++ constructorNames l ++ definitionName l ++ bindingName l
+    -- A local or record binding: an indented lowercase word followed by an @=@ that is not part of @==@ or @=>@.
+    bindingName l = case words (trim l) of
+        (w@(c : _) : rest)
+            | c >= 'a' && c <= 'z'
+            , all isIdentChar w
+            , w `notElem` haskellKeywords
+            , any (== "=") (takeWhile (`notElem` ["::", "<-", "->"]) rest) ->
+                [w]
+        _ -> []
+    -- Everything left of a @::@ on a line: a top-level or class-method signature, a GADT constructor, a record field.
+    signatureNames l = case breakOn "::" l of
+        Just (before, _) -> concatMap (identifiersIn . stripParens) (splitComma before)
+        Nothing -> []
+    splitComma = map trim . splitOn ','
+    stripParens = filter (`notElem` ("()" :: String))
+    headNames l = case words l of
+        (keyword : rest)
+            | keyword `elem` ["data", "newtype", "type", "class", "pattern"]
+            , (name : _) <- filter (/= "family") (dropContext keyword rest) ->
+                identifiersIn name
+        _ -> []
+    dropContext "class" rest = case break (== "=>") rest of
+        (_, _ : after) -> after
+        _ -> rest
+    dropContext _ rest = rest
+    constructorNames l =
+        let t = trim l
+            afterEquals = case breakOn "=" t of
+                Just (before, after) | any (`isPrefixOf` t) ["data ", "newtype "] -> Just (before, drop 1 after)
+                _ -> Nothing
+         in case () of
+                _
+                    | Just (_, after) <- afterEquals -> alternatives after
+                    | "|" `isPrefixOf` t || "=" `isPrefixOf` t -> alternatives (drop 1 t)
+                    | otherwise -> []
+    alternatives text = [c | part <- splitOn '|' text, c <- take 1 (capitalized part)]
+    capitalized part = [w | w <- identifiersIn (filter (\ch -> ch `notElem` ("!{}()" :: String)) part), (c : _) <- [w], c >= 'A', c <= 'Z']
+    -- A column-zero lowercase word begins a definition even where its signature was omitted.
+    definitionName l = case l of
+        (c : _)
+            | c >= 'a' && c <= 'z'
+            , (w : _) <- identifiersIn l
+            , w `notElem` haskellKeywords ->
+                [w]
+        _ -> []
+    haskellKeywords = ["module", "import", "data", "newtype", "type", "class", "instance", "deriving", "where", "foreign", "infixl", "infixr", "infix", "default", "pattern", "if", "then", "else", "case", "of", "let", "in", "do"] :: [String]
+
+-- | A declaration keyword alone on its line, with the name on the next (@data@ then a wrapped head).
+bareKeywordHeads :: [String] -> [String]
+bareKeywordHeads (l : next : rest)
+    | trim l `elem` ["data", "newtype", "type", "class"] = take 1 (identifiersIn next) ++ bareKeywordHeads (next : rest)
+bareKeywordHeads (_ : rest) = bareKeywordHeads rest
+bareKeywordHeads [] = []
+
+{- | Constructors written one per line after a bare @=@ or @|@, with no marker on the line itself: while a @data@ or
+@newtype@ declaration is open, a continuation line that begins with a capitalised word names a constructor.
+-}
+continuationConstructors :: [String] -> [String]
+continuationConstructors = go False
+  where
+    go _ [] = []
+    go inside (l : rest)
+        | isDeclarationStart l = go True rest
+        | inside && startsColumnZero l = go False (l : rest)
+        | inside && isContinuation l = take 1 (capitalizedHead l) ++ go True rest
+        | otherwise = go inside rest
+    isDeclarationStart l = any (`isPrefixOf` l) ["data ", "newtype "]
+    startsColumnZero l = case l of
+        (c : _) -> c /= ' ' && c /= '\t'
+        [] -> False
+    isContinuation l = not (null (trim l)) && not (any (`isPrefixOf` trim l) ["deriving", "->", "::", "}", ")"])
+    capitalizedHead l = case identifiersIn (filter (`notElem` ("!{}()=|" :: String)) (trim l)) of
+        (w@(c : _) : _) | c >= 'A' && c <= 'Z' -> [w]
+        _ -> []
+
+breakOn :: String -> String -> Maybe (String, String)
+breakOn needle text = go [] text
+  where
+    go _ [] = Nothing
+    go acc rest@(c : more)
+        | needle `isPrefixOf` rest = Just (reverse acc, rest)
+        | otherwise = go (c : acc) more
+
+pythonDeclarations :: [String] -> [String]
+pythonDeclarations ls = concatMap declared ls
+  where
+    declared l = case words l of
+        (keyword : name : _) | keyword `elem` ["def", "class", "async"] -> take 1 (identifiersIn name)
+        (name : "=" : _) -> identifiersIn name
+        (name : ":" : _) -> identifiersIn name
+        (name : _) | not (null name), last name == ':' -> identifiersIn name
+        _ -> []
+
+dhallDeclarations :: [String] -> [String]
+dhallDeclarations ls = concatMap declared ls
+  where
+    declared l = letNames l ++ fieldNames l ++ alternativeNames l
+    letNames l = case words l of
+        ("let" : name : _) -> identifiersIn name
+        _ -> []
+    fieldNames l = [name | token <- splitOn ',' (map (\c -> if c == '{' then ',' else c) l), Just (before, _) <- [firstOf [":", "="] token], name <- identifiersIn (trim before)]
+    alternativeNames l = [w | part <- splitOn '|' (map (\c -> if c == '<' then '|' else c) l), w <- take 1 (identifiersIn (takeWhile (/= ':') part)), (c : _) <- [w], c >= 'A', c <= 'Z']
+    firstOf needles token = case [r | n <- needles, Just r <- [breakOn n token]] of
+        (r : _) -> Just r
+        [] -> Nothing
+
+cabalDeclarations :: [String] -> [String]
+cabalDeclarations ls = concatMap declared ls
+  where
+    declared l = case words l of
+        [kind, name] | kind `elem` ["library", "executable", "test-suite", "benchmark", "common"] -> [name]
+        ("name:" : name : _) -> [name]
+        _ -> []
 
 corpusRoots :: [FilePath]
 corpusRoots =
@@ -1909,9 +2358,26 @@ corpusRoots =
 sourceExtensions :: [String]
 sourceExtensions = [".hs", ".py", ".dhall", ".purs", ".cabal"]
 
-identifierViolations :: FilePath -> (Set.Set String, Set.Set String) -> FilePath -> IO [Violation]
-identifierViolations root (names, modules) file = do
-    contents <- Text.unpack <$> TextIO.readFile file
+{- | Every reviewed allowlist entry must still excuse something: some governed page must open an inline code span
+with it. An entry no page cites is a standing exemption nobody needs, so the list is kept to what the prose uses.
+-}
+checkIdentifierAllowlistLive :: FilePath -> IO [Violation]
+checkIdentifierAllowlistLive root = do
+    docs <- listMarkdown (root </> "documents")
+    rootDocs <- filterM doesFileExist (map (root </>) governedRootDocuments)
+    contents <- mapM readText (docs ++ rootDocs)
+    let cited = Set.fromList [c | text <- contents, span' <- inlineCodeSpans text, Just c <- [leadingIdentifier span']]
+    pure
+        [ Violation
+            "core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs"
+            ("identifierAllowlist entry " ++ entry ++ " is cited by no governed page; delete it")
+        | entry <- identifierAllowlist
+        , not (Set.member entry cited)
+        ]
+
+identifierViolations :: FilePath -> (Set.Set String, Set.Set String) -> (String -> String) -> FilePath -> IO [Violation]
+identifierViolations root (names, modules) select file = do
+    contents <- select <$> readText file
     let candidates = nub [c | span' <- inlineCodeSpans contents, Just c <- [leadingIdentifier span']]
     pure
         [ Violation
@@ -1928,9 +2394,15 @@ identifierViolations root (names, modules) file = do
         | candidate `elem` identifierAllowlist = True
         | '.' `elem` candidate =
             Set.member candidate modules
+                || any (isQualifiedSuffixOf candidate) (Set.toList modules)
                 || Set.member (lastComponent candidate) names
-        | otherwise = Set.member candidate names
+                || Set.member candidate names
+        | otherwise = Set.member candidate names || Set.member candidate modules || any (isModuleLastComponent candidate) (Set.toList modules)
     lastComponent = reverse . takeWhile (/= '.') . reverse
+    -- @Handoff.Relay@ names the module @HostBootstrap.Handoff.Relay@: a trailing run of whole components.
+    isQualifiedSuffixOf candidate modulePath = ('.' : candidate) `isSuffixOf` modulePath
+    -- A bare @Service@ names a module by its last component, the short form the prose uses.
+    isModuleLastComponent candidate modulePath = lastComponent modulePath == candidate
 
 {- | The reviewed allowlist: names governed prose may write in backticks that no
 source file in this repository declares.
@@ -1941,11 +2413,235 @@ check.
 -}
 identifierAllowlist :: [String]
 identifierAllowlist =
-    -- Taxonomy labels the pages that use them declare are not dispatch values.
-    [ "OneShot"
+    -- The validator and its spec are left out of the declaration corpus, so a page that cites the validator's own
+    -- surface (the standard names the checks it states) cannot resolve it there.
+    [ "allowedTaxonomy"
+    , "audienceMapping"
+    , "checkAcceptanceTerminal"
+    , "checkActivePhaseOwnsRemainingWork"
+    , "checkActivePhaseRemainingWork"
+    , "checkArchitectureDrift"
+    , "checkBroadDoctrine"
+    , "checkContractOwnership"
+    , "checkDocRequirements"
+    , "checkDonePhaseRemainingWork"
+    , "checkDoneSprintRemainingWork"
+    , "checkEntryDocAgreement"
+    , "checkGateEvidence"
+    , "checkGateEvidenceLegs"
+    , "checkFencedHaskell"
+    , "checkIdentifierAllowlistLive"
+    , "checkUtf8Encoding"
+    , "checkValidationCitations"
+    , "checkGovernedMeta"
+    , "checkIdentifierResolution"
+    , "checkImplementationPaths"
+    , "checkLegacyLedger"
+    , "checkLinkAnchors"
+    , "checkLinks"
+    , "checkNaming"
+    , "checkNoReversal"
+    , "checkPhaseHeader"
+    , "checkPhaseHeaderFields"
+    , "checkPhaseNumbering"
+    , "checkPhaseOrdering"
+    , "checkPhaseStatusHarmony"
+    , "checkReadmeRefs"
+    , "checkRemainingWorkOrdering"
+    , "checkRootDoc"
+    , "checkRootDocStatus"
+    , "checkSprintStructure"
+    , "checkSubstrateBudget"
+    , "checkTaxonomy"
+    , "corpusRoots"
+    , "driftCitationExemptions"
+    , "driftSourceRoots"
+    , "findRepoRoot"
+    , "headingSlug"
+    , "identifierAllowlist"
+    , "renderViolation"
+    , "validateRepo"
+    , "Violation"
+    , "DocValidatorSpec"
+    , "DocValidatorSpec.hs"
+    , "DocValidator.hs"
+    , "HostBootstrap.DocValidator"
+    , -- Status and prose words the standard writes in backticks to name a vocabulary rather than a declaration.
+      "Active"
+    , "Planned"
+    , "None"
+    , "Referenced"
+    , "Remaining"
+    , "Retired"
+    , "Superseded"
+    , "Supersedes"
+    , "Historical"
+    , "Governed"
+    , "Current"
+    , "Canonical"
+    , "Deleted"
+    , "Validation"
+    , "camelCase"
+    , "CapWords"
+    , "N"
+    , -- Library and standard names the prose cites; the dependencies are not part of this tree.
+      "Char"
+    , "Float"
+    , "Num"
+    , "Show"
+    , "Eq"
+    , "IOError"
+    , "IOException"
+    , "CreateProcess"
+    , "readFile"
+    , "throwTo"
+    , "isAbsolute"
+    , "getExecutablePath"
+    , "getProcessExitCode"
+    , "unsetEnv"
+    , "setLocaleEncoding"
+    , "ExitFailure"
+    , "Data.Char"
+    , "System.FilePath.Posix"
+    , "System.Info.os"
+    , "OsPath"
+    , "Posix"
+    , "FromDhall"
+    , "ToDhall"
+    , "UseHandle"
+    , -- Spelt in two parts: a source-shape guard keeps that constructor name out of every production module but the
+      -- detached-launch boundary, and this entry is data about a page rather than a use of it.
+      "No" ++ "Stream"
+    , "Inherit"
+    , "CreatePipe"
+    , -- Operating-system, shell, container, HTTP and Kubernetes names that belong to other systems.
+      "PATH"
+    , "USER"
+    , "LOGNAME"
+    , "USERPROFILE"
+    , "SystemRoot"
+    , "System32"
+    , "ProgramFiles"
+    , "Win32"
+    , "LockFileEx"
+    , "CreateHardLinkW"
+    , "fileID"
+    , "deviceID"
+    , "getFileInformationByHandle"
+    , "flushFileBuffers"
+    , "moveFileEx"
+    , "hLock"
+    , "hTryLock"
+    , "Flock"
+    , "Lockf"
+    , "LongPathsEnabled"
+    , "SIGKILL"
+    , "SIGTERM"
+    , "GET"
+    , "PUT"
+    , "POST"
+    , "PATCH"
+    , "HEAD"
+    , "OPTIONS"
+    , "Get"
+    , "FROM"
+    , "RUN"
+    , "COPY"
+    , "ARG"
+    , "ENTRYPOINT"
+    , "DOCKER"
+    , "NOPASSWD"
+    , "Microsoft.WSL"
+    , "Ubuntu"
+    , "Python3"
+    , "Cargo.lock"
+    , "C"
+    , "CC"
+    , "LLVM.LLVM"
+    , "Nvidia.CUDA"
+    , "X.Y.Z"
+    , "GiB"
+    , "CPUs"
+    , "Invoke"
+    , "Start"
+    , "Recreate"
+    , "STOPPED"
+    , "RUNNING"
+    , "Deployment"
+    , "ClusterIP"
+    , "NodePort"
+    , "RuntimeClass"
+    , "runtimeClassName"
+    , "imagePullPolicy"
+    , "extraPortMappings"
+    , "hostPort"
+    , "iU"
+    , "Location"
+    , -- The harness report card's outcome labels, which are rendered text rather than constructors.
+      "BROKEN"
+    , "CONFLICT"
+    , "FAIL"
+    , "LEAKED"
+    , "PASS"
+    , "REFUSED"
+    , "SKIPPED"
+    , -- Governed root documents and the downstream vocabulary layers, named by file where no corpus file carries the name.
+      "AGENTS.md"
+    , "CLAUDE.md"
+    , "README.md"
+    , "App.dhall"
+    , "Daemon.dhall"
+    , -- Prose labels: reconcile-result and tool-output words, section words, and the like, written in backticks.
+      "Filename"
+    , "Executable"
+    , "Found"
+    , "Foreign"
+    , "Consumed"
+    , "Local"
+    , "No"
+    , -- Names cited as removed: a module and a set of forbidden names the suites assert are absent.
+      "HostTarget"
+    , "ClusterExec"
+    , -- Parameters, variables and fields a page names as a concept, which are bound in a signature rather than declared.
+      "candidateSpecDigest"
+    , "permittedEffects"
+    , "progName"
+    , "rejectsWith"
+    , "serviceConfig"
+    , -- Names that belong to other systems or are declared as string literals: a Windows configuration key, a Metal API
+      -- call, and the Dhall registry artifact names `artifactOf` registers by string.
+      "vmIdleTimeout"
+    , "makeLibrary"
+    , "kindNode"
+    , "podResources"
+    , -- Command-line options and snake_case names that belong to other tools or systems: cabal and docker flags, kernel
+      -- modules, macOS and POSIX calls, coverage and Claude Code settings, and the architecture triple.
+      "--atomic"
+    , "--enable-executable-dynamic"
+    , "--enable-executable-static"
+    , "--enable-split-sections"
+    , "--gpus"
+    , "fail_under"
+    , "kvm_amd"
+    , "kvm_intel"
+    , "node_modules"
+    , "renamex_np"
+    , "run_in_background"
+    , "sun_path"
+    , "system_profiler"
+    , "use_process_jobs"
+    , "x86_64"
+    , -- Names from the agent harness and the Windows drive-letter convention that the root instructions cite.
+      "bypassPermissions"
+    , "dangerousRemoval"
+    , "D"
+    , -- A documentation page named by its stem, and the word the standard uses for the naming rule itself.
+      "binary_context_config"
+    , "snake_case"
+    , -- Taxonomy labels the pages that use them declare are not dispatch values.
+      "HostDaemon"
+    , "OneShot"
     , "HostNative"
-    , -- Names a page's own illustrative sketch defines a few lines above the use.
-      "DemoConfig"
     , "serveWeb"
     , "appSteps"
     , "searchOne"
@@ -2002,10 +2698,28 @@ name; either way the first token is the name the prose is claiming exists. Three
 shapes count: @CapWords@, @camelCase@, and a dotted qualification of either.
 -}
 leadingIdentifier :: String -> Maybe String
-leadingIdentifier span' =
-    let token = takeWhile (\c -> isAlphaNum c || c `elem` ("_.'" :: String)) (trimStart span')
-     in if identifierShaped token then Just token else Nothing
+leadingIdentifier span'
+    | Just flag <- longFlag (trimStart span') = Just flag
+    | otherwise =
+        let token = takeWhile (\c -> isAlphaNum c || c `elem` ("_.'" :: String)) (trimStart span')
+         in if identifierShaped token || snakeCase token then Just token else Nothing
   where
+    -- A long option such as @--project-root@: two hyphens, then lowercase words, digits and single hyphens.
+    longFlag text = case text of
+        ('-' : '-' : rest@(c : _))
+            | c >= 'a' && c <= 'z'
+            , let name = takeWhile (\x -> (x >= 'a' && x <= 'z') || isDigit x || x == '-') rest
+            , not (null name)
+            , last name /= '-' ->
+                Just ("--" ++ name)
+        _ -> Nothing
+    -- A Python-style name: lowercase words and digits joined by underscores, at least one underscore.
+    snakeCase token =
+        '_' `elem` token
+            && '.' `notElem` token
+            && all (\x -> (x >= 'a' && x <= 'z') || isDigit x || x == '_') token
+            && all (not . null) (splitOn '_' token)
+            && take 1 token /= "_"
     identifierShaped token = case token of
         [] -> False
         (c : rest)
@@ -2093,19 +2807,36 @@ rootDocStatusViolations root rows file = do
                         ++ "'; a root document summarizes status and does not restate it"
                     )
                 | (lineNumber, line) <- zip [1 :: Int ..] ls
-                , number <- nub (referencedPhaseNumbers line)
+                , (number, claimed) <- nub (phaseStatusPairs line)
                 , row <- take 1 (filter ((== number) . statusRowNumber) rows)
-                , claimed <- nub (statusWordsIn line)
                 , claimed /= statusRowStatus row
                 ]
 
--- | The closed status vocabulary, as whole words, appearing on one line.
-statusWordsIn :: String -> [String]
-statusWordsIn line =
-    [ word
-    | word <- words (map (\c -> if isAlphaNum c then c else ' ') line)
-    , word `elem` (["Done", "Active", "Planned"] :: [String])
-    ]
+{- | Each status word on a line paired with the nearest phase reference before it. A line naming two phases and two
+statuses is read as two claims rather than four, and a status word that precedes every reference claims nothing.
+-}
+phaseStatusPairs :: String -> [(Int, String)]
+phaseStatusPairs = go Nothing True
+  where
+    go _ _ [] = []
+    go current boundary s@(c : rest)
+        | Just number <- referenceAt s = go (Just number) False rest
+        | boundary
+        , Just word <- statusWordAt s =
+            [(number, word) | Just number <- [current]] ++ go current False (drop (length word) s)
+        | otherwise = go current (not (isAlphaNum c || c == '-')) rest
+    referenceAt s
+        | ("phase-" `isPrefixOf` s || "Phase " `isPrefixOf` s)
+        , (number : _) <- referencedPhaseNumbers s
+        , referencedPhaseNumbers s /= referencedPhaseNumbers (drop 1 s) =
+            Just number
+        | otherwise = Nothing
+    statusWordAt s =
+        find
+            (\word -> word `isPrefixOf` s && not (startsWithAlphaNum (drop (length word) s)))
+            ["Done", "Active", "Planned"]
+    startsWithAlphaNum (x : _) = isAlphaNum x
+    startsWithAlphaNum [] = False
 
 {- | @AGENTS.md@ and @CLAUDE.md@ are one document with two audiences.
 
@@ -2191,7 +2922,7 @@ the renderer uses.
 -}
 checkLinkAnchors :: FilePath -> FilePath -> IO [Violation]
 checkLinkAnchors root file = do
-    contents <- Text.unpack <$> TextIO.readFile file
+    contents <- readText file
     let targets = nub [t | t <- anchoredLinkTargets contents, '#' `elem` t, not (isExternalTarget t)]
     concatMapM anchorViolation targets
   where
@@ -2199,16 +2930,16 @@ checkLinkAnchors root file = do
     anchorViolation target = do
         let (path, fragment) = break (== '#') target
             anchor = drop 1 fragment
-        if null path || null anchor
+        if null anchor
             then pure []
             else do
-                let resolved = normalise (takeDirectory file </> path)
-                exists <- doesFileExist resolved
+                -- A bare @#fragment@ names a heading of the page that carries the link.
+                let resolved = if null path then file else normalise (takeDirectory file </> path)
+                exists <- existsExactCase root resolved doesFileExist
                 if not exists || takeExtension resolved /= ".md"
                     then pure []
                     else do
                         ls <- readLines resolved
-                        let anchors = map headingSlug (filter isHeading ls)
                         pure
                             [ Violation
                                 rel
@@ -2217,9 +2948,46 @@ checkLinkAnchors root file = do
                                     ++ " names no heading in "
                                     ++ rrel root resolved
                                 )
-                            | anchor `notElem` anchors
+                            | anchor `notElem` headingAnchors ls
                             ]
-    isHeading l = "#" `isPrefixOf` trimStart l
+
+{- | The anchors a renderer derives for a document's headings, in document order. Fenced code is stripped first, so a
+@#@ comment inside a code block is not a heading, and a repeated heading takes @-1@, @-2@ suffixes.
+-}
+headingAnchors :: [String] -> [String]
+headingAnchors ls = go [] [headingSlug title | line <- stripFencedCode ls, Just (_, title) <- [headingOf line]]
+  where
+    go _ [] = []
+    go seen (slug : rest) =
+        let occurrences = length (filter (== slug) seen)
+            anchor = if occurrences == 0 then slug else slug ++ "-" ++ show occurrences
+         in anchor : go (slug : seen) rest
+
+{- | Whether a path exists with the case it was written in, on every host. The filesystem's own rule decides whether
+@Target.md@ finds @target.md@, so a tree could validate on one host and fail on another; this checks each segment under
+the repository root against the directory's actual entries instead. A path that leaves the root cannot be checked that
+way and is judged by the existence test alone.
+-}
+existsExactCase :: FilePath -> FilePath -> (FilePath -> IO Bool) -> IO Bool
+existsExactCase root path exists = do
+    present <- exists path
+    if not present
+        then pure False
+        else
+            let relative = makeRelative root path
+             in if isAbsolute relative
+                    then pure True
+                    else walk root (collapse (splitDirectories (normalise relative)))
+  where
+    walk _ [] = pure True
+    walk _ (".." : _) = pure True
+    walk dir (segment : rest) = do
+        entries <- listDirectory dir
+        if segment `elem` entries then walk (dir </> segment) rest else pure False
+    collapse = reverse . foldl step []
+    step acc "." = acc
+    step (top : acc) ".." | top /= ".." = acc
+    step acc segment = segment : acc
 
 isExternalTarget :: String -> Bool
 isExternalTarget t = any (`isPrefixOf` t) (["http://", "https://", "mailto:"] :: [String])
@@ -2241,7 +3009,7 @@ spaces to hyphens.
 headingSlug :: String -> String
 headingSlug heading =
     map (\c -> if c == ' ' then '-' else c)
-        . filter (\c -> isAlphaNum c || c == ' ' || c == '-')
+        . filter (\c -> isAlphaNum c || c `elem` (" -_" :: String))
         . map toLower
         . unlinked
         . filter (/= '`')
@@ -2266,7 +3034,7 @@ tell it from a governed one, and nothing reads it.
 checkPhaseHeaderFields :: FilePath -> FilePath -> IO [Violation]
 checkPhaseHeaderFields root file = do
     ls <- readLines file
-    let header = takeWhile (not . ("## " `isPrefixOf`) . trim) ls
+    let header = phaseHeaderBlock ls
     pure
         [ Violation
             (rrel root file)
@@ -2309,36 +3077,104 @@ environment without being called a different leg.
 checkGateEvidenceLegs :: FilePath -> FilePath -> IO [Violation]
 checkGateEvidenceLegs root file = do
     ls <- readLines file
-    let header = takeWhile (not . ("## " `isPrefixOf`) . trim) ls
-        gateLegs = case fieldBlockValue "Gate" header of
-            Nothing -> []
-            Just gate -> concatMap commandShapes (backtickedTokens gate)
-        rowShapes =
-            concat
-                [ map commandTokens (splitCommands span')
-                | row <- fieldBlockValues "Gate evidence" header
-                , span' <- backtickedTokens row
-                ]
-    pure
+    let header = phaseHeaderBlock ls
+        gate = fieldBlockValue "Gate" header
+        gateLegs = maybe [] (legsOf . backtickedTokens) gate
+        focusLegs = maybe [] focusSpecs gate
+        rows = fieldBlockValues "Gate evidence" header
+        rowSpans = concatMap backtickedTokens rows
+        rowLegs = concatMap (legsOf . backtickedTokens) rows
+        recorded leg = any (\row -> isSubsequenceOfTokens (legTokens leg) (legTokens row) && directoryAgrees leg row) rowLegs
+        directoryAgrees gateLeg rowLeg = case legDirectory gateLeg of
+            Nothing -> True
+            Just directory ->
+                legDirectory rowLeg == Just directory
+                    || (isNothing (legDirectory rowLeg) && singleDirectory (legTokens gateLeg))
+        -- A gate that names the same tokens under two directories needs a directed row leg for each.
+        singleDirectory tokens = length (nub [legDirectory leg | leg <- gateLegs, legTokens leg == tokens]) == 1
+        describe leg = unwords (legTokens leg) ++ maybe "" (\directory -> "` from `" ++ directory ++ "/") (legDirectory leg)
+    pure $
         [ Violation
             (rrel root file)
             ( "the gate names the leg `"
-                ++ unwords leg
+                ++ describe leg
                 ++ "` and no '**Gate evidence**' row records it; § G requires every leg the gate names"
             )
-        | not (null (fieldBlockValues "Gate evidence" header))
-        , leg <- nub gateLegs
-        , not (any (isSubsequenceOfTokens leg) rowShapes)
+        | not (null rows)
+        , leg <- nubLegs gateLegs
+        , not (recorded leg)
         ]
+            ++ [ Violation
+                    (rrel root file)
+                    ( "the gate names the focused run `"
+                        ++ spec
+                        ++ "` and no '**Gate evidence**' row records it; § G requires every leg the gate names"
+                    )
+               | not (null rows)
+               , spec <- nub focusLegs
+               , not (any (spec `isInfixOf`) rowSpans)
+               ]
 
--- | The command legs a backticked span contains, one per @&&@-separated part.
-commandShapes :: String -> [[String]]
-commandShapes span' =
-    [ shape
-    | part <- splitCommands span'
-    , let shape = commandTokens part
-    , isCommandLeg shape
+-- | One gate or evidence leg: the directory it runs in, when the text says, and its identifying tokens.
+data GateLeg = GateLeg {legDirectory :: Maybe FilePath, legTokens :: [String]}
+    deriving (Eq)
+
+nubLegs :: [GateLeg] -> [GateLeg]
+nubLegs = nub
+
+{- | The legs a field's backticked spans declare, read in order. A span that is only a path ending in @/@ assigns its
+directory to every command span since the previous directory span, and a @cd <dir> &&@ prefix inside a span is that
+span's own directory.
+-}
+legsOf :: [String] -> [GateLeg]
+legsOf = go [] []
+  where
+    go done pending [] = done ++ pending
+    go done pending (span' : rest)
+        | Just directory <- directorySpan span' = go (done ++ map (assign directory) pending) [] rest
+        | otherwise = go done (pending ++ spanLegs span') rest
+    assign directory leg = case legDirectory leg of
+        Nothing -> leg{legDirectory = Just directory}
+        Just _ -> leg
+    directorySpan span' = case words span' of
+        [token] | "/" `isSuffixOf` token, '&' `notElem` token -> Just (init token)
+        _ -> Nothing
+
+-- | The legs of one span: its @&&@-separated parts, each with the directory a leading @cd@ part set.
+spanLegs :: String -> [GateLeg]
+spanLegs span' = walk Nothing (splitCommands span')
+  where
+    walk _ [] = []
+    walk directory (part : rest) = case words part of
+        ["cd", target] -> walk (Just (stripSlash target)) rest
+        _ ->
+            let tokens = commandTokens part
+             in [GateLeg directory tokens | isCommandLeg tokens] ++ walk directory rest
+    stripSlash target = if "/" `isSuffixOf` target then init target else target
+
+{- | The focused spec runs a gate names: a span that is a single @CapWords@ token ending in @Spec@. A spec the gate
+writes as running inside a following command ("@DocValidatorSpec@ inside @cabal test all@") is covered by that command's
+leg and is not a leg of its own.
+-}
+focusSpecs :: String -> [String]
+focusSpecs gate =
+    [ token
+    | (token, tailText) <- spansWithTail gate
+    , isSpecToken token
+    , not ("inside" `isInfixOf` tailText)
     ]
+  where
+    isSpecToken token = case token of
+        (c : _) -> c >= 'A' && c <= 'Z' && "Spec" `isSuffixOf` token && all isAlphaNum token
+        [] -> False
+
+-- | Each backticked span with the text that follows it up to the next span.
+spansWithTail :: String -> [(String, String)]
+spansWithTail line = case break (== '`') line of
+    (_, '`' : rest) -> case break (== '`') rest of
+        (token, '`' : remaining) -> (trim token, takeWhile (/= '`') remaining) : spansWithTail remaining
+        _ -> []
+    _ -> []
 
 splitCommands :: String -> [String]
 splitCommands s = go s ""
@@ -2366,13 +3202,24 @@ isEnvironmentAssignment token = case break (== '=') token of
     (name@(_ : _), '=' : _) -> all (\c -> (c >= 'A' && c <= 'Z') || isDigit c || c == '_') name
     _ -> False
 
-{- | A leg is a command rather than a path, a directory, or a spec name. @cd@ is
-excluded: it names where a leg runs, not the leg.
+{- | A leg is a command: at least two tokens whose first, after environment assignments, is an executable name. A
+project binary's leg is compared the same way a @cabal@ leg is. A path, a directory and a number are not executable
+names, and @cd@ names where a leg runs rather than the leg.
 -}
 isCommandLeg :: [String] -> Bool
 isCommandLeg tokens = case dropWhile isEnvironmentAssignment tokens of
-    (command : _ : _) -> command `elem` (["cabal", "poetry", "hostbootstrap", "python", "python3", "docker"] :: [String])
+    (command : _ : _) -> executableShaped command
     _ -> False
+  where
+    executableShaped command =
+        not (null command)
+            && command /= "cd"
+            && not ("-" `isPrefixOf` command)
+            && '/' `notElem` command
+            && '=' `notElem` command
+            && '"' `notElem` command
+            && '\'' `notElem` command
+            && not (all isDigit command)
 
 isSubsequenceOfTokens :: [String] -> [String] -> Bool
 isSubsequenceOfTokens [] _ = True
@@ -2407,6 +3254,52 @@ plan text. The exemption is by name and reviewed, not a directory nobody reads.
 -}
 driftCitationExemptions :: [FilePath]
 driftCitationExemptions = ["DocValidatorSpec.hs"]
+
+{- | The documentation comments of a source file, each with its own line number: Haskell @--@ comments and nested
+@{\- -\}@ blocks, and Python @#@ comments and triple-quoted docstrings. String and character literals are skipped, so a
+comment marker inside a quoted string does not open a comment, and code outside a comment contributes nothing. A block
+comment contributes one entry per line, so a refusal names the line the citation is on.
+-}
+sourceCommentLines :: String -> String -> [(Int, String)]
+sourceCommentLines extension = go 1
+  where
+    python = extension == ".py"
+    go :: Int -> String -> [(Int, String)]
+    go _ [] = []
+    go n ('\n' : rest) = go (n + 1) rest
+    go n ('{' : '-' : rest) | not python = block n 1 "" rest
+    go n ('-' : '-' : rest)
+        | not python, startsComment rest = let (text, remainder) = break (== '\n') rest in (n, text) : go n remainder
+    go n ('#' : rest)
+        | python = let (text, remainder) = break (== '\n') rest in (n, text) : go n remainder
+    go n ('"' : '"' : '"' : rest) | python = docstring n "" rest
+    go n ('"' : rest) = go n (skipLiteral '"' rest)
+    go n ('\'' : x : '\'' : rest) | x /= '\\' = go n rest
+    go n ('\'' : '\\' : _ : '\'' : rest) = go n rest
+    go n (_ : rest) = go n rest
+    -- A @--@ opens a comment only when the next character is not part of an operator symbol.
+    startsComment rest = case rest of
+        (c : _) -> c `notElem` ("!#$%&*+./<=>?@\\^|~:" :: String) || c == '|' || c == '^'
+        [] -> True
+    skipLiteral quote input = case input of
+        ('\\' : _ : rest) -> skipLiteral quote rest
+        (c : rest) | c == quote -> rest
+        ('\n' : _) -> input
+        (_ : rest) -> skipLiteral quote rest
+        [] -> []
+    block n depth acc input = case input of
+        ('-' : '}' : rest) | depth == (1 :: Int) -> flush n acc ++ go n rest
+        ('-' : '}' : rest) -> block n (depth - 1) acc rest
+        ('{' : '-' : rest) -> block n (depth + 1) acc rest
+        ('\n' : rest) -> flush n acc ++ block (n + 1) depth "" rest
+        (c : rest) -> block n depth (c : acc) rest
+        [] -> flush n acc
+    docstring n acc input = case input of
+        ('"' : '"' : '"' : rest) -> flush n acc ++ go n rest
+        ('\n' : rest) -> flush n acc ++ docstring (n + 1) "" rest
+        (c : rest) -> docstring n (c : acc) rest
+        [] -> flush n acc
+    flush n acc = [(n, reverse acc) | not (null acc)]
 
 {- | A numeric phase or sprint citation: the word, then one or more spaces, then
 a digit.

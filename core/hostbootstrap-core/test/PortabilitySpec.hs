@@ -8,7 +8,7 @@ module PortabilitySpec (tests) where
 
 import Control.Monad (forM_, unless)
 import Data.Char (isAlpha, toLower)
-import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, tails)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort, tails)
 import PlatformPath (hostFixturePath)
 import qualified SourceGuard as Source
 import System.Environment (getExecutablePath)
@@ -186,12 +186,79 @@ tests =
                 nested = packageRoot </> "src" </> "HostBootstrap" </> "A" </> "Internal.hs"
             assertBool skippedRationale (declaresModuleAt packageRoot component "HostBootstrap.A.Internal" nested)
             assertBool skippedRationale (not (declaresModuleAt packageRoot component "HostBootstrap.A" nested))
+        , testCase "no test source removes a case under a CPP conditional" $
+            forEachPackage $ \packageRoot description -> do
+                paths <- Source.listTestSources packageRoot description
+                forM_ (filter (not . ("compile-fail" `isInfixOf`)) paths) $ \path -> do
+                    source <- readFile path
+                    assertEqual
+                        (skippedRationale <> ": " <> Source.repoRelativePath packageRoot path <> " removes a case under a CPP conditional; keep it and assert what the subject answers")
+                        []
+                        (caseRemovingRegions source)
+        , testCase "the CPP-region scan reports a removed case and ignores an import" $ do
+            assertEqual skippedRationale [1] (caseRemovingRegions "#ifndef mingw32_HOST_OS\n    , testCase \"x\" $ pure ()\n#endif\n")
+            assertEqual skippedRationale [2] $
+                caseRemovingRegions "module M where\n#ifdef mingw32_HOST_OS\nwindowsResolutionCases :: [TestTree]\nwindowsResolutionCases = []\n#endif\n"
+            assertEqual skippedRationale [] $
+                caseRemovingRegions "#ifndef mingw32_HOST_OS\nimport System.Posix.Files (setFileCreationMask)\n#endif\n"
+            -- A nested region and the region around it each carry the token, and an else arm counts.
+            assertEqual skippedRationale [1, 2] $
+                caseRemovingRegions "#ifdef a\n#ifdef b\nx = 1\n#else\n  testGroup \"g\" []\n#endif\n#endif\n"
+        , testCase "only SourceGuard walks a source tree" $
+            forEachPackage $ \packageRoot description -> do
+                paths <- Source.listTestSources packageRoot description
+                forM_ (filter (\path -> not ("compile-fail" `isInfixOf` path) && not ("SourceGuard.hs" `isSuffixOf` path)) paths) $ \path -> do
+                    source <- readFile path
+                    assertBool
+                        (skippedRationale <> ": " <> Source.repoRelativePath packageRoot path <> " walks a source tree; read sources through SourceGuard")
+                        (not (walksSourceTree source))
+        , testCase "the source-walker scan reports a directory listing that filters on .hs and ignores a file name" $ do
+            assertBool skippedRationale (walksSourceTree "entries <- listDirectory dir\nlet sources = [p | p <- entries, takeExtension p == \".hs\"]\n")
+            assertBool skippedRationale (walksSourceTree "go dir = listDirectory dir >>= pure . filter (\".hs\" `isSuffixOf`)\n")
+            assertBool skippedRationale (not (walksSourceTree "entries <- listDirectory records\nlet path = name <> \".hs\"\n"))
+            assertBool skippedRationale (not (walksSourceTree "let sources = [p | p <- paths, takeExtension p == \".hs\"]\n"))
         , testCase "each portability guard names an existing rationale heading" $
             Source.withPackageSourceIn [] $ \packageRoot _ -> do
                 rationale <- readFile (takeDirectory (takeDirectory packageRoot) </> "DEVELOPMENT_PLAN" </> "rationale.md")
                 forM_ rationaleHeadings $ \heading ->
                     assertBool (heading <> ": missing rationale heading") (("### " <> heading) `elem` lines rationale)
         ]
+
+{- | The first line of every CPP region that carries a test-tree token. A region runs from a line that begins @#if@,
+@#ifdef@ or @#ifndef@ to its matching @#endif@ (nesting counted, with @#else@ and @#elif@ lines inside it), and carries a
+case when its tokens, read through 'Source.haskellTokens', include @testCase@, @testGroup@, @testProperty@ or @TestTree@. A
+region holding only an import, a helper body or a @Bool@ predicate is not reported. A region is reported when any region nested in it carries one, so the outer and the inner region are both listed.
+-}
+caseRemovingRegions :: String -> [Int]
+caseRemovingRegions source = go (zip [1 ..] (lines source)) [] []
+  where
+    go :: [(Int, String)] -> [(Int, [String])] -> [Int] -> [Int]
+    go [] _ found = sort found
+    go ((number, line) : rest) stack found
+        | opens line = go rest ((number, []) : addToAll line stack) found
+        | closes line = case stack of
+            (start, body) : outer -> go rest outer (if carries (reverse body) then start : found else found)
+            [] -> go rest [] found
+        | otherwise = go rest (addToAll line stack) found
+    addToAll line = map (\(start, body) -> (start, line : body))
+    firstWord = take 1 . words
+    opens line = firstWord line `elem` [["#if"], ["#ifdef"], ["#ifndef"]]
+    closes line = firstWord line == ["#endif"]
+    carries body = any (`elem` ["testCase", "testGroup", "testProperty", "TestTree"]) (Source.haskellTokens (unlines body))
+
+{- | Whether a test source walks a source tree itself: it lists a directory and filters what it finds on the @.hs@
+extension, written as a comparison (@takeExtension p == ".hs"@) or a suffix test. A module that only lists a directory, or
+only builds a file name with the extension, is not a walker, so an incidental pairing of the two tokens is not reported.
+-}
+walksSourceTree :: String -> Bool
+walksSourceTree source = "listDirectory" `elem` tokens && any filtersOnHs positions
+  where
+    tokens = Source.haskellTokens source
+    positions = [index | (index, token) <- zip [0 :: Int ..] tokens, token == "\".hs\""]
+    filtersOnHs index =
+        (index > 0 && tokens !! (index - 1) == "==")
+            || "isSuffixOf" `elem` take 3 (drop (index + 1) tokens)
+            || "isSuffixOf" `elem` take 3 (drop (max 0 (index - 3)) (take index tokens))
 
 sourceRationale, fixtureRationale, skippedRationale, fakeRationale, warningRationale :: String
 sourceRationale = "A source-byte guard reads bytes, because a locale-decoded read freezes the wrong thing"
@@ -292,8 +359,9 @@ declaresModuleAt packageRoot component name path = any (\directory -> Source.rep
 ownsSource :: FilePath -> FilePath -> (Source.ComponentStanza, [FilePath]) -> Bool
 ownsSource packageRoot path (component, paths) =
     path `elem` paths
-        && (any (\name -> declaresModuleAt packageRoot component name path) (declaredModules component)
-            || any (\mainFile -> isMainSource packageRoot component mainFile path) (Source.fieldValues "main-is" (Source.componentBody component)))
+        && ( any (\name -> declaresModuleAt packageRoot component name path) (declaredModules component)
+                || any (\mainFile -> isMainSource packageRoot component mainFile path) (Source.fieldValues "main-is" (Source.componentBody component))
+           )
 
 isMainSource :: FilePath -> Source.ComponentStanza -> FilePath -> FilePath -> Bool
 isMainSource packageRoot component mainFile path =

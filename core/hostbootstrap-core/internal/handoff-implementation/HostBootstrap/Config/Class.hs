@@ -423,8 +423,9 @@ data InitArgs = InitArgs
     , output :: Maybe FilePath
     -- ^ where to write the generated config (default: the executable sibling)
     , sourceRoot :: Maybe FilePath
-    -- ^ project default when omitted; a relative root resolves against the
-    -- config's anchor directory
+    {- ^ project default when omitted; a relative root resolves against the
+    config's anchor directory
+    -}
     , mCpu :: Maybe Natural
     -- ^ CPU budget (project default when omitted)
     , memory :: Maybe Text

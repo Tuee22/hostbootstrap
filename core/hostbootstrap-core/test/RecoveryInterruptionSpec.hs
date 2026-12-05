@@ -3,14 +3,14 @@ module RecoveryInterruptionSpec (tests) where
 import Control.Concurrent (threadDelay)
 import Control.Exception (bracket, finally)
 import Control.Monad (unless)
+import qualified Data.Text as Text
 import qualified RecursiveLifecycleSpec
 import System.Directory (doesFileExist)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeFileName, (</>))
-import qualified Data.Text as Text
 import System.IO.Temp (withSystemTempDirectory)
-import System.Process (ProcessHandle, spawnProcess, terminateProcess, waitForProcess)
+import System.Process (ProcessHandle, getProcessExitCode, spawnProcess, terminateProcess, waitForProcess)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -18,10 +18,11 @@ tests :: TestTree
 tests =
     testGroup
         "recovery-interruption"
-        [ boundaryCase "owned-resource-settled" (Just ["host"])
-        , boundaryCase "migration-frozen" Nothing
-        , boundaryCase "migration-committed" Nothing
-        , boundaryCase "closing-persisted" Nothing
+        [ boundaryCase "owned-resource-settled" "converged\n" (Just ["host"])
+        , boundaryCase "owned-forest-partial" "converged\n" (Just ["vm", "host"])
+        , boundaryCase "migration-frozen" "refused-exactly\n" (Just [])
+        , boundaryCase "migration-committed" "refused-exactly\n" (Just [])
+        , boundaryCase "closing-persisted" "converged\n" (Just [])
         , destroySettlementCase
         , adoptedReverseRestartCase
         , unknownReverseRestartCase
@@ -37,8 +38,8 @@ destroySettlementCase =
                 bracket
                     (RecursiveLifecycleSpec.spawnDestroyInterruptionProbe root readyPath)
                     terminateAndReap
-                    ( \_ -> do
-                        awaitFile readyPath
+                    ( \probe -> do
+                        awaitFile destroyBudget probe readyPath
                         readFile readyPath >>= (@?= "destroy-settled")
                     )
                 RecursiveLifecycleSpec.runPublicProcess root False "up" >>= (@?= ExitSuccess)
@@ -54,14 +55,15 @@ adoptedReverseRestartCase =
                 bracket
                     (RecursiveLifecycleSpec.spawnAdoptedInterruptionProbe root readyPath)
                     terminateAndReap
-                    (\_ -> do
-                        awaitFile readyPath
+                    ( \probe -> do
+                        awaitFile defaultBudget probe readyPath
                         readFile readyPath >>= (@?= "container-adopted")
                         executable <- (root </>) . takeFileName <$> getExecutablePath
                         before <- RecursiveLifecycleSpec.fixtureAuthorityImage root executable
                         contender <- RecursiveLifecycleSpec.runPublicProcess root False "destroy"
                         assertBool "a live reverse invocation must exclude recovery" (contender /= ExitSuccess)
-                        RecursiveLifecycleSpec.fixtureAuthorityImage root executable >>= (@?= before))
+                        RecursiveLifecycleSpec.fixtureAuthorityImage root executable >>= (@?= before)
+                    )
                 restarted <- RecursiveLifecycleSpec.runPublicProcess root False "destroy"
                 unless (restarted == ExitSuccess) $ do
                     executable <- (root </>) . takeFileName <$> getExecutablePath
@@ -87,8 +89,8 @@ unknownReverseRestartCase =
                 after <- lines <$> readFile (root </> "reverse-attempts")
                 length (filter (== "container") after) @?= 1
 
-boundaryCase :: String -> Maybe [String] -> TestTree
-boundaryCase boundary expectedEvents =
+boundaryCase :: String -> String -> Maybe [String] -> TestTree
+boundaryCase boundary expectedResult expectedEvents =
     testCase (boundary ++ " survives a real process death and converges") $
         withSystemTempDirectory ("hostbootstrap-recovery-interruption-" ++ boundary) $ \root -> do
             self <- getExecutablePath
@@ -98,8 +100,8 @@ boundaryCase boundary expectedEvents =
             bracket
                 (spawnProcess self ["--hostbootstrap-recovery-interruption-probe", root, readyPath, boundary])
                 terminateAndReap
-                ( \_ -> do
-                    awaitFile readyPath
+                ( \probe -> do
+                    awaitFile defaultBudget probe readyPath
                     readFile readyPath >>= (@?= boundary)
                 )
             successor <-
@@ -109,26 +111,41 @@ boundaryCase boundary expectedEvents =
             waitForProcess successor >>= (@?= ExitSuccess)
             doesFileExist resultPath >>= (@?= True)
             result <- readFile resultPath
-            unless (result == "converged\n" || result == "refused-exactly\n") $
-                assertFailure ("unexpected successor result: " ++ show result)
+            result @?= expectedResult
             case expectedEvents of
                 Nothing -> pure ()
                 Just expected -> do
-                    doesFileExist eventsPath >>= (@?= True)
-                    lines <$> readFile eventsPath >>= (@?= expected)
+                    -- A successor that never ran the executor leaves no events file.
+                    recorded <- doesFileExist eventsPath
+                    events <- if recorded then lines <$> readFile eventsPath else pure []
+                    events @?= expected
 
 terminateAndReap :: ProcessHandle -> IO ()
 terminateAndReap producer =
     terminateProcess producer `finally` (waitForProcess producer >> pure ())
 
--- | Wait for a subprocess sentinel. A probe that runs a real lifecycle verb needs tens of seconds on
--- a loaded or virtualized host, so the bound is a minute rather than the seconds a quiet host needs.
-awaitFile :: FilePath -> IO ()
-awaitFile path = go (2400 :: Int)
+{- | Wait for a subprocess sentinel. A probe that runs a real lifecycle verb needs tens of seconds on
+a loaded or virtualized host, so the bound is a minute rather than the seconds a quiet host needs.
+-}
+awaitFile :: Int -> ProcessHandle -> FilePath -> IO ()
+awaitFile budget probe path = go budget
   where
-    go 0 = assertFailure ("timed out waiting for subprocess sentinel " ++ path)
+    go 0 = assertFailure ("the probe neither announced readiness nor exited at " ++ path)
     go remaining = do
-        exists <- doesFileExist path
-        if exists
-            then pure ()
-            else threadDelay 25000 >> go (remaining - 1)
+        present <- doesFileExist path
+        if present
+            then do
+                -- Wait for a non-empty read so a zero-length observation cannot race the publisher.
+                contents <- readFile path
+                if null contents then retry remaining else pure ()
+            else do
+                exited <- getProcessExitCode probe
+                case exited of
+                    Just code -> assertFailure ("the probe exited with " ++ show code ++ " before announcing readiness at " ++ path)
+                    Nothing -> retry remaining
+    retry remaining = threadDelay 25000 >> go (remaining - 1)
+
+-- | Polls of 25 ms: a probe that runs a real lifecycle verb needs tens of seconds on a loaded host.
+defaultBudget, destroyBudget :: Int
+defaultBudget = 2400
+destroyBudget = 6000

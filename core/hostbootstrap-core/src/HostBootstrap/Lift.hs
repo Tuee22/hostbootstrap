@@ -128,9 +128,9 @@ import HostBootstrap.Lift.Context (
     LiftContext,
     LiftLayer (..),
     LimaVM (..),
-    Wsl2VM (..),
-    VMStack,
     VMPlacement (..),
+    VMStack,
+    Wsl2VM (..),
     canonicalHostMount,
     emptyVMStack,
     execVMArgs,
@@ -258,12 +258,25 @@ configDeliveryTar path input
     payload = TE.encodeUtf8 (T.pack input)
     size = toInteger (BS.length payload)
     padding = (512 - BS.length payload `mod` 512) `mod` 512
-    provisional = BS.concat
-        [ nameBytes, BS.replicate (100 - BS.length nameBytes) 0
-        , octal 8 0o644, octal 8 0, octal 8 0, octal 12 size, octal 12 0
-        , BS.replicate 8 32, ascii "0", BS.replicate 100 0, ascii "ustar\0", ascii "00"
-        , BS.replicate 64 0, octal 8 0, octal 8 0, BS.replicate 167 0
-        ]
+    provisional =
+        BS.concat
+            [ nameBytes
+            , BS.replicate (100 - BS.length nameBytes) 0
+            , octal 8 0o644
+            , octal 8 0
+            , octal 8 0
+            , octal 12 size
+            , octal 12 0
+            , BS.replicate 8 32
+            , ascii "0"
+            , BS.replicate 100 0
+            , ascii "ustar\0"
+            , ascii "00"
+            , BS.replicate 64 0
+            , octal 8 0
+            , octal 8 0
+            , BS.replicate 167 0
+            ]
     checksum = BS.foldl' (\total byte -> total + toInteger byte) 0 provisional
     header = BS.take 148 provisional <> octal 7 checksum <> ascii " " <> BS.drop 156 provisional
     ascii = BS.pack . map (fromIntegral . ord)
@@ -528,7 +541,11 @@ liftLeafWithStdinWith run ctx leaf input =
 
 runContainerDelivery ::
     (HostCommand -> IO (Either String CapturedRun)) ->
-    LiftContext -> ContainerLift -> ConfigDelivery -> [String] -> String ->
+    LiftContext ->
+    ContainerLift ->
+    ConfigDelivery ->
+    [String] ->
+    String ->
     IO (Either String (ExitCode, String, String))
 runContainerDelivery run prefix container delivery inner input = case archiveInput of
     Left refusal -> pure (Left refusal)

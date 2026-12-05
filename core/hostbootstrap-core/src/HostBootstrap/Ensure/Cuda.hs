@@ -197,15 +197,16 @@ setupRepositoryWith run = do
                 list <- BS.readFile (scratch </> "nvidia-container-toolkit.list")
                 if BS.null key
                     then pure (Left "NVIDIA repository key is empty")
-                    else if BS.null list
-                        then pure (Left "NVIDIA repository list is empty")
-                        else case TE.decodeUtf8' list of
-                            Left _ -> pure (Left "NVIDIA repository list is not UTF-8")
-                            Right text -> case signedByListText text of
-                                Left err -> pure (Left err)
-                                Right signed -> do
-                                    BS.writeFile (scratch </> "nvidia-container-toolkit.signed.list") (TE.encodeUtf8 signed)
-                                    runRepositorySteps run (repositoryPublishSteps scratch)
+                    else
+                        if BS.null list
+                            then pure (Left "NVIDIA repository list is empty")
+                            else case TE.decodeUtf8' list of
+                                Left _ -> pure (Left "NVIDIA repository list is not UTF-8")
+                                Right text -> case signedByListText text of
+                                    Left err -> pure (Left err)
+                                    Right signed -> do
+                                        BS.writeFile (scratch </> "nvidia-container-toolkit.signed.list") (TE.encodeUtf8 signed)
+                                        runRepositorySteps run (repositoryPublishSteps scratch)
     pure (either (Left . ("NVIDIA repository IO failure: " ++) . displayException) id result)
 
 runRepositorySteps ::

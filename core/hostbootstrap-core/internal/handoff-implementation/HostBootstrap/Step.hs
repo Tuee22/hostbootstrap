@@ -164,11 +164,11 @@ module HostBootstrap.Step (
 )
 where
 
+import Control.Exception (SomeException, displayException, try)
 import Data.Kind (Type)
 import Data.List (elemIndex, group, isPrefixOf, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import qualified Data.List.NonEmpty as NonEmpty
-import Control.Exception (SomeException, displayException, try)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
@@ -201,8 +201,12 @@ type StepAction =
     forall (scope :: Type) (planId :: Type).
     StepExecution scope planId -> IO StepObservation
 
--- | Pure descriptive preparation; the result does not authorize an effect.
-type EffectPreflight = HostConfig -> Either Text [(Text, Text, Text)]
+{- | Describe effects from the executing frame's resolved host configuration and
+the admitted node's ordered operation keys. The first key is the node's own
+operation. A declaration can refuse when the retained runtime evidence cannot
+identify the backend. The result grants no effect authority.
+-}
+type EffectPreflight = HostConfig -> NonEmpty Text -> Either Text [(Text, Text, Text)]
 
 {- | What one step's action observed about its own node.
 
@@ -534,8 +538,9 @@ declaresShareProbe description step =
 stepShareProbeDescriptions :: Step -> [ShareProbeDescription]
 stepShareProbeDescriptions = internalShareProbeDescriptions
 
--- | The guest alias path and its exact link target for one plan-owned share.
--- Both are guest paths; the target is the declaring share's guest path.
+{- | The guest alias path and its exact link target for one plan-owned share.
+Both are guest paths; the target is the declaring share's guest path.
+-}
 data AliasProbeDescription = AliasProbeDescription FilePath FilePath
     deriving (Eq, Show)
 
@@ -620,8 +625,9 @@ declaresEffectPreflight preflight step = case internalEffectPreflight step of
     Just _ -> error "a step declares at most one effect preflight"
 
 -- | An absent preflight is explicit; evaluating a present one grants no authority.
-stepEffectPreflight :: Step -> HostConfig -> Maybe (Either Text [(Text, Text, Text)])
-stepEffectPreflight step host = ($ host) <$> internalEffectPreflight step
+stepEffectPreflight :: Step -> HostConfig -> NonEmpty Text -> Maybe (Either Text [(Text, Text, Text)])
+stepEffectPreflight step host operations =
+    (\preflight -> preflight host operations) <$> internalEffectPreflight step
 
 -- | Attach the step's one recovery observer; a second is a construction conflict.
 observesRecoveryWith :: RecoveryObserver -> Step -> Step
@@ -1163,7 +1169,9 @@ mkStepPlan steps@(firstStep : remainingSteps)
                     | operationKeyText (stepOperationKey step) `notElem` ["project:deploy-object-store", "project:deploy-registry", "core:deploy-kind", "core:deploy-chart"] ->
                         Just (ClusterObjectProbeWithoutResource (stepIdentity step))
                     | not (validSharePath Posix.isAbsolute state)
-                        || not (dnsLabel cluster) || not (dnsLabel namespace) || not (dnsLabel name)
+                        || not (dnsLabel cluster)
+                        || not (dnsLabel namespace)
+                        || not (dnsLabel name)
                         || not (closedKind step (operationKeyText (stepOperationKey step)) kind namespace name) ->
                         Just (InvalidClusterObjectProbeDescription (stepIdentity step))
                     | otherwise -> Nothing
@@ -1181,16 +1189,19 @@ mkStepPlan steps@(firstStep : remainingSteps)
             _ -> False
         | otherwise = kind `elem` ["deployment", "statefulset"]
     dnsLabel value =
-        not (Text.null value) && Text.length value <= 63
+        not (Text.null value)
+            && Text.length value <= 63
             && Text.all (\character -> character `elem` ['a' .. 'z'] || character `elem` ['0' .. '9'] || character == '-') value
-            && Text.head value /= '-' && Text.last value /= '-'
+            && Text.head value /= '-'
+            && Text.last value /= '-'
     aliasProbeFailure =
         firstJust
             [ case (stepAliasProbeDescriptions step, stepShareProbeDescriptions step) of
                 ([], _) -> Nothing
                 ([AliasProbeDescription alias target], [ShareProbeDescription _ guest])
                     | not (validSharePath Posix.isAbsolute alias && validSharePath Posix.isAbsolute target)
-                        || target /= guest || alias == target ->
+                        || target /= guest
+                        || alias == target ->
                         Just (InvalidAliasProbeDescription (stepIdentity step))
                     | otherwise -> Nothing
                 ([_], _) -> Just (AliasProbeWithoutShare (stepIdentity step))

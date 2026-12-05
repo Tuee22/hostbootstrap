@@ -3,8 +3,8 @@
 module CoerceLifecycleProfileScope where
 
 import Data.Coerce (coerce)
-import HostBootstrap.ProjectScope (Production)
 import HostBootstrap.Lifecycle.Mode (LifecycleProfile)
+import HostBootstrap.ProjectScope (Production)
 
 data Project
 

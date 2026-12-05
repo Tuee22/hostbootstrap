@@ -9,15 +9,17 @@ root invocation, a real protected store on a real filesystem, and a real kernel
 lock for the exclusive branch. Nothing here mints a cursor, a receipt, or an
 activation by hand, because none of those has a public constructor.
 -}
-module RoleLifecycleSpec (tests, withRole, mutatingEffects, storeDraft) where
+module RoleLifecycleSpec (tests, withRole, mutatingEffects, storeDraft, runRoleReceiptKillProbe) where
 
-import Control.Exception (AsyncException (ThreadKilled), throwIO)
-import Control.Monad (forM_)
+import Control.Concurrent (forkIO, myThreadId, newEmptyMVar, putMVar, takeMVar, threadDelay, throwTo)
+import Control.Exception (AsyncException (ThreadKilled, UserInterrupt), SomeException, evaluate, throwIO, try)
+import Control.Monad (forM_, forever, join)
 import qualified Data.ByteString as ByteString
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (nub, sort)
+import Data.List (nub, sortOn)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TextEncoding
 import qualified Fixture
 import HostBootstrap.Activation
 import qualified HostBootstrap.Authority as Authority
@@ -26,14 +28,19 @@ import HostBootstrap.Protected (
     ProtectedError (ProtectedMalformedRecord),
     ProtectedSession,
     ProtectedStore,
+    mkRecordKey,
     openProtectedStore,
+    protectedRecordBytes,
     protectedStoreRoot,
+    readProtectedRecord,
     withProtectedEntry,
  )
 import HostBootstrap.RoleLifecycle
-import System.Directory (listDirectory)
+import System.Directory (doesPathExist, renameFile)
+import System.Environment (getExecutablePath)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
+import System.Process (spawnProcess, terminateProcess, waitForProcess)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
@@ -63,15 +70,22 @@ draftTests =
         case rolePlanDraft [request "listener" False, request "listener" False] of
             Left (RoleDraftInvalid _) -> pure ()
             other -> assertFailure ("expected a refusal, got " ++ show other)
-    , testCase "a resource name must be one plain line" $
-        case mkRoleResourceRequest "two\nlines" False of
-            Left (RoleDraftInvalid _) -> pure ()
+    , testCase "a resource name must be one plain line"
+        $ forM_
+            [ ("", "a role resource name must not be empty")
+            , ("a\0b", "a role resource name must be one plain line: a\0b")
+            , ("db\rrole exit", "a role resource name must be one plain line: db\rrole exit")
+            , ("a\x2028" <> "b", "a role resource name must be one plain line: a\x2028" <> "b")
+            , ("two\nlines", "a role resource name must be one plain line: two\nlines")
+            ]
+        $ \(name, message) -> case mkRoleResourceRequest name False of
+            Left (RoleDraftInvalid actual) -> actual @?= message
             other -> assertFailure ("expected a refusal, got " ++ show other)
     , testCase "the draft digest is length-prefixed, so a split cannot collide" $
         assertBool
             "two different splits of the same characters differ"
-            ( rolePlanDraftDigest (draftOf [request "ab" False, request "c" False])
-                /= rolePlanDraftDigest (draftOf [request "a" False, request "bc" False])
+            ( rolePlanDraftDigest (draftOf [request "xsharedy" False])
+                /= rolePlanDraftDigest (draftOf [request "x" False, request "y" False])
             )
     , testCase "the exclusive flag is part of the digest" $
         assertBool
@@ -409,7 +423,7 @@ admissionTests =
                                         ++ describePlan other
                                     )
                     other -> assertFailure ("expected a reservation, got " ++ describeAdmission other)
-    , testCase "the binding reports the signed role-plan digest, not a recomputed plan" $
+    , testCase "the binding reports the draft's role-plan digest and the manifest's plan digest" $
         withActivationFor servingEffects listenerDraft $ \store activation ->
             withVerifiedDraft activation listenerDraft $ \verified -> do
                 reserved <- entry store (\session -> withRoleLifecycleAdmission session activation verified)
@@ -418,8 +432,12 @@ admissionTests =
                         outcome <-
                             entry store $ \session ->
                                 withRuntimeRolePlan session activation verified admission $
-                                    \_ binding _ _ -> pure (rolePlanDigestBindingRolePlanDigest binding)
-                        outcome @?= Right (rolePlanDraftDigest listenerDraft)
+                                    \_ binding _ _ ->
+                                        pure
+                                            ( rolePlanDigestBindingRolePlanDigest binding
+                                            , rolePlanDigestBindingPlanDigest binding
+                                            )
+                        outcome @?= Right (rolePlanDraftDigest listenerDraft, "plan-1")
                     other -> assertFailure ("expected a reservation, got " ++ describeAdmission other)
     , testCase "a mutating ceiling yields the generation-lease requirement" $
         withActivationFor mutatingEffects storeDraft $ \store activation ->
@@ -466,10 +484,7 @@ effectRowTests =
                 Right authorization -> do
                     -- the authorization carries the DECLARED row, not the ceiling
                     authorizedEffects authorization @?= [NetworkListen]
-                    -- and the lease requirement follows the declaration: a role
-                    -- that declares no exclusive effect does not inherit its
-                    -- ceiling's lease
-                    authorizedLeaseRequirement authorization @?= NoExclusiveEffects
+                    -- the run's lease is the ceiling's, not the narrower row's
                     placementLeaseRequirement placement @?= RequiresGenerationLease
                 Left failure ->
                     assertFailure ("a narrower row was refused: " ++ roleLifecycleErrorMessage failure)
@@ -480,7 +495,7 @@ effectRowTests =
                 (WithEffect DurableStoreName (WithEffect NetworkListenName NoEffects)) of
                 Right authorization -> do
                     authorizedEffects authorization @?= [DurableStore, NetworkListen]
-                    authorizedLeaseRequirement authorization @?= RequiresGenerationLease
+                    placementLeaseRequirement placement @?= RequiresGenerationLease
                 Left failure ->
                     assertFailure ("the exact ceiling was refused: " ++ roleLifecycleErrorMessage failure)
     , testCase "a row outside the ceiling is refused, naming the service and the effect" $
@@ -499,7 +514,6 @@ effectRowTests =
             case authorizeServiceEffects placement NoEffects of
                 Right authorization -> do
                     authorizedEffects authorization @?= []
-                    authorizedLeaseRequirement authorization @?= NoExclusiveEffects
                 Left failure ->
                     assertFailure ("an empty row was refused: " ++ roleLifecycleErrorMessage failure)
     ]
@@ -519,18 +533,19 @@ engineTests =
         withRole mutatingEffects storeDraft $ \_ plan placement cursor ->
             withIndependentStore $ \other -> do
                 trace <- newIORef []
-                report <- runRoleLifecycle other plan placement cursor (tracingEngine trace)
+                report <- runRoleLifecycle other plan placement (placementLeaseRequirement placement) cursor (tracingEngine trace)
                 exitTurnedAtPhase report @?= Prereq
                 exitReason report @?= Just "the role plan belongs to a different protected store"
                 exitOwnedResources report @?= []
                 exitUnknownResources report @?= []
                 exitDrainFailures report @?= []
                 readIORef trace >>= (@?= [])
+                doesPathExist (protectedStoreRoot other </> "liveness") >>= (@?= False)
     , testCase "a prerequisite refusal turns at Prereq and acquires nothing" $
         withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
             trace <- newIORef []
             report <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine trace){enginePrereq = pure (PrereqRefused "no GPU present")}
             exitTurnedAtPhase report @?= Prereq
             exitReason report @?= Just "no GPU present"
@@ -541,7 +556,7 @@ engineTests =
         withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
             trace <- newIORef []
             report <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine trace){enginePrereq = ioError (userError "probe blew up")}
             exitTurnedAtPhase report @?= Prereq
             assertBool
@@ -551,7 +566,7 @@ engineTests =
     , testCase "the clean path acquires, probes, serves, then drains in order" $
         withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
             trace <- newIORef []
-            report <- runRoleLifecycle store plan placement cursor (tracingEngine trace)
+            report <- runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor (tracingEngine trace)
             assertBool
                 ("expected a clean exit: " ++ renderRoleExitReport report)
                 (roleExitReportOk report)
@@ -572,7 +587,7 @@ engineTests =
         withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
             trace <- newIORef []
             report <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine trace)
                         { engineAcquire = \required -> do
                             record trace ("acquire:" <> roleResourceName required)
@@ -594,7 +609,7 @@ engineTests =
         withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
             trace <- newIORef []
             report <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine trace)
                         { engineAcquire = \required -> do
                             record trace ("acquire:" <> roleResourceName required)
@@ -620,7 +635,7 @@ engineTests =
         withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
             trace <- newIORef []
             report <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine trace)
                         { engineAcquire = \required -> do
                             record trace ("acquire:" <> roleResourceName required)
@@ -634,7 +649,7 @@ engineTests =
         withRole servingEffects listenerDraft $ \store plan placement cursor -> do
             trace <- newIORef []
             report <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine trace){engineAcquire = \_ -> pure (error "delayed acquisition failure")}
             exitTurnedAtPhase report @?= Acquire
             exitUnknownResources report @?= []
@@ -643,7 +658,7 @@ engineTests =
         withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
             trace <- newIORef []
             report <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine trace)
                         { engineProbe = \required -> do
                             record trace ("probe:" <> roleResourceName required)
@@ -664,7 +679,7 @@ engineTests =
         withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
             trace <- newIORef []
             report <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine trace){engineServe = \_ -> ioError (userError "handler died")}
             exitTurnedAtPhase report @?= Serve
             assertBool
@@ -678,17 +693,75 @@ engineTests =
         withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
             trace <- newIORef []
             report <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine trace){engineServe = \_ -> pure (ServeShutdown "SIGTERM")}
             exitReason report @?= Just "shutdown: SIGTERM"
             assertBool "an orderly shutdown is a clean exit" (roleExitReportOk report)
             steps <- readIORef trace
             length [step | step <- steps, step == "release:listener"] @?= 1
+    , testCase "a lifecycle that reaches Exit cleanly leaves no durable receipt" $
+        withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
+            trace <- newIORef []
+            report <- runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor (tracingEngine trace)
+            roleExitReportOk report @?= True
+            receipts <- receiptsOf store plan placement
+            receipts @?= []
+    , testCase "a release that fails leaves exactly that resource's receipt, with the failure text" $
+        withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
+            trace <- newIORef []
+            report <-
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
+                    (tracingEngine trace)
+                        { engineRelease = \required ->
+                            pure (if roleResourceName required == "worker" then ReleaseFailed "stuck: worker" else Released)
+                        }
+            length (exitDrainFailures report) @?= 1
+            receipts <- receiptsOf store plan placement
+            map (\r -> (receiptRecordResource r, receiptRecordState r, receiptRecordFailure r)) receipts
+                @?= [("worker", "owned", "stuck: worker")]
+    , testCase "an acquisition that fails withdraws its receipt and keeps the earlier ones until they drain" $
+        withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
+            trace <- newIORef []
+            report <-
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
+                    (tracingEngine trace)
+                        { engineAcquire = \required ->
+                            pure (if roleResourceName required == "worker" then AcquireFailed "no worker" else Acquired)
+                        }
+            exitTurnedAtPhase report @?= Acquire
+            receipts <- receiptsOf store plan placement
+            receipts @?= []
+    , testCase "a hard-killed lifecycle leaves one owned receipt per acquisition, readable without its process" $
+        withSystemTempDirectory "hostbootstrap-role-receipt-kill" $ \directory -> do
+            executable <- getExecutablePath
+            let readyPath = directory </> "ready"
+            child <- spawnProcess executable ["--hostbootstrap-role-receipt-kill-probe", readyPath]
+            let waitReady :: Int -> IO ()
+                waitReady attempts = do
+                    present <- doesPathExist readyPath
+                    if present
+                        then pure ()
+                        else
+                            if attempts <= 0
+                                then terminateProcess child >> assertFailure "the child never reached its readiness probe"
+                                else threadDelay 100000 >> waitReady (attempts - 1)
+            waitReady 600
+            storeRoot <- readFile readyPath
+            terminateProcess child
+            _ <- waitForProcess child
+            opened <- openProtectedStore storeRoot
+            store <- either (assertFailure . show) pure opened
+            receipts <- roleReceiptSet store (rolePlanDraftDigest twoResourceDraft) "daemon-3" "accelerator"
+            records <- either (assertFailure . show) pure receipts
+            map (\r -> (receiptRecordResource r, receiptRecordState r, receiptRecordInstance r, receiptRecordFailure r)) (sortOn receiptRecordResource records)
+                @?= [ ("listener", "owned", "pod:pod-uid-1/0", "")
+                    , ("worker", "owned", "pod:pod-uid-1/0", "")
+                    ]
     , testCase "drain attempts every release and aggregates the failures" $
         withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
             trace <- newIORef []
             report <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine trace)
                         { engineRelease = \required -> do
                             record trace ("release:" <> roleResourceName required)
@@ -700,6 +773,142 @@ engineTests =
             assertBool
                 "the second release ran despite the first failing"
                 ("release:worker" `elem` steps)
+    , testCase "an asynchronous exception during Serve is an orderly shutdown" $
+        withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
+            trace <- newIORef []
+            entered <- newEmptyMVar
+            gate <- newEmptyMVar
+            _ <- forkIO (takeMVar entered >>= \thread -> throwTo thread UserInterrupt)
+            report <-
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
+                    (tracingEngine trace)
+                        { engineServe = \_ -> do
+                            myThreadId >>= putMVar entered
+                            () <- takeMVar gate
+                            pure ServeCompleted
+                        }
+            exitTurnedAtPhase report @?= Serve
+            assertBool
+                ("the reason begins with shutdown: " ++ show (exitReason report))
+                (maybe False (Text.isPrefixOf "shutdown: ") (exitReason report))
+            assertBool (renderRoleExitReport report) (roleExitReportOk report)
+            steps <- readIORef trace
+            assertBool "both were released" (["release:listener", "release:worker"] `isSuffixOfList` steps)
+    , testCase "a lazy failure detail is caught and drain still runs" $
+        withRole servingEffects listenerDraft $ \store plan placement cursor -> do
+            trace <- newIORef []
+            report <-
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
+                    (tracingEngine trace){engineAcquire = \_ -> pure (AcquireFailed (error "late detail"))}
+            outcome <- try (evaluate (Text.length (Text.pack (renderRoleExitReport report)) + fromEnum (roleExitReportOk report)))
+            case outcome of
+                Left (failure :: SomeException) -> assertFailure ("the report escaped with " ++ show failure)
+                Right _ -> pure ()
+            exitTurnedAtPhase report @?= Acquire
+            steps <- readIORef trace
+            assertBool "drain ran" ("prereq" `elem` steps)
+    , testCase "a throwing readiness probe releases every acquired resource" $
+        withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
+            trace <- newIORef []
+            report <-
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
+                    (tracingEngine trace){engineProbe = \_ -> ioError (userError "probe blew up")}
+            exitTurnedAtPhase report @?= Ready
+            assertBool "the report is not ok" (not (roleExitReportOk report))
+            steps <- readIORef trace
+            assertBool "both were released" (["release:listener", "release:worker"] `isSuffixOfList` steps)
+    , testCase "an unknown acquisition whose release fails stays unknown" $
+        withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
+            trace <- newIORef []
+            report <-
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
+                    (tracingEngine trace)
+                        { engineAcquire = \required ->
+                            pure (if roleResourceName required == "worker" then AcquireUnknown "no answer" else Acquired)
+                        , engineRelease = \required ->
+                            pure
+                                ( if roleResourceName required == "worker"
+                                    then ReleaseFailed "still there"
+                                    else Released
+                                )
+                        }
+            exitUnknownResources report @?= ["worker"]
+            assertBool
+                "a drain failure names worker"
+                (any (Text.isPrefixOf "worker") (exitDrainFailures report))
+            roleExitReportOk report @?= False
+    , testCase "an asynchronous exception delivered while acquire blocks names the unknown acquisition" $
+        withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
+            trace <- newIORef []
+            entered <- newEmptyMVar
+            gate <- newEmptyMVar
+            _ <- forkIO (takeMVar entered >>= \thread -> throwTo thread ThreadKilled)
+            report <-
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
+                    (tracingEngine trace)
+                        { engineAcquire = \required ->
+                            if roleResourceName required == "worker"
+                                then myThreadId >>= putMVar entered >> takeMVar gate >>= \() -> pure Acquired
+                                else pure Acquired
+                        }
+            exitTurnedAtPhase report @?= Acquire
+            assertBool
+                ("the reason names worker: " ++ show (exitReason report))
+                (maybe False (Text.isInfixOf "worker") (exitReason report))
+            steps <- readIORef trace
+            assertBool "drain ran" ("release:listener" `elem` steps)
+    , testCase "a completed run opens the admission, so a second admission is refused" $
+        withActivationFor servingEffects listenerDraft $ \store activation ->
+            withVerifiedDraft activation listenerDraft $ \verified -> do
+                reserved <- entry store (\session -> withRoleLifecycleAdmission session activation verified)
+                case reserved of
+                    RoleAdmissionReserved admission -> do
+                        opened <-
+                            entry store $ \session ->
+                                withRuntimeRolePlan session activation verified admission $
+                                    \plan _ placement cursor -> pure (plan `seq` runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor)
+                        run <- either (assertFailure . roleLifecycleErrorMessage) pure opened
+                        trace <- newIORef []
+                        report <- run (tracingEngine trace)
+                        assertBool (renderRoleExitReport report) (roleExitReportOk report)
+                        second <- entry store (\session -> withRoleLifecycleAdmission session activation verified)
+                        case second of
+                            RoleAdmissionRefused detail ->
+                                assertBool "the refusal names the opened admission" ("already opened" `Text.isInfixOf` detail)
+                            other -> assertFailure ("expected a refusal, got " ++ describeAdmission other)
+                        stored <-
+                            entry store $ \session -> do
+                                key <- either (assertFailure . show) pure (mkRecordKey (reservedRoleAdmissionKey admission))
+                                readProtectedRecord session key
+                        fmap (TextEncoding.decodeUtf8Lenient . protectedRecordBytes) (either (const Nothing) id stored)
+                            @?= Just ("opened " <> rolePlanDraftDigest listenerDraft)
+                    other -> assertFailure ("expected a reservation, got " ++ describeAdmission other)
+    , testCase "two reopeners of one Consumed row: exactly one runs" $
+        withActivationFor servingEffects listenerDraft $ \store activation ->
+            withVerifiedDraft activation listenerDraft $ \verified -> do
+                reserved <- entry store (\session -> withRoleLifecycleAdmission session activation verified)
+                case reserved of
+                    RoleAdmissionReserved admission -> do
+                        -- The consume's cursor is discarded unused, as after a lost acknowledgement.
+                        discarded <-
+                            entry store $ \session ->
+                                withRuntimeRolePlan session activation verified admission $ \_ _ _ _ -> pure ()
+                        either (assertFailure . roleLifecycleErrorMessage) pure discarded
+                        let reopen =
+                                entry store $ \session ->
+                                    resumeRuntimeRolePlanOpen session activation verified $
+                                        \plan _ placement cursor -> pure (runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor)
+                        first <- reopen >>= either (assertFailure . roleLifecycleErrorMessage) pure
+                        second <- reopen >>= either (assertFailure . roleLifecycleErrorMessage) pure
+                        firstTrace <- newIORef []
+                        firstReport <- first (tracingEngine firstTrace)
+                        assertBool (renderRoleExitReport firstReport) (roleExitReportOk firstReport)
+                        secondTrace <- newIORef []
+                        secondReport <- second (tracingEngine secondTrace)
+                        exitTurnedAtPhase secondReport @?= Prereq
+                        exitReason secondReport @?= Just "the lifecycle admission was already opened"
+                        readIORef secondTrace >>= (@?= [])
+                    other -> assertFailure ("expected a reservation, got " ++ describeAdmission other)
     , testCase "the one-use cursor refuses a second run before it acquires anything" $
         withRole mutatingEffects storeDraft $ \store plan placement cursor -> do
             placementLeaseRequirement placement @?= RequiresGenerationLease
@@ -707,12 +916,12 @@ engineTests =
             inner <- newIORef []
             peer <- newIORef Nothing
             _ <-
-                runRoleLifecycle store plan placement cursor $
+                runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
                     (tracingEngine outer)
                         { engineServe = \_ -> do
                             -- A second instance of the same role, started while
                             -- this one is live and holding the lease.
-                            report <- runRoleLifecycle store plan placement cursor (tracingEngine inner)
+                            report <- runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor (tracingEngine inner)
                             writeIORef peer (Just report)
                             pure ServeCompleted
                         }
@@ -726,7 +935,33 @@ engineTests =
                         "the refusal states its cause"
                         (maybe False (Text.isInfixOf "cursor was already consumed") (exitReason report))
             readIORef inner >>= (@?= [])
+    , testCase "an exclusive run advances the durable fence generation before Prereq" $
+        withRole mutatingEffects storeDraft $ \store plan placement cursor -> do
+            let service = placementService placement
+                frame = rolePlanFrame plan
+            roleFenceGeneration store service frame >>= (@?= Right Nothing)
+            seen <- newIORef []
+            trace <- newIORef []
+            report <-
+                runRoleLifecycle store plan placement RequiresGenerationLease cursor $
+                    (tracingEngine trace)
+                        { enginePrereq = do
+                            generation <- roleFenceGeneration store service frame
+                            modifyIORef' seen (generation :)
+                            pure PrereqSatisfied
+                        }
+            assertBool (renderRoleExitReport report) (roleExitReportOk report)
+            readIORef seen >>= (@?= [Right (Just 1)])
+            roleFenceGeneration store service frame >>= (@?= Right (Just 1))
+    , testCase "a non-exclusive run neither advances nor creates the fence" $
+        withRole mutatingEffects storeDraft $ \store plan placement cursor -> do
+            trace <- newIORef []
+            report <- runRoleLifecycle store plan placement NoExclusiveEffects cursor (tracingEngine trace)
+            assertBool (renderRoleExitReport report) (roleExitReportOk report)
+            roleFenceGeneration store (placementService placement) (rolePlanFrame plan) >>= (@?= Right Nothing)
     , testCase "a distinct live exclusive instance is refused before acquisition" $ withBaseMeasurement $ \baseMeasurement -> do
+        -- Each lifecycle opens its own store entry, so both run after the admission entry closes.
+        pending <- newIORef (pure ())
         peerInstance <- either (assertFailure . activationErrorMessage) pure (kubernetesInstance "pod-uid-2" 0)
         let manifestInput =
                 baseManifestInput
@@ -748,15 +983,15 @@ engineTests =
                                     (RoleAdmissionReserved outerAdmission, RoleAdmissionReserved peerAdmission) ->
                                         do
                                             outerOpened <- withRuntimeRolePlan session outerActivation outerDraft outerAdmission $ \outerPlan _ outerPlacement outerCursor -> do
-                                                peerOpened <- withRuntimeRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> do
+                                                peerOpened <- withRuntimeRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> writeIORef pending $ do
                                                     peer <- newIORef Nothing
                                                     outerTrace <- newIORef []
                                                     outerReport <-
-                                                        runRoleLifecycle store outerPlan outerPlacement outerCursor $
+                                                        runRoleLifecycle store outerPlan outerPlacement (placementLeaseRequirement outerPlacement) outerCursor $
                                                             (tracingEngine outerTrace)
                                                                 { engineServe = \_ -> do
                                                                     peerTrace <- newIORef []
-                                                                    report <- runRoleLifecycle store peerPlan peerPlacement peerCursor (tracingEngine peerTrace)
+                                                                    report <- runRoleLifecycle store peerPlan peerPlacement (placementLeaseRequirement peerPlacement) peerCursor (tracingEngine peerTrace)
                                                                     writeIORef peer (Just (report, peerTrace))
                                                                     pure ServeCompleted
                                                                 }
@@ -772,27 +1007,79 @@ engineTests =
                                     other -> assertFailure ("could not reserve both instances: " <> show (describeAdmission (fst other), describeAdmission (snd other)))
                     either (assertFailure . activationErrorMessage) pure peerVerified
             either (assertFailure . activationErrorMessage) pure outerVerified
+            join (readIORef pending)
+    , testCase "a peer whose requirement is NoExclusiveEffects takes no lease and runs beside the live holder" $ withBaseMeasurement $ \baseMeasurement -> do
+        -- Each lifecycle opens its own store entry, so both run after the admission entry closes.
+        pending <- newIORef (pure ())
+        peerInstance <- either (assertFailure . activationErrorMessage) pure (kubernetesInstance "pod-uid-2" 0)
+        let manifestInput =
+                baseManifestInput
+                    { manifestInputPermittedEffects = mutatingEffects
+                    , manifestInputRolePlanDigest = rolePlanDraftDigest storeDraft
+                    }
+            peerMeasurement = baseMeasurement{measuredInstance = peerInstance}
+        manifest <- either (assertFailure . activationErrorMessage) pure (activationManifest manifestInput)
+        withBroker manifest $ \broker store key -> do
+            grant <- either (assertFailure . activationErrorMessage) pure =<< signActivationManifest broker manifest
+            outerVerified <- verifyRuntimeRoleActivation key store (selectedActivationManifest manifest) (receivedActivationManifest manifest) grant baseMeasurement $ \outerActivation ->
+                withVerifiedDraft outerActivation storeDraft $ \outerDraft -> do
+                    peerVerified <- verifyRuntimeRoleActivation key store (selectedActivationManifest manifest) (receivedActivationManifest manifest) grant peerMeasurement $ \peerActivation ->
+                        withVerifiedDraft peerActivation storeDraft $ \peerDraft ->
+                            entry store $ \session -> do
+                                outerReserved <- withRoleLifecycleAdmission session outerActivation outerDraft
+                                peerReserved <- withRoleLifecycleAdmission session peerActivation peerDraft
+                                case (outerReserved, peerReserved) of
+                                    (RoleAdmissionReserved outerAdmission, RoleAdmissionReserved peerAdmission) ->
+                                        do
+                                            outerOpened <- withRuntimeRolePlan session outerActivation outerDraft outerAdmission $ \outerPlan _ outerPlacement outerCursor -> do
+                                                peerOpened <- withRuntimeRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> writeIORef pending $ do
+                                                    peer <- newIORef Nothing
+                                                    outerTrace <- newIORef []
+                                                    outerReport <-
+                                                        runRoleLifecycle store outerPlan outerPlacement (placementLeaseRequirement outerPlacement) outerCursor $
+                                                            (tracingEngine outerTrace)
+                                                                { engineServe = \_ -> do
+                                                                    peerTrace <- newIORef []
+                                                                    report <- runRoleLifecycle store peerPlan peerPlacement NoExclusiveEffects peerCursor (tracingEngine peerTrace)
+                                                                    writeIORef peer (Just (report, peerTrace))
+                                                                    pure ServeCompleted
+                                                                }
+                                                    observed <- readIORef peer
+                                                    case observed of
+                                                        Nothing -> assertFailure ("the distinct peer never ran: " <> renderRoleExitReport outerReport)
+                                                        Just (report, peerTrace) -> do
+                                                            assertBool (renderRoleExitReport report) (roleExitReportOk report)
+                                                            readIORef peerTrace >>= \steps -> assertBool "the peer acquired without the lease" ("acquire:store" `elem` steps)
+                                                either (assertFailure . roleLifecycleErrorMessage) pure peerOpened
+                                            either (assertFailure . roleLifecycleErrorMessage) pure outerOpened
+                                    other -> assertFailure ("could not reserve both instances: " <> show (describeAdmission (fst other), describeAdmission (snd other)))
+                    either (assertFailure . activationErrorMessage) pure peerVerified
+            either (assertFailure . activationErrorMessage) pure outerVerified
+            join (readIORef pending)
     , testCase "case variants hold independent exclusive role leases" $
         roleLeasePairCase ("Build", "frame") ("build", "frame")
     , testCase "literal underscores and escaped capitals hold independent role leases" $
         roleLeasePairCase ("a_b", "frame") ("aB", "frame")
     , testCase "service and frame tuple boundaries cannot collide" $
         roleLeasePairCase ("a.b", "c") ("a", "b.c")
-    , testCase "invalid role lease names refuse before callbacks or record changes" $
-        mapM_ roleLeaseRefusalCase
-            [ ("a/b", "frame")
+    , testCase "a service name of any length or punctuation still takes a fixed-length lease" $
+        mapM_
+            roleLeaseTakenCase
+            [ (Text.replicate 300 "s", "frame")
+            , ("a/b", "frame")
             , ("a:b", "frame")
-            , (".service", "frame")
             , ("service", "frame/child")
             , ("service", Text.replicate 110 "B")
             ]
     ]
 
--- | Both plans are genuinely signed and admitted in one store. The second
--- lifecycle runs while the first holds its kernel lease, so an aliased name
--- fails at the real exclusion rather than passing through sequential releases.
+{- | Both plans are genuinely signed and admitted in one store. The second
+lifecycle runs while the first holds its kernel lease, so an aliased name
+fails at the real exclusion rather than passing through sequential releases.
+-}
 roleLeasePairCase :: (Text, Text) -> (Text, Text) -> IO ()
 roleLeasePairCase (firstService, firstFrame) (secondService, secondFrame) = withBaseMeasurement $ \baseMeasurement -> do
+    pending <- newIORef (pure ())
     peerInstance <- either (assertFailure . activationErrorMessage) pure (kubernetesInstance "pod-uid-2" 0)
     let manifestInput service frame =
             baseManifestInput
@@ -817,15 +1104,15 @@ roleLeasePairCase (firstService, firstFrame) (secondService, secondFrame) = with
                             case (outerReserved, peerReserved) of
                                 (RoleAdmissionReserved outerAdmission, RoleAdmissionReserved peerAdmission) -> do
                                     outerOpened <- withRuntimeRolePlan session outerActivation outerDraft outerAdmission $ \outerPlan _ outerPlacement outerCursor -> do
-                                        peerOpened <- withRuntimeRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> do
+                                        peerOpened <- withRuntimeRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> writeIORef pending $ do
                                             peer <- newIORef Nothing
                                             outerTrace <- newIORef []
                                             outerReport <-
-                                                runRoleLifecycle store outerPlan outerPlacement outerCursor $
+                                                runRoleLifecycle store outerPlan outerPlacement (placementLeaseRequirement outerPlacement) outerCursor $
                                                     (tracingEngine outerTrace)
                                                         { engineServe = \_ -> do
                                                             peerTrace <- newIORef []
-                                                            report <- runRoleLifecycle store peerPlan peerPlacement peerCursor (tracingEngine peerTrace)
+                                                            report <- runRoleLifecycle store peerPlan peerPlacement (placementLeaseRequirement peerPlacement) peerCursor (tracingEngine peerTrace)
                                                             steps <- readIORef peerTrace
                                                             writeIORef peer (Just (report, steps))
                                                             pure ServeCompleted
@@ -842,24 +1129,43 @@ roleLeasePairCase (firstService, firstFrame) (secondService, secondFrame) = with
                                 other -> assertFailure ("could not reserve both identities: " <> show (describeAdmission (fst other), describeAdmission (snd other)))
                 either (assertFailure . activationErrorMessage) pure peerVerified
         either (assertFailure . activationErrorMessage) pure outerVerified
+        join (readIORef pending)
 
-roleLeaseRefusalCase :: (Text, Text) -> IO ()
-roleLeaseRefusalCase (service, frame) =
+roleLeaseTakenCase :: (Text, Text) -> IO ()
+roleLeaseTakenCase (service, frame) =
     withRoleFrom baseManifestInput{manifestInputService = service, manifestInputFrame = frame} mutatingEffects storeDraft $ \store plan placement cursor -> do
-        before <- recordBytes store
         trace <- newIORef []
-        report <- runRoleLifecycle store plan placement cursor (tracingEngine trace)
-        exitTurnedAtPhase report @?= Prereq
-        exitOwnedResources report @?= []
-        exitUnknownResources report @?= []
-        assertBool "the typed lease refusal remains visible" (maybe False (Text.isInfixOf "exclusive generation lease") (exitReason report))
-        readIORef trace >>= (@?= [])
-        recordBytes store >>= (@?= before)
-  where
-    recordBytes store = do
-        let directory = protectedStoreRoot store </> "records"
-        files <- sort <$> listDirectory directory
-        mapM (\name -> (,) name <$> ByteString.readFile (directory </> name)) files
+        report <- runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor (tracingEngine trace)
+        assertBool (renderRoleExitReport report) (roleExitReportOk report)
+        steps <- readIORef trace
+        assertBool "the lease was taken, so the role acquired" ("acquire:store" `elem` steps)
+
+-- | The durable receipts of the plan's digest, frame, and service.
+receiptsOf ::
+    ProtectedStore ->
+    RolePlan scope specDigest planId configId secretDigest frame revision instanceId ->
+    VerifiedServicePlacement scope specDigest planId frame revision instanceId service permittedEffects ->
+    IO [RoleReceiptRecord]
+receiptsOf store plan placement = do
+    receipts <- roleReceiptSet store (rolePlanDraftDigest twoResourceDraft) (rolePlanFrame plan) (placementService placement)
+    either (assertFailure . show) pure receipts
+
+{- | The child of the hard-kill case: it acquires both resources, announces its store root at the readiness probe,
+and blocks there until its parent terminates it, so Drain never runs.
+-}
+runRoleReceiptKillProbe :: FilePath -> IO ()
+runRoleReceiptKillProbe readyPath =
+    withRole servingEffects twoResourceDraft $ \store plan placement cursor -> do
+        trace <- newIORef []
+        _ <-
+            runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor $
+                (tracingEngine trace)
+                    { engineProbe = \_ -> do
+                        writeFile (readyPath <> ".tmp") (protectedStoreRoot store)
+                        renameFile (readyPath <> ".tmp") readyPath
+                        forever (threadDelay 1000000)
+                    }
+        pure ()
 
 -- ---------------------------------------------------------------------------
 -- Engine fixtures
@@ -938,11 +1244,13 @@ withActivationFrom ::
     ) ->
     IO result
 withActivationFrom base effects draft use = withBaseMeasurement $ \baseMeasurement -> do
-    manifest <- either (assertFailure . activationErrorMessage) pure $
-        activationManifest base
-            { manifestInputPermittedEffects = effects
-            , manifestInputRolePlanDigest = rolePlanDraftDigest draft
-            }
+    manifest <-
+        either (assertFailure . activationErrorMessage) pure $
+            activationManifest
+                base
+                    { manifestInputPermittedEffects = effects
+                    , manifestInputRolePlanDigest = rolePlanDraftDigest draft
+                    }
     withBroker manifest $ \broker store key -> do
         signed <- signActivationManifest broker manifest
         case signed of
@@ -1041,11 +1349,13 @@ withRoleFrom manifest effects draft use =
             reserved <- entry store (\session -> withRoleLifecycleAdmission session activation verified)
             case reserved of
                 RoleAdmissionReserved admission -> do
+                    -- The lifecycle opens its own store entry, so it runs after this one closes.
                     opened <-
                         entry store $ \session ->
                             withRuntimeRolePlan session activation verified admission $
-                                \plan _binding placement cursor -> use store plan placement cursor
-                    either (assertFailure . roleLifecycleErrorMessage) pure opened
+                                \plan _binding placement cursor -> pure (use store plan placement cursor)
+                    run <- either (assertFailure . roleLifecycleErrorMessage) pure opened
+                    run
                 other -> assertFailure ("expected a reservation, got " ++ describeAdmission other)
 
 -- | Run one protected transaction, failing the test on a store error.
@@ -1077,12 +1387,13 @@ baseManifestInput =
 withBaseMeasurement :: (RuntimeMeasurement -> IO result) -> IO result
 withBaseMeasurement use = do
     instance' <- either (assertFailure . activationErrorMessage) pure (kubernetesInstance "pod-uid-1" 0)
-    use RuntimeMeasurement
-        { measuredBinaryDigest = "binary-1"
-        , measuredConfigDigest = "config-1"
-        , measuredSecretDigest = activationSecretDigestFromBytes baseSecretBundle
-        , measuredInstance = instance'
-        }
+    use
+        RuntimeMeasurement
+            { measuredBinaryDigest = "binary-1"
+            , measuredConfigDigest = "config-1"
+            , measuredSecretDigest = activationSecretDigestFromBytes baseSecretBundle
+            , measuredInstance = instance'
+            }
 
 -- | A real root invocation, a real activation broker, and its installed key.
 withBroker ::
@@ -1167,11 +1478,13 @@ isSuffixOfList needle haystack = needle == drop (length haystack - length needle
 
 instanceKeyVectorCase :: IO ()
 instanceKeyVectorCase = withBaseMeasurement $ \baseMeasurement -> do
-    manifest <- either (assertFailure . activationErrorMessage) pure $
-        activationManifest baseManifestInput
-            { manifestInputPermittedEffects = servingEffects
-            , manifestInputRolePlanDigest = rolePlanDraftDigest listenerDraft
-            }
+    manifest <-
+        either (assertFailure . activationErrorMessage) pure $
+            activationManifest
+                baseManifestInput
+                    { manifestInputPermittedEffects = servingEffects
+                    , manifestInputRolePlanDigest = rolePlanDraftDigest listenerDraft
+                    }
     withBroker manifest $ \broker store key -> do
         grant <- either (assertFailure . activationErrorMessage) pure =<< signActivationManifest broker manifest
         forM_
@@ -1180,7 +1493,8 @@ instanceKeyVectorCase = withBaseMeasurement $ \baseMeasurement -> do
             , (kubernetesInstance "pod-uid-1" maxBound, "role-admission.0fd889cc79099500ab88db64379aac07db17fa8ddd5f25939c5bd47e5a76e3e2")
             , (hostServiceInstance "nonce/a", "role-admission.f3840c3c6261df4d313e9114e932025daa516277cc13641615ff74f239922788")
             , (hostServiceInstance "noncea", "role-admission.ad9e0b94308c584a66243f32af96b10bad860bf24667fed63239e5d6f0611b4c")
-            ] $ \(produced, expectedKey) -> do
+            ]
+            $ \(produced, expectedKey) -> do
                 instance' <- either (assertFailure . activationErrorMessage) pure produced
                 let measurement = baseMeasurement{measuredInstance = instance'}
                 observed <- reserveAdmissionKey store key manifest grant measurement listenerDraft

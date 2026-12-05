@@ -276,19 +276,21 @@ withDetachedChild launch body = mask $ \restore -> do
                 Left err -> pure (Left (DetachedOutputSinkUnavailable sinkPath (show err)))
                 Right sink -> do
                     ( do
-                        nullIn <- try (openFile nullDevicePath ReadMode) :: IO (Either IOException Handle)
-                        case nullIn of
-                            Left err -> do
-                                closeQuietly sink
-                                pure (Left (DetachedNullDeviceUnavailable nullDevicePath (show err)))
-                            Right stdinHandle -> spawn restore stdinHandle sink
-                        ) `onException` closeQuietly sink
+                            nullIn <- try (openFile nullDevicePath ReadMode) :: IO (Either IOException Handle)
+                            case nullIn of
+                                Left err -> do
+                                    closeQuietly sink
+                                    pure (Left (DetachedNullDeviceUnavailable nullDevicePath (show err)))
+                                Right stdinHandle -> spawn restore stdinHandle sink
+                        )
+                        `onException` closeQuietly sink
   where
     spawn restore stdinHandle sink = do
         let closeHandles = closeQuietly stdinHandle `finally` closeQuietly sink
         spawned <-
-            (try (createProcess (detachedProcess launch stdinHandle sink)) ::
-                IO (Either IOException (Maybe Handle, Maybe Handle, Maybe Handle, ProcessHandle)))
+            ( try (createProcess (detachedProcess launch stdinHandle sink)) ::
+                IO (Either IOException (Maybe Handle, Maybe Handle, Maybe Handle, ProcessHandle))
+            )
                 `onException` closeHandles
         -- 'createProcess' closes the handles it was handed through @UseHandle@;
         -- closing them again is a no-op and keeps the failure path symmetric.

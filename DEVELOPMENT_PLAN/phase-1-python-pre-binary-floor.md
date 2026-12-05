@@ -6,9 +6,9 @@
 **Gate**: `poetry run python -m hostbootstrap.check_code` and
 `poetry run python -m hostbootstrap.test_all` from the repository root
 **Gate kind**: deferred
-**Gate evidence**: 2026-11-09 ; native Windows 11 Pro 10.0.26300 x86_64 gate host, Python 3.14.3 and Poetry 2.4.1 ;
-`poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the repository root (379 tests, coverage 100%) ; pass ;
-covers 11c38c13a347ec155963e2b850bea740ad408d834e13194014afd0a8f5a0e604
+**Gate evidence**: 2026-12-03 ; native Ubuntu x86_64 gate host (Linux 7.0.0-44-generic), Python 3.12 and Poetry from the repository environment ;
+`poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the repository root (coverage 100%) ; pass ;
+covers 542da48355ed8fa29dd3c8f7a41c1cdd97f377a4e2bcf2bf80e0634246b98cb5
 **Evidence covers**: `hostbootstrap` `tests` `pyproject.toml`
 
 > **Purpose**: Assert the irreducible host floor, prepare the native Haskell toolchain, build the project
@@ -624,6 +624,33 @@ The actual canonical `HostBootstrap.Digest.measurePathSetDigest` implementation 
 It returns `c33f06841c3edd8851d3e6fcfc0f15ac1691ee5e9e668ffb2e088cc3614e1c96` in 4.090131 wall seconds,
 exit 0, with both source copies unchanged. No digest algorithm is reimplemented. This refresh closes
 evidence expiry and preserves the production-consumer guard.
+
+#### Remaining Work
+
+None.
+
+### Sprint 1.12: Refresh evidence after the repository-wide formatter pass [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Restore the completion evidence that the formatter skip-list edit to `hostbootstrap/cli.py` on 2026-12-03 expired,
+a path in this phase's `**Evidence covers**` set. This is evidence expiry under § C, not a design-error reopening.
+
+#### Deliverables
+
+- Rerun `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` and
+  re-record `**Gate evidence**` with the new `**Evidence covers**` digest.
+
+#### Validation
+
+On 2026-12-03 `poetry run python -m hostbootstrap.check_code` passed (ruff, black, mypy over 12 source files) and
+`poetry run python -m hostbootstrap.test_all` passed 384 tests at 100% coverage. The `**Gate evidence**` row carries the
+new `**Evidence covers**` digest.
 
 #### Remaining Work
 

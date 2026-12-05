@@ -731,14 +731,15 @@ nextTeardownWork forest@(TeardownForest (TeardownPlan verb _ digest frame _ _) n
     case firstJust [searchAll FreshWork [] nodes, searchAll RetryWork [] nodes] of
         Just (path, node, preDescent) ->
             ProgressWork (TeardownAuthorizationPoint forest path node preDescent)
-        Nothing | null (teardownForestOutstanding forest) ->
-            ProgressCompleted
-                ( CompletedTeardownForest
-                    verb
-                    digest
-                    frame
-                    (terminalObservations nodes)
-                )
+        Nothing
+            | null (teardownForestOutstanding forest) ->
+                ProgressCompleted
+                    ( CompletedTeardownForest
+                        verb
+                        digest
+                        frame
+                        (terminalObservations nodes)
+                    )
         Nothing -> error "teardown scheduler has outstanding work but no schedulable node"
   where
     settledKeys = map fst (terminalObservations nodes)

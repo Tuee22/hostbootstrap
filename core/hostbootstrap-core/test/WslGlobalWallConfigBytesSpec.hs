@@ -218,7 +218,8 @@ tests =
         , testCase "both UTF-16 decoders refuse odd payloads, NUL, invalid surrogates and lone CR" $ do
             spec <- expectRight (mkManagedWslConfigSpec managedBody)
             forM_ [utf16LittleEndianUnits, utf16BigEndianUnits] $ \encode -> do
-                assertLeftKind isInvalidBytes
+                assertLeftKind
+                    isInvalidBytes
                     (mergeManagedWslConfig (encode [] <> ByteString.singleton 0x61) spec)
                 forM_ [[0x61, 0x0000], [0xD800, 0x61], [0xDC00], [0x000D]] $ \units ->
                     assertLeftKind isInvalidBytes (mergeManagedWslConfig (encode units) spec)

@@ -136,54 +136,62 @@ placementCases =
                 shellVMArgsAt placement checkedLima arguments @?= limaArguments
                 wslExecArgsAt placement "wsl-vm" arguments @?= wslArguments
            | (label, placement, incusArguments, limaArguments, wslArguments) <-
-                [ ( "no workdir, interactivity, or elevation flags"
-                  , VMPlacement Nothing False False
-                  , ["exec", "incus-vm", "--", "probe", "a&b;$c"]
-                  , ["shell", "lima-vm", "--", "probe", "a&b;$c"]
-                  , ["-d", "wsl-vm", "--exec", "probe", "a&b;$c"]
-                  )
-                , ( "a workdir adds only its provider's workdir arguments"
-                  , VMPlacement (Just "/work") False False
-                  , ["exec", "incus-vm", "--cwd", "/work", "--", "probe", "a&b;$c"]
-                  , ["shell", "--workdir", "/work", "lima-vm", "--", "probe", "a&b;$c"]
-                  , ["-d", "wsl-vm", "--cd", "/work", "--exec", "probe", "a&b;$c"]
-                  )
-                , ( "noninteractive without elevation does not introduce sudo"
-                  , VMPlacement Nothing True False
-                  , ["exec", "incus-vm", "-T", "--", "probe", "a&b;$c"]
-                  , ["shell", "lima-vm", "--", "probe", "a&b;$c"]
-                  , ["-d", "wsl-vm", "--exec", "probe", "a&b;$c"]
-                  )
-                , ( "elevation without noninteractive uses sudo without -n"
-                  , VMPlacement Nothing False True
-                  , ["exec", "incus-vm", "--", "probe", "a&b;$c"]
-                  , ["shell", "lima-vm", "--", "sudo", "-H", "probe", "a&b;$c"]
-                  , ["-d", "wsl-vm", "--exec", "sudo", "-H", "probe", "a&b;$c"]
-                  )
-                , ( "workdir and noninteractive remain independent of elevation"
-                  , VMPlacement (Just "/work") True False
-                  , ["exec", "incus-vm", "--cwd", "/work", "-T", "--", "probe", "a&b;$c"]
-                  , ["shell", "--workdir", "/work", "lima-vm", "--", "probe", "a&b;$c"]
-                  , ["-d", "wsl-vm", "--cd", "/work", "--exec", "probe", "a&b;$c"]
-                  )
-                , ( "workdir and elevation do not imply noninteractive"
-                  , VMPlacement (Just "/work") False True
-                  , ["exec", "incus-vm", "--cwd", "/work", "--", "probe", "a&b;$c"]
-                  , ["shell", "--workdir", "/work", "lima-vm", "--", "sudo", "-H", "probe", "a&b;$c"]
-                  , ["-d", "wsl-vm", "--cd", "/work", "--exec", "sudo", "-H", "probe", "a&b;$c"]
-                  )
-                , ( "noninteractive elevation does not imply a workdir"
-                  , VMPlacement Nothing True True
-                  , ["exec", "incus-vm", "-T", "--", "probe", "a&b;$c"]
-                  , ["shell", "lima-vm", "--", "sudo", "-n", "-H", "probe", "a&b;$c"]
-                  , ["-d", "wsl-vm", "--exec", "sudo", "-n", "-H", "probe", "a&b;$c"]
-                  )
-                , ( "workdir, noninteractive, and elevation combine in fixed order"
-                  , VMPlacement (Just "/work") True True
-                  , ["exec", "incus-vm", "--cwd", "/work", "-T", "--", "probe", "a&b;$c"]
-                  , ["shell", "--workdir", "/work", "lima-vm", "--", "sudo", "-n", "-H", "probe", "a&b;$c"]
-                  , ["-d", "wsl-vm", "--cd", "/work", "--exec", "sudo", "-n", "-H", "probe", "a&b;$c"]
-                  )
+                [
+                    ( "no workdir, interactivity, or elevation flags"
+                    , VMPlacement Nothing False False
+                    , ["exec", "incus-vm", "--", "probe", "a&b;$c"]
+                    , ["shell", "lima-vm", "--", "probe", "a&b;$c"]
+                    , ["-d", "wsl-vm", "--exec", "probe", "a&b;$c"]
+                    )
+                ,
+                    ( "a workdir adds only its provider's workdir arguments"
+                    , VMPlacement (Just "/work") False False
+                    , ["exec", "incus-vm", "--cwd", "/work", "--", "probe", "a&b;$c"]
+                    , ["shell", "--workdir", "/work", "lima-vm", "--", "probe", "a&b;$c"]
+                    , ["-d", "wsl-vm", "--cd", "/work", "--exec", "probe", "a&b;$c"]
+                    )
+                ,
+                    ( "noninteractive without elevation does not introduce sudo"
+                    , VMPlacement Nothing True False
+                    , ["exec", "incus-vm", "-T", "--", "probe", "a&b;$c"]
+                    , ["shell", "lima-vm", "--", "probe", "a&b;$c"]
+                    , ["-d", "wsl-vm", "--exec", "probe", "a&b;$c"]
+                    )
+                ,
+                    ( "elevation without noninteractive uses sudo without -n"
+                    , VMPlacement Nothing False True
+                    , ["exec", "incus-vm", "--", "probe", "a&b;$c"]
+                    , ["shell", "lima-vm", "--", "sudo", "-H", "probe", "a&b;$c"]
+                    , ["-d", "wsl-vm", "--exec", "sudo", "-H", "probe", "a&b;$c"]
+                    )
+                ,
+                    ( "workdir and noninteractive remain independent of elevation"
+                    , VMPlacement (Just "/work") True False
+                    , ["exec", "incus-vm", "--cwd", "/work", "-T", "--", "probe", "a&b;$c"]
+                    , ["shell", "--workdir", "/work", "lima-vm", "--", "probe", "a&b;$c"]
+                    , ["-d", "wsl-vm", "--cd", "/work", "--exec", "probe", "a&b;$c"]
+                    )
+                ,
+                    ( "workdir and elevation do not imply noninteractive"
+                    , VMPlacement (Just "/work") False True
+                    , ["exec", "incus-vm", "--cwd", "/work", "--", "probe", "a&b;$c"]
+                    , ["shell", "--workdir", "/work", "lima-vm", "--", "sudo", "-H", "probe", "a&b;$c"]
+                    , ["-d", "wsl-vm", "--cd", "/work", "--exec", "sudo", "-H", "probe", "a&b;$c"]
+                    )
+                ,
+                    ( "noninteractive elevation does not imply a workdir"
+                    , VMPlacement Nothing True True
+                    , ["exec", "incus-vm", "-T", "--", "probe", "a&b;$c"]
+                    , ["shell", "lima-vm", "--", "sudo", "-n", "-H", "probe", "a&b;$c"]
+                    , ["-d", "wsl-vm", "--exec", "sudo", "-n", "-H", "probe", "a&b;$c"]
+                    )
+                ,
+                    ( "workdir, noninteractive, and elevation combine in fixed order"
+                    , VMPlacement (Just "/work") True True
+                    , ["exec", "incus-vm", "--cwd", "/work", "-T", "--", "probe", "a&b;$c"]
+                    , ["shell", "--workdir", "/work", "lima-vm", "--", "sudo", "-n", "-H", "probe", "a&b;$c"]
+                    , ["-d", "wsl-vm", "--cd", "/work", "--exec", "sudo", "-n", "-H", "probe", "a&b;$c"]
+                    )
                 ]
            ]
 
@@ -263,8 +271,8 @@ checkedContextCases =
            , testCase "a terminal map changes only its container and preserves every VM crossing" $
                 forM_ [[], checkedVMLayers] $ \prefix -> do
                     original <- expectContext (prefix <> [ViaContainer checkedContainer])
-                    let mapped = mapTerminalContainer (\container -> container {clImage = clImage container <> ":changed", clRemoveAfter = False}) original
-                        changed = checkedContainer {clImage = "checked:image:changed", clRemoveAfter = False}
+                    let mapped = mapTerminalContainer (\container -> container{clImage = clImage container <> ":changed", clRemoveAfter = False}) original
+                        changed = checkedContainer{clImage = "checked:image:changed", clRemoveAfter = False}
                         expectedLayers = prefix <> [ViaContainer changed]
                     expected <- expectContext expectedLayers
                     mapped @?= expected
@@ -276,7 +284,7 @@ checkedContextCases =
   where
     afterContainer = "lift context contains a VM layer after a container"
     duplicateContainer = "lift context contains more than one container layer"
-    otherContainer = checkedContainer {clImage = "second:image"}
+    otherContainer = checkedContainer{clImage = "second:image"}
 
 checkedIncus :: IncusVM
 checkedIncus = IncusVM "incus-vm" "images:ubuntu/24.04"

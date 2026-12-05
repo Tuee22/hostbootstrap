@@ -1,15 +1,14 @@
 # Phase 17 — The recursive lifecycle command
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 13 (authenticated handoff and rooted lifecycle protocol), Phase 16 (cluster lifecycle,
 budgets, and cordoning)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, including the real local
 process-boundary recursive-lifecycle tests
 **Gate kind**: self-verifying
-**Gate evidence**: 2026-09-16 ; native x86_64 Windows 11 Home 10.0.26200, AMD Ryzen 7 5700G,
-GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all` and
-`cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-11-25 ; native Ubuntu 24.04.5 x86_64 on matt-caledon-desktop with GHC 9.12.4 and Cabal 3.16.1.0 ;
+`cabal test all --test-show-details=failures --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
 
 > **Purpose**: Interpret one project plan recursively under a single root coordinator, execute each remote
 > frame through a storeless child executor, and unwind the same plan child-first for reverse verbs and failed
@@ -124,7 +123,7 @@ the root coordinator's callback; no lifecycle descent runs `project <verb>` thro
 
 #### Deliverables
 
-- `runChainFromFrameWithDescentFailure`, the interpreter `Command/LifecycleEntry.hs` drives, selects only the
+- `runChainFromFrameWithDescentFailure`, the interpreter `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs` drives, selects only the
   non-empty segment owned by the current frame through the shared `runChainFromFrameWithDescentObserved`.
 - Its descent is the caller-supplied root-coordinator callback; `HostBootstrap.Chain` exports no interpreter
   with a built-in `argv` descent.
@@ -866,7 +865,7 @@ selection passed 29 tests, the strengthened journal guard passed, and the docume
 tests. The complete `cabal test all -j12 --test-show-details=direct --test-options=--hide-successes` from `core/`
 passed all 5,360 tests in 1010.43 seconds, including the recursive process-boundary cases.
 
-2026-11-09 (native Windows, GHC 9.12.4): `recoveryHandoffScope` (`Teardown/Internal.hs`) is now total. It maps
+2026-11-09 (native Windows, GHC 9.12.4): `recoveryHandoffScope` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs`) is now total. It maps
 `production` and `harness:<run>` through `productionScopeTag` and `harnessScopeTagFor`, returns `Nothing` for any
 other stable scope, and the offer check compares `Just (handoffScope binding)` against it, so an unrecognised
 scope matches no offer. The `TeardownSpec` source guard pins that shape and the full `cabal test all` from
@@ -973,11 +972,11 @@ from `core/` passed all 5,358 tests in 1012.87 seconds on the SSD-backed Linux W
 recursive process-boundary cases. The documentation validator passed 22 tests.
 
 2026-11-09 (native Windows, GHC 9.12.4): three production changes landed and the full `cabal test all` from `core/`
-passed. `Handoff/Completion.hs`'s reverse kernel now acknowledges a refused or failed child and then returns
+passed. `core/hostbootstrap-core/internal/handoff-completion/HostBootstrap/Handoff/Completion.hs`'s reverse kernel now acknowledges a refused or failed child and then returns
 `Left ("lifecycle completion: the reverse child " <> status <> ": " <> detail)`, as the forward kernel does.
-`Handoff/Relay.hs` classifies an acknowledged-then-refused terminal callback as `RelayLifecycleCallbackRefused
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs` classifies an acknowledged-then-refused terminal callback as `RelayLifecycleCallbackRefused
 reason`, so the callback's text reaches the operator, and the `HandoffSpec` terminal-persistence guard pins it.
-`Handoff/Receiver.hs` `runTerminalAction` rethrows with base `Control.Exception.throwIO`.
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs` `runTerminalAction` rethrows with base `Control.Exception.throwIO`.
 
 `HandoffSpec` "a terminal callback that throws UserInterrupt escapes the receiver unwrapped" runs a scripted receiver
 whose terminal continuation throws `UserInterrupt` and asserts that the exception escaping is `UserInterrupt` itself.
@@ -1226,7 +1225,7 @@ catalog can admit.
   shared immediate-target kernel (Sprint 17.25); the only forward package built on it is the catalog-admitted
   `CatalogForwardHandoff` (Sprint 17.29).
 - No standalone single-edge forward package and no nested lifecycle-context eliminator stand in the library:
-  `ProjectPlan/Handoff/Internal.hs` holds only the catalog package, and `Lifecycle/Context/Internal.hs`
+  `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Handoff/Internal.hs` holds only the catalog package, and `Lifecycle/Context/Internal.hs`
   refines a context only to the root frame.
 - Work is limited to the named production modules plus one Cabal row and adds no named type.
 
@@ -1234,9 +1233,9 @@ catalog can admit.
 
 Dated 2026-08-12 evidence includes `ProjectPlanSpec` 68/68, `HandoffSpec` 68/68, compile-fail 451/451, the
 complete suite 1912/1912, and `DocValidatorSpec` 2/2. Frozen hashes are
-`5c23bb6d9eaed3baa18e7028893134684a34d559c545f34ba2def2237b180654` for `Lifecycle/Plan.hs` and
+`5c23bb6d9eaed3baa18e7028893134684a34d559c545f34ba2def2237b180654` for `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs` and
 `eed529e4f5dbdbcade0364cf372136b30f43714810094d8e0ca38d4ed16a054a` for
-`ProjectPlan/Handoff/Internal.hs`.
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Handoff/Internal.hs`.
 
 Before the changes below, `PlannedForwardHandoff`, `withPlannedForwardHandoffKernel`,
 `withPlannedForwardProcessInputsKernel`, and `withValidatedNestedLifecycleContext` stood in the tree with
@@ -5419,7 +5418,7 @@ Admit each rooted grant only against the target and dependencies selected by its
 selection passed all 32 cases from 05:00:05 to 05:41:49 UTC. Native Windows 11 Pro 10.0.26300, where the
 process-transport cases skip: the recursive, teardown and guard selection passed 134 cases. The first complete
 `core/` leg failed two tests: "exactly the audited production modules import the plan kernel", because
-`Rooted/Node.hs` now imports the plan kernel for the opaque `RootProbeIdentity` in its grant signature and was
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs` now imports the plan kernel for the opaque `RootProbeIdentity` in its grant signature and was
 added to the audited set (it imports nothing effectful), and `ContextSpec` "project init resolves one
 existing-output policy and refuses the pair", whose temporary-file rename Windows denied once and which passed on
 its rerun and in the same leg run from `demo/`. The repeated `core/` leg then passed all 5,603 tests in 830.13
@@ -5768,7 +5767,7 @@ Rehydrate reverse semantic proof from exact root-resident Adopted state after re
 - Live and rehydrated branches verify reverse observations through the one Bound observation verifier,
   `withVerifiedBoundReverseDescentObservationsKernel`. The live branch reaches it through
   `withBoundReverseLifecycleCompletionKernel`; the restart branch is `withRehydratedSettledReverseDescentKernel`
-  (`Teardown/Internal.hs`), which the root reverse driver's `launch` calls before opening a session.
+  (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs`), which the root reverse driver's `launch` calls before opening a session.
 - Drift or incomplete parent/session state refuses without reopening a token, child process, or local effect.
 - Work is limited to the three named production modules plus their focused source/behavior guard, targets at
   most 400 significant lines per coherent owner, introduces no
@@ -6333,7 +6332,7 @@ Keep one root cluster cleanup path, protected by the adopted durable gate.
 
 - `runExactClusterCleanupKernel` is deleted with its export and its now-unused imports from `Cluster/Reconcile.hs`,
   and its one uncalled caller `runPreparedRootClusterCleanupKernel` with its export and import from
-  `Command/LifecycleEntry.hs`. The `HandoffSpec` case "cluster cleanup is bound to the sealed root reverse entry",
+  `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`. The `HandoffSpec` case "cluster cleanup is bound to the sealed root reverse entry",
   which guarded their text, is deleted, and the sealed export inventory drops the producer.
 - Sprint 16.11's absence guard, `ClusterBackendSpec` "only retained cluster cleanup through the adopted durable gate
   remains", now bans both names where it formerly required the producer.
@@ -7420,7 +7419,7 @@ Obtain the admitted observer's result in the operation's own child frame before 
 On 2026-11-21 the call sites were traced before implementation. A restarted Destroy reaches an interrupted
 operation through `withRecoveredReverseEntrySessions` (`LifecycleEntry`), whose `preflightPlans` runs
 `verifyNoUnknownSessionOperations` over the whole recursive catalog before fencing any frame and refuses on the first
-unknown phase; `Lifecycle/Mode.hs` runs the same preflight at three further recovery entries. The existing reverse
+unknown phase; `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs` runs the same preflight at three further recovery entries. The existing reverse
 launch reaches a child only through a prepared reverse descent inside a fenced, recovered session, so it cannot be
 used to observe before that preflight. The observation therefore needs its own observation-only launch, run before
 the preflight, in which the child executes only its retained observer; the preflight then admits an unresolved
@@ -7532,7 +7531,7 @@ Progress on 2026-11-21:
   record names a version and attempt (`unresolvedOperationAttempt`), the root asks the observer: in the root's own
   frame by running it in-process, and in a descended frame by shipping `RecoveryObservationRequest` with
   `withFrameChildTransaction` along its composed route from the root frame under the catalog's canonical child config.
-  `rootedPlanCatalogChildRoutesKernel` (`Lifecycle/RootedPlan.hs`) composes that route root-first from the stripped
+  `rootedPlanCatalogChildRoutesKernel` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs`) composes that route root-first from the stripped
   edges of the frame's whole ancestry, refusing edges that do not chain from the root frame, so a frame below the
   root's immediate child is reached through every frame above it and never along its single parent edge. Every answer
   is admitted through `admitRootedRecoveryObservationKernel` against the exact operation, version, attempt, observer
@@ -8105,15 +8104,15 @@ static gate commands pass.
 Progress on 2026-11-22:
 
 - The six role newtypes `ParentFrameId`, `ChildFrameId`, `RawLiftRoute`, `StrippedLiftRoute`, `ConfigDigest` and
-  `PayloadDigest` sit beside the catalog GADT in `Lifecycle/RootedPlan/Internal.hs` and are re-exported by
-  `Lifecycle/RootedPlan.hs`. The catalog producer wraps each role once as it extends the catalog.
+  `PayloadDigest` sit beside the catalog GADT in `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Internal.hs` and are re-exported by
+  `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs`. The catalog producer wraps each role once as it extends the catalog.
   `RootedPlanCatalogDescent`, `withRootedPlanCatalogEntriesKernel`,
   `withRootedPlanCatalogEntriesContinuationKernel` and `withRootedPlanCatalogEdgeKernel` (which now takes typed
   parent and child selectors) carry them in place of bare `Text` and `LiftContext`.
 - Every consumer binds a role by its constructor pattern in its fold continuation:
-  `ProjectPlan/Handoff/Internal.hs`'s `CatalogForwardHandoff` seal, `Command/LifecycleEntry.hs`, `Teardown/Internal.hs`,
-  `Lifecycle/Rooted.hs`, `Lifecycle/Rooted/Node.hs`, the catalog's own `rootedPlanCatalogChildRoutesKernel`, and
-  the fault-injection fixture `Lifecycle/RootedPlan/Testing.hs`. A transposed binding is a type error; only the
+  `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Handoff/Internal.hs`'s `CatalogForwardHandoff` seal, `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs`,
+  `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`, the catalog's own `rootedPlanCatalogChildRoutesKernel`, and
+  the fault-injection fixture `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Testing.hs`. A transposed binding is a type error; only the
   manifest renderer turns roles back into text, so the durable manifest bytes are unchanged.
 - `CompileFailSpec` gains a "private rooted catalog unit" group whose compiler exposes only
   `HostBootstrap.Lifecycle.RootedPlan` from the private implementation unit. In it,
@@ -8177,7 +8176,7 @@ Progress on 2026-11-22:
 
 - `runUp`'s dry-run arm now runs before `openAuthorityStore`. It projects the validated config through
   `projectPlanDrafts`, builds the forward projection with `withProjectPlanPreview` (the `ProjectPlan` facade over
-  `withPreviewPlannedStepsKernel` in `Lifecycle/Plan.hs`), renders it with `renderChainPreview` (`Chain.hs`), and
+  `withPreviewPlannedStepsKernel` in `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`), renders it with `renderChainPreview` (`Chain.hs`), and
   exits. No dry-run path therefore reaches `withRecoveredProductionPlan`,
   `withFreshProductionPlan`, `withProductionRoot` or `withProductionLifecycleProfile`, and the effectful
   branches no longer carry a dry-run arm. The trace showed the recovered branch is not read-only either, since it
@@ -8228,7 +8227,7 @@ None.
 #### Objective
 
 `authorizeRootProject` is the root-project command-reservation gate every root entry passes (Up, Down, and
-Destroy, `Command/LifecycleEntry.hs` near lines 500, 588, and 875). It cross-checks about twenty-five retained
+Destroy, `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs` near lines 500, 588, and 875). It cross-checks about twenty-five retained
 terms before reserving, and reports every mismatch, including a frame outside the admitted topology and a
 nested lifecycle context, as `AuthorityMalformedBinding`, the constructor that denotes a corrupt durable
 `authority.binding` record. No test calls it on drifted values, and the `AuthoritySpec` root-gate case is a
@@ -8257,7 +8256,7 @@ root-frame-required subject. The four host static gate commands pass.
 
 Progress on 2026-11-22:
 
-- `AuthorityError` (`Authority/Kernel.hs`) gains `AuthorityEvidenceMismatch Text`, rendered "the retained root
+- `AuthorityError` (`core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs`) gains `AuthorityEvidenceMismatch Text`, rendered "the retained root
   evidence does not match: <subject>". `authorizeRootProject` produces it for every retained-evidence refusal,
   through its `malformed` helper, and for a refused root lifecycle context. It no longer produces
   `AuthorityMalformedBinding`. The reservation bridge is unchanged, so a stale cursor version or live
@@ -8402,7 +8401,7 @@ None.
 
 #### Objective
 
-`withRootedPostOpenResponseKernel` (`Handoff/Relay.hs`, near line 862) says its family selector is
+`withRootedPostOpenResponseKernel` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs`, near line 862) says its family selector is
 "deliberately closed", but `family :: Text` accepts any string; closure is a runtime fallback in `build`'s
 wildcard arm and in `postOpenNonce`'s `require` lists, and `LifecycleEntry` passes a variable family. An
 unpaired or misspelt family compiles and fails only at signing time. The family becomes a closed sum (§ HH).
@@ -8927,9 +8926,9 @@ in 839.67 seconds; the optional Incus provider-live lane reported Unsupported.
 
 None.
 
-### Sprint 17.71h: Project provider binding without an effect [Active]
+### Sprint 17.71h: Project provider binding without an effect [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
@@ -8957,98 +8956,414 @@ sprint exposes only the read-only binding; successive effect prepares and step a
 The four focused provider realization cases passed, including matching digests and substituted-client refusals;
 all 266 provider backend cases and the public export pin passed. The phase-15 evidence set also covers this
 provider directory, so this change expired its deferred evidence; Sprint 15.63 is active and must close before
-this sprint proceeds. The full core gate for this sprint remains outstanding.
+this sprint proceeds. The full core gate was pending at the end of that session.
+
+2026-11-24: The unchanged admission implementation and its real local process-boundary tests passed
+with all 5,641 core cases under `cabal test all` from `core/` on native Ubuntu 24.04.5 x86_64.
+Phase 15 closed with refreshed provider evidence.
 
 #### Remaining Work
 
-- Implement and validate pure provider-binding admission.
+None.
 
-### Sprint 17.71i: Supply runtime evidence to effect preflight [Planned]
+### Sprint 17.71i: Supply runtime evidence to effect preflight [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
-Extend the preflight's input with read-only evidence required for exact runtime backend realization, and adopt
-it at shipped and project step constructors. The same digest must be used by the eventual adapter. A live
-provider action currently uses one gate for both provision and readiness, whose phase and digest differ; it must
-obtain successive journaled effect gates rather than reuse one. Split further if adoption exceeds ? G.
+Supply the exact admitted operation keys alongside the executing frame's resolved tools.
+Expose the provider adapter's own pure digest functions for provision and initial readiness.
 
 #### Deliverables
 
-- A plan-bound preflight obtains the exact effect proposal from actual runtime evidence before each effect.
-- Shipped and project steps adopt the preflight or refuse the effect-aware route when evidence is unavailable.
+- Pure preflights receive the executing frame's host configuration and exact ordered node keys.
+- The provider proposal and prepared adapter can use the same descriptive call digests.
 
 #### Validation
 
 Plan and step cases prove exact runtime coordinates and refusal of missing evidence under `cabal test all` from
 `core/`.
 
+2026-11-24: The rebuilt core test executable passed all 29 focused preflight, provider
+admission, and documentation validator cases on native Ubuntu 24.04.5 x86_64.
+
+The complete host static gate passed on the same host. From `core/`, `cabal test all` passed
+5,641 core cases and the provider baseline. From `demo/`, `cabal test all` with GHC 9.12.4
+passed 177 demo cases, 5,641 core cases and the provider baseline. Both Python legs passed,
+including all 384 tests with 100% coverage. Sprints 15.64 and 16.92 revalidated the covered
+provider and cluster gates after the shared digest change.
+
 #### Remaining Work
 
-- Implement and validate runtime evidence, successive prepares and step adoption.
+None.
 
-### Sprint 17.71j: Route and validate effect proposals [Planned]
+### Sprint 17.71i1: Adopt initial provider preflight at the step constructors [Done]
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Rooted.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/FrameExecutor.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
+`demo/src/HostBootstrapDemo/Commands.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
-Carry the frame's effect proposal to the root in its authenticated, session-bound exchange. The root checks
-its ordered operation keys against the admitted node, journals the supplied effects and signs the exact gate
-packages; a proposal alone is never authority. Split the protocol and caller adoption if it exceeds ? G.
+Resolve the initial provider proposal from the same retained inputs and executable binding as
+the shipped and project provider adapters. Refuse the proposal when exact runtime evidence is unavailable.
 
 #### Deliverables
 
-- The next-node route carries and validates a canonical effect proposal before any Unknown write.
-- The coordinator uses the effect-aware rooted grant to sign the committed packages.
+- Bare and demo provider steps declare their exact initial provision proposal.
+- The preflight and the adapter reuse their backend construction and digest calculation.
 
 #### Validation
 
-Rooted request and grant cases prove malformed, reordered or foreign proposals are refused before a journal
-write and matching proposals are recorded, under `cabal test all` from `core/`.
+The host static gate covers the retained provider declarations and adapter binding. The live cluster gate
+refreshes Phase 16 evidence if its covered bare entry changes.
+
+The bare, Incus, Lima, and Direct declarations resolve their exact initial backend inputs.
+The WSL2 declaration refuses the effect-aware route because its existing wall and registration
+work has separate effects. The bare constructor change expires Phase 16 evidence. Sprint 16.93
+owns the complete rerun.
+
+2026-11-24: The demo component passed 177 cases. The full demo workspace run exposed an
+intermittent alias fixture failure in the core suite. A focused concurrent run reproduced it.
+The fixture now keeps the original link alive while creating the replacement, so the test
+supplies a different live filesystem object. Ten focused runs passed across five concurrent
+pairs, and the core workspace passed its full gate. The demo workspace rerun found the same
+delete-and-recreate fixture pattern in the shipped ownership test. That fixture also retains
+the original link. Twenty focused checks passed across concurrent runs. The complete demo
+workspace then passed all suites, including 177 demo cases and 5,641 core cases. Both Python
+legs passed, including 384 tests at 100% coverage. Phase 16 closed with the rebuilt bare live
+cluster gate and the ordinary core suite.
 
 #### Remaining Work
 
-- Implement and validate the authenticated proposal route and coordinator adoption.
+None.
 
-### Sprint 17.71k: Reify effect coordinates in the frame executor [Planned]
+### Sprint 17.71j: Carry canonical effect proposals in rooted requests [Done]
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/FrameExecutor.hs`,
-`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Rooted.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
-The executor copies the journaled effect coordinates from the authenticated gate package into the locally
+Bind the canonical effect proposal to the existing authenticated next-node request bytes.
+Legacy next-node requests and other request families retain their canonical wire.
+
+#### Deliverables
+
+- An effect-bearing next-node request carries one bounded ordered proposal.
+- The proposal participates in response pairing and malformed proposal bytes are refused.
+
+#### Validation
+
+The rooted request codec tests cover legacy bytes, proposal round-trip, malformed proposal
+refusal and cross-request response pairing.
+
+2026-11-24: All 38 focused rooted-request, response, ownership and documentation validator
+cases passed under Cabal on native Ubuntu 24.04.5 x86_64. The request fixtures retain legacy
+golden bytes and exercise canonical proposal round-trip, malformed proposal refusal, and
+cross-request response refusal. The measured declaration checks account for the added body
+by updating only the reviewed request shape, declarations and response pairing code.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.71j1: Adopt effect proposals at the root coordinator [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+The root accepts the executing frame's effect proposal for the next admitted node. It checks
+the ordered operations and uses the effect-aware grant to journal and sign the exact gates.
+
+#### Deliverables
+
+- The coordinator reads the exact proposal from the authenticated request.
+- The root refuses reordered or foreign operations before any Unknown write.
+
+#### Validation
+
+Rooted request and grant cases prove that matching effects are recorded and foreign proposals
+leave the journal untouched.
+
+2026-11-24: All 171 focused Cabal cases passed on native Ubuntu 24.04.5 x86_64,
+including reordered and foreign proposals, invalid later phases with an unchanged
+protected image, and grants carrying the exact prepared effect. The tests also passed
+the coordinated request source checks, sealed package boundaries and documentation validator.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.71k: Reify effect coordinates in the frame executor [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/FrameExecutor.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/TeardownSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+The executing child evaluates its preflight and sends the resulting proposal with its next-node
+request. The executor copies the journaled effect coordinates from the authenticated gate package into the locally
 minted gate, refusing malformed or mismatched package fields.
 
 #### Deliverables
 
+- The child uses the executing frame's runtime configuration and its admitted next node.
 - The routed gate mint receives both coordinates exclusively from verified signed bytes.
 
 #### Validation
 
 The routed executor and malformed gate cases pass under `cabal test all` from `core/`.
 
+2026-11-25: All 172 focused Cabal cases passed on native Ubuntu 24.04.5 x86_64.
+The real two-process lifecycle route transmitted its declared effect and checked the exact
+gate inside the executing child. The signed-package cases reject mismatched projected
+digests and a legacy gate paired to an effect proposal. The complete `cabal test all` from `core/` also passed
+all 5,641 tests in 2,331.24 seconds and the unconfirmed provider-live baseline.
+
 #### Remaining Work
 
-- Adopt the signed effect fields at the routed executor mint and validate the route.
+None.
 
-### Sprint 17.71l: Refuse gates for a different effect [Planned]
+### Sprint 17.71k1: Commit a successor prepare against the live prior gate [Done]
 
-**Status**: Planned
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+A verified effect observation can move its operation directly to the next prepared
+effect. The successor must spend the exact live gate and permit under the same fence.
+
+#### Deliverables
+
+- The journal commits a different phase and digest in a single checked operation update.
+- The old gate cannot be settled or replayed after the successor is committed.
+
+#### Validation
+
+Session and rooted journal cases exercise the exact predecessor, successive attempts,
+wrong-effect and stale refusals, and settlement with the successor.
+
+2026-11-25: All 173 focused Cabal cases passed on native Ubuntu 24.04.5 x86_64.
+The operation row advances from the committed reservation coordinates to the next phase
+and digest with a new attempt and version under the same fence. A wrong or stale gate
+leaves the journal unchanged, and the committed successor can settle.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.71k2: Encode the successor effect request [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Carry the exact prior gate commitment, successful observation and sole successor proposal
+inside the authenticated settlement request. Bind the signed Prepared reply to that request.
+
+#### Deliverables
+
+- The canonical continuation body checks the previous gate commitment and operation.
+- Legacy settlement retains its wire and response family.
+
+#### Validation
+
+Rooted codec cases verify a continuation round-trip, malformed and foreign operation
+refusals, and the exact Prepared response pairing.
+
+2026-11-25: All 265 Handoff and documentation cases passed under Cabal on native Ubuntu
+24.04.5 x86_64. The tests cover regular settlement wire, the canonical successor body,
+wrong operation and malformed body refusal, and the paired Prepared response family.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.71k3: Admit and journal the rooted successor request [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Admit the prior effect's observation at the live prepared position. The root
+signs a response only after committing the separately prepared successor.
+
+#### Deliverables
+
+- Replays and another operation are refused before a journal write.
+- A supplied resource settlement is persisted under the protected entry before the successor prepare.
+
+#### Validation
+
+A rooted journal fixture exercises the request, exact predecessor, old-gate refusal, and successor grant.
+
+2026-11-25: All 171 focused Cabal cases passed on native Ubuntu 24.04.5 x86_64.
+The rooted fixture rejects a foreign prior package without a journal write, persists the
+successful provision observation, signs the successor with its exact phase and digest,
+refuses the prior gate again, and settles with the successor.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.71k4: Retain and verify a successor gate in step execution [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/FrameExecutor.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Let the running step request a successor through a retained interpreter service. The frame
+executor verifies the signed successor against the current request and exact node.
+
+#### Deliverables
+
+- The running step's gate changes only after a checked prepare returns.
+- The frame admits only the signed gate for the requested phase and digest.
+
+#### Validation
+
+2026-11-25, native Ubuntu 24.04.5 x86_64, GHC 9.12.4. The focused Cabal suite passed all 474
+selected tests in 156.78 seconds, covering signed successor admission, a different signed call
+digest, rejection at the opening coordinates, a missing runtime service, and the source and
+documentation guards. The frame executor has 478 significant lines, 42 added in this sprint.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.71k5: Carry successor requests from the routed child [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Attach the successor service to an executing child and advance its transcript before
+returning the gate. Its final observation settles the successor.
+
+#### Deliverables
+
+- The child binds the continuation to the exact prior signed package.
+- The final SettleNode uses the successor's signed predecessor and current gate.
+
+#### Validation
+
+2026-11-25, native Ubuntu 24.04.5 x86_64, GHC 9.12.4. The focused Cabal suite passed all 414
+selected tests in 153.29 seconds. The real recursive process fixture obtained two prepares for the
+same VM node, checked the new gate in the running step, and settled the node through the child
+transport. A second run of that fixture and the updated child source guard passed both cases in
+2.20 seconds. The guarded child interpreter has 782 significant lines across the existing splits.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.71k6: Prepare declared effects in the root-local chain [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Chain.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Attach the successor service to the root-local interpreter and keep its gate and permit current.
+
+#### Deliverables
+
+- The local chain prepares the declared first effect before the callback.
+- The protected successor entry persists available resource evidence, prepares the next effect, and
+  retains the committed gate and permit for the final node outcome.
+
+#### Validation
+
+2026-11-25, native Ubuntu 24.04.5 x86_64, GHC 9.12.4. The root-local fixture observed durable
+ReservationOutcomeUnknown, refused reuse of the provision digest without changing that row, observed
+PhaseEffectOutcomeUnknown under the newer gate, then confirmed Committed. The 474-case focused run
+passed every behavioral check and found two source guards tied to the previous interpreter shape.
+After updating those guards, the focused rerun passed the fixture and both guards in 2.75 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.71k6a: Adopt separately prepared readiness in the provider steps [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
+`demo/src/HostBootstrapDemo/Commands.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Carry the provider's Provisioned member across the second prepare so its Running settlement has an
+exact predecessor.
+
+#### Deliverables
+
+- Bare and demo prepare the exact readiness call after carrying the provider's provision settlement.
+- Running dependencies and resource records name the readiness gate and the settled transition.
+
+#### Validation
+
+2026-11-25: The ordinary and confirmed Phase 15 gates each passed all 5,642 core cases. The
+unchanged source passed the rebuilt bare binary's live Phase 16 cluster gate, including its
+separately prepared readiness call, in Linux run `run-c0f29bb19`. The demo built with GHC 9.12.4
+and its suite passed all 177 cases in 1.76 seconds. The WSL2 wall and registration route retains
+its existing preparation. The final Phase 17 gate remains a phase-level requirement.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.71l: Refuse gates for a different effect [Done]
+
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/PrepareFixture.hs`
 **Substrates**: linux-cpu
@@ -9086,23 +9401,26 @@ recorded for an acquisition cannot prepare a destroy of the same resource" that 
 `ReservationOutcomeUnknown` for a provider resource and asserts `withPreparedPhaseTransition` over `planDestroy`
 of that resource returns the `Conflict` with no package; a `ReconcileSpec` case "a gate recorded under another
 call digest cannot prepare" asserting the same refusal for a matching transition and a different call digest;
-and the existing `SessionSpec` and `ReconcileSpec` prepare cases passing with `test/PrepareFixture.hs`'s
+and the existing `SessionSpec` and `ReconcileSpec` prepare cases passing with `core/hostbootstrap-core/test/PrepareFixture.hs`'s
 `gateFor` and `gateForValues` taking the unknown phase and call digest.
+
+2026-11-25: The focused reconcile and documentation run passed 180 cases in 77.56 seconds,
+including the two named refusal cases and the verified adoption route. The full `cabal test all`
+from `core/` passed all 5,644 cases in 1,855.61 seconds and the provider baseline. The rebuilt
+bare cluster live gate passed in Sprint 16.95. The existing fixtures for unbound gates are retained
+for compatibility. The additional `gateForEffect` fixture publishes each new case through the
+production session journal. Sprint 17.74 owns the remaining legacy callers and exact transition encoding.
 
 #### Remaining Work
 
-- `withPreparedOperation` matches the gate on plan digest and operation key only, and
-  `plannedOperationFromGraph` sets the operation key to `plannedResourceKey`, while `PreparedGate` records
-  neither the unknown phase `withPreparedGate` wrote nor a call digest. A gate published for a
-  `ReservationOutcomeUnknown` write on resource R therefore prepares a destroy of R whose
-  `PhaseEffectOutcomeUnknown` was never journaled. Add the two gate coordinates, thread them through
-  `withPreparedGate`, the `FrameExecutor` mint, and `PrepareFixture`, add the descriptor's journaled unknown
-  phase, add the refusal to `withPreparedOperation`, and add the two `ReconcileSpec` cases named in Validation.
+None.
 
-### Sprint 17.72: No exposed module produces a prepared gate [Planned]
+### Sprint 17.72: No exposed module produces a prepared gate [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Prepared.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Prepared/Fixture.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/PrepareFixture.hs`,
 `core/hostbootstrap-core/provider-live/ProviderLiveAliasFixture.hs`,
 `core/hostbootstrap-core/test/compile-fail/OpenFrameExecutorGate.hs`
@@ -9115,7 +9433,7 @@ and the existing `SessionSpec` and `ReconcileSpec` prepare cases passing with `t
 The prepared-operations phase (Phase 11) makes `PreparedGate` opaque and its local producer `withPreparedGate`.
 The exposed `HostBootstrap.Lifecycle.Prepared` still exports `recordDurableUnknown`, a second producer whose
 callers are the providers phase's `provider-live/ProviderLiveAliasFixture.hs` and whose compile-fail boundary is
-this phase's `test/compile-fail/OpenFrameExecutorGate.hs`. Moving it out of the exposed surface lands here, where
+this phase's `core/hostbootstrap-core/test/compile-fail/OpenFrameExecutorGate.hs`. Moving it out of the exposed surface lands here, where
 every file it touches exists, and the producer Haddocks name the routed mint site this phase introduces.
 
 #### Deliverables
@@ -9123,7 +9441,8 @@ every file it touches exists, and the producer Haddocks name the routed mint sit
 - No exposed module exports a function that returns a `PreparedGate`. `recordDurableUnknown` lives in a
   `visibility: private` sublibrary that also holds `Prepared.Internal` (the `lifecycle-dependency-internal`
   pattern in `hostbootstrap-core.cabal`), and the export list of `HostBootstrap.Lifecycle.Prepared` drops it.
-- `test/PrepareFixture.hs` and `provider-live/ProviderLiveAliasFixture.hs` import it from that sublibrary.
+- `core/hostbootstrap-core/test/PrepareFixture.hs`, `test/SessionSpec.hs` and
+  `provider-live/ProviderLiveAliasFixture.hs` import it from that sublibrary.
 - The module header and function Haddock in `Lifecycle/Prepared.hs` and the `withPreparedOperation` Haddock in
   `Reconcile.hs` name both production mint sites, `withPreparedGate` in `Session.hs` and `gateFor` in
   `FrameExecutor.hs`, and what each verifies.
@@ -9132,90 +9451,659 @@ every file it touches exists, and the producer Haddocks name the routed mint sit
 
 The sprint closes when these exist and pass under `cabal test all` from `core/`: the `CompileFailSpec`
 diagnostic `Module 'HostBootstrap.Lifecycle.Prepared' does not export 'recordDurableUnknown'` from the import
-added to `test/compile-fail/OpenFrameExecutorGate.hs`, and a `ProjectPlanSpec` `sites "recordDurableUnknown"`
+added to `core/hostbootstrap-core/test/compile-fail/OpenFrameExecutorGate.hs`, and a `ProjectPlanSpec` `sites "recordDurableUnknown"`
 allowlist, beside the `mintPreparedGate` one, naming no module under `src/`.
+
+2026-11-25: The focused Cabal run passed 267 core cases in 89.15 seconds, including the
+public-import compile failure, the production mint-site allowlist, the private Cabal component
+inventory, and document validation. The ordinary gate passed all 5,644 cases in 2,018.87 seconds. The confirmed
+Incus/Direct gate passed all 5,644 cases in 1,499.02 seconds and the live provider suite with its private
+import. The rebuilt bare cluster gate passed in Sprint 16.96.
 
 #### Remaining Work
 
-- `recordDurableUnknown` is exported from the exposed `HostBootstrap.Lifecycle.Prepared`, and the
-  `ProtectedSession` it takes is reachable through the re-exported `HostBootstrap.Protected`. It runs one
-  compare-and-swap on a caller-chosen `RecordKey` with no permit, open-session, registration, or fence check,
-  and copies caller-chosen plan, operation, session, fence, and attempt onto the gate, so a downstream project
-  can mint a gate that `withPreparedOperation` accepts without the operation's journal row ever reaching an
-  unknown phase. No module under `src/` calls it. Move `Prepared.Internal` out of the public library's
-  `other-modules` into a `visibility: private` sublibrary, move `recordDurableUnknown` into it, drop it from
-  the export list of `HostBootstrap.Lifecycle.Prepared`, and import it from the sublibrary in
-  `test/PrepareFixture.hs` and `provider-live/ProviderLiveAliasFixture.hs`.
-- Add the `recordDurableUnknown` import to `test/compile-fail/OpenFrameExecutorGate.hs` with the expected
-  diagnostic in `CompileFailSpec`, and the `sites "recordDurableUnknown"` allowlist in `ProjectPlanSpec`.
-- Add `gateFor` in `FrameExecutor.hs` as the routed mint site to the producer Haddocks in `Lifecycle/Prepared.hs`
-  and `Reconcile.hs`.
+None.
 
-### Sprint 17.73: Rooted request kernels take the nominal lifecycle coordinates [Planned]
+### Sprint 17.73: Rooted request builders take the nominal lifecycle coordinates [Done]
 
-**Status**: Planned
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/FrameExecutor.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/unrepresentable_state.md`
+
+#### Objective
+
+Retype the rooted request and Opened builders at their complete production caller set. The caller
+audit found both builders' production uses within these three modules. Later splits own the descriptive
+request and response folds.
+
+#### Deliverables
+
+- The five post-open builders and the effect-bearing NextNode builder take `LifecycleSession`,
+  `LifecycleStage`, `LifecycleOrdinal` and `PredecessorDigest`. OpenFrame retains its nonce-only shape.
+- The Opened builder takes `RequestDigest`, `LifecycleSession`, `LifecycleStage` and `LifecycleOrdinal`.
+- FrameExecutor and Lifecycle.Rooted construct the coordinates at their checks and preserve canonical bytes.
+
+#### Validation
+
+2026-11-25: The 446-case run from `core/` passed the wire golden and round-trip cases, the recursive
+up/down/destroy process cases, and document validation. Two source guards needed their checked declaration
+digests and fixture import list updated. Their focused rerun passed both cases. The independent nine-case
+wire and frame source check passed in 13.44 seconds. The frame executor has 486 significant lines, eight
+added in this sprint. Source shapes and shared framing digests were unchanged.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.73a: Project checked coordinates to the transport and child [Done]
+
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Rooted.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process/Route.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/FrameExecutor.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Receipt.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
-The authenticated handoff phase (Phase 13, Sprints 13.43 through 13.49) gives the rooted input roles private
-checked scalars and retypes the kernels whose callers it owns. The five post-open request builders and
-`rootedOpenedResponseUnsignedKernel` are called only from this phase's modules, so retyping them, and adopting
-the newtypes at those callers, lands here (§ HH).
+Project the nominal lifecycle coordinates from admitted request and response values to the process route
+and child. Preserve their canonical wire and existing direct admission checks.
 
 #### Deliverables
 
-- `rootedOpenFrameRequestKernel` retains its nonce-only shape. The five post-open builders
-  `rootedNextNodeRequestKernel`, `rootedSettleNodeRequestKernel`, `rootedDescendResultRequestKernel`,
-  `rootedCloseFrameRequestKernel` and `rootedReceiptConfirmRequestKernel` take `LifecycleSession`, `LifecycleStage`, `LifecycleOrdinal`, and `PredecessorDigest` instead of
-  `Text`/`Word64`.
-- `rootedOpenedResponseUnsignedKernel` takes `RequestDigest`, `LifecycleSession`, `LifecycleStage` and
-  `LifecycleOrdinal`, retaining its existing nonzero ordinal rule.
-- `Handoff.Process.Route`, `Lifecycle.FrameExecutor`, `Lifecycle.Rooted` with its `Node` and `Receipt`
-  submodules, and `Command.Child` construct the newtypes at their own boundaries.
-- The canonical bytes are byte-identical to the current wire; the change is type-level only. Callers beyond
-  the three production modules or 400 lines § G allows this sprint are adopted by a following sprint.
-
-- Adopt the broader request/response descriptive fold-return coordinates at their actual Receipt, Node
-  and Command.Child consumers here; that caller closure was not claimed by the earlier two-owner input
-  adoptions. Recut this work into bounded call-site sprints before implementation; add no raw compatibility
-  shim to hide an over-cap atomic migration.
+- The process route and child receive the checked request and response coordinates from the canonical
+  decoder before using them to continue a frame.
+- The typed fold exposes the admitted checked roles. Preserve existing value-level digest and stage checks.
 
 #### Validation
 
-The sprint closes when the existing `HandoffSpec` golden-byte and round-trip cases and `RecursiveLifecycleSpec`'s
-public `up`, `down`, and `destroy` cases pass unchanged under `cabal test all` from `core/`, which proves wire
-stability, and the four host static gate commands pass.
+2026-11-25: The focused native Linux Cabal run passed all 414 cases in 152.98 seconds.
+HandoffSpec checked both nominal folds over the existing wire goldens, including the receipt
+predecessor. The public recursive Up fixture crossed two authenticated process boundaries.
 
 #### Remaining Work
 
-- Audit and split the actual kernel/fold-return caller closures into at most three production owners per
-  sprint before implementation, preserving all named coordinate and consumer obligations.
-- Retype the five post-open request kernels and `rootedOpenedResponseUnsignedKernel` in `Handoff/Rooted.hs` to the
-  Sprints 13.43 through 13.49 checked scalars; keep nonce-only OpenFrame unchanged.
-- Adopt the newtypes at `Handoff/Process/Route.hs`, `Lifecycle/FrameExecutor.hs`, `Lifecycle/Rooted.hs`,
-  `Lifecycle/Rooted/Node.hs`, `Lifecycle/Rooted/Receipt.hs`, and `Command/Child.hs`, splitting into a following
-  sprint if the adoption exceeds the § G module cap.
+None.
+
+### Sprint 17.73b: Adopt checked coordinates in rooted node and receipt admission [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Receipt.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/unrepresentable_state.md`
+
+#### Objective
+
+Keep the checked request and response roles through the node and receipt admission comparisons.
+
+#### Deliverables
+
+- The rooted node and receipt consumers use checked session, stage, ordinal and predecessor
+  coordinates from the typed fold.
+- The byte-level checks and the up, down and destroy process behavior stay stable.
+
+#### Validation
+
+2026-11-25: The focused wire, plan, document and recursive process run passed all 446 cases
+in 232.75 seconds. The ordinary `cabal test all --test-show-details=failures
+--test-option=--hide-successes` passed all 5,644 core cases in 1,895.15 seconds from `core/`.
+The same command from `demo/` passed 5,644 core cases in 1,923.58 seconds, 177 demo cases in
+1.87 seconds and the provider baseline. Both used GHC 9.12.4. From the repository root,
+`poetry run python -m hostbootstrap.check_code` passed Ruff, Black and mypy, and
+`poetry run python -m hostbootstrap.test_all` passed all 384 cases with 100% coverage.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74: Journal the exact managed source and target phases [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Prepared/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Retain the checked source and target phases independently of the backend call digest in a managed
+transition's recorded unknown effect.
+
+#### Deliverables
+
+- A canonical managed effect coordinate round-trips through the existing signed proposal and gate
+  package envelopes.
+- The protected operation row retains the phase names. The local gate is bound from the re-read
+  row, and settlement verifies those exact coordinates.
+- Existing rows without phase names remain readable for recovery.
+
+#### Validation
+
+2026-11-25, native Ubuntu 24.04.5 x86_64, GHC 9.12.4. Cabal passed 725 focused cases in
+167.51 seconds across SessionSpec, the indexed project-plan foundation, HandoffSpec and
+DocValidatorSpec. The journal test verified the committed phase fields, unchanged state after a
+foreign-phase refusal and acknowledgement of the matching gate. The codec tests verified exact
+UTF-8 bytes in the signed package and proposal framing and rejected a noncanonical length.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74a: Compare managed transition coordinates before preparing adapters [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Chain.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Compare the exact planned transition with the gate's checked pair and expose the typed successor
+prepare to a running step.
+
+#### Deliverables
+
+- The descriptor's source and target phases match the gate before dependency probing.
+- A step can request a checked managed transition and retain the returned gate on the local route.
+
+#### Validation
+
+A store-backed phase preparation fixture presents effects with a shared backend digest and different
+phase pairs. Only the matching pair reaches its callback. A root-local chain test requests and settles
+a successor carrying its exact phase pair.
+
+2026-11-25: All 25 focused journal, reconcile, local-chain and documentation cases passed in
+12.58 seconds on native Ubuntu 24.04.5 x86_64. Sprint 16.97 records the full core pass
+(5,645 cases and the provider baseline), the live cluster pass and the renewed evidence digest.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74b: Admit the exact phase pair on the recursive successor route [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Carry the checked managed effect through the authenticated child successor prepare.
+
+#### Deliverables
+
+- The recursive successor route validates the exact effect before releasing the gate.
+- The routed fixture settles the gate carrying the requested source and target.
+
+#### Validation
+
+2026-11-25: Cabal passed 203 focused tests in 166.19 seconds on native Ubuntu 24.04.5 x86_64
+with GHC 9.12.4. The run included all 33 RecursiveLifecycleSpec cases, the indexed project-plan
+foundation and DocValidatorSpec. The real two-boundary fixture retained the exact phase pair and
+call digest in the signed successor gate and reached the final committed operation.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74c: Adopt the checked phase pair in provider boot [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Use the checked Provisioned-to-Running effect for the shipped and demo provider successor.
+
+#### Deliverables
+
+- Provider readiness requests the phase pair derived from its boot descriptor before calling the backend.
+- The ready resource and dependency package retain the checked successor gate.
+
+#### Validation
+
+2026-11-25: Sprints 15.67 and 16.98 record the renewed provider and cluster gate evidence,
+including the confirmed live Incus and Direct cases and the rebuilt bare cluster run
+`run-c77554803`. The GHC 9.12.4 demo suite passed all 177 cases in 1.72 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d: Record a pending effect before its call coordinates are known [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Prepared/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Allow an interpreter to journal that a declared operation is awaiting its concrete effect description.
+Cluster and chart inputs include runtime configuration, and the alias depends on the share generation.
+The pending description grants no authority to execute or commit a backend call.
+
+#### Deliverables
+
+- A distinct pending phase is journaled with its declared binding, and only a matching live gate
+  can advance it to an exact reservation, adoption or managed phase effect.
+- A pending gate cannot record a successful effect outcome or receive a pending successor.
+- The exact successor uses the same fence and a new attempt and version.
+
+#### Validation
+
+2026-11-25: Cabal passed 485 focused cases in 134.61 seconds on native Ubuntu 24.04.5 x86_64
+with GHC 9.12.4. The run covered SessionSpec, the indexed project-plan foundation and
+DocValidatorSpec. The first attempt found a stale compiled refusal diagnostic and an incomplete
+literal phase inventory. The clean rerun verified the concrete transition, rejected unbound and
+unqualified proposals and premature success, and allowed a definite failure to settle.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d1: Prepare a pending effect in the local interpreter [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Chain.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`, `core/hostbootstrap-core/hostbootstrap-core.cabal`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Let a closed descriptor request a concrete effect for the node's own gate or one exact projection.
+
+#### Deliverables
+
+- The local interpreter binds the requested gate and keeps the new permit and exact gate for settlement.
+- The runtime checks the returned gate and refuses another node's key, an untaken projection or a stale gate.
+
+#### Validation
+
+Run local chain fixtures for own and projected pending gates and the renewed covered gate.
+
+2026-11-25: The two local successor fixtures and DocValidatorSpec passed all 24 selected tests in
+12.03 seconds on native Ubuntu 24.04.5 x86_64. The new fixture exercised the typed cluster adapter
+entry, a taken projection, refusal of an untaken and unrelated key, refusal of a second binding,
+and durable completion of all three operations. Sprint 16.99 records the full 5,649-case core
+pass, the bare cluster live pass and the renewed evidence digest.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d2: Prepare a pending effect in the root journal [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Verify a routed proposal for one exact pending node gate or projection against the attached frame.
+
+#### Deliverables
+
+- The root binds the proposal to the live signed package and exact plan membership, commits the new row
+  and returns the signed gate for that operation.
+- A pending proposal carries no predecessor resource settlement.
+
+#### Validation
+
+2026-11-25: Cabal passed 308 focused cases in 182.14 seconds on native Ubuntu 24.04.5 x86_64
+with GHC 9.12.4. The rooted fixture refused an unrelated projection, another gate's package digest
+and a pending request carrying resource data without changing the store. It bound the projected and
+own calls in order, preserved the other signed package at each step and committed both operations.
+The run included the indexed project-plan, real recursive transport and documentation cases.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d3: Retain the concrete gate in the routed executor [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/FrameExecutor.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Bind the routed step's concrete call without losing the exact primary and projected packages.
+
+#### Deliverables
+
+- The child verifies the updated operation and package through a signed reply and uses it for final settlement.
+
+#### Validation
+
+2026-11-25: Cabal passed 308 focused cases in 181.79 seconds on native Ubuntu 24.04.5 x86_64
+with GHC 9.12.4. The real two-boundary fixture exercised the reservation-to-phase successor and
+the separate pending own and projected calls. It refused an untaken projection, checked the
+signed effect gates and recorded both operations as committed. The indexed representation guards
+and documentation cases passed after updating the guards to check the new signed package set.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d4: Bind the cluster acquisition call [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
+`demo/src/HostBootstrapDemo/Commands.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Bind the exact configured cluster call for the bare harness and demo before cluster creation.
+
+#### Deliverables
+
+- The prepared gate carries the canonical configured call digest used by the cluster adapter.
+
+#### Validation
+
+Run the cluster reconciliation fixtures, demo suite and renewed live cluster gate.
+
+2026-11-25: The cluster reconciliation, indexed project-plan and documentation selection passed
+all 204 cases in 127.57 seconds on native Ubuntu 24.04.5 x86_64. Sprint 16.100 records the bare
+live cluster pass in `run-1c2431a123`, the full 5,649-case core pass and the renewed digest.
+The GHC 9.12.4 demo suite passed all 177 cases in 1.61 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d5: Bind the chart workload call [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
+`demo/src/HostBootstrapDemo/Commands.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Bind the admitted chart inputs and activation revision before the workload backend call.
+
+#### Deliverables
+
+- The workload uses the concrete call gate and preserves its dependency checks.
+
+#### Validation
+
+Run workload preparation and command fixtures, the demo suite and the renewed covered gate.
+
+2026-11-25: The workload, command, reconciliation and documentation selection passed all 190
+cases in 198.96 seconds on native Ubuntu 24.04.5 x86_64. Sprint 16.101 records the bare
+live cluster pass in `run-32db7055d4`, the full 5,649-case core pass and the renewed digest.
+The GHC 9.12.4 demo suite passed all 177 cases in 1.53 seconds after its declaration guard
+was updated to check the pending preflight and the same activation-frame coordinates.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d6: Bind the provider share and alias calls [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`,
+`demo/src/HostBootstrapDemo/Commands.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Bind the share call from the provider realization and the alias call from the settled share generation.
+
+#### Deliverables
+
+- The own and projected gates carry their distinct exact digests before the adapters run.
+
+#### Validation
+
+Run provider share and alias fixtures, the demo suite and the renewed provider and cluster gates.
+
+2026-11-25: ProviderAliasSpec, ProviderReconcileSpec, the indexed project-plan cases and the
+documentation checks passed all 241 selected cases in 73.94 seconds on native Ubuntu 24.04.5
+x86_64. Sprint 15.68 records both 5,649-case core runs and live Incus and Direct evidence.
+Sprint 16.102 records the rebuilt bare cluster pass in `run-1388b01857` and its renewed digest.
+The GHC 9.12.4 demo suite passed all 177 cases in 1.59 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d7: Bind WSL2 provider and share preparation [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+`documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
+
+#### Objective
+
+Keep the global WSL2 wall on its own host authority and run registration, readiness, share and
+alias through the checked provider effects.
+
+#### Deliverables
+
+- The provider provision gate is declared from the admitted WSL2 backend before wall application.
+- The strong backend owns registration and requests the exact readiness successor. The share and
+  alias bind their concrete calls from the retained provider and share.
+
+#### Validation
+
+2026-11-25, native Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0:
+the core WSL2, WSL disk, WSL global wall, provider backend, provider reconcile, and documentation
+fixtures passed 512 cases in 128.70 seconds. The demo suite passed 178 cases in 1.61 seconds,
+including the single-route share and alias regression. Native WSL2 evidence belongs to Phase 28.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d7a: Describe Colima acquisition and cleanup before preparation [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Give the exact Colima acquisition and force-destroy authorities a route to describe the gate
+before authorizing the adapter.
+
+#### Deliverables
+
+- The Colima preparations derive their call digests from the existing typed wall and cleanup
+  authorities. Their callers can open the exact gate the prepared adapter will check.
+
+#### Validation
+
+2026-11-25, native Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0:
+the focused run passed 489 of 490 cases, with only the governed-documentation sprint-reference
+check failing. After correcting the reference, all 22 documentation checks passed and the full
+core gate passed 5,649 cases in 1,813.82 seconds and the provider baseline. Phase 16.103
+recorded the rebuilt bare cluster-live gate in run `run-1daf380190`.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d8: Bind generic reconciliation fixtures [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/PrepareFixture.hs`,
+`core/hostbootstrap-core/test/ReconcileSpec.hs`
+**Substrates**: linux-cpu
+
+#### Objective
+
+Give the generic reconciliation fixtures exact gates for reservation, adoption, and managed
+phase calls while preserving deliberate wrong-gate and historical-row cases.
+
+#### Deliverables
+
+- Successful fixture calls publish the exact effect and call digest that their operation descriptors
+  require, including the source and target of each managed phase.
+- The historical and negative fixtures can still express missing, wrong and unqualified effects.
+
+#### Validation
+
+2026-11-25: Native Ubuntu 24.04.5 x86_64, GHC 9.12.4 and Cabal 3.16.1.0 passed all
+495 selected reconciliation, session and documentation cases in 126.03 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d8a: Bind provider adapter fixtures [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Describe the exact provider and alias calls for adapter fixtures and the live provider gate.
+
+#### Deliverables
+
+- Provider provisioning, readiness, stop, deletion, share and alias fixtures present exact gates.
+
+#### Validation
+
+2026-11-25: The first native Linux fixture pass reported 316 of 317 passing. A second up
+over the same root reached the retained Running member and refused to persist its Provisioned
+predecessor. Sprint 17.74d8a1 owns that discovered regression. After that repair, the wider provider and lifecycle run passed
+592 cases in 297.16 seconds. Phase 15.69 passed both full legs, including live Incus and Direct.
+Phase 16.104 passed the rebuilt bare cluster-live gate in `run-b89d97a54`.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d8a1: Preserve the exact running record during readiness replay [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Chain.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Give a fresh invocation a checked readiness observation when the stable member already records that
+exact managed transition's target. Retain the prior committed member before observing the backend.
+
+#### Deliverables
+
+- Local and routed preparation compare the complete canonical prior target against the expected
+  successor derived from the same owned predecessor and exact source and target coordinates.
+- A conflicting generation, phase, ownership operation or adapter still refuses preparation.
+- The same-root provider and alias fixture completes its second invocation.
+
+#### Validation
+
+2026-11-25: The targeted existing two-invocation provider and alias regression passed in 2.03
+seconds on native Ubuntu 24.04.5 x86_64. The wider provider, Chain, recursive lifecycle, plan,
+lifecycle entry and documentation run passed 592 cases in 297.16 seconds. The confirmed Incus
+and Direct suite also passed by itself. The demo passed all 178 cases in 1.77 seconds. Both declared lower-phase gates
+passed in Sprints 15.69 and 16.104.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d8b: Bind cluster and chart adapter fixtures [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Bind the configured cluster and chart calls before preparing them in adapter fixtures.
+
+#### Deliverables
+
+- Cluster and chart adapter fixtures present exact journaled effect coordinates.
+
+#### Validation
+
+2026-11-25: The first native Ubuntu 24.04.5 x86_64 run passed 225 of 226 cluster, chart,
+readiness, reconciliation and documentation cases. Its malformed-values fixture now opens the
+canonical gate before passing the changed bytes to the adapter, and the targeted refusal passed
+in 9.96 seconds. The demo passed 178 cases in 1.59 seconds. Phase 16.105 records the rebuilt
+bare cluster-live pass in `run-11542149dc`. The full core gate passed 5,649 cases in
+1,928.57 seconds and the provider baseline.
+
+#### Remaining Work
+
+None.
+
+### Sprint 17.74d8c: Require coordinates for reconciliation preparation [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Require all live reconciliation adapters to present the exact journaled effect and call digest.
+
+#### Deliverables
+
+- Preparation refuses a missing effect binding and a managed phase without exact source and target.
+- The recovery journal retains readable historical rows.
+
+#### Validation
+
+2026-11-25: The exact missing-effect and unqualified managed phase refusal cases passed on
+native Ubuntu 24.04.5 x86_64 in 1.75 seconds. The demo passed 178 cases in 2.63 seconds. The
+rebuilt bare binary passed live cluster run `run-17d9c9c296`, recorded in Sprint 16.106.
+The focused reconciliation, budget, Chain, Colima, provider, workload, readiness, session, recursive
+lifecycle and documentation run passed 1,277 cases in 605.81 seconds. The full core gate passed
+5,650 cases in 1,910.45 seconds and the provider baseline. A separate run after Phase 16 closed
+passed all 33 recursive process cases and all 22 documentation cases in 101.96 seconds.
+
+#### Remaining Work
+
+None.
 
 ## Remaining Work
 
-- Sprint 17.71h: project the exact provider binding without an effect.
-- Sprint 17.71i: supply runtime evidence, successive prepares and step adoption.
-- Sprint 17.71j: route and validate the proposal before rooted preparation.
-- Sprint 17.71k: reify the signed effect coordinates in the frame executor.
-- Sprint 17.71l: refuse gates whose journaled transition or call digest differs from the descriptor.
-- Sprint 17.72: move `recordDurableUnknown` into a private sublibrary, with its compile-fail diagnostic and
-  `ProjectPlanSpec` allowlist, and name the routed `gateFor` mint site in the producer Haddocks.
-- Sprint 17.73: retype the rooted request kernels and the `Opened` builder to the nominal lifecycle
-  coordinates and adopt them at this phase's callers.
+None.
 
 ## Documentation Requirements
 

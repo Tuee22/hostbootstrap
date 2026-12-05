@@ -19,6 +19,7 @@ module HostBootstrap.Chain (
 )
 where
 
+import Control.Concurrent.MVar (modifyMVarMasked, newMVar, readMVar)
 import Control.Exception.Safe (displayException, throwIO, tryAny)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (partition)
@@ -38,11 +39,17 @@ import HostBootstrap.Authority (
  )
 import HostBootstrap.Chain.EntryPolicy (validateCurrentFrameEntry)
 import HostBootstrap.HostConfig (HostConfig)
-import HostBootstrap.Lifecycle.Execution (stepExecutionFrame)
+import HostBootstrap.Lifecycle.Execution (
+    stepExecutionFrame,
+    stepExecutionOperationKey,
+    stepExecutionPlanDigest,
+    stepExecutionProjectedOperations,
+ )
 import HostBootstrap.Lifecycle.Execution.Internal (
     ResourceCarrier,
     carriedResourceKey,
     carriedResourceSettlement,
+    installStepEffectSuccessorKernel,
     newResourceCarrier,
     newStepRuntime,
     openStepRuntimeGate,
@@ -59,8 +66,20 @@ import HostBootstrap.Lifecycle.Mode (
     validateCurrentLifecycleCursor,
     withLifecyclePrepareEntry,
  )
+import HostBootstrap.Lifecycle.Plan (preflightDeclaredPlannedStepKernel, withPlannedEffectProposalKernel)
+import HostBootstrap.Lifecycle.Prepared.Internal (
+    GateCallDigest (GateCallDigest),
+    GateOperationKey (GateOperationKey),
+    GateUnknownPhase (GateUnknownPhase),
+    effectBindingPendingPhase,
+    isConcreteEffectPhase,
+    managedPhaseCoordinates,
+    preparedGateEffect,
+    readEffectProposalsKernel,
+ )
 import HostBootstrap.Lifecycle.ResourceRecord (
     resourceRecordKeyKernel,
+    verifyRecordedResourcePhaseSuccessorKernel,
     verifyReleasedResourceSuccessorKernel,
  )
 import HostBootstrap.Lifecycle.Session (
@@ -72,6 +91,7 @@ import HostBootstrap.Lifecycle.Session (
     acknowledgeOutcome,
     closeOperationSession,
     establishInitialFence,
+    isOutcomeUnknownPhase,
     openOperationSession,
     openProjectJournal,
     preparedGateOperation,
@@ -80,6 +100,8 @@ import HostBootstrap.Lifecycle.Session (
     sessionErrorMessage,
     withOperationAdvance,
     withPreparedGate,
+    withPreparedGateForEffect,
+    withPreparedGateSuccessorForEffect,
     withStepPreparedGate,
  )
 import HostBootstrap.Lift (
@@ -323,88 +345,143 @@ runChainFromFrameWithDescentObserved cfg store plan authority cursor runDescent 
                             putStrLn ("  " ++ renderRow planned observation)
                             pure (Left ("project up: " ++ renderRow planned observation))
 
-    runNode session fence permit planned execution runtime = do
-        prepared <-
-            inPrepareEntry (stepExecutionFrame execution) $ \protected -> do
-                registered <-
-                    registerAll
-                        protected
-                        session
-                        permit
-                        (nodeOperationKeys planned)
-                case registered of
+    runNode session fence permit planned original runtime =
+        case traverse (>>= decodePreflight) (preflightDeclaredPlannedStepKernel planned cfg) of
+            Left failure -> pure (Left (Text.unpack failure))
+            Right effects -> do
+                prepared <- prepareNode session fence permit planned original runtime effects
+                case prepared of
                     Left failure -> pure (Left failure)
-                    Right afterRegistration ->
-                        openProjections
-                            protected
-                            session
-                            commandEpoch
-                            fence
-                            runtime
-                            afterRegistration
-                            (projectedKeysOf planned)
-                            ( \afterProjections ->
-                                withStepPreparedGate
-                                    protected
-                                    session
-                                    commandEpoch
-                                    fence
-                                    execution
-                                    unknownStepPhase
-                                    afterProjections
-                                    ( \gate next -> do
-                                        setStepRuntimeOwnGate runtime gate
+                    Right initial -> executeNode session fence planned original runtime effects initial
+
+    decodePreflight proposal = withPlannedEffectProposalKernel proposal $ \_ _ bytes -> do
+        effects <- readEffectProposalsKernel bytes
+        if all (\(_, GateUnknownPhase phase, _) -> isOutcomeUnknownPhase phase) effects
+            then Right effects
+            else Left "project up: the declared effect does not identify an unknown phase"
+
+    prepareNode session fence permit planned execution runtime effects =
+        inPrepareEntry (stepExecutionFrame execution) $ \protected -> do
+            registered <- registerAll protected session permit (nodeOperationKeys planned)
+            case registered of
+                Left failure -> pure (Left failure)
+                Right afterRegistration ->
+                    openProjections protected session commandEpoch fence runtime effects afterRegistration (projectedKeysOf planned) $ \afterProjections ->
+                        let retain gate next = do
+                                setStepRuntimeOwnGate runtime gate
+                                pure (Right (gate, next))
+                            operation = stepExecutionOperationKey execution
+                         in case effects of
+                                Nothing -> withStepPreparedGate protected session commandEpoch fence execution unknownStepPhase afterProjections retain
+                                Just declared
+                                    | stepExecutionPlanDigest execution /= planDigest ->
+                                        pure (Left (SessionStepPlanMismatch planDigest (stepExecutionPlanDigest execution)))
+                                    | otherwise ->
+                                        withDeclaredGate protected session commandEpoch fence operation declared afterProjections retain
+
+    withDeclaredGate protected session epoch fence operation effects permit use =
+        case [(phase, digest) | (GateOperationKey key, GateUnknownPhase phase, GateCallDigest digest) <- effects, key == operation] of
+            [(phase, digest)] ->
+                withPreparedGateForEffect protected session epoch fence operation phase digest permit use
+            _ -> pure (Left (SessionPreparedGateMismatch "declared effect does not identify the operation"))
+
+    prepareSuccessor execution runtime session fence latest prior phase digest =
+        modifyMVarMasked latest $ \state@(retained, permit) -> do
+            let operation = preparedGateOperation prior
+                own = operation == stepExecutionOperationKey execution
+            priorIsCurrent <-
+                if own
+                    then pure (prior == retained)
+                    else elem prior <$> stepRuntimeTakenGates runtime
+            case preparedGateEffect prior of
+                Just (GateUnknownPhase priorPhase, GateCallDigest priorDigest)
+                    | priorIsCurrent
+                    , acceptsSuccessor execution own priorPhase phase
+                    , digest /= priorDigest
+                    , not (Text.null digest || Text.any (== '\t') digest) -> do
+                        result <- inPrepareEntry (stepExecutionFrame execution) $ \protected -> do
+                            persisted <-
+                                if priorPhase == effectBindingPendingPhase
+                                    then pure (Right ())
+                                    else persistCarriedSettlement protected runtime operation (managedSuccessorPhases phase)
+                            case persisted of
+                                Left failure -> pure (Left failure)
+                                Right () ->
+                                    withPreparedGateSuccessorForEffect protected session commandEpoch fence prior phase digest permit $ \gate next ->
                                         pure (Right (gate, next))
-                                    )
+                        pure $ case result of
+                            Left failure -> (state, Left (Text.pack failure))
+                            Right (gate, next) -> ((if own then gate else retained, next), Right gate)
+                _ -> pure (state, Left "project up: the successor must name a live gate and a distinct effect")
+
+    acceptsSuccessor execution own priorPhase phase
+        | priorPhase == effectBindingPendingPhase = isConcreteEffectPhase phase
+        | otherwise =
+            own
+                && null (stepExecutionProjectedOperations execution)
+                && priorPhase == "ReservationOutcomeUnknown"
+                && acceptsManagedSuccessor phase
+
+    acceptsManagedSuccessor phase = case managedPhaseCoordinates (GateUnknownPhase phase) of
+        Right (Just _) -> True
+        Right Nothing -> phase == "PhaseEffectOutcomeUnknown"
+        Left _ -> False
+
+    managedSuccessorPhases phase =
+        either (const Nothing) id (managedPhaseCoordinates (GateUnknownPhase phase))
+
+    executeNode session fence planned original runtime effects initial = do
+        latest <- newMVar initial
+        let execution = case effects of
+                Just _ ->
+                    installStepEffectSuccessorKernel (prepareSuccessor original runtime session fence latest) original
+                _ -> original
+        onReached (nodeOperationKeys planned)
+        attempted <- tryAny (runPlannedStep planned execution)
+        (gate, afterPrepare) <- readMVar latest
+        case attempted of
+            Left exception -> do
+                -- A synchronous callback failure is a definite terminal
+                -- observation by this still-live interpreter.  Settle the
+                -- prepared gates before propagating the original exception;
+                -- otherwise an ordinary command failure is indistinguishable
+                -- from a process crash and strands EffectOutcomeUnknown.
+                settled <- tryAny (settleNode True runtime session gate afterPrepare "StepObservedTerminal")
+                case settled of
+                    Left failure ->
+                        pure (callbackCleanupFailure planned exception "terminal settlement" (displayException failure))
+                    Right (Left failure) ->
+                        pure (callbackCleanupFailure planned exception "terminal settlement" failure)
+                    Right (Right advance) ->
+                        withOperationAdvance advance $ \_ afterNode -> do
+                            closed <- tryAny (closeAfterNode session afterNode)
+                            case closed of
+                                Left failure ->
+                                    pure (callbackCleanupFailure planned exception "session close" (displayException failure))
+                                Right (Left failure) ->
+                                    pure (callbackCleanupFailure planned exception "session close" failure)
+                                Right (Right _) -> throwIO exception
+            Right observation -> do
+                attemptedSettlement <-
+                    tryAny
+                        ( settleNode
+                            (not (plannedStepObservationSucceeded observation))
+                            runtime
+                            session
+                            gate
+                            afterPrepare
+                            (settledPhaseFor observation)
+                        )
+                pure $ case attemptedSettlement of
+                    Left failure ->
+                        Left
+                            ( "settling the prepared project step raised an exception: "
+                                ++ displayException failure
                             )
-        case prepared of
-            Left failure -> pure (Left failure)
-            Right (gate, afterPrepare) -> do
-                onReached (nodeOperationKeys planned)
-                attempted <- tryAny (runPlannedStep planned execution)
-                case attempted of
-                    Left exception -> do
-                        -- A synchronous callback failure is a definite terminal
-                        -- observation by this still-live interpreter.  Settle the
-                        -- prepared gates before propagating the original exception;
-                        -- otherwise an ordinary command failure is indistinguishable
-                        -- from a process crash and strands EffectOutcomeUnknown.
-                        settled <- tryAny (settleNode True runtime session gate afterPrepare "StepObservedTerminal")
-                        case settled of
-                            Left failure ->
-                                pure (callbackCleanupFailure planned exception "terminal settlement" (displayException failure))
-                            Right (Left failure) ->
-                                pure (callbackCleanupFailure planned exception "terminal settlement" failure)
-                            Right (Right advance) ->
-                                withOperationAdvance advance $ \_ afterNode -> do
-                                    closed <- tryAny (closeAfterNode session afterNode)
-                                    case closed of
-                                        Left failure ->
-                                            pure (callbackCleanupFailure planned exception "session close" (displayException failure))
-                                        Right (Left failure) ->
-                                            pure (callbackCleanupFailure planned exception "session close" failure)
-                                        Right (Right _) -> throwIO exception
-                    Right observation -> do
-                        attemptedSettlement <-
-                            tryAny
-                                ( settleNode
-                                    (not (plannedStepObservationSucceeded observation))
-                                    runtime
-                                    session
-                                    gate
-                                    afterPrepare
-                                    (settledPhaseFor observation)
-                                )
-                        pure $ case attemptedSettlement of
-                            Left failure ->
-                                Left
-                                    ( "settling the prepared project step raised an exception: "
-                                        ++ displayException failure
-                                    )
-                            Right settled -> case settled of
-                                Left failure -> Left failure
-                                Right advance ->
-                                    Right (withOperationAdvance advance (\() afterNode -> (observation, afterNode)))
+                    Right settled -> case settled of
+                        Left failure -> Left failure
+                        Right advance ->
+                            Right (withOperationAdvance advance (\() afterNode -> (observation, afterNode)))
 
     callbackCleanupFailure planned exception stage failure =
         Left
@@ -443,20 +520,14 @@ runChainFromFrameWithDescentObserved cfg store plan authority cursor runDescent 
     closeAfterNode session permit =
         inEntry (\protected -> closeOperationSession protected session permit)
 
-    openProjections _ _ _ _ _ permit [] use = use permit
-    openProjections protected session epoch fence runtime permit (operation : rest) use =
-        withPreparedGate
-            protected
-            session
-            epoch
-            fence
-            operation
-            unknownStepPhase
-            permit
-            ( \gate next -> do
+    openProjections _ _ _ _ _ _ permit [] use = use permit
+    openProjections protected session epoch fence runtime effects permit (operation : rest) use =
+        let continue gate next = do
                 openStepRuntimeGate runtime gate
-                openProjections protected session epoch fence runtime next rest use
-            )
+                openProjections protected session epoch fence runtime effects next rest use
+         in case effects of
+                Nothing -> withPreparedGate protected session epoch fence operation unknownStepPhase permit continue
+                Just declared -> withDeclaredGate protected session epoch fence operation declared permit continue
 
     settleProjections _ _ _ _ [] permit use = use permit
     settleProjections protected session runtime phase (projected : rest) permit use = do
@@ -476,22 +547,26 @@ runChainFromFrameWithDescentObserved cfg store plan authority cursor runDescent 
                     advance
                     (\() next -> settleProjections protected session runtime phase rest next use)
 
-    persistThenAcknowledge protected session runtime gate phase result permit = do
-        persisted <- persistCarriedSettlement protected runtime (preparedGateOperation gate)
-        case persisted of
-            Left failure -> pure (Left failure)
-            Right () -> acknowledgeOutcome protected session gate phase result permit
+    persistThenAcknowledge protected session runtime gate phase result permit
+        | Just (GateUnknownPhase recordedPhase, _) <- preparedGateEffect gate
+        , recordedPhase == effectBindingPendingPhase =
+            acknowledgeOutcome protected session gate phase result permit
+        | otherwise = do
+            persisted <- persistCarriedSettlement protected runtime (preparedGateOperation gate) Nothing
+            case persisted of
+                Left failure -> pure (Left failure)
+                Right () -> acknowledgeOutcome protected session gate phase result permit
 
-    persistCarriedSettlement protected runtime operation = do
+    persistCarriedSettlement protected runtime operation retainedPhases = do
         carried <- readCarriedResources (stepRuntimeCarrier runtime)
         case filter ((== operation) . carriedResourceKey) carried of
             [] -> pure (Right ())
             [resource] -> case carriedResourceSettlement resource of
                 Nothing -> pure (Left (SessionPreparedGateMismatch "managed resource has no durable settlement"))
-                Just (frame, expected, bytes) -> writeStableMember protected frame operation expected bytes
+                Just (frame, expected, bytes) -> writeStableMember protected frame operation expected bytes retainedPhases
             _ -> pure (Left (SessionPreparedGateMismatch "duplicate carried resource settlement"))
 
-    writeStableMember protected frame resource expected bytes =
+    writeStableMember protected frame resource expected bytes retainedPhases =
         case resourceRecordKey planDigest frame resource of
             Left failure -> pure (Left failure)
             Right key -> do
@@ -505,6 +580,10 @@ runChainFromFrameWithDescentObserved cfg store plan authority cursor runDescent 
                             pure (either (Left . SessionStoreFailure) (const (Right ())) written)
                     Right (Just record)
                         | protectedRecordBytes record == bytes -> pure (Right ())
+                        | Nothing <- expected
+                        , Just phases <- retainedPhases
+                        , Right () <- verifyRecordedResourcePhaseSuccessorKernel phases bytes (protectedRecordBytes record) ->
+                            pure (Right ())
                         | Just (protectedRecordBytes record) == expected -> do
                             written <-
                                 compareAndSwapProtectedRecord

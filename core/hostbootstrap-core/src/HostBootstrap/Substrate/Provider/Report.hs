@@ -79,42 +79,42 @@ module HostBootstrap.Substrate.Provider.Report (
 )
 where
 
+import Data.Aeson ((.!=), (.:), (.:?))
 import qualified Data.Aeson as Aeson
+import qualified Data.Aeson.Types as Aeson
 import Data.Bits (xor)
 import qualified Data.ByteString as Bytes
 import qualified Data.ByteString.Lazy as LazyBytes
-import Data.Aeson ((.:), (.:?), (.!=))
-import qualified Data.Aeson.Types as Aeson
-import Data.List (stripPrefix)
-import Data.Maybe (fromMaybe)
-import qualified Data.Map.Strict as Map
 import Data.Char (GeneralCategory (Format), generalCategory, isAlphaNum, isControl)
 import Data.Int (Int64)
-import Data.Word (Word64)
-import Text.Read (readMaybe)
-import HostBootstrap.Cluster.Cordon (budgetFromResources)
-import HostBootstrap.Cluster.Cordon.Foundation (ResourceBudget, mkResourceBudget, budgetCpu, budgetMemoryBytes, budgetStorageBytes)
-import HostBootstrap.Context (ResourceEnvelope (ResourceEnvelope))
+import Data.List (stripPrefix)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
+import Data.Word (Word64)
+import HostBootstrap.Cluster.Cordon (budgetFromResources)
+import HostBootstrap.Cluster.Cordon.Foundation (ResourceBudget, budgetCpu, budgetMemoryBytes, budgetStorageBytes, mkResourceBudget)
+import HostBootstrap.Context (ResourceEnvelope (ResourceEnvelope))
 import HostBootstrap.Effect.Run (CapturedRun (capturedExit, capturedStderr, capturedStdout))
 import HostBootstrap.Ownership.Object (
     ObjectIdentity,
-    OwnerClaim,
-    ownerClaimText,
     Origin (OriginAbsent, OriginPresent),
+    OwnerClaim,
     mkObjectIdentity,
-    ownershipFaultMessage,
     objectIdentityText,
+    ownerClaimText,
+    ownershipFaultMessage,
     parseObjectIdentityHex,
  )
-import HostBootstrap.Reconcile (ReconcileError (Conflict, Unsupported), ConflictDetail (..), UnsupportedDetail (..))
+import HostBootstrap.Reconcile (ConflictDetail (..), ReconcileError (Conflict, Unsupported), UnsupportedDetail (..))
 import HostBootstrap.Substrate.Provider.Command (ProviderSizing (..), limaOwnerEnvironmentKey)
 import HostBootstrap.Wsl2.Registration (WslRegistration, wslRegistrationInstallPath)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import qualified System.FilePath.Posix as PosixPath
 import qualified System.FilePath.Windows as WindowsPath
-import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import Text.Read (readMaybe)
 
 -- ---------------------------------------------------------------------------
 -- What a provider reports
@@ -349,8 +349,12 @@ data ProviderSizingObservation
 -- | Apply the one quantity grammar to the declared instance sizing.
 providerSizingBudget :: ProviderSizing -> Either ProviderReportFault ResourceBudget
 providerSizingBudget sizing =
-    case budgetFromResources (ResourceEnvelope (fromIntegral (sizingCpu sizing))
-        (Text.pack (sizingMemory sizing)) (Text.pack (sizingStorage sizing))) of
+    case budgetFromResources
+        ( ResourceEnvelope
+            (fromIntegral (sizingCpu sizing))
+            (Text.pack (sizingMemory sizing))
+            (Text.pack (sizingStorage sizing))
+        ) of
         Left failure -> unreadable ("invalid provider sizing: " <> Text.take 512 (Text.pack (show failure)))
         Right budget -> Right budget
 
@@ -381,12 +385,17 @@ incusSizingBudget sizing = do
         Left failure -> unreadable ("invalid provider sizing: " <> Text.take 512 (Text.pack (show failure)))
         Right budget -> Right budget
   where
-    nativeBytes raw = maybe (unreadable "invalid provider sizing: an Incus byte quantity is not representable")
-        Right (incusQuantityBytes raw)
+    nativeBytes raw =
+        maybe
+            (unreadable "invalid provider sizing: an Incus byte quantity is not representable")
+            Right
+            (incusQuantityBytes raw)
 
 -- | Read an Incus CPU count, memory limit and root-device size through the common boundary.
 classifyIncusSizing ::
-    Either String CapturedRun -> Either String CapturedRun -> Either String CapturedRun ->
+    Either String CapturedRun ->
+    Either String CapturedRun ->
+    Either String CapturedRun ->
     Either ProviderReportFault ProviderSizingObservation
 classifyIncusSizing cpuReport memoryReport storageReport = do
     cores <- required "CPU count" cpuReport
@@ -409,16 +418,22 @@ providerSizingMatches declared observed = case observed of
 
 declaredSizingText :: ResourceBudget -> Text
 declaredSizingText budget =
-    "cpu=" <> Text.pack (show (budgetCpu budget))
-        <> ", memory=" <> Text.pack (show (budgetMemoryBytes budget)) <> " bytes"
-        <> ", storage=" <> Text.pack (show (budgetStorageBytes budget)) <> " bytes"
+    "cpu="
+        <> Text.pack (show (budgetCpu budget))
+        <> ", memory="
+        <> Text.pack (show (budgetMemoryBytes budget))
+        <> " bytes"
+        <> ", storage="
+        <> Text.pack (show (budgetStorageBytes budget))
+        <> " bytes"
 
 observedSizingText :: ProviderSizingObservation -> Text
 observedSizingText observed = case observed of
     NativeProviderSizing budget -> declaredSizingText budget
     RecordedWslStorage bytes ->
         "cpu=shared WSL2 wall, memory=shared WSL2 wall, storage="
-            <> Text.pack (show bytes) <> " bytes (recorded installation cap)"
+            <> Text.pack (show bytes)
+            <> " bytes (recorded installation cap)"
 
 sizingConflictRemedy :: Text
 sizingConflictRemedy = "destroy and reprovision the owned provider with the declared sizing"
@@ -430,10 +445,12 @@ data LimaInstanceReport = LimaInstanceReport
     , limaInstanceClaim :: ProviderConfigValue
     , limaInstanceSizing :: ResourceBudget
     , limaInstanceMounts :: Either Text [LimaMount]
-    -- ^ The configured mounts, or why one is not an admissible path. Only a
-    -- share correspondence check reads them, so an unreadable mount refuses
-    -- that check without hiding the instance from lifecycle observation.
-    } deriving (Eq, Show)
+    {- ^ The configured mounts, or why one is not an admissible path. Only a
+    share correspondence check reads them, so an unreadable mount refuses
+    that check without hiding the instance from lifecycle observation.
+    -}
+    }
+    deriving (Eq, Show)
 
 {- | One host directory the native Lima configuration mounts into its guest.
 
@@ -444,7 +461,8 @@ data LimaMount = LimaMount
     { limaMountLocation :: FilePath
     , limaMountPoint :: FilePath
     , limaMountWritable :: Bool
-    } deriving (Eq, Show)
+    }
+    deriving (Eq, Show)
 
 {- | Read native newline-delimited JSON through the common stream boundary.
 
@@ -471,11 +489,12 @@ classifyLimaInstanceReport wanted captured = do
         Right row -> Right row
     admitRow (name, state, directory, claim, errors, sizing, mounts)
         | not (null errors) = unreadable "the Lima instance reports native errors"
-        | length directory > 4096 || not (PosixPath.isAbsolute directory)
+        | length directory > 4096
+            || not (PosixPath.isAbsolute directory)
             || any reportControl directory
             || any (`elem` [".", ".."]) (PosixPath.splitDirectories directory)
             || PosixPath.takeFileName (PosixPath.dropTrailingPathSeparator directory) /= name =
-                unreadable "the Lima instance directory is not a bounded absolute path for this name"
+            unreadable "the Lima instance directory is not a bounded absolute path for this name"
         | otherwise = do
             running <- case state of
                 "Running" -> Right ProviderRunning
@@ -502,7 +521,9 @@ classifyLimaInstanceReport wanted captured = do
         | otherwise = Left "a Lima mount is not a bounded absolute path"
     canonical = PosixPath.dropTrailingPathSeparator
     admissible path =
-        not (null path) && length path <= 4096 && PosixPath.isAbsolute path
+        not (null path)
+            && length path <= 4096
+            && PosixPath.isAbsolute path
             && not (any reportControl path)
             && not (any (`elem` [".", ".."]) (PosixPath.splitDirectories path))
 
@@ -546,8 +567,12 @@ nativeRow = Aeson.withObject "Lima instance" $ \row -> do
             declared <- settings .:? "mounts" .!= []
             mounts <- traverse nativeMount declared
             pure (environment, mounts)
-    (,,,,,,) <$> row .: "name" <*> row .: "status" <*> row .: "dir"
-        <*> pure (Map.lookup limaOwnerEnvironmentKey environment) <*> (row .:? "errors" .!= [])
+    (,,,,,,)
+        <$> row .: "name"
+        <*> row .: "status"
+        <*> row .: "dir"
+        <*> pure (Map.lookup limaOwnerEnvironmentKey environment)
+        <*> (row .:? "errors" .!= [])
         <*> ((,,) <$> row .:? "cpus" <*> row .:? "memory" <*> row .:? "disk")
         <*> pure mounts
   where
@@ -668,8 +693,13 @@ encodeProviderNativeObservation :: Text -> ObjectIdentity -> Either ProviderRepo
 encodeProviderNativeObservation ready identity
     | Text.null ready || Text.length ready > 256 || Text.any isControl ready =
         Left (ProviderReportUnreadable "the provider ready commitment is empty, overlong or contains controls")
-    | otherwise = Right (TextEncoding.decodeUtf8 (LazyBytes.toStrict
-        (Aeson.encode ["hostbootstrap/provider-native-observation/v1", ready, objectIdentityText identity])))
+    | otherwise =
+        Right
+            ( TextEncoding.decodeUtf8
+                ( LazyBytes.toStrict
+                    (Aeson.encode ["hostbootstrap/provider-native-observation/v1", ready, objectIdentityText identity])
+                )
+            )
 
 -- | One bounded canonical JSON tuple, decoded through the existing identity codec.
 classifyProviderNativeObservation :: Text -> Either ProviderReportFault (Text, ObjectIdentity)
@@ -681,10 +711,14 @@ classifyProviderNativeObservation raw
             | version /= "hostbootstrap/provider-native-observation/v1" ->
                 Left (ProviderReportUnreadable "the provider native observation has an unknown version")
             | otherwise -> do
-                identity <- either (Left . ProviderReportUnreadable . ownershipFaultMessage) Right
-                    (parseObjectIdentityHex identityHex)
+                identity <-
+                    either
+                        (Left . ProviderReportUnreadable . ownershipFaultMessage)
+                        Right
+                        (parseObjectIdentityHex identityHex)
                 canonical <- encodeProviderNativeObservation ready identity
-                if canonical == raw then Right (ready, identity)
+                if canonical == raw
+                    then Right (ready, identity)
                     else Left (ProviderReportUnreadable "the provider native observation is not canonical")
         _ -> Left (ProviderReportUnreadable "the provider native observation is not a complete JSON tuple")
   where

@@ -85,7 +85,8 @@ withCurrentUserWall use
                         )
                 | otherwise -> do
                     opened <-
-                        openHostWallLocation HostWallJournalFailure
+                        openHostWallLocation
+                            HostWallJournalFailure
                             (home </> ".wslconfig")
                             (home </> ".hostbootstrap" </> "global-wall")
                     case opened of

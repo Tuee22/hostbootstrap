@@ -289,8 +289,12 @@ tests =
                     @?= StageCreateBlocked (UnboundStagePresent unboundIdentity)
                 assertLeft
                     (WallConflictError (UnboundStagePresent unboundIdentity))
-                    (bindWallStage (wallReceiptRecord creating) creating
-                        (ObservedPresent unboundIdentity desiredBytes) unboundIdentity)
+                    ( bindWallStage
+                        (wallReceiptRecord creating)
+                        creating
+                        (ObservedPresent unboundIdentity desiredBytes)
+                        unboundIdentity
+                    )
                 bound <-
                     expectRight
                         ( bindWallStage
@@ -326,15 +330,28 @@ tests =
                         (TargetReplaced reboundIdentity unboundIdentity)
                 assertLeft
                     (WallConflictError (TargetReplaced reboundIdentity unboundIdentity))
-                    (bindWallStage (wallReceiptRecord rebound) rebound
-                        (ObservedPresent unboundIdentity desiredBytes) reboundIdentity)
+                    ( bindWallStage
+                        (wallReceiptRecord rebound)
+                        rebound
+                        (ObservedPresent unboundIdentity desiredBytes)
+                        reboundIdentity
+                    )
                 assertLeft
                     (WallConflictError (TargetAmbiguous reboundIdentity))
-                    (bindWallStage (wallReceiptRecord rebound) rebound
-                        (ObservedPresent reboundIdentity "wrong bytes") reboundIdentity)
-                fmap wallReceiptRecord
-                    (bindWallStage (wallReceiptRecord rebound) rebound
-                        (ObservedPresent reboundIdentity desiredBytes) reboundIdentity)
+                    ( bindWallStage
+                        (wallReceiptRecord rebound)
+                        rebound
+                        (ObservedPresent reboundIdentity "wrong bytes")
+                        reboundIdentity
+                    )
+                fmap
+                    wallReceiptRecord
+                    ( bindWallStage
+                        (wallReceiptRecord rebound)
+                        rebound
+                        (ObservedPresent reboundIdentity desiredBytes)
+                        reboundIdentity
+                    )
                     @?= Right (wallReceiptRecord rebound)
                 assertLeft
                     ( InvalidWallJournal
@@ -545,33 +562,61 @@ contractTests =
             origin <- expectRight (recordWallOrigin (wallReceiptRecord claimed) claimed OriginalAbsent)
             creating <- expectRight (beginWallStageCreation (wallReceiptRecord origin) origin "stage")
             bound <- expectRight (bindWallStage (wallReceiptRecord creating) creating ObservedAbsent managed)
-            applying <- expectRight (beginWallApply (wallReceiptRecord bound) bound
-                (preparedObservation OriginalAbsent managed) managed)
+            applying <-
+                expectRight
+                    ( beginWallApply
+                        (wallReceiptRecord bound)
+                        bound
+                        (preparedObservation OriginalAbsent managed)
+                        managed
+                    )
             forM_ [claimed, origin, bound, applying] $ \receipt ->
-                assertIllegalPhase (persistedWallPhase (wallReceiptRecord receipt))
+                assertIllegalPhase
+                    (persistedWallPhase (wallReceiptRecord receipt))
                     (withWallAuthority (wallReceiptRecord receipt) receipt (const ()))
             classifyWallApply origin (ApplyObservation ObservedAbsent ObservedAbsent ObservedAbsent)
                 @?= ApplyRetryFromOrigin
-            assertIllegalPhase WallOriginRecorded
-                (settleWallApply (wallReceiptRecord origin) origin
-                    (ApplyObservation ObservedAbsent ObservedAbsent ObservedAbsent))
-            applied <- expectRight (settleWallApply (wallReceiptRecord applying) applying
-                (appliedObservation OriginalAbsent managed))
+            assertIllegalPhase
+                WallOriginRecorded
+                ( settleWallApply
+                    (wallReceiptRecord origin)
+                    origin
+                    (ApplyObservation ObservedAbsent ObservedAbsent ObservedAbsent)
+                )
+            applied <-
+                expectRight
+                    ( settleWallApply
+                        (wallReceiptRecord applying)
+                        applying
+                        (appliedObservation OriginalAbsent managed)
+                    )
             runAuthority (wallReceiptRecord applied) applied $ \authority ->
-                assertIllegalPhase WallApplied
-                    (releaseWall (wallReceiptRecord applied) authority applied
-                        (restoreAppliedObservation OriginalAbsent managed))
+                assertIllegalPhase
+                    WallApplied
+                    ( releaseWall
+                        (wallReceiptRecord applied)
+                        authority
+                        applied
+                        (restoreAppliedObservation OriginalAbsent managed)
+                    )
     , testCase "recorded origins reject changed presence and identity" $
         runReservation 82 "owner-a" "spec-a" "reservation-origin" "receipt-origin" $ \reservation -> do
             first <- expectRight (mkObjectIdentity "wall-original-first")
             second <- expectRight (mkObjectIdentity "wall-original-second")
             claimed <- expectRight (claimOrResumeWall reservation Nothing)
             absent <- expectRight (recordWallOrigin (wallReceiptRecord claimed) claimed OriginalAbsent)
-            assertLeft (WallConflictError (UnexpectedTargetPresent first))
+            assertLeft
+                (WallConflictError (UnexpectedTargetPresent first))
                 (recordWallOrigin (wallReceiptRecord absent) absent (OriginalPresent first originalBytes))
-            present <- expectRight (recordWallOrigin (wallReceiptRecord claimed) claimed
-                (OriginalPresent first originalBytes))
-            assertLeft (WallConflictError (TargetReplaced first second))
+            present <-
+                expectRight
+                    ( recordWallOrigin
+                        (wallReceiptRecord claimed)
+                        claimed
+                        (OriginalPresent first originalBytes)
+                    )
+            assertLeft
+                (WallConflictError (TargetReplaced first second))
                 (recordWallOrigin (wallReceiptRecord present) present (OriginalPresent second originalBytes))
     , testCase "apply classification includes claimed origin-recorded and applied phases" $
         runReservation 83 "owner-a" "spec-a" "reservation-classify" "receipt-classify" $ \reservation -> do
@@ -584,8 +629,15 @@ contractTests =
             classifyWallApply origin absent @?= ApplyRetryFromOrigin
             classifyWallApply origin (preparedObservation OriginalAbsent managed)
                 @?= ApplyBlocked (UnexpectedTargetPresent managed)
-            applied <- expectRight (prepareApplied reservation OriginalAbsent ObservedAbsent
-                managed (ObservedPresent managed desiredBytes))
+            applied <-
+                expectRight
+                    ( prepareApplied
+                        reservation
+                        OriginalAbsent
+                        ObservedAbsent
+                        managed
+                        (ObservedPresent managed desiredBytes)
+                    )
             classifyWallApply applied (appliedObservation OriginalAbsent managed) @?= ApplyAlreadyApplied
             classifyWallApply applied (appliedObservation OriginalAbsent foreignIdentity)
                 @?= ApplyBlocked (TargetReplaced managed foreignIdentity)
@@ -595,29 +647,57 @@ contractTests =
             managed <- expectRight (mkObjectIdentity "wall-restore-managed")
             foreignIdentity <- expectRight (mkObjectIdentity "wall-restore-foreign")
             forM_ [OriginalAbsent, OriginalPresent original originalBytes] $ \origin -> do
-                applied <- expectRight (prepareApplied reservation origin (originObservation origin)
-                    managed (ObservedPresent managed desiredBytes))
+                applied <-
+                    expectRight
+                        ( prepareApplied
+                            reservation
+                            origin
+                            (originObservation origin)
+                            managed
+                            (ObservedPresent managed desiredBytes)
+                        )
                 runAuthority (wallReceiptRecord applied) applied $ \authority -> do
-                    restoring <- expectRight (beginWallRestore (wallReceiptRecord applied) authority applied
-                        (restoreAppliedObservation origin managed))
-                    restored <- expectRight (settleWallRestore (wallReceiptRecord restoring) authority restoring
-                        (restoredObservation origin))
+                    restoring <-
+                        expectRight
+                            ( beginWallRestore
+                                (wallReceiptRecord applied)
+                                authority
+                                applied
+                                (restoreAppliedObservation origin managed)
+                            )
+                    restored <-
+                        expectRight
+                            ( settleWallRestore
+                                (wallReceiptRecord restoring)
+                                authority
+                                restoring
+                                (restoredObservation origin)
+                            )
                     forM_ [restoring, restored] $ \receipt -> do
                         let active = wallReceiptRecord receipt
                         case origin of
                             OriginalPresent identity _ -> do
-                                let changed = RestoreObservation
-                                        (ObservedPresent identity "tampered") ObservedAbsent ObservedAbsent
+                                let changed =
+                                        RestoreObservation
+                                            (ObservedPresent identity "tampered")
+                                            ObservedAbsent
+                                            ObservedAbsent
                                     expected = WallConflictError (TargetAmbiguous identity)
                                 classifyWallRestore receipt changed @?= RestoreBlocked (TargetAmbiguous identity)
                                 assertLeft expected (settleWallRestore active authority receipt changed)
                                 assertLeft expected (releaseWall active authority receipt changed)
                                 assertLeft expected (verifyWallReleased active receipt changed)
                             OriginalAbsent -> do
-                                let present = RestoreObservation
-                                        (ObservedPresent managed desiredBytes) ObservedAbsent ObservedAbsent
-                                    foreignTarget = RestoreObservation
-                                        (ObservedPresent foreignIdentity "foreign bytes") ObservedAbsent ObservedAbsent
+                                let present =
+                                        RestoreObservation
+                                            (ObservedPresent managed desiredBytes)
+                                            ObservedAbsent
+                                            ObservedAbsent
+                                    foreignTarget =
+                                        RestoreObservation
+                                            (ObservedPresent foreignIdentity "foreign bytes")
+                                            ObservedAbsent
+                                            ObservedAbsent
                                     expected = WallConflictError (TargetReplaced managed foreignIdentity)
                                 assertRefused (settleWallRestore active authority receipt present)
                                 assertRefused (releaseWall active authority receipt present)
@@ -627,8 +707,13 @@ contractTests =
                                 assertLeft expected (verifyWallReleased active receipt foreignTarget)
                     case origin of
                         OriginalPresent identity _ ->
-                            assertRefused (prepareApplying reservation origin
-                                (ObservedPresent identity "tampered") managed)
+                            assertRefused
+                                ( prepareApplying
+                                    reservation
+                                    origin
+                                    (ObservedPresent identity "tampered")
+                                    managed
+                                )
                         OriginalAbsent -> pure ()
     , testCase "stale phase receipts and both retained payloads are revalidated" $
         runReservation 85 "owner-a" "spec-a" "reservation-stale" "receipt-stale" $ \reservation -> do
@@ -636,15 +721,34 @@ contractTests =
             managed <- expectRight (mkObjectIdentity "wall-stale-managed")
             replacement <- expectRight (mkObjectIdentity "wall-stale-replacement")
             let origin = OriginalPresent original originalBytes
-            applied <- expectRight (prepareApplied reservation origin (originObservation origin)
-                managed (ObservedPresent managed desiredBytes))
+            applied <-
+                expectRight
+                    ( prepareApplied
+                        reservation
+                        origin
+                        (originObservation origin)
+                        managed
+                        (ObservedPresent managed desiredBytes)
+                    )
             runAuthority (wallReceiptRecord applied) applied $ \authority -> do
-                restoring <- expectRight (beginWallRestore (wallReceiptRecord applied) authority applied
-                    (restoreAppliedObservation origin managed))
+                restoring <-
+                    expectRight
+                        ( beginWallRestore
+                            (wallReceiptRecord applied)
+                            authority
+                            applied
+                            (restoreAppliedObservation origin managed)
+                        )
                 let newer = wallReceiptRecord restoring
                     stale = WallConflictError (StaleWallReceipt WallApplied WallRestoreOutcomeUnknown)
-                assertLeft stale (beginWallRestore newer authority applied
-                    (restoreAppliedObservation origin managed))
+                assertLeft
+                    stale
+                    ( beginWallRestore
+                        newer
+                        authority
+                        applied
+                        (restoreAppliedObservation origin managed)
+                    )
                 assertLeft stale (releaseWall newer authority applied (restoredObservation origin))
                 assertLeft stale (recordWallOrigin newer applied origin)
                 let edits =

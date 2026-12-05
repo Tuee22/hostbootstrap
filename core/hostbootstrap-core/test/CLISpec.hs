@@ -12,19 +12,20 @@ module CLISpec (harnessCoreFailedUpCase, readOnlyRecordsSupported, runIdentityMi
 import ActivationSpec (withBrokerFor)
 import ConditionalCase (conditionalCase)
 import Control.Exception (ErrorCall (ErrorCall), IOException, bracket, finally, throwIO, try)
+import Control.Monad (forM_, when)
 import qualified Crypto.Hash as Hash
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Char8 as ByteStringChar8
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
-import Control.Monad (forM_, when)
 import Data.List (isInfixOf, isPrefixOf, sort)
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TextEncoding
 import qualified Data.Text.IO as TIO
 import Data.Word (Word64)
+import qualified Dhall
 import Expect (expectRight)
 import qualified Fixture
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
@@ -54,22 +55,23 @@ import HostBootstrap.CLI (
     projectStepPlan,
  )
 import qualified HostBootstrap.CLI as CLI
-import qualified Dhall
+import HostBootstrap.Cluster.Lifecycle (durableDataPath)
 import HostBootstrap.Command (coreCommandNames)
-import HostBootstrap.Config.Class (AssemblyRequest (..), ConfigAssembly, ExistingOutputPolicy (OverwriteExistingOutput), ProjectCfg (cfgContext, withHarnessProjectCodec, withProductionProjectCodec), configInput, projectCodecSpecDigest, pureConfigAssembly)
-import HostBootstrap.Config.Fields (ScopeKind (ProductionScope), inspectLocalContext, localCurrentFrame, renderValidatedServiceRequest)
+import HostBootstrap.Config.Class (AssemblyRequest (..), ConfigAssembly, ExistingOutputPolicy (OverwriteExistingOutput), ProjectCfg (cfgContext, withHarnessProjectCodec, withProductionProjectCodec), configInput, failConfigAssembly, projectCodecSpecDigest, pureConfigAssembly)
+import HostBootstrap.Config.Fields (inspectLocalContext, localCurrentFrame, renderValidatedServiceRequest)
 import qualified HostBootstrap.Config.Schema as Schema
 import qualified HostBootstrap.Config.Vocab as V
 import HostBootstrap.Context (ContextKind (HostOrchestrator))
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Dhall.Gen (ConfigArtifact, artifactName, artifactOf, autoCodecWitness, coreArtifacts, requireCodecWitness)
 import HostBootstrap.DocValidator (findRepoRoot)
+import qualified HostBootstrap.Handoff.Rooted as RootedWire
 import HostBootstrap.Harness (
     AssertionPhase (AfterRestart, BeforeRestart),
+    AssertionVerdict (AssertionFail, AssertionPass),
     Case (Case),
     CaseId,
     CaseLifecycle (AssertAcrossRestart, AssertOnce),
-    CaseResult (Fail, Pass),
     SafetyRefusal (SafetyRefusal),
     TestSuite (TestSuite),
     allCasesSelector,
@@ -118,7 +120,6 @@ import HostBootstrap.ProjectRoot (
     canonicalProjectRootPath,
     withCanonicalProjectRoot,
  )
-import HostBootstrap.Reconcile (resourceRecordKey)
 import HostBootstrap.Protected (
     Expectation (ExpectAbsent, ExpectVersion),
     ProtectedRecord (protectedRecordBytes, protectedRecordVersion),
@@ -142,6 +143,7 @@ import HostBootstrap.Protected (
     withProtectedEntry,
     withRunLiveness,
  )
+import HostBootstrap.Reconcile (resourceRecordKey)
 import HostBootstrap.RoleLifecycle (
     DeclaredEffects (NoEffects, WithEffect),
     EffectName (NetworkListenName),
@@ -174,25 +176,24 @@ import HostBootstrap.Service.Program (
     serve,
     withReadyServiceHandles,
  )
-import qualified HostBootstrap.Handoff.Rooted as RootedWire
-import qualified TestLifecyclePlan
-import HostBootstrap.Step (DelayedEffectGuarantee (NoDelayedEffect), RecoveryObservation (RecoveryEffectPresent), mkRecoveryObserver, observesRecoveryWith)
-import HostBootstrap.Step (ProjectStepId, ReversePolicy (PreserveOnReverse, ProjectManagedReverse), Step, StepAction, StepFrame (..), StepObservation (..), StepPlanError (DuplicateStepIdentities, EmptyStepPlan), TeardownAction (DeleteFrame, ReleaseResource, StopFrame), TeardownOutcome (TeardownFailed, TeardownForeignRetained, TeardownRefused, TeardownReleased), declaresChartWorkloadResource, deployChartStep, deployKindStep, deployVMStep, descendsVia, projectStep, projectStepId, reversedBy, stepLabel, stepPlanSteps)
+import HostBootstrap.Step (DelayedEffectGuarantee (NoDelayedEffect), ProjectStepId, RecoveryObservation (RecoveryEffectPresent), ReversePolicy (PreserveOnReverse, ProjectManagedReverse), Step, StepAction, StepFrame (..), StepObservation (..), StepPlanError (DuplicateStepIdentities, EmptyStepPlan), TeardownAction (DeleteFrame, ReleaseResource, StopFrame), TeardownOutcome (TeardownFailed, TeardownForeignRetained, TeardownRefused, TeardownReleased), declaresChartWorkloadResource, deployChartStep, deployKindStep, deployVMStep, descendsVia, mkRecoveryObserver, observesRecoveryWith, projectStep, projectStepId, reversedBy, stepLabel, stepPlanSteps)
 import SourceGuard (repoRelativePath)
 import qualified SourceGuard
-import System.Directory (Permissions (writable), createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getFileSize, doesPathExist, getCurrentDirectory, getPermissions, listDirectory, removeFile, setPermissions, withCurrentDirectory)
+import PrivateFile (writePrivateFile)
+import System.Directory (Permissions (writable), createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, getCurrentDirectory, getFileSize, getPermissions, listDirectory, removeFile, removePathForcibly, setPermissions, withCurrentDirectory)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import qualified System.Environment.Blank as BlankEnvironment
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), die)
 import System.FilePath (takeDirectory, (</>))
-import System.Info (os)
 import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hGetLine, hSeek, openBinaryTempFile, stderr, stdout)
+import System.IO.Error (isPermissionError)
 import System.IO.Temp (withSystemTempDirectory, withSystemTempFile)
 import System.IO.Unsafe (unsafePerformIO)
-import System.IO.Error (isPermissionError)
+import System.Info (os)
 import System.Process (CreateProcess (std_in, std_out), StdStream (CreatePipe), createProcess, proc, readProcessWithExitCode, waitForProcess)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import qualified TestLifecyclePlan
 
 {- | The fixture-backed project spec the CLI tests drive (generic over the
 core-internal 'Fixture.ProjectConfig' + 'Fixture.TestConfig'). The init builders
@@ -249,10 +250,12 @@ builderWithProjectingChild ::
     [ConfigArtifact] ->
     ProjectSpecBuilder Fixture.ProjectConfig Fixture.TestConfig
 builderWithProjectingChild calls descriptor steps suite check arts =
-    addForwardChildPlan (\cfg parent child route -> unsafePerformIO $ do
-        modifyIORef' calls (+ 1)
-        pure (Fixture.projectingForwardChildPlan descriptor steps cfg parent child route)) $
-        builderWithoutForwardChildPlan "/workspace/demo" "cli" suite check arts
+    addForwardChildPlan
+        ( \cfg parent child route -> unsafePerformIO $ do
+            modifyIORef' calls (+ 1)
+            pure (Fixture.projectingForwardChildPlan descriptor steps cfg parent child route)
+        )
+        $ builderWithoutForwardChildPlan "/workspace/demo" "cli" suite check arts
 
 specWith ::
     TestSuite ->
@@ -322,7 +325,7 @@ tests =
                         (pure (Right ()))
                         (\_ _ -> pure ())
                         [Case duplicateId AssertOnce, Case duplicateId AssertOnce]
-                        (\_ _ -> pure Pass)
+                        (\_ _ -> pure AssertionPass)
                         (pure ())
             (() <$ finalizeProjectSpec (addSteps sampleChain (builderWith suite (pure ()) [])))
                 @?= Left (DuplicateProjectCaseIds ["duplicate"])
@@ -401,8 +404,20 @@ tests =
                     ) ::
                     IO (Either ExitCode ())
             result @?= Right ()
-        , testCase "core command surface has five user-facing verbs and no ensure command" $
-            coreCommandNames @?= ["context", "project", "test", "service", "check-code"]
+        , testCase "core command surface has five user-facing verbs and no ensure command" $ do
+            let expected = ["context", "project", "test", "service", "check-code"]
+                listed output =
+                    concatMap (map T.unpack . take 1 . T.words)
+                        . filter (\line -> "  " `T.isPrefixOf` line && not (" " `T.isPrefixOf` T.drop 2 line))
+                        . takeWhile (not . T.null . T.strip)
+                        . drop 1
+                        . dropWhile (not . ("Available commands:" `T.isInfixOf`))
+                        $ T.lines output
+            consumer <- schemaFixtureOutput "top-level-help"
+            bare <- schemaFixtureOutput "bare-top-level-help"
+            listed consumer @?= expected
+            listed bare @?= expected
+            coreCommandNames @?= expected
         , testCase "project specs reject duplicate service variants across additive fragments" $ do
             let web = fixtureServiceRegistry Nothing [("web", pure ())]
                 builder =
@@ -425,16 +440,14 @@ tests =
                                 )
                             )
             projectServiceVariantNames layered @?= ["web", "accelerator"]
-        , testCase "an empty registry has structured Production and Harness schema families" $ do
+        , testCase "an empty registry has one structured schema family, its own scope's" $ do
             let schemas =
                     withProductionProjectCodec @Fixture.ProjectConfig @Fixture.FixtureProject $ \baseCodec ->
                         withFinalizedServiceRegistry
-                            ProductionScope
                             baseCodec
                             emptyServiceRegistry
                             (\_ registry -> serviceRoleSchemaFamilies registry)
-            assertBool "Production empty family is explicit" ("service schema family Production:\n  services = []\n  schemas = []" `T.isInfixOf` schemas)
-            assertBool "Harness empty family is explicit" ("service schema family Harness:\n  services = []\n  schemas = []" `T.isInfixOf` schemas)
+            schemas @?= "service schema family Production:\n  services = []\n  schemas = []\n"
         , -- There is no lifecycle slot left beside the plan: a spec with no steps
           -- is the only remaining structural gap, and the reverse effect lives on
           -- the step that acquires the resource.
@@ -693,7 +706,7 @@ tests =
                         (pure (Right ()))
                         (\_ _ -> doesFileExist cfgPath >>= \present -> modifyIORef' presentWhileOpened (<> [present]))
                         [Case (fixtureCaseId "fails") AssertOnce]
-                        (\_ _ -> modifyIORef' assertions (+ 1) >> pure (Fail "the case asserts a failure"))
+                        (\_ _ -> modifyIORef' assertions (+ 1) >> pure (AssertionFail "the case asserts a failure"))
                         (pure ())
                 spec =
                     specWithHarnessContext
@@ -765,7 +778,7 @@ tests =
                             pure ()
                         )
                         [Case (fixtureCaseId "ok") AssertOnce]
-                        (\_ _ -> pure Pass)
+                        (\_ _ -> pure AssertionPass)
                         ( do
                             generatedConfigPresent <- doesFileExist cfgPath
                             modifyIORef' postReverseConfigPresence (++ [generatedConfigPresent])
@@ -862,6 +875,84 @@ tests =
                     doesFileExist cfgPath >>= (@?= False)
                 )
                 `finally` removeFile testPath
+        , testCase "a variant's own failure reaches the card instead of a bare ExitFailure" $ do
+            executable <- getExecutablePath
+            testPath <- Schema.siblingTestConfigPath =<< executableProjectName
+            ( do
+                    (exitCode, output, _) <-
+                        readProcessWithExitCode executable ["--hostbootstrap-schema-fixture", "assembly-failure"] ""
+                    exitCode @?= ExitFailure 1
+                    assertBool ("the card lacks the cause: " ++ output) ("variant failed:" `isInfixOf` output && "seeded assembly refusal" `isInfixOf` output)
+                    assertBool ("the card shows a bare exit code: " ++ output) (not ("ExitFailure 1" `isInfixOf` output))
+                )
+                `finally` (doesFileExist testPath >>= \present -> when present (removeFile testPath))
+        , testCase "a generated-config release conflict is cleanup, not a broken variant" $ withIsolatedHarnessState $ do
+            projectName <- executableProjectName
+            cfgPath <- Schema.siblingProjectConfigPath projectName
+            testPath <- Schema.siblingTestConfigPath projectName
+            stateRoot <- getCurrentDirectory
+            entered <- newIORef (0 :: Int)
+            let frame = StepFrame "host-orchestrator-0" "metal"
+                chain :: FixtureFragment
+                chain _ _ =
+                    [ reversedBy
+                        (\_ _ -> pure TeardownReleased)
+                        ( projectStep
+                            (fixtureProjectStepId "conflict-probe")
+                            ProjectManagedReverse
+                            "record the conflict probe"
+                            frame
+                            (\_ -> modifyIORef' entered (+ 1) >> pure StepChanged)
+                        )
+                    ]
+                suite =
+                    TestSuite
+                        (pure (Right ()))
+                        (\_ _ -> pure ())
+                        [Case (fixtureCaseId "ok") AssertOnce]
+                        -- The first variant's assertion edits the generated config,
+                        -- so releasing it conflicts with the recorded digest.
+                        (\_ _ -> appendFile cfgPath "-- edited by the assertion\n" >> pure AssertionPass)
+                        (pure ())
+                spec =
+                    finalized $
+                        addSteps chain (builderWithHarnessContext stateRoot projectName suite (pure ()) [])
+            ( do
+                    initialized <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+                    initialized @?= Right ()
+                    (result, outputText) <- captureCLIExitOutput (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec))
+                    let output = T.unpack outputText
+                    result @?= Left (ExitFailure 1)
+                    assertBool ("the first variant's assertion row is kept: " ++ output) ("OK" `isInfixOf` output || "ok" `isInfixOf` output)
+                    assertBool ("the cleanup is not reported as a LEAKED? row: " ++ output) ("generated-config cleanup" `isInfixOf` output)
+                    assertBool ("the second variant is refused: " ++ output) ("prior variant ownership cleanup is unresolved" `isInfixOf` output)
+                    readIORef entered >>= (@?= 1)
+                )
+                `finally` (removeFile testPath >> removePathForcibly cfgPath)
+        , testCase "a Harness assertion that writes production data fails the command with a tripwire row" $ withIsolatedHarnessState $ do
+            projectName <- executableProjectName
+            testPath <- Schema.siblingTestConfigPath projectName
+            stateRoot <- getCurrentDirectory
+            let production = durableDataPath stateRoot
+                suite =
+                    TestSuite
+                        (pure (Right ()))
+                        (\_ _ -> pure ())
+                        [Case (fixtureCaseId "ok") AssertOnce]
+                        (\_ _ -> writeFile (production </> "leak") "x" >> pure AssertionPass)
+                        (pure ())
+                spec = specWithHarnessContext stateRoot projectName suite (pure ()) []
+            createDirectoryIfMissing True production
+            ( do
+                    initialized <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+                    initialized @?= Right ()
+                    (result, outputText) <- captureCLIExitOutput (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec))
+                    let output = T.unpack outputText
+                    result @?= Left (ExitFailure 1)
+                    assertBool ("the card lacks the tripwire row: " ++ output) ("production-state tripwire" `isInfixOf` output)
+                    assertBool ("the row does not name the changed path: " ++ output) ("leak" `isInfixOf` output)
+                )
+                `finally` (doesFileExist testPath >>= \present -> when present (removeFile testPath) >> removePathForcibly production)
         , testCase "a restart-spanning Harness case rotates and rebinds the same run before its second assertion" $ withIsolatedHarnessState $ do
             projectName <- executableProjectName
             cfgPath <- Schema.siblingProjectConfigPath projectName
@@ -884,28 +975,32 @@ tests =
                             ProjectManagedReverse
                             "record both same-run Harness invocations"
                             frame
-                            (\execution -> do
+                            ( \execution -> do
                                 modifyIORef' forwardCalls (+ 1)
                                 modifyIORef' forwardDigests (++ [stepExecutionPlanDigest execution])
-                                pure StepChanged)
+                                pure StepChanged
+                            )
                         )
                     ]
                 suite =
                     TestSuite
                         (pure (Right ()))
-                        (\phase _ -> do
+                        ( \phase _ -> do
                             modifyIORef' openedPhases (++ [phase])
                             (runName, _, digest, image) <- observeBoundHarnessPlan storeRoot projectName >>= either assertFailure pure
-                            epoch <- case [value | record <- recordsWithPrefix "lease." image
-                                                , ["bound", value, _, _] <- [recordImageFields record]] of
+                            epoch <- case [ value
+                                          | record <- recordsWithPrefix "lease." image
+                                          , ["bound", value, _, _] <- [recordImageFields record]
+                                          ] of
                                 [value] -> case reads (T.unpack value) of
                                     [(number, "")] -> pure (number :: Integer)
                                     _ -> assertFailure "bound Harness epoch is malformed"
                                 _ -> assertFailure "the bound Harness lease is not unique"
                             modifyIORef' observedGenerations (++ [(phase, runName, digest, epoch)])
-                            pure phase)
+                            pure phase
+                        )
                         [Case (fixtureCaseId "survives-restart") AssertAcrossRestart]
-                        (\phase _ -> modifyIORef' assertedPhases (++ [phase]) >> pure Pass)
+                        (\phase _ -> modifyIORef' assertedPhases (++ [phase]) >> pure AssertionPass)
                         (pure ())
                 spec =
                     finalized $
@@ -929,15 +1024,18 @@ tests =
                         >>= (@?= [BeforeRestart, AfterRestart, BeforeRestart, AfterRestart])
                     generations <- readIORef observedGenerations
                     case generations of
-                        [(BeforeRestart, run1, plan1, epoch1), (AfterRestart, run2, plan2, epoch2),
-                         (BeforeRestart, run3, plan3, epoch3), (AfterRestart, run4, plan4, epoch4)] -> do
-                            run1 @?= run2
-                            run3 @?= run4
-                            assertBool "variants retain distinct run identities" (run1 /= run3)
-                            plan1 @?= plan2
-                            plan3 @?= plan4
-                            assertBool "each restart advances its broker epoch" (epoch2 > epoch1 && epoch4 > epoch3)
-                            readIORef forwardDigests >>= (@?= [plan1, plan2, plan3, plan4])
+                        [ (BeforeRestart, run1, plan1, epoch1)
+                            , (AfterRestart, run2, plan2, epoch2)
+                            , (BeforeRestart, run3, plan3, epoch3)
+                            , (AfterRestart, run4, plan4, epoch4)
+                            ] -> do
+                                run1 @?= run2
+                                run3 @?= run4
+                                assertBool "variants retain distinct run identities" (run1 /= run3)
+                                plan1 @?= plan2
+                                plan3 @?= plan4
+                                assertBool "each restart advances its broker epoch" (epoch2 > epoch1 && epoch4 > epoch3)
+                                readIORef forwardDigests >>= (@?= [plan1, plan2, plan3, plan4])
                         _ -> assertFailure ("unexpected Harness generation observations: " <> show generations)
                     doesFileExist cfgPath >>= (@?= False)
                 )
@@ -1018,7 +1116,8 @@ tests =
                                     <> fixtureRecordName projectName
                                     <> recordTupleSeparator
                                     <> fixtureRecordName runName
-                                    <> recordTupleSeparator <> "late-refusal"
+                                    <> recordTupleSeparator
+                                    <> "late-refusal"
                                 )
                     store <-
                         openProtectedStore storeRoot
@@ -1071,7 +1170,7 @@ tests =
                         (pure (Right ()))
                         (\_ _ -> pure ())
                         [Case (fixtureCaseId "ok") AssertOnce]
-                        (\_ _ -> pure Pass)
+                        (\_ _ -> pure AssertionPass)
                         (modifyIORef' postReverseChecks (+ 1))
                 spec =
                     finalized
@@ -1113,7 +1212,7 @@ tests =
                         (pure (Right ()))
                         (\_ _ -> writeIORef opened True)
                         [Case (fixtureCaseId "ok") AssertOnce]
-                        (\_ _ -> pure Pass)
+                        (\_ _ -> pure AssertionPass)
                         (pure ())
                 -- A run that would otherwise succeed, so the refusal is the existing config.
                 spec = specWithHarnessContext stateRoot projectName suite (pure ()) []
@@ -1262,7 +1361,7 @@ tests =
                         (pure (Right ()))
                         (\_ _ -> writeIORef opened True)
                         [Case (fixtureCaseId "ok") AssertOnce]
-                        (\_ _ -> pure Pass)
+                        (\_ _ -> pure AssertionPass)
                         (pure ())
                 spec = specWith suite (pure ()) []
             ( do
@@ -1306,12 +1405,23 @@ tests =
                     rooted @?= Right ()
                 )
                 `finally` (removeFile testPath >> removeFile cfgPath)
+        , testCase "service init writes a ClusterService project config" $
+            withPreservedInitSiblings $ \projectName _ -> do
+                cfgPath <- Schema.siblingProjectConfigPath projectName
+                present <- doesFileExist cfgPath
+                if present then removeFile cfgPath else pure ()
+                ( do
+                        result <-
+                            try (withArgs ["service", "init"] (runHostBootstrapCLI (specWithServices Nothing [("web", pure ())]))) ::
+                                IO (Either ExitCode ())
+                        result @?= Right ()
+                        written <- Fixture.decodeProjectConfigFile cfgPath
+                        Context.contextKind (Fixture.context written) @?= Context.ClusterService
+                    )
+                    `finally` (doesFileExist cfgPath >>= \here -> if here then removeFile cfgPath else pure ())
         , testCase "service schema lists variants without a config" $ do
-            let spec = specWithServices Nothing [("web", pure ())]
-            result <-
-                try (withArgs ["service", "schema"] (runHostBootstrapCLI spec)) ::
-                    IO (Either ExitCode ())
-            result @?= Right ()
+            output <- schemaFixtureOutput "service"
+            assertBool "names the variants header and web" ("service variants:\n  web\n" `T.isInfixOf` output)
         , testCase "bare init refuses zero CPU without publishing config" $ bareBudgetRefusal ["--cpu", "0"]
         , testCase "bare init refuses malformed memory without publishing config" $ bareBudgetRefusal ["--memory", "many"]
         , testCase "bare init retains explicit cluster resources" $
@@ -1364,7 +1474,7 @@ tests =
             assertGolden "context_schema_consumer.txt" output
         , testCase "consumer service schema command output owns the project-config snapshot" $ do
             output <- schemaFixtureOutput "service"
-            assertGolden "service_schema_consumer.txt" (serviceSchemaOutline output)
+            assertGolden "service_schema_consumer.txt" output
         , testCase "test run names a compiled case, not a suite, in its surface text" $ do
             output <- schemaFixtureOutput "test-run-help"
             assertBool
@@ -1389,7 +1499,7 @@ tests =
                         (pure (Right ()))
                         (\_ _ -> writeIORef opened True)
                         [Case (fixtureCaseId "ok") AssertOnce]
-                        (\_ _ -> pure Pass)
+                        (\_ _ -> pure AssertionPass)
                         (pure ())
                 spec = specWith suite (pure ()) []
             ( do
@@ -1404,22 +1514,6 @@ tests =
                     readIORef opened >>= (@?= False)
                 )
                 `finally` removeFile testPath
-        , testCase "service run fails fast on a non-service-role config" $
-            withProjectConfig $ do
-                let spec = specWithServices (Just "web") [("web", pure ())]
-                result <-
-                    try (withArgs ["service", "run"] (runHostBootstrapCLI spec)) ::
-                        IO (Either ExitCode ())
-                result @?= Left (ExitFailure 1)
-        , testCase "service run rejects a forged multi-role orchestrator even when ServiceCommand is granted" $
-            withMultiRoleHostServiceConfig $ do
-                handlerRan <- newIORef False
-                let spec = specWithServices (Just "web") [("web", writeIORef handlerRan True)]
-                result <-
-                    try (withArgs ["service", "run"] (runHostBootstrapCLI spec)) ::
-                        IO (Either ExitCode ())
-                result @?= Left (ExitFailure 1)
-                readIORef handlerRan >>= (@?= False)
         , testCase "service run verifies activation and dispatches exactly its signed program variant" $ do
             webRan <- newIORef False
             acceleratorRan <- newIORef False
@@ -1448,34 +1542,34 @@ tests =
                     try (withArgs ["service", "run", "web"] (runHostBootstrapCLI spec)) ::
                         IO (Either ExitCode ())
                 result @?= Left (ExitFailure 1)
-        , testCase "service run fails fast for an empty registry" $
-            withServiceProjectConfig $ do
-                let spec = specWithServices (Just "accelerator") []
-                result <-
-                    try (withArgs ["service", "run"] (runHostBootstrapCLI spec)) ::
-                        IO (Either ExitCode ())
-                result @?= Left (ExitFailure 1)
-        , testCase "service run fails fast for an unknown variant" $
-            withServiceProjectConfig $ do
-                let spec = specWithServices (Just "accelerator") [("web", pure ())]
-                result <-
-                    try (withArgs ["service", "run"] (runHostBootstrapCLI spec)) ::
-                        IO (Either ExitCode ())
-                result @?= Left (ExitFailure 1)
-        , testCase "service run refuses a service-role config with no configured variant" $
-            withServiceProjectConfig $ do
-                let spec = specWithServices Nothing [("web", pure ())]
-                result <-
-                    try (withArgs ["service", "run"] (runHostBootstrapCLI spec)) ::
-                        IO (Either ExitCode ())
-                result @?= Left (ExitFailure 1)
-        , testCase "the fixed service surface has no down command" $
-            withServiceProjectConfig $ do
-                let spec = specWithServices Nothing [("web", pure ())]
-                result <-
-                    try (withArgs ["service", "down"] (runHostBootstrapCLI spec)) ::
-                        IO (Either ExitCode ())
-                result @?= Left (ExitFailure 1)
+        , testCase "service run refuses an activation naming a service the registry does not hold" $
+            serviceRunSelfRefusal "ghost" [("web", pure ())] "activation selects unknown service ghost"
+        , testCase "service run refuses an empty registry" $
+            serviceRunRefusal "accelerator" [("accelerator", pure ())] (specWithServices Nothing []) "does not match finalized registry"
+        , testCase "service run refuses a registry whose finalized spec differs from the signed one" $
+            serviceRunRefusal "accelerator" [("accelerator", pure ())] (specWithServices (Just "accelerator") [("accelerator", pure ()), ("extra", pure ())]) "does not match finalized registry"
+        , testCase "service run refuses each missing platform coordinate" $
+            mapM_
+                (\name -> serviceRunCoordinateRefusal [(name, Nothing)] ("service run: missing platform runtime coordinate " <> T.pack name <> "\n"))
+                ["HOSTBOOTSTRAP_SERVICE_ACTIVATION", "HOSTBOOTSTRAP_ACTIVATION_KEY", "HOSTBOOTSTRAP_AUTHORITY_STORE", "HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT"]
+        , testCase "service run refuses each relative platform coordinate" $
+            mapM_
+                (\name -> serviceRunCoordinateRefusal [(name, Just "relative/path")] ("service run: " <> T.pack name <> " must be an absolute path\n"))
+                ["HOSTBOOTSTRAP_SERVICE_ACTIVATION", "HOSTBOOTSTRAP_ACTIVATION_KEY", "HOSTBOOTSTRAP_AUTHORITY_STORE", "HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT"]
+        , testCase "the fixed service surface has no down command" $ do
+            (result, diagnostic) <-
+                captureCLIExitStderr (withArgs ["service", "down"] (runHostBootstrapCLI (specWithServices Nothing [("web", pure ())])))
+            result @?= Left (ExitFailure 1)
+            assertBool ("the parser rejects the verb, saw " ++ T.unpack diagnostic) ("Invalid argument `down'" `T.isInfixOf` diagnostic)
+            help <- schemaFixtureOutput "service-help"
+            let verbs =
+                    concatMap (map T.unpack . take 1 . T.words)
+                        . filter (\line -> "  " `T.isPrefixOf` line && not (" " `T.isPrefixOf` T.drop 2 line))
+                        . takeWhile (not . T.null . T.strip)
+                        . drop 1
+                        . dropWhile (not . ("Available commands:" `T.isInfixOf`))
+                        $ T.lines help
+            verbs @?= ["init", "schema", "run"]
         , testCase "context render fails fast on an unknown artifact" $ do
             result <-
                 try (withArgs ["context", "render", "--artifact", "missing"] (runHostBootstrapCLI (specWith passingSuite (pure ()) []))) ::
@@ -1510,9 +1604,11 @@ tests =
                         ]
                     spec = finalized (addSteps releasingChain (builderWith passingSuite (pure ()) []))
                 (destroyFirst, destroyDiagnostic) <- captureCLIExitStderr (withArgs ["project", "destroy"] (runHostBootstrapCLI spec))
-                assertBool ("destroy after a preview is not refused for an unbindable lease: " <> T.unpack destroyDiagnostic)
+                assertBool
+                    ("destroy after a preview is not refused for an unbindable lease: " <> T.unpack destroyDiagnostic)
                     (not ("ModeLeaseNotBindable" `T.isInfixOf` destroyDiagnostic))
-                assertBool ("destroy after a preview names no held mode: " <> show destroyFirst <> " " <> T.unpack destroyDiagnostic)
+                assertBool
+                    ("destroy after a preview names no held mode: " <> show destroyFirst <> " " <> T.unpack destroyDiagnostic)
                     (not ("ModeHeldByAnother" `T.isInfixOf` destroyDiagnostic))
                 up <- try (withArgs ["project", "up"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
                 up @?= Right ()
@@ -1622,36 +1718,36 @@ tests =
                 readIORef observed >>= (@?= [])
                 readProtectedStoreImage (isolatedStoreRoot paths) >>= (@?= before)
         , testCase "project up safety refusal skips automatic project teardown" $
-          forM_ [False, True] $ \safety ->
-            withIsolatedProjectConfig $ \_paths -> do
-                teardownCalls <- newIORef (0 :: Int)
-                forwardCalls <- newIORef (0 :: Int)
-                let frame = StepFrame "host-orchestrator-0" "metal"
-                    refusingChain :: FixtureFragment
-                    refusingChain _ _ =
-                        [ reversedBy
-                            (\_ _ -> modifyIORef' teardownCalls (+ 1) >> pure TeardownReleased)
-                            ( projectStep
-                                (fixtureProjectStepId "safety-acquired")
-                                ProjectManagedReverse
-                                "acquire"
-                                frame
-                                (\_ -> modifyIORef' forwardCalls (+ 1) >> pure StepChanged)
-                            )
-                        , projectStep (fixtureProjectStepId "safety-refusal") ProjectManagedReverse "probe ownership" frame $ \_ -> do
-                            modifyIORef' forwardCalls (+ 1)
-                            if safety
-                                then throwIO (SafetyRefusal "pre-existing state")
-                                else pure (StepConflict "ready" "failed" "ordinary fixture failure")
-                        ]
-                    spec = finalized (addSteps refusingChain (builderWith passingSuite (pure ()) []))
-                (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "up"] (runHostBootstrapCLI spec))
-                result @?= Left (ExitFailure 1)
-                readIORef forwardCalls >>= (@?= 2)
-                readIORef teardownCalls >>= (@?= if safety then 0 else 1)
-                if safety
-                    then assertBool (T.unpack diagnostic) ("HOSTBOOTSTRAP_SAFETY_REFUSAL" `T.isInfixOf` diagnostic)
-                    else assertBool (T.unpack diagnostic) ("ordinary fixture failure" `T.isInfixOf` diagnostic)
+            forM_ [False, True] $ \safety ->
+                withIsolatedProjectConfig $ \_paths -> do
+                    teardownCalls <- newIORef (0 :: Int)
+                    forwardCalls <- newIORef (0 :: Int)
+                    let frame = StepFrame "host-orchestrator-0" "metal"
+                        refusingChain :: FixtureFragment
+                        refusingChain _ _ =
+                            [ reversedBy
+                                (\_ _ -> modifyIORef' teardownCalls (+ 1) >> pure TeardownReleased)
+                                ( projectStep
+                                    (fixtureProjectStepId "safety-acquired")
+                                    ProjectManagedReverse
+                                    "acquire"
+                                    frame
+                                    (\_ -> modifyIORef' forwardCalls (+ 1) >> pure StepChanged)
+                                )
+                            , projectStep (fixtureProjectStepId "safety-refusal") ProjectManagedReverse "probe ownership" frame $ \_ -> do
+                                modifyIORef' forwardCalls (+ 1)
+                                if safety
+                                    then throwIO (SafetyRefusal "pre-existing state")
+                                    else pure (StepConflict "ready" "failed" "ordinary fixture failure")
+                            ]
+                        spec = finalized (addSteps refusingChain (builderWith passingSuite (pure ()) []))
+                    (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "up"] (runHostBootstrapCLI spec))
+                    result @?= Left (ExitFailure 1)
+                    readIORef forwardCalls >>= (@?= 2)
+                    readIORef teardownCalls >>= (@?= if safety then 0 else 1)
+                    if safety
+                        then assertBool (T.unpack diagnostic) ("HOSTBOOTSTRAP_SAFETY_REFUSAL" `T.isInfixOf` diagnostic)
+                        else assertBool (T.unpack diagnostic) ("ordinary fixture failure" `T.isInfixOf` diagnostic)
         , testCase "fresh project up persists and binds one exact plan before its first effect" $
             withIsolatedProjectConfig $ \paths -> do
                 effects <- newIORef (0 :: Int)
@@ -1800,27 +1896,40 @@ tests =
                 replayed <- readProtectedStoreImage (isolatedStoreRoot paths)
                 assertRecordCount "catalog." 1 replayed
                 expectSingleRecord "catalog." replayed >>= (@?= catalog)
-        , conditionalCase ["CLISpec", "catalog publication"] readOnlyRecordsSupported "reports a real store publication error"
+        , conditionalCase
+            ["CLISpec", "catalog publication"]
+            readOnlyRecordsSupported
+            "reports a real store publication error"
             ( withIsolatedProjectConfig $ \paths -> do
                 effects <- newIORef (0 :: Int)
                 projections <- newIORef (0 :: Int)
                 let records = isolatedStoreRoot paths </> "records"
                     steps =
                         [ descendsVia (vmContext (inVM (IncusVM "fixture-vm" "images:ubuntu/24.04") emptyVMStack)) $
-                            projectStep (fixtureProjectStepId "catalog-write-parent") PreserveOnReverse "offer child"
+                            projectStep
+                                (fixtureProjectStepId "catalog-write-parent")
+                                PreserveOnReverse
+                                "offer child"
                                 (StepFrame "host-orchestrator-0" "metal")
                                 (\_ -> modifyIORef' effects (+ 1) >> pure StepChanged)
-                        , projectStep (fixtureProjectStepId "catalog-write-child") PreserveOnReverse "child"
-                            (StepFrame "vm-orchestrator-1" "VM") (\_ -> pure StepChanged)
+                        , projectStep
+                            (fixtureProjectStepId "catalog-write-child")
+                            PreserveOnReverse
+                            "child"
+                            (StepFrame "vm-orchestrator-1" "VM")
+                            (\_ -> pure StepChanged)
                         ]
-                    spec = finalized $ addSteps (\_ _ -> steps) $
-                        addForwardChildPlan
-                            (\cfg parent child route -> unsafePerformIO $ do
-                                modifyIORef' projections (+ 1)
-                                permissions <- getPermissions records
-                                setPermissions records permissions{writable = False}
-                                pure (Fixture.projectingForwardChildPlan "/workspace/demo" steps cfg parent child route))
-                            (builderWithoutForwardChildPlan "/workspace/demo" "cli" passingSuite (pure ()) [])
+                    spec =
+                        finalized $
+                            addSteps (\_ _ -> steps) $
+                                addForwardChildPlan
+                                    ( \cfg parent child route -> unsafePerformIO $ do
+                                        modifyIORef' projections (+ 1)
+                                        permissions <- getPermissions records
+                                        setPermissions records permissions{writable = False}
+                                        pure (Fixture.projectingForwardChildPlan "/workspace/demo" steps cfg parent child route)
+                                    )
+                                    (builderWithoutForwardChildPlan "/workspace/demo" "cli" passingSuite (pure ()) [])
                 -- Projection occurs after operator authorization and immediately
                 -- before catalog publication. Restore access even on failure.
                 _ <- seedBoundExecute paths spec
@@ -1830,9 +1939,11 @@ tests =
                         `finally` setPermissions records permissions
                 result @?= Left (ExitFailure 1)
                 readIORef projections >>= \count -> assertBool "the catalog projector ran" (count > 0)
-                assertBool ("reports the publication error: " ++ T.unpack diagnostic)
+                assertBool
+                    ("reports the publication error: " ++ T.unpack diagnostic)
                     ("publish a protected record" `T.isInfixOf` diagnostic && "ermission denied" `T.isInfixOf` diagnostic)
-                assertBool "does not replace the store error with a missing-record refusal"
+                assertBool
+                    "does not replace the store error with a missing-record refusal"
                     (not ("manifest did not persist" `T.isInfixOf` diagnostic))
                 readIORef effects >>= (@?= 0)
                 image <- readProtectedStoreImage (isolatedStoreRoot paths)
@@ -1978,39 +2089,55 @@ tests =
                                 )
                                 catalogBytes
                             )
-        , testCase "the catalog admits each VM provider with its derived child context" $
-            forM_
+        , testCase "the catalog admits each VM provider with its derived child context"
+            $ forM_
                 [ (vmContext (inVM (IncusVM "fixture-vm" "images:ubuntu/24.04") emptyVMStack), Context.IncusVMProvider)
                 , (vmContext (inLimaVM (LimaVM "fixture-lima") emptyVMStack), Context.LimaVMProvider)
                 , (vmContext (inWsl2VM (Wsl2VM "fixture-wsl") emptyVMStack), Context.Wsl2VMProvider)
-                ] $ \(route, provider) ->
-                    withIsolatedProjectConfig $ \paths -> do
-                        effects <- newIORef (0 :: Int)
-                        calls <- newIORef (0 :: Int)
-                        let steps =
-                                [ descendsVia route $ projectStep (fixtureProjectStepId "provider-table-parent") PreserveOnReverse "offer child"
+                ]
+            $ \(route, provider) ->
+                withIsolatedProjectConfig $ \paths -> do
+                    effects <- newIORef (0 :: Int)
+                    calls <- newIORef (0 :: Int)
+                    let steps =
+                            [ descendsVia route $
+                                projectStep
+                                    (fixtureProjectStepId "provider-table-parent")
+                                    PreserveOnReverse
+                                    "offer child"
                                     (StepFrame "host-orchestrator-0" "metal")
                                     (\_ -> modifyIORef' effects (+ 1) >> pure (StepConflict "healthy" "halted" "stop before descent"))
-                                , projectStep (fixtureProjectStepId "provider-table-child") PreserveOnReverse "child"
-                                    (StepFrame "vm-orchestrator-1" "VM") (\_ -> pure StepChanged)
-                                ]
-                            parent = Fixture.defaultProjectConfig "fixture" "/workspace/demo" Context.HostOrchestrator
-                            spec = finalized $ addSteps (\_ _ -> steps) $
-                                builderWithProjectingChild calls "/workspace/demo" steps passingSuite (pure ()) []
-                        (_, projected, _) <- expectRight (Fixture.projectingForwardChildPlan "/workspace/demo" steps parent (CLI.ParentFrameId "host-orchestrator-0") (CLI.ChildFrameId "vm-orchestrator-1") route)
-                        Context.contextPlacement (cfgContext projected) @?= Right (Context.VMOrchestratorPlacement provider)
-                        result <- try (withArgs ["project", "up"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
-                        result @?= Left (ExitFailure 1)
-                        readIORef calls >>= \count -> assertBool "the installed provider projector ran" (count > 0)
-                        readIORef effects >>= (@?= 1)
-                        readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "catalog." 1
+                            , projectStep
+                                (fixtureProjectStepId "provider-table-child")
+                                PreserveOnReverse
+                                "child"
+                                (StepFrame "vm-orchestrator-1" "VM")
+                                (\_ -> pure StepChanged)
+                            ]
+                        parent = Fixture.defaultProjectConfig "fixture" "/workspace/demo" Context.HostOrchestrator
+                        spec =
+                            finalized $
+                                addSteps (\_ _ -> steps) $
+                                    builderWithProjectingChild calls "/workspace/demo" steps passingSuite (pure ()) []
+                    (_, projected, _) <- expectRight (Fixture.projectingForwardChildPlan "/workspace/demo" steps parent (CLI.ParentFrameId "host-orchestrator-0") (CLI.ChildFrameId "vm-orchestrator-1") route)
+                    Context.contextPlacement (cfgContext projected) @?= Right (Context.VMOrchestratorPlacement provider)
+                    result <- try (withArgs ["project", "up"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+                    result @?= Left (ExitFailure 1)
+                    readIORef calls >>= \count -> assertBool "the installed provider projector ran" (count > 0)
+                    readIORef effects >>= (@?= 1)
+                    readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "catalog." 1
         , testCase "a direct container admits one canonical writable mount rebase" $
             withIsolatedProjectConfig $ \paths -> do
                 effects <- newIORef (0 :: Int)
                 let socket = V.Mount "/var/run/docker.sock" "/var/run/docker.sock" False
                     bareContainer = ContainerLift "fixture-image" DirectHostContainer [socket, V.Mount "/host/data" "/data" False] [] True Nothing
-                    dummyStep = projectStep (fixtureProjectStepId "payload-fixture") PreserveOnReverse "payload"
-                        (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged)
+                    dummyStep =
+                        projectStep
+                            (fixtureProjectStepId "payload-fixture")
+                            PreserveOnReverse
+                            "payload"
+                            (StepFrame "host-orchestrator-0" "metal")
+                            (\_ -> pure StepChanged)
                     template = finalized (addSteps sampleChain (builderWith passingSuite (pure ()) []))
                 payload <- withInstalledProjectIdentity (isolatedProjectName paths) $ \(_ :: InstalledProjectIdentity projectId) -> do
                     let parentConfig = Fixture.defaultProjectConfig (isolatedProjectName paths) (T.pack (isolatedCanonicalRoot paths)) HostOrchestrator :: Fixture.ProjectConfig (V.Production projectId)
@@ -2025,14 +2152,26 @@ tests =
                     parentRoute = inContainer parentContainer emptyVMStack
                     targetRoute = inContainer targetContainer emptyVMStack
                     steps route =
-                        [ descendsVia route $ projectStep (fixtureProjectStepId "direct-admit-parent") PreserveOnReverse "offer child"
-                            (StepFrame "host-orchestrator-0" "metal") (\_ -> modifyIORef' effects (+ 1) >> pure (StepConflict "healthy" "halted" "stop before descent"))
-                        , projectStep (fixtureProjectStepId "direct-admit-child") PreserveOnReverse "child"
-                            (StepFrame "vm-project-container-1" "container") (\_ -> pure StepChanged)
+                        [ descendsVia route $
+                            projectStep
+                                (fixtureProjectStepId "direct-admit-parent")
+                                PreserveOnReverse
+                                "offer child"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> modifyIORef' effects (+ 1) >> pure (StepConflict "healthy" "halted" "stop before descent"))
+                        , projectStep
+                            (fixtureProjectStepId "direct-admit-child")
+                            PreserveOnReverse
+                            "child"
+                            (StepFrame "vm-project-container-1" "container")
+                            (\_ -> pure StepChanged)
                         ]
-                    spec = finalized $ addSteps (\_ _ -> steps parentRoute) $
-                        addForwardChildPlan (\cfg parent child route -> Fixture.projectingForwardChildPlan "/workspace/demo" (steps targetRoute) cfg parent child route)
-                            (builderWithoutForwardChildPlan "/workspace/demo" "cli" passingSuite (pure ()) [])
+                    spec =
+                        finalized $
+                            addSteps (\_ _ -> steps parentRoute) $
+                                addForwardChildPlan
+                                    (\cfg parent child route -> Fixture.projectingForwardChildPlan "/workspace/demo" (steps targetRoute) cfg parent child route)
+                                    (builderWithoutForwardChildPlan "/workspace/demo" "cli" passingSuite (pure ()) [])
                 result <- try (withArgs ["project", "up"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
                 result @?= Left (ExitFailure 1)
                 readIORef effects >>= (@?= 1)
@@ -2066,61 +2205,103 @@ tests =
                     let parentRoute = inContainer parentContainer emptyVMStack
                         targetRoute = inContainer targetContainer emptyVMStack
                         steps route =
-                            [ descendsVia route $ projectStep (fixtureProjectStepId "direct-parent") PreserveOnReverse "offer child"
-                                (StepFrame "host-orchestrator-0" "metal") (\_ -> modifyIORef' effects (+ 1) >> pure StepChanged)
-                            , projectStep (fixtureProjectStepId "direct-child") PreserveOnReverse "child"
-                                (StepFrame "vm-project-container-1" "container") (\_ -> pure StepChanged)
+                            [ descendsVia route $
+                                projectStep
+                                    (fixtureProjectStepId "direct-parent")
+                                    PreserveOnReverse
+                                    "offer child"
+                                    (StepFrame "host-orchestrator-0" "metal")
+                                    (\_ -> modifyIORef' effects (+ 1) >> pure StepChanged)
+                            , projectStep
+                                (fixtureProjectStepId "direct-child")
+                                PreserveOnReverse
+                                "child"
+                                (StepFrame "vm-project-container-1" "container")
+                                (\_ -> pure StepChanged)
                             ]
-                        spec = finalized $ addSteps (\_ _ -> steps parentRoute) $
-                            addForwardChildPlan (\cfg parentConfig child route -> Fixture.projectingForwardChildPlan "/workspace/demo" (steps targetRoute) cfg parentConfig child route)
-                                (builderWithoutForwardChildPlan "/workspace/demo" "cli" passingSuite (pure ()) [])
+                        spec =
+                            finalized $
+                                addSteps (\_ _ -> steps parentRoute) $
+                                    addForwardChildPlan
+                                        (\cfg parentConfig child route -> Fixture.projectingForwardChildPlan "/workspace/demo" (steps targetRoute) cfg parentConfig child route)
+                                        (builderWithoutForwardChildPlan "/workspace/demo" "cli" passingSuite (pure ()) [])
                     (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "up"] (runHostBootstrapCLI spec))
                     result @?= Left (ExitFailure 1)
                     assertBool (label <> " missed its refusal: " <> T.unpack diagnostic) (expected `T.isInfixOf` diagnostic)
                     readIORef effects >>= (@?= 0)
                     readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "catalog." 0
-        , testCase "a VM parent refuses nested VM provider lifts before catalog admission" $
-            forM_
+        , testCase "a VM parent refuses nested VM provider lifts before catalog admission"
+            $ forM_
                 [ vmContext (inVM (IncusVM "nested" "images:ubuntu/24.04") emptyVMStack)
                 , vmContext (inLimaVM (LimaVM "nested") emptyVMStack)
                 , vmContext (inWsl2VM (Wsl2VM "nested") emptyVMStack)
-                ] $ \nestedRoute ->
-                    withIsolatedProjectConfig $ \paths -> do
-                        calls <- newIORef (0 :: Int)
-                        effects <- newIORef (0 :: Int)
-                        let rootRoute = vmContext (inVM (IncusVM "outer" "images:ubuntu/24.04") emptyVMStack)
-                            steps =
-                                [ descendsVia rootRoute $ projectStep (fixtureProjectStepId "illegal-root") PreserveOnReverse "offer VM"
-                                    (StepFrame "host-orchestrator-0" "metal") (\_ -> modifyIORef' effects (+ 1) >> pure StepChanged)
-                                , descendsVia nestedRoute $ projectStep (fixtureProjectStepId "illegal-vm") PreserveOnReverse "offer nested VM"
-                                    (StepFrame "vm-orchestrator-1" "VM") (\_ -> pure StepChanged)
-                                , projectStep (fixtureProjectStepId "illegal-nested") PreserveOnReverse "nested VM"
-                                    (StepFrame "vm-orchestrator-2" "VM") (\_ -> pure StepChanged)
-                                ]
-                            spec = finalized $ addSteps (\_ _ -> steps) $
-                                builderWithProjectingChild calls "/workspace/demo" steps passingSuite (pure ()) []
-                        (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "up"] (runHostBootstrapCLI spec))
-                        result @?= Left (ExitFailure 1)
-                        assertBool ("missing illegal placement refusal: " <> T.unpack diagnostic)
-                            ("the selected lift is illegal for the parent placement" `T.isInfixOf` diagnostic)
-                        readIORef effects >>= (@?= 0)
-                        readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "catalog." 0
+                ]
+            $ \nestedRoute ->
+                withIsolatedProjectConfig $ \paths -> do
+                    calls <- newIORef (0 :: Int)
+                    effects <- newIORef (0 :: Int)
+                    let rootRoute = vmContext (inVM (IncusVM "outer" "images:ubuntu/24.04") emptyVMStack)
+                        steps =
+                            [ descendsVia rootRoute $
+                                projectStep
+                                    (fixtureProjectStepId "illegal-root")
+                                    PreserveOnReverse
+                                    "offer VM"
+                                    (StepFrame "host-orchestrator-0" "metal")
+                                    (\_ -> modifyIORef' effects (+ 1) >> pure StepChanged)
+                            , descendsVia nestedRoute $
+                                projectStep
+                                    (fixtureProjectStepId "illegal-vm")
+                                    PreserveOnReverse
+                                    "offer nested VM"
+                                    (StepFrame "vm-orchestrator-1" "VM")
+                                    (\_ -> pure StepChanged)
+                            , projectStep
+                                (fixtureProjectStepId "illegal-nested")
+                                PreserveOnReverse
+                                "nested VM"
+                                (StepFrame "vm-orchestrator-2" "VM")
+                                (\_ -> pure StepChanged)
+                            ]
+                        spec =
+                            finalized $
+                                addSteps (\_ _ -> steps) $
+                                    builderWithProjectingChild calls "/workspace/demo" steps passingSuite (pure ()) []
+                    (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "up"] (runHostBootstrapCLI spec))
+                    result @?= Left (ExitFailure 1)
+                    assertBool
+                        ("missing illegal placement refusal: " <> T.unpack diagnostic)
+                        ("the selected lift is illegal for the parent placement" `T.isInfixOf` diagnostic)
+                    readIORef effects >>= (@?= 0)
+                    readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "catalog." 0
         , testCase "a multi-layer immediate descent refuses before catalog admission" $
             withIsolatedProjectConfig $ \paths -> do
                 calls <- newIORef (0 :: Int)
                 effects <- newIORef (0 :: Int)
                 let route = vmContext (inVM (IncusVM "inner" "images:ubuntu/24.04") (inVM (IncusVM "outer" "images:ubuntu/24.04") emptyVMStack))
                     steps =
-                        [ descendsVia route $ projectStep (fixtureProjectStepId "multilayer-parent") PreserveOnReverse "offer child"
-                            (StepFrame "host-orchestrator-0" "metal") (\_ -> modifyIORef' effects (+ 1) >> pure StepChanged)
-                        , projectStep (fixtureProjectStepId "multilayer-child") PreserveOnReverse "child"
-                            (StepFrame "vm-orchestrator-1" "VM") (\_ -> pure StepChanged)
+                        [ descendsVia route $
+                            projectStep
+                                (fixtureProjectStepId "multilayer-parent")
+                                PreserveOnReverse
+                                "offer child"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> modifyIORef' effects (+ 1) >> pure StepChanged)
+                        , projectStep
+                            (fixtureProjectStepId "multilayer-child")
+                            PreserveOnReverse
+                            "child"
+                            (StepFrame "vm-orchestrator-1" "VM")
+                            (\_ -> pure StepChanged)
                         ]
-                    spec = finalized $ addSteps (\_ _ -> steps) $
-                        builderWithProjectingChild calls "/workspace/demo" steps passingSuite (pure ()) []
+                    spec =
+                        finalized $
+                            addSteps (\_ _ -> steps) $
+                                builderWithProjectingChild calls "/workspace/demo" steps passingSuite (pure ()) []
                 (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "up"] (runHostBootstrapCLI spec))
                 result @?= Left (ExitFailure 1)
-                assertBool ("missing multilayer refusal: " <> T.unpack diagnostic)
+                assertBool
+                    ("missing multilayer refusal: " <> T.unpack diagnostic)
                     ("the immediate topology edge is not one layer" `T.isInfixOf` diagnostic)
                 readIORef calls >>= (@?= 0)
                 readIORef effects >>= (@?= 0)
@@ -2132,14 +2313,23 @@ tests =
                     calls <- newIORef (0 :: Int)
                     let steps =
                             [ descendsVia (vmContext (inVM (IncusVM "fixture-vm" "images:ubuntu/24.04") emptyVMStack)) $
-                                projectStep (fixtureProjectStepId "root-table-parent") PreserveOnReverse "offer child"
+                                projectStep
+                                    (fixtureProjectStepId "root-table-parent")
+                                    PreserveOnReverse
+                                    "offer child"
                                     (StepFrame "host-orchestrator-0" "metal")
                                     (\_ -> modifyIORef' effects (+ 1) >> pure (StepConflict "healthy" "halted" "stop before descent"))
-                            , projectStep (fixtureProjectStepId "root-table-child") PreserveOnReverse "child"
-                                (StepFrame "vm-orchestrator-1" "VM") (\_ -> pure StepChanged)
+                            , projectStep
+                                (fixtureProjectStepId "root-table-child")
+                                PreserveOnReverse
+                                "child"
+                                (StepFrame "vm-orchestrator-1" "VM")
+                                (\_ -> pure StepChanged)
                             ]
-                        spec = finalized $ addSteps (\_ _ -> steps) $
-                            builderWithProjectingChild calls descriptor steps passingSuite (pure ()) []
+                        spec =
+                            finalized $
+                                addSteps (\_ _ -> steps) $
+                                    builderWithProjectingChild calls descriptor steps passingSuite (pure ()) []
                     (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "up"] (runHostBootstrapCLI spec))
                     result @?= Left (ExitFailure 1)
                     readIORef calls >>= \count -> assertBool "the configured projector ran" (count > 0)
@@ -2151,7 +2341,8 @@ tests =
                         else do
                             readIORef effects >>= (@?= 0)
                             assertRecordCount "catalog." 0 image
-                            assertBool ("missing projected-root refusal: " <> T.unpack diagnostic)
+                            assertBool
+                                ("missing projected-root refusal: " <> T.unpack diagnostic)
                                 ("projected plan refused: PlanProjectedRootInvalid" `T.isInfixOf` diagnostic)
         , testCase "project up resumes an exact persisted snapshot whose lease is still unbound" $
             withIsolatedProjectConfig $ \paths -> do
@@ -2297,7 +2488,8 @@ tests =
                 assertBool ("the refusal names the cluster: " <> T.unpack diagnostic) ("cluster" `T.isInfixOf` diagnostic)
                 image <- readProtectedStoreImage (isolatedStoreRoot paths)
                 encoded <- either (assertFailure . show) pure (mkRecordName "core:deploy-kind")
-                assertBool "the root operation has an exact prepared-session receipt"
+                assertBool
+                    "the root operation has an exact prepared-session receipt"
                     (any (\row -> recordImageContains encoded row && "down" `elem` recordImageFields row) (recordsWithPrefix "reverse-session." image))
         , testCase "root destroy retains an absent chart before refusing absent cluster ownership" $
             withIsolatedProjectConfig $ \paths -> do
@@ -2312,56 +2504,70 @@ tests =
                 run "destroy" >>= (@?= Left (ExitFailure 1))
                 image <- readProtectedStoreImage (isolatedStoreRoot paths)
                 chartName <- either (assertFailure . show) pure (mkRecordName "core:deploy-chart")
-                assertBool "the absent chart records a foreign observation"
+                assertBool
+                    "the absent chart records a foreign observation"
                     (any (\record@(key, _, _) -> "op." `T.isPrefixOf` key && chartName `T.isSuffixOf` key && recordImageContains "ObservedForeign" record) image)
         , testCase "managed destroy reports corrupt chart ownership" $
             withIsolatedProjectConfig $ \paths -> do
-                    let corruptChart :: StepAction
-                        corruptChart execution = do
-                            name <- either (assertFailure . show) pure $
+                let corruptChart :: StepAction
+                    corruptChart execution = do
+                        name <-
+                            either (assertFailure . show) pure $
                                 resourceRecordKey (stepExecutionPlanDigest execution) (stepExecutionFrame execution) "core:deploy-chart"
-                            key <- either (assertFailure . show) pure (mkRecordKey name)
-                            store <- openProtectedStore (isolatedStoreRoot paths) >>= either (assertFailure . show) pure
-                            written <- withProtectedEntry store $ \session ->
-                                compareAndSwapProtectedRecord session key ExpectAbsent "corrupt chart ownership"
-                            _ <- either (assertFailure . show) pure written
-                            pure StepChanged
-                        chain :: FixtureFragment
-                        chain _ _ =
-                            [ deployKindStep "cluster without ownership" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged)
-                            , cliChartStep corruptChart
-                            ]
-                        spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
-                    try (withArgs ["project", "up"] (runHostBootstrapCLI spec)) >>= (@?= (Right () :: Either ExitCode ()))
-                    (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "destroy"] (runHostBootstrapCLI spec))
-                    result @?= Left (ExitFailure 1)
-                    assertBool ("the failure names the chart: " <> T.unpack diagnostic) ("core:deploy-chart" `T.isInfixOf` diagnostic)
+                        key <- either (assertFailure . show) pure (mkRecordKey name)
+                        store <- openProtectedStore (isolatedStoreRoot paths) >>= either (assertFailure . show) pure
+                        written <- withProtectedEntry store $ \session ->
+                            compareAndSwapProtectedRecord session key ExpectAbsent "corrupt chart ownership"
+                        _ <- either (assertFailure . show) pure written
+                        pure StepChanged
+                    chain :: FixtureFragment
+                    chain _ _ =
+                        [ deployKindStep "cluster without ownership" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged)
+                        , cliChartStep corruptChart
+                        ]
+                    spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+                try (withArgs ["project", "up"] (runHostBootstrapCLI spec)) >>= (@?= (Right () :: Either ExitCode ()))
+                (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "destroy"] (runHostBootstrapCLI spec))
+                result @?= Left (ExitFailure 1)
+                assertBool ("the failure names the chart: " <> T.unpack diagnostic) ("core:deploy-chart" `T.isInfixOf` diagnostic)
         , testCase "failed up refuses cluster cleanup without ownership" $
             withIsolatedProjectConfig $ \paths -> do
-                    let chain :: FixtureFragment
-                        chain _ _ =
-                            [ deployKindStep "cluster without ownership" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged)
-                            , projectStep (fixtureProjectStepId "late-cluster-failure") ProjectManagedReverse
-                                "fail after acquisition" (StepFrame "host-orchestrator-0" "metal")
-                                (\_ -> pure (StepConflict "ready" "failed" "fixture failure"))
-                            ]
-                        spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
-                    result <- try (withArgs ["project", "up"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
-                    result @?= Left (ExitFailure 1)
-                    image <- readProtectedStoreImage (isolatedStoreRoot paths)
-                    kindName <- either (assertFailure . show) pure (mkRecordName "core:deploy-kind")
-                    assertBool "failed-Up cluster cleanup records its refusal"
-                        (any (\record@(key, _, _) -> "op." `T.isPrefixOf` key && kindName `T.isSuffixOf` key && recordImageContains "StepObservedTerminal" record) image)
+                let chain :: FixtureFragment
+                    chain _ _ =
+                        [ deployKindStep "cluster without ownership" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged)
+                        , projectStep
+                            (fixtureProjectStepId "late-cluster-failure")
+                            ProjectManagedReverse
+                            "fail after acquisition"
+                            (StepFrame "host-orchestrator-0" "metal")
+                            (\_ -> pure (StepConflict "ready" "failed" "fixture failure"))
+                        ]
+                    spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+                result <- try (withArgs ["project", "up"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+                result @?= Left (ExitFailure 1)
+                image <- readProtectedStoreImage (isolatedStoreRoot paths)
+                kindName <- either (assertFailure . show) pure (mkRecordName "core:deploy-kind")
+                assertBool
+                    "failed-Up cluster cleanup records its refusal"
+                    (any (\record@(key, _, _) -> "op." `T.isPrefixOf` key && kindName `T.isSuffixOf` key && recordImageContains "StepObservedTerminal" record) image)
         , testCase "a failed single-frame up unwinds its reached prefix" $
             withIsolatedProjectConfig $ \paths -> do
                 let calls = isolatedCanonicalRoot paths </> "failed-up-reverse-calls"
                     chain :: FixtureFragment
                     chain _ _ =
                         [ reversedBy (\_ action -> appendFile calls (show action <> "\n") >> pure TeardownReleased) $
-                            projectStep (fixtureProjectStepId "acquired-before-failure") ProjectManagedReverse
-                                "acquire" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged)
-                        , projectStep (fixtureProjectStepId "single-frame-failure") ProjectManagedReverse
-                            "fail" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure (StepConflict "ready" "failed" "fixture forward failure"))
+                            projectStep
+                                (fixtureProjectStepId "acquired-before-failure")
+                                ProjectManagedReverse
+                                "acquire"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> pure StepChanged)
+                        , projectStep
+                            (fixtureProjectStepId "single-frame-failure")
+                            ProjectManagedReverse
+                            "fail"
+                            (StepFrame "host-orchestrator-0" "metal")
+                            (\_ -> pure (StepConflict "ready" "failed" "fixture forward failure"))
                         ]
                     spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
                     run verb = captureCLIExitStderr (withArgs ["project", verb] (runHostBootstrapCLI spec))
@@ -2375,10 +2581,18 @@ tests =
                 let chain :: FixtureFragment
                     chain _ _ =
                         [ reversedBy (\_ _ -> pure (TeardownFailed "fixture cleanup failure")) $
-                            projectStep (fixtureProjectStepId "acquired-before-cleanup-failure") ProjectManagedReverse
-                                "acquire" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged)
-                        , projectStep (fixtureProjectStepId "single-frame-cleanup-failure") ProjectManagedReverse
-                            "fail" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure (StepConflict "ready" "failed" "fixture forward failure"))
+                            projectStep
+                                (fixtureProjectStepId "acquired-before-cleanup-failure")
+                                ProjectManagedReverse
+                                "acquire"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> pure StepChanged)
+                        , projectStep
+                            (fixtureProjectStepId "single-frame-cleanup-failure")
+                            ProjectManagedReverse
+                            "fail"
+                            (StepFrame "host-orchestrator-0" "metal")
+                            (\_ -> pure (StepConflict "ready" "failed" "fixture forward failure"))
                         ]
                     spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
                 (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "up"] (runHostBootstrapCLI spec))
@@ -2680,22 +2894,28 @@ tests =
                 image <- readProtectedStoreImage (isolatedStoreRoot paths)
                 (keyText, _, bytes) <- expectSingleRecord "session." image
                 let fields = ByteStringChar8.split '\t' bytes
-                assertBool "the fixture session is closed and has a generation"
-                    (case fields of
+                assertBool
+                    "the fixture session is closed and has a generation"
+                    ( case fields of
                         _magic : stamped : marker : _ -> "\nclosed" `ByteString.isSuffixOf` stamped && marker /= "999999"
-                        _ -> False)
+                        _ -> False
+                    )
                 key <- either (assertFailure . show) pure (mkRecordKey keyText)
                 store <- openProtectedStore (isolatedStoreRoot paths) >>= either (assertFailure . show) pure
                 written <- withProtectedEntry store $ \session -> do
                     found <- readProtectedRecord session key >>= either (assertFailure . show) pure
                     record <- maybe (assertFailure "source session disappeared") pure found
-                    compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion record))
+                    compareAndSwapProtectedRecord
+                        session
+                        key
+                        (ExpectVersion (protectedRecordVersion record))
                         (ByteStringChar8.intercalate "\t" (take 2 fields <> ["999999"] <> drop 3 fields))
                 _ <- expectRight written
                 before <- readProtectedStoreImage (isolatedStoreRoot paths)
                 (result, diagnostic) <- captureCLIExitStderr (withArgs ["project", "down"] (runHostBootstrapCLI spec))
                 result @?= Left (ExitFailure 1)
-                assertBool ("the refusal names the session generation: " <> T.unpack diagnostic)
+                assertBool
+                    ("the refusal names the session generation: " <> T.unpack diagnostic)
                     ("session" `T.isInfixOf` diagnostic && "generation" `T.isInfixOf` diagnostic)
                 readIORef effects >>= (@?= 0)
                 readProtectedStoreImage (isolatedStoreRoot paths) >>= (@?= before)
@@ -2727,7 +2947,8 @@ tests =
                 before <- readProtectedStoreImage (isolatedStoreRoot paths)
                 (retried, diagnostic) <- run "down"
                 retried @?= Left (ExitFailure 1)
-                assertBool ("the refusal names the source session commitment: " <> T.unpack diagnostic)
+                assertBool
+                    ("the refusal names the source session commitment: " <> T.unpack diagnostic)
                     ("source session commitment" `T.isInfixOf` diagnostic)
                 readIORef effects >>= (@?= 1)
                 readProtectedStoreImage (isolatedStoreRoot paths) >>= (@?= before)
@@ -2738,16 +2959,27 @@ tests =
                 let chain :: FixtureFragment
                     chain _ _ =
                         [ reversedBy
-                            (\_ _ -> do
+                            ( \_ _ -> do
                                 attempt <- readIORef retried
                                 modifyIORef' retried (+ 1)
-                                pure (if attempt == 0 then TeardownFailed "retry fixture" else TeardownReleased))
-                            (projectStep (fixtureProjectStepId "retry-release") ProjectManagedReverse "retry release"
-                                (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                                pure (if attempt == 0 then TeardownFailed "retry fixture" else TeardownReleased)
+                            )
+                            ( projectStep
+                                (fixtureProjectStepId "retry-release")
+                                ProjectManagedReverse
+                                "retry release"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> pure StepChanged)
+                            )
                         , reversedBy
                             (\_ _ -> modifyIORef' released (+ 1) >> pure TeardownReleased)
-                            (projectStep (fixtureProjectStepId "released-once") ProjectManagedReverse "release once"
-                                (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                            ( projectStep
+                                (fixtureProjectStepId "released-once")
+                                ProjectManagedReverse
+                                "release once"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> pure StepChanged)
+                            )
                         ]
                     spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
                     run verb = try (withArgs ["project", verb] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
@@ -2784,16 +3016,27 @@ tests =
                 let chain :: FixtureFragment
                     chain _ _ =
                         [ reversedBy
-                            (\_ _ -> do
+                            ( \_ _ -> do
                                 attempt <- readIORef retried
                                 modifyIORef' retried (+ 1)
-                                pure (if attempt == 0 then TeardownFailed "retry fixture" else TeardownReleased))
-                            (projectStep (fixtureProjectStepId "retry-foreign") ProjectManagedReverse "retry foreign"
-                                (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                                pure (if attempt == 0 then TeardownFailed "retry fixture" else TeardownReleased)
+                            )
+                            ( projectStep
+                                (fixtureProjectStepId "retry-foreign")
+                                ProjectManagedReverse
+                                "retry foreign"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> pure StepChanged)
+                            )
                         , reversedBy
                             (\_ _ -> modifyIORef' foreignCalls (+ 1) >> pure (TeardownForeignRetained "foreign\towner"))
-                            (projectStep (fixtureProjectStepId "foreign-once") ProjectManagedReverse "foreign once"
-                                (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                            ( projectStep
+                                (fixtureProjectStepId "foreign-once")
+                                ProjectManagedReverse
+                                "foreign once"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> pure StepChanged)
+                            )
                         ]
                     spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
                     run verb = try (withArgs ["project", verb] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
@@ -2810,16 +3053,27 @@ tests =
                 let chain :: FixtureFragment
                     chain _ _ =
                         [ reversedBy
-                            (\_ _ -> do
+                            ( \_ _ -> do
                                 attempt <- readIORef retried
                                 modifyIORef' retried (+ 1)
-                                pure (if attempt == 0 then TeardownFailed "retry fixture" else TeardownReleased))
-                            (projectStep (fixtureProjectStepId "retry-refusal") ProjectManagedReverse "retry refusal"
-                                (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                                pure (if attempt == 0 then TeardownFailed "retry fixture" else TeardownReleased)
+                            )
+                            ( projectStep
+                                (fixtureProjectStepId "retry-refusal")
+                                ProjectManagedReverse
+                                "retry refusal"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> pure StepChanged)
+                            )
                         , reversedBy
                             (\_ _ -> modifyIORef' refusedCalls (+ 1) >> pure (TeardownRefused "policy refusal"))
-                            (projectStep (fixtureProjectStepId "refused-once") ProjectManagedReverse "refused once"
-                                (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                            ( projectStep
+                                (fixtureProjectStepId "refused-once")
+                                ProjectManagedReverse
+                                "refused once"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> pure StepChanged)
+                            )
                         ]
                     spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
                     run verb = try (withArgs ["project", verb] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
@@ -2835,10 +3089,11 @@ tests =
                 let chain :: FixtureFragment
                     chain _ _ =
                         [ reversedBy
-                            (\_ _ -> do
+                            ( \_ _ -> do
                                 attempt <- readIORef calls
                                 modifyIORef' calls (+ 1)
-                                pure (if attempt == 0 then TeardownFailed "retry fixture" else TeardownReleased))
+                                pure (if attempt == 0 then TeardownFailed "retry fixture" else TeardownReleased)
+                            )
                             (deployVMStep "launch the VM" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
                         ]
                     spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
@@ -2945,7 +3200,8 @@ tests =
                 before <- readProtectedStoreImage (isolatedStoreRoot paths)
                 (retried, diagnostic) <- run "down"
                 retried @?= Left (ExitFailure 1)
-                assertBool ("the refusal names reverse session provenance: " <> T.unpack diagnostic)
+                assertBool
+                    ("the refusal names reverse session provenance: " <> T.unpack diagnostic)
                     ("reverse session provenance" `T.isInfixOf` diagnostic)
                 readIORef effects >>= (@?= 1)
                 readProtectedStoreImage (isolatedStoreRoot paths) >>= (@?= before)
@@ -3151,9 +3407,11 @@ tests =
                 SourceGuard.importsModule "HostBootstrap.Command.LifecycleEntry" "import qualified HostBootstrap.Command.LifecycleEntry as E"
             assertBool "commented imports do not count" $
                 not (SourceGuard.importsModule "HostBootstrap.Command.LifecycleEntry" "-- import HostBootstrap.Command.LifecycleEntry")
-            productionTokens <- concat <$> traverse
-                (\name -> either assertFailure pure (SourceGuard.haskellDefinitionTokens name (T.unpack commandSource)))
-                ["projectCommandGroup", "runExactProjectUp", "runExactHarnessDestroyProjection"]
+            productionTokens <-
+                concat
+                    <$> traverse
+                        (\name -> either assertFailure pure (SourceGuard.haskellDefinitionTokens name (T.unpack commandSource)))
+                        ["projectCommandGroup", "runExactProjectUp", "runExactHarnessDestroyProjection"]
             let entryTokens = SourceGuard.haskellTokens (T.unpack entrySource)
                 contains fragment tokens = SourceGuard.haskellTokens (T.unpack fragment) `isInfixOf` tokens
                 require fragment =
@@ -3170,8 +3428,10 @@ tests =
             assertBool "the lifecycle entry must be a main-library other-module" $
                 "HostBootstrap.Command.LifecycleEntry" `elem` SourceGuard.fieldModules "other-modules" mainLibrary
             mapM_
-                (\component -> assertBool "the lifecycle entry must never be exposed" $
-                    "HostBootstrap.Command.LifecycleEntry" `notElem` SourceGuard.fieldModules "exposed-modules" (SourceGuard.componentBody component))
+                ( \component ->
+                    assertBool "the lifecycle entry must never be exposed" $
+                        "HostBootstrap.Command.LifecycleEntry" `notElem` SourceGuard.fieldModules "exposed-modules" (SourceGuard.componentBody component)
+                )
                 (SourceGuard.componentStanzas description)
             mapM_
                 require
@@ -3228,13 +3488,18 @@ tests =
             forbid "Teardown" teardownSource "withCompatibilityTeardownPlan"
             forbid "Teardown" teardownSource "compatibilityReverseStepFor"
             mapM_
-                (\component -> assertBool "Cabal retains the Chain compatibility module" $
-                    "HostBootstrap.Chain.Compatibility" `notElem` concatMap (\field -> SourceGuard.fieldModules field (SourceGuard.componentBody component)) ["exposed-modules", "other-modules", "reexported-modules"])
+                ( \component ->
+                    assertBool "Cabal retains the Chain compatibility module" $
+                        "HostBootstrap.Chain.Compatibility" `notElem` concatMap (\field -> SourceGuard.fieldModules field (SourceGuard.componentBody component)) ["exposed-modules", "other-modules", "reexported-modules"]
+                )
                 (SourceGuard.componentStanzas description)
             doesFileExist (sourceRoot </> "Chain" </> "Compatibility.hs") >>= (@?= False)
         , testGroup
             "operator refusal precedes lifecycle work"
-            [ conditionalCase ["CLISpec", "operator refusal precedes lifecycle work"] readOnlyRecordsSupported verb
+            [ conditionalCase
+                ["CLISpec", "operator refusal precedes lifecycle work"]
+                readOnlyRecordsSupported
+                verb
                 ( withIsolatedProjectConfig $ \paths -> do
                     effects <- newIORef (0 :: Int)
                     let chain :: FixtureFragment
@@ -3359,7 +3624,18 @@ withVerifiedServiceRuntime ::
     [(String, IO ())] ->
     (ProjectSpec Fixture.ProjectConfig Fixture.TestConfig -> IO ()) ->
     IO ()
-withVerifiedServiceRuntime selected handlers use =
+withVerifiedServiceRuntime selected = withVerifiedServiceRuntimeNaming selected selected
+
+{- | Like 'withVerifiedServiceRuntime', but the signed activation names @named@ while the
+registry's configured selection is @selected@.
+-}
+withVerifiedServiceRuntimeNaming ::
+    String ->
+    String ->
+    [(String, IO ())] ->
+    (ProjectSpec Fixture.ProjectConfig Fixture.TestConfig -> IO ()) ->
+    IO ()
+withVerifiedServiceRuntimeNaming selected named handlers use =
     withSystemTempDirectory "hostbootstrap-cli-service-runtime" $ \directory -> do
         let draft = serviceRolePlanDraft cliServiceResources
             registry = fixtureServiceRegistry (Just selected) handlers
@@ -3373,7 +3649,7 @@ withVerifiedServiceRuntime selected handlers use =
         binaryBytes <- ByteString.readFile executable
         let binaryDigest = T.pack (show (Hash.hash binaryBytes :: Hash.Digest Hash.SHA256))
         withProductionProjectCodec @Fixture.ProjectConfig @Fixture.FixtureProject $ \baseCodec ->
-            withFinalizedServiceRegistry ProductionScope baseCodec registry $ \codec finalizedRegistry -> do
+            withFinalizedServiceRegistry baseCodec registry $ \codec finalizedRegistry -> do
                 let roleWire =
                         TextEncoding.encodeUtf8 $
                             either error id $
@@ -3395,7 +3671,7 @@ withVerifiedServiceRuntime selected handlers use =
                                 , manifestInputRevision = "cli-service-revision"
                                 , manifestInputConfigDigest = digestBytes roleWire
                                 , manifestInputSecretDigest = activationSecretDigestFromBytes ByteString.empty
-                                , manifestInputService = T.pack selected
+                                , manifestInputService = T.pack named
                                 , manifestInputRolePlanDigest = rolePlanDraftDigest draft
                                 , manifestInputPermittedEffects = ["network-listen"]
                                 , manifestInputSecretChannel = "/run/hostbootstrap/empty"
@@ -3417,6 +3693,7 @@ withVerifiedServiceRuntime selected handlers use =
                         [ ("HOSTBOOTSTRAP_SERVICE_ACTIVATION", serviceActivationRevisionPath revision)
                         , ("HOSTBOOTSTRAP_ACTIVATION_KEY", keyPath)
                         , ("HOSTBOOTSTRAP_AUTHORITY_STORE", protectedStoreRoot store)
+                        , ("HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT", directory </> "durable")
                         , ("HOSTBOOTSTRAP_SERVICE_INVOCATION_NONCE", "cli-service-instance")
                         ]
                         (use spec)
@@ -3437,9 +3714,42 @@ cliServiceBackend :: ServiceBackend CliServicePayloads
 cliServiceBackend =
     ServiceBackend
         { backendServe = \pairs -> mapM_ snd pairs >> pure (Right ())
+        , backendCallDigest = \_ _ -> Nothing
+        , backendWorkDigest = \_ _ -> Nothing
         , backendCall = \_ _ -> pure (Right ())
         , backendWork = \_ _ -> pure (Right ())
         }
+
+{- | Run @service run@ against a genuine signed revision for @selected@ but with another spec, and
+assert the refusal names its own reason and no handler runs.
+-}
+serviceRunRefusal ::
+    String ->
+    [(String, IO ())] ->
+    ProjectSpec Fixture.ProjectConfig Fixture.TestConfig ->
+    T.Text ->
+    IO ()
+serviceRunRefusal selected handlers otherSpec expected =
+    withVerifiedServiceRuntime selected handlers $ \_ -> do
+        (result, diagnostic) <- captureCLIExitStderr (withArgs ["service", "run"] (runHostBootstrapCLI otherSpec))
+        result @?= Left (ExitFailure 1)
+        assertBool ("the diagnostic names its own reason " ++ show expected ++ ", saw " ++ T.unpack diagnostic) (expected `T.isInfixOf` diagnostic)
+
+-- | The signed activation names @selected@, which the spec's own registry does not hold.
+serviceRunSelfRefusal :: String -> [(String, IO ())] -> T.Text -> IO ()
+serviceRunSelfRefusal named handlers expected =
+    withVerifiedServiceRuntimeNaming "accelerator" named (("accelerator", pure ()) : handlers) $ \spec -> do
+        (result, diagnostic) <- captureCLIExitStderr (withArgs ["service", "run"] (runHostBootstrapCLI spec))
+        result @?= Left (ExitFailure 1)
+        assertBool ("the diagnostic names its own reason " ++ show expected ++ ", saw " ++ T.unpack diagnostic) (expected `T.isInfixOf` diagnostic)
+
+serviceRunCoordinateRefusal :: [(String, Maybe String)] -> T.Text -> IO ()
+serviceRunCoordinateRefusal bindings expected =
+    withVerifiedServiceRuntime "accelerator" [("accelerator", pure ())] $ \spec ->
+        withMeasuredServiceInstanceEnvironment bindings $ do
+            (result, diagnostic) <- captureCLIExitStderr (withArgs ["service", "run"] (runHostBootstrapCLI spec))
+            result @?= Left (ExitFailure 1)
+            diagnostic @?= expected
 
 assertMeasuredServiceInstanceRefused :: [(String, Maybe String)] -> T.Text -> IO ()
 assertMeasuredServiceInstanceRefused instanceBindings expectedDiagnostic = do
@@ -3464,7 +3774,7 @@ withMeasuredServiceInstanceEnvironment bindings action =
     bracket
         (traverse (\(name, _) -> do old <- BlankEnvironment.getEnv name; pure (name, old)) bindings)
         (mapM_ restore)
-        (\_ -> do
+        ( \_ -> do
             mapM_ restore bindings
             rawValues <- traverse (\(name, _) -> do value <- BlankEnvironment.getEnv name; pure (name, value)) bindings
             rawValues @?= bindings
@@ -3523,22 +3833,32 @@ harnessCoreFailedUpCase = withIsolatedHarnessState $ do
         chain :: FixtureFragment
         chain _ _ =
             [ deployKindStep "fixture cluster" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged)
-            , projectStep (fixtureProjectStepId "harness-after-cluster-failure") ProjectManagedReverse
-                "fail after cluster" (StepFrame "host-orchestrator-0" "metal")
+            , projectStep
+                (fixtureProjectStepId "harness-after-cluster-failure")
+                ProjectManagedReverse
+                "fail after cluster"
+                (StepFrame "host-orchestrator-0" "metal")
                 (\_ -> pure (StepConflict "ready" "failed" "fixture forward failure"))
             ]
         spec = finalized (addSteps chain (builderWithHarnessContext stateRoot projectName passingSuite (pure ()) []))
-    (do
-        initialized <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
-        initialized @?= Right ()
-        result <- try (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
-        result @?= Left (ExitFailure 1)
-        records <- readProtectedStoreImage storeRoot
-        assertBool "the failed-Up report defers the acquired core cluster to Harness reverse"
-            (any (\record@(key, _, _) -> "lifecycle-child." `T.isPrefixOf` key
-                && recordImageContains "core:deploy-kind" record
-                && recordImageContains "deferred to the Harness reverse owner" record) records)
-        ) `finally` removeFile testPath
+    ( do
+            initialized <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+            initialized @?= Right ()
+            result <- try (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+            result @?= Left (ExitFailure 1)
+            records <- readProtectedStoreImage storeRoot
+            assertBool
+                "the failed-Up report defers the acquired core cluster to Harness reverse"
+                ( any
+                    ( \record@(key, _, _) ->
+                        "lifecycle-child." `T.isPrefixOf` key
+                            && recordImageContains "core:deploy-kind" record
+                            && recordImageContains "deferred to the Harness reverse owner" record
+                    )
+                    records
+                )
+        )
+        `finally` removeFile testPath
 
 withIsolatedHarnessState :: IO result -> IO result
 withIsolatedHarnessState action =
@@ -3574,22 +3894,33 @@ probeReadOnlyRecords =
                 | otherwise -> ioError failure
             Right () ->
                 ( do
-                    probe <- try @IOException $ bracket
-                        (openBinaryTempFile directory ".write-probe")
-                        (\(path, handle) -> hClose handle `finally` removeFile path)
-                        (const (pure ()))
+                    probe <-
+                        try @IOException $
+                            bracket
+                                (openBinaryTempFile directory ".write-probe")
+                                (\(path, handle) -> hClose handle `finally` removeFile path)
+                                (const (pure ()))
                     case probe of
                         Left failure
                             | isPermissionError failure -> pure True
                             | otherwise -> ioError failure
                         Right () -> pure False
-                ) `finally` setPermissions directory permissions
+                )
+                    `finally` setPermissions directory permissions
 
 cliChartStep :: StepAction -> Step
 cliChartStep action =
-    declaresChartWorkloadResource "sha256:chart" "demo" "demo-system" "sha256:values"
-        "registry.example/demo@sha256:image" "workload/demo" "sha256:workload"
-        "host-orchestrator-0" "api" ["namespace:demo-system", "deployment:demo"]
+    declaresChartWorkloadResource
+        "sha256:chart"
+        "demo"
+        "demo-system"
+        "sha256:values"
+        "registry.example/demo@sha256:image"
+        "workload/demo"
+        "sha256:workload"
+        "host-orchestrator-0"
+        "api"
+        ["namespace:demo-system", "deployment:demo"]
         (deployChartStep "observe chart" (StepFrame "host-orchestrator-0" "metal") action)
 
 withIsolatedProjectConfig :: (IsolatedProductionPaths -> IO result) -> IO result
@@ -3737,10 +4068,20 @@ recoveryObservationInterpreterCase =
                             (TestLifecyclePlan.projectPlanProfileEpochKernel plan)
                             (TestLifecyclePlan.projectPlanProfileProjectNameKernel plan)
                             (TestLifecyclePlan.projectPlanProfileStoreIdentityKernel plan)
-                            planDigest frame operation 3 4 name revision config
+                            planDigest
+                            frame
+                            operation
+                            3
+                            4
+                            name
+                            revision
+                            config
                     ask frame operation planDigest name revision = do
-                        wire <- either (assertFailure . T.unpack) pure
-                            (RootedWire.renderRecoveryObservationRequestKernel (request frame operation planDigest name revision))
+                        wire <-
+                            either
+                                (assertFailure . T.unpack)
+                                pure
+                                (RootedWire.renderRecoveryObservationRequestKernel (request frame operation planDigest name revision))
                         CLI.interpretProjectFrameTransaction finalizedSpec wire
                     exact = ask "host-orchestrator-0" "project:observed-effect" digest "fixture-inspector" 2
                     refused label expected outcome = case outcome of
@@ -3760,7 +4101,8 @@ recoveryObservationInterpreterCase =
                 readIORef effects >>= (@?= 0)
                 -- Another act's bytes fall through to the closed core interpreters, not the observer.
                 fallthrough <- CLI.interpretProjectFrameTransaction finalizedSpec "hostbootstrap/ownership/request/v1"
-                assertBool "an ownership act reached the recovery observer"
+                assertBool
+                    "an ownership act reached the recovery observer"
                     (either (not . ("recovery observation" `T.isInfixOf`)) (const True) fallthrough)
                 readIORef observed >>= (@?= [("project:observed-effect", "host-orchestrator-0")])
 
@@ -4210,13 +4552,13 @@ passingSuite =
         (pure (Right ()))
         (\_ _ -> pure ())
         [Case (fixtureCaseId "ok") AssertOnce]
-        (\_ _ -> pure Pass)
+        (\_ _ -> pure AssertionPass)
         (pure ())
 
 -- | A suite with no cases (rejected by the project-spec validator).
 emptySuiteFixture :: TestSuite
 emptySuiteFixture =
-    TestSuite (pure (Right ())) (\_ _ -> pure ()) [] (\_ _ -> pure Pass) (pure ())
+    TestSuite (pure (Right ())) (\_ _ -> pure ()) [] (\_ _ -> pure AssertionPass) (pure ())
 
 fixtureCaseId :: T.Text -> CaseId
 fixtureCaseId value = either (error . show) id (mkCaseId value)
@@ -4229,31 +4571,6 @@ withProjectConfig action = do
     projectName <- executableProjectName
     path <- Schema.siblingProjectConfigPath projectName
     let cfg = Fixture.defaultProjectConfig projectName "." HostOrchestrator
-    (Schema.writeProjectConfigFile Fixture.projectConfigCodec path cfg >> action) `finally` removeFile path
-
-{- | A host-orchestrator config whose command classes have been widened with
-@ServiceCommand@ *directly*, bypassing 'Context.addRole'.
-
-Since § 15.9 'Context.addRole' refuses this pair outright, the only way such a
-config exists is a hand-edited or forged @<project>.dhall@ — which is precisely
-what this fixture models. The test it feeds proves the second line of defence:
-even when the class is present, the leaf-placement gate still refuses
-@service run@ on a non-leaf primary.
--}
-withMultiRoleHostServiceConfig :: IO () -> IO ()
-withMultiRoleHostServiceConfig action = do
-    projectName <- executableProjectName
-    let baseCfg = Fixture.defaultProjectConfig projectName "." HostOrchestrator
-        forged =
-            (Fixture.context baseCfg)
-                { Context.allowedCommandClasses =
-                    Context.allowedCommandClasses (Fixture.context baseCfg)
-                        ++ [Context.ServiceCommand]
-                , Context.capabilities =
-                    Context.capabilities (Fixture.context baseCfg) ++ [Context.ServicePort]
-                }
-        cfg = baseCfg{Fixture.context = forged}
-    path <- Schema.siblingProjectConfigPath projectName
     (Schema.writeProjectConfigFile Fixture.projectConfigCodec path cfg >> action) `finally` removeFile path
 
 withServiceProjectConfig :: IO () -> IO ()
@@ -4285,7 +4602,7 @@ withPreservedInitSiblings use = do
             if current == original
                 then pure ()
                 else case contents of
-                    Just bytes -> ByteString.writeFile path bytes
+                    Just bytes -> writePrivateFile path bytes
                     Nothing -> do
                         present <- doesFileExist path
                         if present then removeFile path else pure ()
@@ -4297,8 +4614,9 @@ snapshotInitFile path = do
     contents <- if present then Just <$> ByteString.readFile path else pure Nothing
     pure (path, contents)
 
--- | Run a command with stdout and stderr both captured, for refusals the report card prints
--- on one stream and a parser prints on the other.
+{- | Run a command with stdout and stderr both captured, for refusals the report card prints
+on one stream and a parser prints on the other.
+-}
 captureCLIExitOutput :: IO () -> IO (Either ExitCode (), T.Text)
 captureCLIExitOutput action =
     withSystemTempFile "hostbootstrap-cli-output" $ \_ captured -> do
@@ -4451,6 +4769,49 @@ runSchemaFixture fixture = do
         "test-run-help" ->
             withArgs ["test", "run", "--help"] $
                 runHostBootstrapCLI (specWith passingSuite (pure ()) [])
+        "service-help" ->
+            withArgs ["service", "--help"] $
+                runHostBootstrapCLI (specWithServices Nothing [("web", pure ())])
+        "top-level-help" ->
+            withArgs ["--help"] $
+                runHostBootstrapCLI (specWith passingSuite (pure ()) [])
+        "bare-top-level-help" ->
+            withArgs ["--help"] $
+                CLI.runBareHostBootstrapCLI (T.unpack projectName)
+        -- The Harness assembler refuses; the variant must render that cause, not
+        -- a bare @ExitFailure 1@.
+        "assembly-failure" -> withIsolatedHarnessState $ do
+            name <- executableProjectName
+            root <- getCurrentDirectory
+            let frame = StepFrame "host-orchestrator-0" "metal"
+                chain :: FixtureFragment
+                chain _ _ =
+                    [ reversedBy
+                        (\_ _ -> pure TeardownReleased)
+                        ( projectStep
+                            (fixtureProjectStepId "assembly-probe")
+                            ProjectManagedReverse
+                            "record the assembly probe"
+                            frame
+                            (\_ -> pure StepChanged)
+                        )
+                    ]
+                spec =
+                    finalized $
+                        addSteps chain $
+                            addForwardChildPlan Fixture.refusingForwardChildPlan $
+                                projectSpec
+                                    passingSuite
+                                    (pure ())
+                                    []
+                                    Fixture.testConfigCodec
+                                    fixtureTestInit
+                                    ( \request -> case request of
+                                        HarnessAssembly{} -> failConfigAssembly "seeded assembly refusal"
+                                        _ -> fixtureAssembleAt root name request
+                                    )
+            _ <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+            withArgs ["test", "run", "all"] (runHostBootstrapCLI spec)
         _ -> die ("unknown schema fixture " ++ show fixture)
 
 assertGolden :: FilePath -> T.Text -> IO ()
@@ -4459,25 +4820,6 @@ assertGolden name actual = do
     root <- findRepoRoot cwd >>= maybe (assertFailure ("could not locate repo root from " ++ cwd)) pure
     expected <- TIO.readFile (root </> "core" </> "hostbootstrap-core" </> "test" </> "golden" </> name)
     actual @?= expected
-
-serviceSchemaOutline :: T.Text -> T.Text
-serviceSchemaOutline =
-    T.unlines
-        . filter
-            ( \line ->
-                any
-                    (`T.isInfixOf` line)
-                    [ "service variants:"
-                    , "  web"
-                    , "-- full project schema"
-                    , "service schema family"
-                    , "- service:"
-                    , "wire: ServiceRoleWire"
-                    , "roleServiceFields"
-                    ]
-            )
-        . T.lines
-
 
 bareBudgetRefusal :: [String] -> IO ()
 bareBudgetRefusal arguments =

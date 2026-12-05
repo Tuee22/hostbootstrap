@@ -54,10 +54,12 @@ import HostBootstrapDemo.Config (
     DeployConfig (..),
     HaReplicas,
     HarnessRunKey,
-    RunProfile (HarnessRun),
+    AcceleratorPort (..),
     Port,
+    PublicPort (..),
     ProjectConfig (..),
     Resources,
+    RunProfile (HarnessRun),
     TestConfig (..),
     TestVariantConfig (..),
     TimeoutSeconds,
@@ -78,7 +80,7 @@ import HostBootstrapDemo.Config (
     envelopeOfResources,
     mkHaReplicas,
     mkHarnessRunKey,
-    mkPort,
+    portFromNatural,
     mkResources,
     mkTimeoutSeconds,
     projectConfigForRole,
@@ -118,8 +120,8 @@ tests =
                 either assertFailure pure (canonicalDemoConfigProjection digest hostCfg)
             projectedResources @?= resources hostCfg
             projectedReplicas @?= 1
-            projectedPublic @?= publicPort (webServiceConfig hostCfg)
-            projectedAccelerator @?= acceleratorPort (webServiceConfig hostCfg)
+            projectedPublic @?= publicPortValue (publicPort (webServiceConfig hostCfg))
+            projectedAccelerator @?= acceleratorPortValue (acceleratorPort (webServiceConfig hostCfg))
             projectedTargets @?= [("registry", 30500), ("web", 30080), ("object-store", 30900), ("accelerator", 30081)]
             projectedRoot @?= "/workspace/demo/.data"
             assertBool
@@ -187,7 +189,8 @@ tests =
             renderDhallText "Hello, \"Dhall\"\\world"
                 @?= "\"Hello, \\\"Dhall\\\"\\\\world\""
         , testCase "Harness run keys are refined at construction and Dhall decode" $ do
-            mapM_ (\key -> assertBool "invalid run key was accepted" (isLeft (mkHarnessRunKey key)))
+            mapM_
+                (\key -> assertBool "invalid run key was accepted" (isLeft (mkHarnessRunKey key)))
                 ["", "x/../../..", T.replicate 49 "a", "\x4e00"]
             valid <- expectRight (mkHarnessRunKey "run-42")
             let harnessCfg = hostCfg{runProfile = HarnessRun valid}
@@ -281,7 +284,7 @@ tests =
             daemonChild <- expectRight (deriveProjectConfigForKind Daemon acceleratorVm "/srv/demo")
             daemonChild.acceleratorServiceConfig @?= validAcceleratorServiceConfig 20
             daemonChild.webServiceConfig @?= demoDefaultWebServiceConfig
-        , testCase "role parameters validate ports and request timeout before dispatch" $ do
+        , testCase "a web service rejects equal listener ports, and port and timeout constructors enforce their ranges" $ do
             let webCfg = projectConfigForRole "hostbootstrap-demo" "hostbootstrap-demo" "/srv" "docker/Dockerfile" demoDefaultResources demoDefaultDeployConfig demoDefaultMessage ClusterService
                 rejects candidate =
                     assertBool "invalid service payload was rejected" $
@@ -294,8 +297,12 @@ tests =
                             { webServiceConfig = candidate
                             }
             rejectsWeb (validWebServiceConfig 8080 8080)
-            assertBool "zero ports cannot be constructed" (either (const True) (const False) (mkPort 0))
-            assertBool "oversized ports cannot be constructed" (either (const True) (const False) (mkPort 65536))
+            configuredServiceVariant webCfg{webServiceConfig = validWebServiceConfig 8080 8080}
+                @?= Left "Web publicPort and acceleratorPort must be distinct"
+            assertBool "ports 1 and 65535 are admitted" (all (either (const False) (const True) . portFromNatural) [1, 65535])
+            assertBool "timeout 1 and 30 are admitted" (all (either (const False) (const True) . mkTimeoutSeconds) [1, 30])
+            assertBool "zero ports cannot be constructed" (either (const True) (const False) (portFromNatural 0))
+            assertBool "oversized ports cannot be constructed" (either (const True) (const False) (portFromNatural 65536))
             assertBool "zero timeouts cannot be constructed" (either (const True) (const False) (mkTimeoutSeconds 0))
             assertBool "oversized timeouts cannot be constructed" (either (const True) (const False) (mkTimeoutSeconds 31))
         , testCase "demoInit honours explicit flags over defaults" $ do
@@ -403,11 +410,11 @@ validDeployConfig = DeployConfig . validHaReplicas
 
 validPort :: Natural -> Port
 validPort =
-    either (error . ("invalid test port: " ++)) id . mkPort
+    either (error . ("invalid test port: " ++)) id . portFromNatural
 
 validWebServiceConfig :: Natural -> Natural -> WebServiceConfig
 validWebServiceConfig public accelerator =
-    WebServiceConfig (validPort public) (validPort accelerator)
+    WebServiceConfig (PublicPort (validPort public)) (AcceleratorPort (validPort accelerator))
 
 validTimeoutSeconds :: Natural -> TimeoutSeconds
 validTimeoutSeconds =

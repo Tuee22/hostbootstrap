@@ -30,7 +30,6 @@ import HostBootstrapDemo.Accelerator.Daemon (
     runWorkerRequest,
     startWorkerSession,
     updateDaemonReadiness,
-    webSocketDaemonTransportWithShutdown,
     workerSupervisor,
  )
 import HostBootstrapDemo.Accelerator.Protocol (
@@ -45,8 +44,11 @@ import HostBootstrapDemo.Web.Api (
     AcceleratorAddRequest (..),
     AcceleratorAddResult (..),
  )
-import System.Directory (doesFileExist, getTemporaryDirectory, removeFile)
-import System.FilePath ((</>))
+import Data.ByteString.Builder (toLazyByteString, word64BE)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Lazy as LBS
+import GHC.Float (castDoubleToWord64)
+import System.Directory (doesFileExist, getTemporaryDirectory, removeFile, removePathForcibly)
 import System.IO (hClose, openTempFile)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
@@ -70,12 +72,16 @@ protocolCases =
     [ testCase "request messages round-trip through CBOR" $ do
         let msg = AcceleratorRequest (AcceleratorAddRequest "req-1" 1.25 2.75)
         decodeAcceleratorMessage (encodeAcceleratorMessage msg) @?= Right msg
-    , testCase "CBOR carries Float32-quantized values" $ do
-        let rounded = realToFrac (16777217 :: Double) :: Float
-            msg = AcceleratorRequest (AcceleratorAddRequest "req-f32" rounded 0)
-        rounded @?= 16777216
-        decodeAcceleratorMessage (encodeAcceleratorMessage msg)
-            @?= Right (AcceleratorRequest (AcceleratorAddRequest "req-f32" 16777216 0))
+    , testCase "decoding a CBOR double that Float32 cannot hold rounds it to the nearest Float" $ do
+        -- Hand-built wire bytes: the encoding of a request whose left operand is 1.0, with that
+        -- double's eight bytes replaced by the double 16777217.0 (2^24 + 1, not a Float32).
+        let encodedDouble value = BS.cons 0xfb (LBS.toStrict (toLazyByteString (word64BE (castDoubleToWord64 value))))
+            template = encodeAcceleratorMessage (AcceleratorRequest (AcceleratorAddRequest "req-f32" 1 2))
+            (before, found) = BS.breakSubstring (encodedDouble 1) template
+            wire = before <> encodedDouble 16777217 <> BS.drop (BS.length (encodedDouble 1)) found
+        assertBool "the template carries the encoded double 1.0" (not (BS.null found))
+        decodeAcceleratorMessage wire
+            @?= Right (AcceleratorRequest (AcceleratorAddRequest "req-f32" 16777216 2))
     , testCase "result messages round-trip through CBOR" $ do
         let msg = AcceleratorResult (AcceleratorAddResult "req-2" 4.0 "linux-cpu" "abc123")
         decodeAcceleratorMessage (encodeAcceleratorMessage msg) @?= Right msg
@@ -91,17 +97,18 @@ correlationCases =
     [ testCase "matching response id is accepted" $ do
         let response = AcceleratorSucceeded (AcceleratorAddResult "req-1" 3.0 "linux-cpu" "hash")
         correlateResponse "req-1" response @?= Right response
-    , testCase "mismatched response id is rejected" $ do
-        let response = AcceleratorFailed (AcceleratorAddFailure "req-2" "boom" "linux-cpu" "hash")
-        assertBool "mismatched request ids should fail" (isLeft (correlateResponse "req-1" response))
+    , testCase "a matching-id failure response is accepted" $ do
+        let response = AcceleratorFailed (AcceleratorAddFailure "req-1" "boom" "linux-cpu" "hash")
+        correlateResponse "req-1" response @?= Right response
+    , testCase "mismatched response id is rejected with the ids named" $ do
+        let response = AcceleratorSucceeded (AcceleratorAddResult "req-2" 3.0 "linux-cpu" "hash")
+        correlateResponse "req-1" response
+            @?= Left "accelerator response request-id mismatch: expected req-1, got req-2"
     ]
 
 endpointCases :: [TestTree]
 endpointCases =
-    [ testCase "production WebSocket transport consumes its shutdown check" $ do
-        let endpoint = WebSocketEndpoint "127.0.0.1" 30081 "/api/accelerator/daemon"
-        shouldShutdown (webSocketDaemonTransportWithShutdown endpoint (pure True)) >>= (@?= True)
-    , testCase "ws endpoint parser accepts explicit host port and path" $
+    [ testCase "ws endpoint parser accepts explicit host port and path" $
         parseWebSocketEndpoint "ws://127.0.0.1:30081/api/accelerator/daemon"
             @?= Right (WebSocketEndpoint "127.0.0.1" 30081 "/api/accelerator/daemon")
     , testCase "ws endpoint parser defaults the port" $
@@ -220,7 +227,7 @@ workerCases =
         readIORef startsRef >>= (@?= 2)
         stopWorkerSupervisor supervisor
         readIORef stopsRef >>= (@?= 2)
-    , testCase "supervisor arithmetic has Float32 rounding semantics" $ do
+    , testCase "supervisor passes the worker's value through unchanged" $ do
         let spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
         response <- runWorkerRequest (addSupervisor spec) (AcceleratorAddRequest "req-f32" 16777216 1)
         response
@@ -276,7 +283,7 @@ loopCases =
                     , shouldShutdown = readIORef shutdownRef
                     , onDaemonEvent = recordEvent
                     }
-        runDaemonClientLoop (DaemonClientConfig 0 1000000) supervisor transport
+        runLoopWithin (DaemonClientConfig 0 1000000) supervisor transport
         sent <- readIORef sentRef
         sent @?= [AcceleratorSucceeded (AcceleratorAddResult "req-loop" 15 "linux-cpu" (workerArtifactHash spec))]
         events <- readIORef eventsRef
@@ -305,7 +312,7 @@ loopCases =
         void . forkIO $ do
             takeMVar receiveStarted
             writeIORef shutdownRef True
-        runDaemonClientLoop (DaemonClientConfig 0 10000000) (addSupervisor spec) transport
+        runLoopWithin (DaemonClientConfig 0 10000000) (addSupervisor spec) transport
         readIORef closedRef >>= (@?= True)
         readIORef eventsRef >>= (@?= [DaemonConnected, DaemonStopping])
     , testCase "idle connection outlives the worker request timeout without reconnecting" $ do
@@ -333,7 +340,7 @@ loopCases =
                     , shouldShutdown = readIORef shutdownRef
                     , onDaemonEvent = \event -> modifyIORef' eventsRef (++ [event])
                     }
-        runDaemonClientLoop (DaemonClientConfig 0 10000) (addSupervisor spec) transport
+        runLoopWithin (DaemonClientConfig 0 10000) (addSupervisor spec) transport
         readIORef eventsRef >>= (@?= [DaemonConnected, DaemonRequestHandled "req-after-idle", DaemonStopping])
     , testCase "client loop reconnects after a connection exception" $ do
         attemptsRef <- newIORef (0 :: Int)
@@ -367,7 +374,7 @@ loopCases =
                     , shouldShutdown = readIORef shutdownRef
                     , onDaemonEvent = recordEvent
                     }
-        runDaemonClientLoop (DaemonClientConfig 0 1000000) supervisor transport
+        runLoopWithin (DaemonClientConfig 0 1000000) supervisor transport
         sent <- readIORef sentRef
         sent @?= [AcceleratorSucceeded (AcceleratorAddResult "req-reconnect" 10 "linux-cpu" (workerArtifactHash spec))]
         events <- readIORef eventsRef
@@ -397,17 +404,20 @@ realWorkerCases =
     [ testCase "detected-substrate worker builds and computes 1.5 + 2.25 = 3.75 (guarded on toolchain)" $ do
         detected <- detect
         case detected of
-            Left _ -> pure ()
+            Left failure -> assertFailure ("substrate detection failed: " ++ show failure)
             Right sub ->
                 case acceleratorBackendForSubstrate sub of
-                    Left _ -> pure () -- no accelerator lane on this substrate (windows-cpu)
+                    Left refusal -> reportUnsupported ("no accelerator lane on this substrate: " ++ show refusal)
                     Right lane -> do
                         cfg <- buildHostConfig sub
                         if not (all (\t -> isJust (resolveMaybe cfg t)) (neededTools lane))
-                            then pure () -- the lane's compiler is not installed on this host; skip
+                            then reportUnsupported ("the " ++ show lane ++ " lane's toolchain " ++ show (neededTools lane) ++ " is not installed on this host")
                             else do
+                                -- A fresh root each run, so the atomic build executes every time.
                                 tmp <- getTemporaryDirectory
-                                let root = tmp </> "hostbootstrap-accelerator-smoke"
+                                (root, rootHandle) <- openTempFile tmp "hostbootstrap-accelerator-smoke"
+                                hClose rootHandle
+                                removeFile root
                                 spec <- buildWorkerArtifact cfg root lane
                                 started <- startWorkerSession spec
                                 session <- either (assertFailure . T.unpack) pure started
@@ -417,7 +427,7 @@ realWorkerCases =
                                         second <- sessionAdd session (AcceleratorAddRequest "smoke-2" 16777216 1)
                                         pure (first, second)
                                     )
-                                        `finally` stopWorkerSession session
+                                        `finally` (stopWorkerSession session >> removePathForcibly root)
                                 first @?= Right 3.75
                                 -- Every backend implements Float32 semantics;
                                 -- 2^24 + 1 rounds back to 2^24.
@@ -430,6 +440,21 @@ realWorkerCases =
 {- | The compiler(s) each lane's worker build resolves; the smoke runs only when all
 of them are present on the host (so it is a skip on a toolchain-less host).
 -}
+{- | A named, visible outcome for a lane the host cannot build, never a silent pass: the
+case states which lane and toolchain were unsupported. It does not fail, because a host
+without the lane's compiler (this suite also runs on hosts with none) is an unmet
+prerequisite, not a regression; the host a lane is accepted on carries its compiler, and
+there the case builds and runs the worker.
+-}
+reportUnsupported :: String -> IO ()
+reportUnsupported reason = putStrLn ("Unsupported: " ++ reason)
+
+-- | Every client-loop case runs under a bound so a regression fails instead of hanging the suite.
+runLoopWithin :: DaemonClientConfig -> WorkerSupervisor -> DaemonTransport -> IO ()
+runLoopWithin clientConfig supervisor transport = do
+    outcome <- timeout 10000000 (runDaemonClientLoop clientConfig supervisor transport)
+    maybe (assertFailure "the daemon client loop did not return within 10 seconds") pure outcome
+
 neededTools :: AcceleratorBackend -> [HostTool]
 neededTools AppleMetalBackend = [Swiftc, Xcrun]
 neededTools LinuxCpuBackend = [Clangxx]

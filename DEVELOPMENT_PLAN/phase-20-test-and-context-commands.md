@@ -1,18 +1,16 @@
 # Phase 20 — `test` and `context` command semantics
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 19 (test harness and exclusive run ownership)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, plus the focused `CLISpec` and `ContextSpec`
 groups inside a realized linux-cpu host
 **Gate kind**: deferred
-**Gate evidence**: 2026-11-10 ; x86_64 Ubuntu 24.04.5 LTS under WSL2 (Linux 6.18.54.1-microsoft-standard-WSL2), GHC
-9.12.4, Cabal 3.16.1.0, the package's own `-Werror` warning stanza ;
-`cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5336 tests, 6787 seconds),
-then `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-show-details=direct
---test-options="--pattern CLISpec"` (103 tests) and the same command with `--pattern ContextSpec`, both from `core/` ;
-pass ;
-covers d7709835dd5e73ccdde3df5309fc0db72f62bc527d72d872c9435614b8119bc5
+**Gate evidence**: 2026-12-04 ; native x86_64 Ubuntu 24.04 (Linux 7.0.0-44), GHC 9.12.4, Cabal 3.16.1.0, the
+package's own `-Werror` warning stanza ; `cabal test all` from `core/` (5880 tests, 2091 seconds) and the demo
+workspace (5880 tests, 1957 seconds), then the focused `CLISpec` (141 tests) and `ContextSpec` (129 tests) groups
+from `core/` ; pass ;
+covers 2dba26f6bf167265c0004b67354c83c4e5ea42577c85ad218624b48669bb5cbc
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs` `core/hostbootstrap-core/test/CLISpec.hs` `core/hostbootstrap-core/test/ContextSpec.hs`
 
 > **Purpose**: Fix the exact grammar and side-effect boundary of `test init`, `test run <case-id>|all`,
@@ -519,9 +517,9 @@ no-request Unsupported outcome and exited successfully.
 
 None.
 
-### Sprint 20.10: Re-run the phase gate after the contended-liveness case [Active]
+### Sprint 20.10: Re-run the phase gate after the contended-liveness case [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
 **Docs to update**: `DEVELOPMENT_PLAN/README.md`
@@ -539,16 +537,129 @@ phase's `**Evidence covers**` set. This is evidence expiry under § C, not a des
 
 #### Validation
 
-Not yet run.
+On 2026-11-27 on native x86_64 Ubuntu 24.04.5 LTS (Linux 7.0.0-42) with GHC 9.12.4 and Cabal 3.16.1.0, `cabal test all` from
+`core/` passed all 5,733 tests (1,792 s) and the demo workspace passed the same 5,733 (1,817 s). The focused groups
+then passed from the same build: `CLISpec` 137 of 137 and `ContextSpec` 129 of 129. The five covered files measured
+`03c189c3c2468aa03985590bda1758de3d3e4f5b680adde9bf8b599c67852ea1`, which the `**Gate evidence**` row records.
 
 #### Remaining Work
 
-- Run the declared gate on the Linux gate host and record the `**Gate evidence**` row.
+None.
+
+### Sprint 20.11: Re-run the phase gate after the service command surface cases [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Restore the completion evidence that Sprint 22.1's edits to `Command.hs`, `CLISpec.hs`, and the service schema
+golden expired, paths in this phase's `**Evidence covers**` set. This is evidence expiry under § C, not a
+design-error reopening.
+
+#### Deliverables
+
+- Run the declared gate: `cabal test all` from `core/`, then the focused `CLISpec` and `ContextSpec` groups, on a
+  realized linux-cpu host, once edits to the covered paths settle.
+- Re-record `**Gate evidence**` with the new `**Evidence covers**` digest and set the phase `Done`.
+
+#### Validation
+
+On 2026-11-30 on native x86_64 Ubuntu 24.04.5 LTS (Linux 7.0.0-42) with GHC 9.12.4 and Cabal 3.16.1.0, `cabal test all`
+from `core/` passed all 5,780 tests (1,903 s) and the demo workspace the same 5,780 (1,958 s). The focused groups
+then passed from the same build: `CLISpec` 138 of 138 and `ContextSpec` 129 of 129. The covered files measured
+`927ae71a1f99db0b5b09ac9c7aab6a006ae7e4a1dc216265a9291863eef6b63a`, which the `**Gate evidence**` row records.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.12: Re-run the phase gate after the registry scope-kind change [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Restore the completion evidence that Sprint 22.9's edits to `CLISpec.hs` and the service schema golden expired, paths in this
+phase's `**Evidence covers**` set. This is evidence expiry under § C, not a design-error reopening.
+
+#### Deliverables
+
+- Run the declared gate: `cabal test all` from `core/`, then the focused `CLISpec` and `ContextSpec` groups, on a
+  realized linux-cpu host, once edits to the covered paths settle.
+- Re-record `**Gate evidence**` with the new `**Evidence covers**` digest and set the phase `Done`.
+
+#### Validation
+
+Core and demo `cabal test all` each passed 5788 of 5788; focused `CLISpec` 138 and `ContextSpec` 129 passed; the new covers digest is recorded in the Gate evidence row.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.13: Re-run the phase gate after the Harness ownership typing change [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Restore the completion evidence that Sprint 19.1's edits to `Command.hs` expired, paths in this
+phase's `**Evidence covers**` set. This is evidence expiry under § C, not a design-error reopening.
+
+#### Deliverables
+
+- Run the declared gate: `cabal test all` from `core/`, then the focused `CLISpec` and `ContextSpec` groups, on a
+  realized linux-cpu host, once edits to the covered paths settle.
+- Re-record `**Gate evidence**` with the new `**Evidence covers**` digest and set the phase `Done`.
+
+#### Validation
+
+Core and demo `cabal test all` each passed 5798 of 5798; focused `CLISpec` 139 and `ContextSpec` 129 passed; the new covers digest is recorded in the Gate evidence row.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.14: Re-run the phase gate after the Harness recovery-fixture and CLI edits [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Restore the completion evidence that the later edits to `Command.hs`, `CLISpec.hs`, and `ContextSpec.hs`
+expired, paths in this phase's `**Evidence covers**` set. This is evidence expiry under § C, not a
+design-error reopening.
+
+#### Deliverables
+
+- Run the declared gate: `cabal test all` from `core/`, then the focused `CLISpec` and `ContextSpec` groups, on a
+  realized linux-cpu host, once edits to the covered paths settle.
+- Re-record `**Gate evidence**` with the new `**Evidence covers**` digest and set the phase `Done`.
+
+#### Validation
+
+On 2026-12-04 on the native Ubuntu 24.04 x86_64 host: `cabal test all` from `core/` passed 5,880 tests (2,091 s); the same
+suite through the demo workspace passed 5,880 tests (1,957 s); the focused `CLISpec` group passed 141 tests and
+`ContextSpec` 129 tests. The `**Gate evidence**` row above carries the re-measured `**Evidence covers**` digest.
+
+#### Remaining Work
+
+None.
 
 ## Remaining Work
 
-Evidence expiry, not a design-error reopening (§ C): the contended-liveness case added to `CLISpec.hs` changed this
-phase's `**Evidence covers**` digest. Sprint 20.10 owes the re-run of the declared gate.
+None.
 
 ## Documentation Requirements
 

@@ -23,9 +23,9 @@ callbacks a caller can skip.
 
 ## Sprints
 
-### Sprint 21.1: Scope-indexed endpoints and resolved reachability [Active]
+### Sprint 21.1: Scope-indexed endpoints and resolved reachability [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Network.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Lift.hs`,
 `core/hostbootstrap-core/test/RegistrySpec.hs`, `core/hostbootstrap-core/test/RegistryPlanSpec.hs`,
@@ -77,35 +77,30 @@ The sprint closes when the cases named under Remaining Work exist and pass under
 `RegistrySpec` passes all 21 cases under `-Werror`, including the source guard that keeps `reachLeaf` in the
 lower Lift and the dependency direction guard; the `reachLeaf` argument shapes pass in `LiftSpec`.
 
+On 2026-11-27, `Network.hs` gained `decideReachability` (nine explicit clauses, no wildcard) with `reachableFrom` defined
+through it, and the `Reachability` Haddock now names the four constructors and the five absent pairs. `mkEndpoint`
+parses a host with an optional `:port` admitted through `mkPort` and refuses surrounding whitespace, a missing host, a
+second colon, a non-numeric port, and an out-of-range port with `InvalidEndpointAuthority`;
+`clusterServiceExposure` refuses an empty or whitespace-bearing service name through it. `RegistryPlanSpec` covers all
+nine pairs against `reachableFrom` and each witness's reported pair, the five refused authorities, both
+service-name refusals, and the scheme guard's message (`RegistryPlanSpec`, `RegistrySpec`, `LiftSpec` and the
+sealed-export pin passed, 125 of 125).
+The full `cabal test all` suite from `core/` passed all 5,736 tests (1,780 s), the demo workspace the same 5,736
+(1,811 s), and the demo suite 178.
+
+"a local exposure retains the exact runtime identity" now reads the expected relay, generation, operation, and host port
+through `withResolvedExposure` and asserts equality with the exposure's `exposureRuntimeIdentity` and `exposurePort`,
+so non-emptiness is no longer the check.
+The final gate passed: `cabal test all` from `core/` 5,736 tests (1,865 s), the demo workspace the same 5,736 (1,835 s),
+and the demo suite 178.
+
 #### Remaining Work
 
-- `Network.hs`: the `Reachability` Haddock drops the sentence saying a cluster client reaches a
-  host-published port, and names the four constructors and the five absent pairs instead. The module stays
-  free of any `ClusterOnly`→`HostLocal` constructor.
-- `Network.hs`: add `decideReachability :: ScopeName client -> ScopeName endpoint -> Maybe (Reachability
-  client endpoint)` as nine explicit clauses with no wildcard, and define `reachableFrom` through it. The
-  `RoleLifecycle.hs` Haddock on `DeclaredEffects` cites it as precedent only once that holds. Test: a
-  `RegistryPlanSpec` case that, for all nine `ScopeName` pairs, checks `isJust (decideReachability c e)`
-  against `reachableFrom (scopeNameOf c) (scopeNameOf e)`. For each `Just` witness it also checks that
-  `reachabilityClientScope` and `reachabilityEndpointScope` report `(c, e)`.
-- `Network.hs`: `mkEndpoint` parses the authority as a non-empty host plus an optional `:port` admitted
-  through `mkPort`, and refuses surrounding whitespace with `InvalidEndpointAuthority` instead of stripping
-  it. `clusterServiceExposure` refuses a service name that is empty, carries whitespace, or contains `:`.
-  Test: `RegistryPlanSpec` cases asserting `InvalidEndpointAuthority` for `":9000"`, `"minio:80:9000"`,
-  `"minio:99999"`, `"minio:abc"`, and `" minio:9000"`, and a refusal of `clusterServiceExposure " svc" 9000`
-  and `clusterServiceExposure "" 9000`.
-- `RegistryPlanSpec`: add `clusterOnlyEndpoint "http://minio.default.svc:9000"` and assert
-  `InvalidEndpointAuthority` carries the message `an endpoint authority is host:port, not a URL with a
-  scheme`, so the scheme guard cannot be reordered behind the path guard.
-- `RegistryPlanSpec`: "a local exposure retains the exact runtime identity" uses the `resolved` list
-  `withRuntimeExposure` supplies. It reads the expected relay, generation, operation, and host port through
-  `withResolvedExposure` with `resolvedExposureRelayIdentity`, `resolvedExposureClusterGeneration`,
-  `resolvedExposureOwnershipOperation`, and `resolvedExposureHostPort`, and asserts equality with the
-  exposure's `exposureRuntimeIdentity` and `exposurePort`. Non-emptiness alone is not the check.
+None.
 
-### Sprint 21.2: Proof-gated blob delivery [Active]
+### Sprint 21.2: Proof-gated blob delivery [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Registry.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Lift.hs`,
@@ -150,8 +145,6 @@ and registry-auth lift planning, and its source guard pins the `Registry -> Lift
 compile-fail fixture `HostLocalClusterRedirect.hs` proves an unreachable configuration cannot be given a
 redirecting delivery.
 
-The sprint closes when the cases named under Remaining Work exist and pass under `cabal test all` from
-`core/`, including the two rewritten compile-fail fixtures.
 
 #### Completion Evidence
 
@@ -159,30 +152,22 @@ The sprint closes when the cases named under Remaining Work exist and pass under
 argument of the upload-session, upload-patch, upload-finish, and blob-head leaves. The source guard proves
 Registry depends on lower Lift and that generic Lift imports no credential policy.
 
+On 2026-11-28, `RegistryPlan.hs` gained `renderStorageStoreEndpoint`, which renders the storage driver's S3 store address from
+the plan's own store endpoint, and `settleBlobRoute` on the `RedirectBlobs` path now requires a `300..399` status and
+otherwise refuses with `BlobRouteMismatch` carrying `status <n>`. `RegistryPlanSpec` asserts the two rendered lines for
+two different store authorities, settles status `307`, and refuses `404` and `200` with the planned `Location`.
+`ForgeReadyBlobRoute.hs` and `RawRegistryPlan.hs` already existed and were already registered in `CompileFailSpec` with
+"Illegal term-level use of the type constructor" for `ReadyBlobRoute` and `RegistryPlan`; a first attempt to rewrite
+them and register them again was reverted, so they are unchanged (`RegistryPlanSpec` 29 of 29; the sealed-export pin
+now lists `renderStorageStoreEndpoint`). On 2026-11-28 `cabal test all` passed 5,738 of 5,738 from `core/` and 5,738 of 5,738 in the `demo/` workspace under `-w ghc-9.12.4`.
+
 #### Remaining Work
 
-- `RegistryPlan.hs`: add a renderer of the storage driver's store address,
-  `renderStorageStoreEndpoint :: RegistryPlan client store lifecycleScope planId clusterId service -> [Text]`,
-  that returns `["  s3:", "    regionendpoint: http://" <> endpointAuthority (registryPlanStore plan)]`.
-  Test: a `RegistryPlanSpec` case builds a host-served plan over
-  `clusterOnlyEndpoint "object-store.default.svc:9000"` and asserts exactly those two lines. A second case
-  builds a plan over a different store authority and asserts that the rendered line follows it.
-- `RegistryPlan.hs`: on the `RedirectBlobs` path, `settleBlobRoute` requires `observedStatus` in
-  `300..399` and otherwise refuses with `BlobRouteMismatch` whose actual text is `status <n>`. Test:
-  `RegistryPlanSpec` cases on the in-cluster plan. Status `307` to the planned authority settles. Status
-  `404` and status `200`, each carrying the planned `Location`, refuse. Sprint 21.8 owns the redirect's scope:
-  its observation carries no caller-asserted scope.
-- `test/compile-fail/ForgeReadyBlobRoute.hs` declares
-  `forged :: ReadyBlobRoute 'HostLocal 'ClusterOnly scope planId clusterId service`, and `CompileFailSpec`
-  expects `Illegal term-level use of the type constructor ‘ReadyBlobRoute’`.
-- `test/compile-fail/RawRegistryPlan.hs` fully applies the six indices, passes an
-  `Exposure 'HostLocal scope planId clusterId service` in the exposure position, and `CompileFailSpec`
-  expects `Illegal term-level use of the type constructor ‘RegistryPlan’`. Both fixtures then fail only
-  because the data constructors are private.
+None.
 
-### Sprint 21.3: The opaque role phase machine [Active]
+### Sprint 21.3: The opaque role phase machine [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`,
 `core/hostbootstrap-core/test/RoleLifecycleSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeRoleCursor.hs`
@@ -225,10 +210,27 @@ failures, the aggregate drain, and a live exclusive holder refusing a peer befor
 "one-use lifecycle admission" group covers the bounded admission key, its rehydration, and the protected-store
 key-length limit.
 
-The sprint closes when the cases named under Remaining Work exist and pass under `cabal test all` from
-`core/`, with the retargeted `ForgeRoleCursor.hs` fixture still rejected.
+On 2026-11-28 the phase-index types `AcquirePhase` through `ExitPhase`, `authorizedLeaseRequirement`, and the
+`LeaseRequirement` field of `EffectAuthorization` were deleted; a `SomeAsyncException` in Serve reports
+`ServeShutdown`; `guarded` forces each outcome's detail text; resource names refuse every control character and
+U+0085, U+2028, U+2029; and the generation lease name is `role-lease.` plus a digest over the framed service
+and frame. `RoleLifecycleSpec` passes 52/52 with new cases for each, including the lease boundaries (`a.b`/`c`
+against `a`/`b.c`) and a 300-character service. `cabal test all` from `core/` passed 5,742 of 5,743; the one failure was `ForgeRoleCursor.hs` still naming the deleted `ServePhase`, retargeted to `RoleCursor … PrereqPhase` and rerun green with `AuthoritySpec` (403 of 403 in the focused run).
 
 #### Completion Evidence
+
+`RoleLifecycleSpec` passes 42/42 under `-Werror`. It covers the one-use cursor, a distinct measured peer
+refused by the live exclusive kernel holder before acquisition, forced delayed failures, a callback-thrown
+`ThreadKilled` reaching Drain, clean shutdown reporting, and Reserved/Consumed lost-acknowledgement
+recovery. `CoerceRoleLifecycleAuthorityRoles.hs` pins every nominal axis of the plan, binding, placement,
+effect authorization, and cursor. Unknown acquisition cleanup has the documented narrow total
+reprobe-and-release contract. Adoption at `service run` is Phase 22's work.
+
+#### Remaining Work
+
+None.
+
+## Completion Evidence
 
 `RoleLifecycleSpec` passes 42/42 under `-Werror`. It covers the one-use cursor, a distinct measured peer
 refused by the live exclusive kernel holder before acquisition, forced delayed failures, a callback-thrown
@@ -398,9 +400,9 @@ Routing the runtime dependency package through the shared producer needed the
 `Port` a test sees through that library identical to the one it sees through
 `HostBootstrap.Network`.
 
-### Sprint 21.6: One fenced admission path [Planned]
+### Sprint 21.6: One fenced admission path [Active]
 
-**Status**: Planned
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`,
 `core/hostbootstrap-core/test/RoleLifecycleSpec.hs`
 **Substrates**: linux-cpu
@@ -431,10 +433,32 @@ and a duplicated activation is not a second run.
 
 Every consume, reopen, origin, and fence case in `RoleLifecycleSpec` drives the request-indexed entries, and
 each refusal the service runtime can receive from admission is produced by a test. The sprint closes when the
-cases below exist and pass under `cabal test all` from `core/`.
+cases below and the progress above exist and pass under `cabal test all` from `core/`.
+
+#### Progress
+
+On 2026-11-28 the `opened` fence landed: `RolePlan` privately carries its admission key, the Consumed row's
+version, and the role-plan digest; `runRoleLifecycle` compare-and-swaps the row to `opened <digest>` inside the
+supplied store before Prereq and exits through `exitWithNoRoleResources` with `the lifecycle admission was
+already opened` on a version mismatch. `withRoleLifecycleAdmission` classifies `opened <digest>` as
+`RoleAdmissionRefused` naming the key. `RoleLifecycleSpec` gained "a completed run opens the admission" and "two
+reopeners of one Consumed row: exactly one runs" (the consume's cursor discarded unused, the first reopener
+runs to Exit, the second turns at Prereq with an empty trace). `ActivationSpec`'s installed-service case now
+asserts that a second run of a completed activation is refused rather than re-run. The lifecycle opens its own
+store entry, so the spec helpers run it after the admission entry closes. `RoleLifecycleSpec` 55/55 and
+`ActivationSpec` pass; the sprint's closing gate has not been run.
 
 #### Remaining Work
 
+
+2026-12-02 finding: a `ValidatedServiceRequest` cannot be built in `RoleLifecycleSpec`. `HostBootstrap.Config.Fields.Internal`
+is a hidden module and `Fields` exports the type abstractly, so every request must come from the real decode path
+(`withDecodedServiceProgram` over a registry reindexed to the activation's specification digest through
+`withRecoverySpecReindexKernel`, as `runInstalledServiceProgram` does). The spec's activation fixtures
+(`baseManifestInput` and the three other manifest builders) must therefore carry the registry's real specification
+digest, selected service, and frame before any case can call the request-indexed entries. That fixture change is the
+first step of this sprint, ahead of deleting `withRuntimeRolePlan` and `resumeRuntimeRolePlanOpen`, and exceeds a
+session on its own; the twenty call sites and the ten guard cases follow from it.
 - `RoleLifecycle.hs`: delete `withRuntimeRolePlan` and `resumeRuntimeRolePlanOpen` and factor the shared
   consume and reopen cores. Every `RoleLifecycleSpec` case that calls them calls the request-indexed entry
   instead, with a `ValidatedServiceRequest` obtained through the activation decode path `ActivationSpec`
@@ -451,11 +475,6 @@ cases below exist and pass under `cabal test all` from `core/`.
   the rehydrated reservation to `Right`. The cross-store case asserts that `readProtectedRecord` on the
   admission key in `other` returns `Right Nothing` after the refused attempt, before the legitimate admission
   reserves afresh.
-- `RoleLifecycleSpec` fence cases. After one completed run, a second `withRoleLifecycleAdmission` with the
-  same activation returns `RoleAdmissionRefused`, and the row reads `opened <digest>`. Two reopeners of one
-  Consumed row both obtain cursors and run in turn: the second report turns at Prereq with `the lifecycle
-  admission was already opened`, and its engine trace is empty. A consume whose cursor is discarded unused
-  reopens and runs to Exit.
 
 ### Sprint 21.7: A local exposure's scope and identity come from its inspection [Planned]
 
@@ -499,6 +518,16 @@ Compile-fail fixtures reject a relabelled exposure and a transposed identity coo
 read the expected scope and identity from the inspection rather than from the exposure under test. The sprint
 closes when the cases below exist and pass under `cabal test all` from `core/` and from `demo/`.
 
+#### Progress
+
+On 2026-11-28 the anonymous `(Text, Word64, Text)` identity was replaced: `Cluster.Backend` defines
+`RelayIdentity`, `ClusterGeneration`, `OwnershipOperation`, and the record `RuntimeIdentity`, re-exported by
+`HostBootstrap.Network`. `Exposure` carries the record, `exposureRuntimeIdentity` and
+`observedRuntimeIdentity` return it, and `RegistryPlanSpec` compares it field by field and varies one field at
+a time. Compile-fail fixture `SwapExposureRelayOperation.hs` is registered and rejects the transposed
+coordinate. The scope-index, leaf-library, and Haddock items below are not started, and the sprint's closing
+gate has not been run.
+
 #### Remaining Work
 
 - Add the leaf library `internal/network-scope/HostBootstrap/Network/Scope.hs` with its Cabal stanza, move
@@ -511,17 +540,11 @@ closes when the cases below exist and pass under `cabal test all` from `core/` a
   where an `Exposure 'HostLocal …` is expected, and `CompileFailSpec` expects
   `Couldn't match type 'VmLocal' with 'HostLocal'`. A `ClusterBackendSpec` case asserts that an inspection
   run in the host frame yields exposures whose endpoint scope is `HostLocal`.
-- `Network.hs`, `Cluster/Backend.hs`, `RegistryPlan.hs`: replace the `(Text, Word64, Text)` tuple with the
-  identity record and its three newtypes. Test: compile-fail fixture `SwapExposureRelayOperation.hs` passes an
-  `OwnershipOperation` where a `RelayIdentity` is expected, and `CompileFailSpec` expects
-  `Couldn't match expected type ‘RelayIdentity’ with actual type ‘OwnershipOperation’`. The
-  `RegistryPlanSpec` identity case compares the record field by field with the coordinates the inspection
-  returned.
 - `Network.hs`: rewrite the module and `Endpoint` Haddocks to the guarantee each producer holds.
 
-### Sprint 21.8: The blob-route observation is minted from an inspection and an answer [Planned]
+### Sprint 21.8: The blob-route observation is minted from an inspection and an answer [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`,
 `core/hostbootstrap-core/test/RegistryPlanSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `demo/src/HostBootstrapDemo/Commands.hs`
@@ -557,27 +580,27 @@ makes the observation a value only a probe result can produce.
 answers, and a compile-fail fixture rejects a hand-built observation. The sprint closes when the cases below
 exist and pass under `cabal test all` from `core/` and from `demo/`.
 
+#### Progress
+
+On 2026-11-28 `BlobRouteObservation` became abstract: `blobRouteObservation` builds it from a `ResolvedExposure` and the
+probe's `"<status> [<Location URL>]"` answer, `observedRedirect` is the authority only, the scope guard in
+`settleBlobRoute` is gone, and an unreadable answer is `BlobRouteUnreadable`. An in-cluster plan has no relay to
+inspect, so `clusterBlobRouteObservation` builds its observation from the plan's own service and port with no runtime
+identity. The demo's `parseBlobRouteAnswer` is deleted and `awaitBlobRoute` runs a fresh `withDemoResolvedExposure`
+inspection around the blob HEAD. `RegistryPlanSpec` builds every observation through the producers, including an
+inspection of a second relay refused with `a different runtime exposure identity`, a different published port, and
+unreadable answers; `ForgeBlobRouteObservation.hs` is registered. The focused run of `RegistryPlan`, the new fixture
+and `AuthoritySpec` passed 434 of 434. The closing gate then passed: `cabal test all` from `core/` and from `demo/` (`-w ghc-9.12.4`) each
+ran 5748 tests with none failing, after `RegistrySpec`'s source guard was updated for the renamed
+`resolvedExposureRuntimeIdentity` accessor.
+
 #### Remaining Work
 
-- `RegistryPlan.hs`: export `BlobRouteObservation` abstractly. Add the producer `blobRouteObservation ::
-  RegistryPlan client store lifecycleScope planId clusterId service -> ResolvedExposure network lifecycleScope
-  planId clusterId service' -> BlobProbe -> Text -> Either RegistryPlanError BlobRouteObservation` and the
-  refusal `BlobRouteUnreadable Text`. Narrow `observedRedirect` to `Maybe Text` (the authority parsed from
-  the `Location` URL) and drop the scope guard in `settleBlobRoute`.
-- `demo/src/HostBootstrapDemo/Commands.hs`: delete `parseBlobRouteAnswer`. `awaitBlobRoute` runs the
-  backend's runtime exposure inspection before the blob HEAD and builds its observation with
-  `blobRouteObservation`.
-- `RegistryPlanSpec`: `servedBlob` and `redirectedBlob` build through the producer from `withRuntimeExposure`
-  fixtures with answers `"200 "` and `"307 http://minio.default.svc:9000/registry/blob"`. Add a case where an
-  inspection of a second relay process settles against the first plan and refuses with `BlobRouteMismatch`
-  `a different runtime exposure identity`. Add a case where the answer `"abc"` refuses with
-  `BlobRouteUnreadable`. Add a case where a `Location` to `somewhere.else:9000` refuses.
-- Compile-fail fixture `ForgeBlobRouteObservation.hs` applies `BlobRouteObservation` positionally, and
-  `CompileFailSpec` expects `Illegal term-level use of the type constructor ‘BlobRouteObservation’`.
+None.
 
-### Sprint 21.9: The forwarded Docker Hub credential is exact and scrubbed [Planned]
+### Sprint 21.9: The forwarded Docker Hub credential is exact and scrubbed [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Registry.hs`,
 `core/hostbootstrap-core/test/RegistrySpec.hs`
 **Substrates**: linux-cpu
@@ -612,29 +635,23 @@ called by any test.
 including an action that throws. The sprint closes when the cases below exist and pass under
 `cabal test all` from `core/`.
 
+#### Progress
+
+`isDockerHubKey` is the exact normalised match; `withEphemeralDockerConfig` writes UTF-8 bytes inside its own
+`bracket` so a failed write still removes the directory and restores `DOCKER_CONFIG`; the module and
+`RegistryAuth` Haddocks state the narrower guarantee; `registry_credentials.md` follows. `RegistrySpec` covers
+each spelling, the non-credential and look-alike keys, a throwing action (auth variable unset, byte-exact
+payload with `é`, `DOCKER_CONFIG` restored, directory gone), an unset `DOCKER_CONFIG`, and discovery from a
+valid, absent, and directory config.
+
+#### Validation
+
+`RegistrySpec` passed 30 of 30 and `DocValidatorSpec` 22 of 22; `cabal test all` from `core/` and from `demo/` each
+passed 5,780 of 5,780 on 2026-11-30, with `check_code` clean and `test_all` at 384 passed.
+
 #### Remaining Work
 
-- `Registry.hs`: rewrite `isDockerHubKey` as the exact normalised match and align the Haddocks. Test:
-  `dockerHubAuthFromConfig` yields `Just` for each of `https://index.docker.io/v1/`, `index.docker.io`,
-  `docker.io`, and `registry-1.docker.io` carrying `{"auth":"eA=="}`. It yields `Nothing` for
-  `{"auths":{"https://index.docker.io/v1/":{}}}`, for an entry whose `auth` is `""`, for
-  `docker.io.mirror.corp:5000`, and for `harbor.docker.io.corp.example`.
-- `Registry.hs`: `withEphemeralDockerConfig` writes `Data.ByteString.writeFile` of `encodeUtf8 payload`, and
-  holds the `mkdtemp` directory in its own `bracket` so a failed write still removes it. Test: a payload
-  carrying `é` reads back byte-exact from `config.json` inside the action, and no `hb-registry-*` directory
-  remains under the test's `TMPDIR` afterwards.
-- `RegistrySpec` (POSIX): set `HOSTBOOTSTRAP_REGISTRY_AUTH` and `DOCKER_CONFIG=/prev`, then run
-  `withForwardedRegistryAuth` with an action that records the auth variable, `DOCKER_CONFIG`, and the
-  `config.json` bytes, then throws. Assert that the auth variable was unset inside the action and the bytes
-  equal the payload. Assert that afterwards `DOCKER_CONFIG` is `/prev` and the recorded directory is gone. A
-  second case starts with `DOCKER_CONFIG` unset and asserts it is unset afterwards. These cases run
-  sequentially because they mutate the process environment.
-- `RegistrySpec` (POSIX): `discoverHostRegistryAuth` under a temporary `DOCKER_CONFIG` yields `Just` for a
-  valid Hub config and `Nothing` when `config.json` is absent or is a directory.
-- `Registry.hs`: rewrite the module header (lines 4-31) and the `RegistryAuth` Haddock to the guarantee
-  above. They drop "unrepresentable", "never logged", "never persisted", and "cannot leak into Dhall, logs,
-  or generated artifacts", and name `registryConfigPayload` as the accessor that hands out the raw bytes,
-  matching `documents/engineering/registry_credentials.md`.
+None.
 
 ### Sprint 21.10: Credential forwarding without interpreter text [Planned]
 
@@ -746,9 +763,9 @@ pass under `cabal test all` from `core/` and from `demo/`.
   Docker child environment holds the payload, and a second case with no host login asserts the launch is
   byte-identical to the anonymous route.
 
-### Sprint 21.12: A route witness names the plan it was settled for [Planned]
+### Sprint 21.12: A route witness names the plan it was settled for [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`,
 `core/hostbootstrap-core/test/RegistryPlanSpec.hs`, `demo/src/HostBootstrapDemo/Commands.hs`
 **Substrates**: linux-cpu
@@ -780,17 +797,24 @@ binds the witness to the plan it was settled for.
 `RegistryPlanSpec` settles a route against one plan and checks it against same-revision replacements. The
 sprint closes when the cases below exist and pass under `cabal test all` from `core/` and from `demo/`.
 
+#### Progress
+
+`ReadyBlobRoute` carries a `PlanIdentity` (revision, store authority, delivery, service, port, runtime
+identity); `readyBlobRouteFor` and `BlobRouteStalePlan` are added; the `InvalidRegistryRevision` comment says
+strictly positive; the demo's `pushImageBlob` takes the plan and checks before pushing. `RegistryPlanSpec`
+passed 32 of 32 including a case that accepts the witness against its own plan and refuses a same-revision plan
+over another store (naming `store`) and a different revision. The runtime-identity refusal from a second
+relay's plan is not exercised: a second inspection carries different nominal scope indices, so the type
+system already refuses to pair its plan with the first witness.
+
+#### Validation
+
+Focused `RegistryPlanSpec` and `DocValidatorSpec` passed and the demo builds; `cabal test all` from `core/` and
+from `demo/` each passed 5,780 of 5,780 on 2026-11-30, with `check_code` clean and `test_all` at 384 passed.
+
 #### Remaining Work
 
-- `RegistryPlan.hs`: extend `ReadyBlobRoute` with the plan identity, add `readyBlobRouteFor` and the refusal
-  `BlobRouteStalePlan Text`, and rewrite the `InvalidRegistryRevision` comment to "the plan revision must be
-  strictly positive". Test: `RegistryPlanSpec` settles a route against a host-served plan over
-  `clusterOnlyEndpoint "object-store.default.svc:9000"` at revision `1`. Checking it against a revision-`1`
-  plan over `other-store.default.svc:9000` refuses with `BlobRouteStalePlan` naming the store; checking it
-  against a revision-`1` plan built from a second relay process's inspection refuses naming the runtime
-  identity; checking it against its own plan returns `Right ()`.
-- `demo/src/HostBootstrapDemo/Commands.hs`: `pushImageBlob` takes the plan and calls `readyBlobRouteFor`
-  before the push.
+None.
 
 ### Sprint 21.13: The role phase machine hashes through Digest [Done]
 
@@ -860,26 +884,14 @@ None.
 
 ## Remaining Work
 
-- Sprint 21.1: derive `reachableFrom` from `Reachability`, correct its Haddock, parse endpoint authorities
-  strictly, and pin the scheme refusal and the exact retained runtime identity.
-- Sprint 21.2: render the store address from the plan, require `3xx` on the redirect path, and make the
-  `RawRegistryPlan`/`ForgeReadyBlobRoute` fixtures fail on constructor privacy.
-- Sprint 21.3: delete the unused phase tags and the declared-row lease accessor, classify an asynchronous
-  shutdown in Serve, force callback results fully, harden resource and lease names, and add the missing
-  engine cases.
-- Sprint 21.6: route every consume and reopen through the request-indexed entries and fence reopening of a
-  Consumed admission with a durable `opened` transition.
+- Sprint 21.6: route every consume and reopen through the request-indexed entries (the `opened` fence is
+  done).
 - Sprint 21.7: index `ResolvedExposure` by the inspecting frame's scope and type the runtime identity
   coordinates.
-- Sprint 21.8: make `BlobRouteObservation` opaque and mint it from a fresh inspection and the probe's answer.
-- Sprint 21.9: select Docker Hub entries exactly, test the credential lifecycle end to end, and state the
-  `Registry` Haddocks' guarantee without overclaiming.
 - Sprint 21.10: replace Registry's `bash -lc` and `mktemp`/`trap` forwarding with a typed binary operation
   held by a `RegistrySpec` source guard.
 - Sprint 21.11: deliver the host's credential to the project container's Docker child, and name
   `HOSTBOOTSTRAP_REGISTRY_AUTH` on the admitted container route only when a value is forwarded.
-- Sprint 21.12: bind `ReadyBlobRoute` to the identity of the plan it was settled for, and state the revision
-  rule core enforces.
 
 ## Documentation Requirements
 

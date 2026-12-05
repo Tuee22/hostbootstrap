@@ -131,7 +131,9 @@ host-portable. Four idioms carry most of that weight:
   nothing on that family asserts, and the suite total reads the same either way — so a platform row is
   compiled everywhere and CPP-stubbed to a total refusal where it cannot apply. Only `build-depends` is
   conditional. That keeps every importer unconditional and makes an unavailable capability something the
-  suite states rather than something it omits. One core suite family does not yet follow this idiom (see
+  suite states rather than something it omits. A test source follows the same rule: `PortabilitySpec` scans every test
+  source and refuses a CPP conditional region that carries a case, a group or a property, so no family can be smaller on one
+  host while the total stays green. One core suite family does not yet follow this idiom (see
   [Current Status](#current-status)).
 
 The rules these idioms serve are canonical in [testing](../engineering/testing.md#harness-portability).
