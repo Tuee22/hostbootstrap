@@ -97,7 +97,7 @@ tests =
         , testCase "no spec binds PATH outside the allow-list" $ do
             allowedSource <- readTestSource "RecursiveLifecycleSpec.hs"
             resolverSource <- readTestSource "ColimaSpec.hs"
-            let allowedBody = bindingBody "recursiveFixtureEnvironment" allowedSource
+            let allowedBody = bindingBody "fixtureToolEnvironment" allowedSource
                 resolverBody = bindingBody "runHostileResolverFixture" resolverSource
                 allowedCount = pathBindingCount allowedBody
             assertBool (fakeRationale <> ": the process-transport fixture allow-list entry is stale") (allowedCount > 0)

@@ -82,6 +82,7 @@ import HostBootstrap.Cluster.Backend (
     ResolvedExposure,
     resolvedExposureHostPort,
     resolvedExposureRuntimeIdentity,
+    resolvedExposureScope,
     resolvedExposureService,
  )
 import HostBootstrap.Network (
@@ -100,6 +101,7 @@ import HostBootstrap.Network (
     exposureService,
     portNumber,
     reachabilityEndpointScope,
+    scopeNameOf,
  )
 
 data RegistryPlanError
@@ -320,16 +322,24 @@ or operation answering on the dialled port is refused by 'settleBlobRoute'.
 -}
 blobRouteObservation ::
     RegistryPlan client store lifecycleScope planId clusterId service ->
-    ResolvedExposure resolvedScope resolvedPlanId resolvedClusterId resolvedService ->
+    ResolvedExposure network resolvedScope resolvedPlanId resolvedClusterId resolvedService ->
     BlobProbe ->
     Text ->
     Either RegistryPlanError BlobRouteObservation
-blobRouteObservation plan resolved =
-    observationFrom
-        plan
-        (resolvedExposureService resolved)
-        (resolvedExposureHostPort resolved)
-        (Just (resolvedExposureRuntimeIdentity resolved))
+blobRouteObservation plan resolved probe answer
+    | expectedScope /= observedScope =
+        Left (BlobRouteMismatch (Text.pack (show expectedScope)) (Text.pack (show observedScope)))
+    | otherwise =
+        observationFrom
+            plan
+            (resolvedExposureService resolved)
+            (resolvedExposureHostPort resolved)
+            (Just (resolvedExposureRuntimeIdentity resolved))
+            probe
+            answer
+  where
+    expectedScope = registryPlanClient plan
+    observedScope = scopeNameOf (resolvedExposureScope resolved)
 
 {- | The observation for an in-cluster plan, whose exposure is a Service name with no relay
 to inspect. Its service and port are the plan's own, because nothing at runtime resolves

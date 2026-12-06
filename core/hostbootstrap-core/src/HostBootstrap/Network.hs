@@ -23,8 +23,8 @@ GADT whose constructors enumerate every legal pair. There is deliberately **no**
 cannot be handed a cluster-only endpoint at all: the bad redirect is not a
 runtime error to be checked, it is unrepresentable.
 
-Constructors for the opaque values are private; an endpoint is minted only by a
-scope-specific smart constructor that validates its authority text.
+`clusterOnlyEndpoint` validates authority text. A local endpoint is projected from
+an inspected loopback exposure in the inspecting frame's scope.
 -}
 module HostBootstrap.Network (
     -- * Scopes
@@ -39,6 +39,7 @@ module HostBootstrap.Network (
     clusterOnlyEndpoint,
     NetworkClient,
     clientScope,
+    networkClientForEndpoint,
     hostLocalClient,
     vmLocalClient,
     clusterOnlyClient,
@@ -65,8 +66,7 @@ module HostBootstrap.Network (
     ClusterGeneration (..),
     OwnershipOperation (..),
     RuntimeIdentity (..),
-    resolvedHostExposure,
-    resolvedVmExposure,
+    resolvedLocalExposure,
     clusterServiceExposure,
 
     -- * Errors
@@ -87,6 +87,7 @@ import HostBootstrap.Cluster.Backend (
     resolvedExposureHostPort,
     resolvedExposureListenAddress,
     resolvedExposureRuntimeIdentity,
+    resolvedExposureScope,
     resolvedExposureService,
  )
 import HostBootstrap.Network.Port (Port, mkPort, portNumber)
@@ -99,9 +100,9 @@ data NetworkError
       InvalidEndpointPort Int
     deriving (Eq, Show)
 
-{- | A network authority (@host:port@ or a DNS name) together with the scope it
-resolves in. Opaque: the only way to obtain one is a scope-specific smart
-constructor, so no caller can relabel a cluster address as host-local.
+{- | A network authority (@host:port@ or a DNS name) with its resolution scope.
+`clusterOnlyEndpoint` checks the authority text. Local endpoints retain the
+scope of the relay's inspecting frame.
 -}
 data Endpoint (scope :: NetworkScope) = Endpoint (ScopeName scope) Text
 
@@ -157,6 +158,10 @@ instance Show (NetworkClient scope) where
 
 clientScope :: NetworkClient scope -> NetworkScope
 clientScope (NetworkClient name) = scopeNameOf name
+
+-- | Describe a client dialing from the endpoint's own network scope.
+networkClientForEndpoint :: Endpoint scope -> NetworkClient scope
+networkClientForEndpoint (Endpoint name _) = NetworkClient name
 
 -- | The host Docker client, a @curl@ on the metal host, and their peers.
 hostLocalClient :: NetworkClient 'HostLocal
@@ -277,24 +282,14 @@ exposureRuntimeIdentity ::
 exposureRuntimeIdentity (ResolvedLocalExposure _ _ _ identity) = Just identity
 exposureRuntimeIdentity (ClusterServiceExposure _ _ _) = Nothing
 
-resolvedHostExposure ::
-    ResolvedExposure lifecycleScope planId clusterId service ->
-    Exposure 'HostLocal lifecycleScope planId clusterId service
-resolvedHostExposure = resolvedLocalExposure HostLocalName
-
-resolvedVmExposure ::
-    ResolvedExposure lifecycleScope planId clusterId service ->
-    Exposure 'VmLocal lifecycleScope planId clusterId service
-resolvedVmExposure = resolvedLocalExposure VmLocalName
-
+-- | Project the loopback authority and scope of one inspected relay mapping.
 resolvedLocalExposure ::
-    ScopeName network ->
-    ResolvedExposure lifecycleScope planId clusterId service ->
+    ResolvedExposure network lifecycleScope planId clusterId service ->
     Exposure network lifecycleScope planId clusterId service
-resolvedLocalExposure network resolved =
+resolvedLocalExposure resolved =
     ResolvedLocalExposure
         ( Endpoint
-            network
+            (resolvedExposureScope resolved)
             ( resolvedExposureListenAddress resolved
                 <> ":"
                 <> Text.pack (show (portNumber (resolvedExposureHostPort resolved)))

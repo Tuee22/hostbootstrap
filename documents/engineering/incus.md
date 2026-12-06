@@ -21,20 +21,13 @@
   name-addressed delete.
 - `HostBootstrap.Substrate.Provider.Report` admits the provider's output, and
   `HostBootstrap.Substrate.Provider.Resume` decides a transaction's next step as a total function.
-- Launch sizing, the share-socket naming budget, and the guarded delete are the provider's walls. The
-  sections below state the contract; [Current Status](#current-status) lists where the code departs from it.
+- Launch sizing, the share-socket naming budget, and the guarded delete are the provider's walls.
 
 ## Current Status
 
-The sections below describe the target contract. The code departs from it in these ways.
-
-[The host-providers-and-self-reference-lift phase](../../DEVELOPMENT_PLAN/phase-15-host-providers-and-the-lift.md)
-owes these gaps:
-
-- **Two revalidations reuse the bound record.** The check immediately before the guarded delete compares
-  against the identity the transaction just bound rather than a fresh observation, and the share check
-  confirms only that the bound share device is present, without comparing its observed identity with the
-  bound one.
+The prepared delete checks each bound share against the current device and checks the VM's identity
+again immediately before and after deletion. The phase document tracks the
+[current native gate evidence](../../DEVELOPMENT_PLAN/phase-15-host-providers-and-the-lift.md).
 
 ## Provider route
 
@@ -165,10 +158,10 @@ mutation. A real provider mutation instead consumes the exact prepared call. Opa
 generic handle/receipt authority. Inside one protected-store exclusive entry, the backend publishes the
 durable origin record of the provider instance and of each share before creating it — each record states
 that nothing stood at the name beforehand (an explicit-absence origin, clause 2) — and recovers those
-records on retry. It then binds the VM's own UUID under this run's owner claim, and revalidates identity
-before and after ready, stop, and guest execution, around each share, and after the conditional delete; the
-check immediately before the delete and the share check compare against the bound record rather than a
-fresh observation (see [Current Status](#current-status)). A share is not bound merely
+records on retry. It then binds the VM's own UUID under this run's owner claim and revalidates identity
+before and after ready, stop, and guest execution, around each share, and around the conditional delete.
+Before deleting the VM, it requires each recorded share device to be absent or to match its bound
+identity, then compares a fresh VM observation with the bound VM identity. A share is not bound merely
 because the forced activation restart reports the VM `RUNNING`: the driver polls
 `incus exec <name> -- true` under the canonical VM-boot policy and admits dependent guest work only after
 that exact owned VM answers. A prepared stop that observes a replacement returns a conflict naming
@@ -189,8 +182,15 @@ Stopped successor authority. Two consequences of that shape:
   `incus delete` by name, so the identity checks bracket the destructive command rather than being atomic
   with it. The protected store's exclusive entry keeps every other hostbootstrap transaction out of that
   interval, but an instance that another actor (an operator or another tool) deletes and recreates under
-  the same name between the last re-observation and the delete is removed. Only a replacement observed
-  after the command is preserved and reported.
+  the same name between the last re-observation and the delete can still be removed. A replacement
+  observed before or after the command is preserved and reported.
+
+An abandoned Harness release reads the provider coordinates from its retained canonical plan and the
+generation from the owned resource row. The backend checks both against the native origin claim while
+holding the same lock through conditional stop and deletion. A matching claim can finish when the
+instance is already absent, and a foreign claim refuses before any stop or delete command.
+Configless Production migration Down uses the same retained provider coordinates and prepared gate to stop
+the instance while preserving its owner claim. Migration Destroy completes the conditional removal.
 
 The
 [host-providers-and-self-reference-lift phase](../../DEVELOPMENT_PLAN/phase-15-host-providers-and-the-lift.md)

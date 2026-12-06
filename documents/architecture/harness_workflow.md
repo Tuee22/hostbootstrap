@@ -83,31 +83,16 @@ the sweep and scope-specific classifier. Neither route can claim a fresh binding
 dispatch consumes this admission foundation directly; it does not cross a root-level lifecycle subprocess
 boundary.
 
-Four gaps separate the tree from this page's target contract:
+Both `test` subcommands share a root check before they read or write the test configuration or
+enter the protected store. When a sibling project config exists, the command decodes it with the
+Production codec, validates its topology, and requires its current frame to be the root. A missing
+sibling config admits bootstrap entry. Run ownership independently checks the sibling path before
+creating generated configuration.
 
-- **No root gate.** The command description calls `test` a root-only surface, and the target contract
-  refuses a non-root context before any lifecycle read or mutation, but the parser applies no
-  binary-context root gate to either subcommand. `test run` deliberately does not load a pre-existing
-  project config, because it generates one, so root authority rests on the harness safety checks and the
-  invocation location rather than on an unforgeable context capability. No test pins an off-root
-  refusal. The [`test` and `context` commands
-  phase](../../DEVELOPMENT_PLAN/phase-20-test-and-context-commands.md) owns this gap.
-- **Harness run closure can leave the mode held.** In `runOwned`
-  ([Harness.Ownership](../../core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs)), a data-root
-  acquisition (`takeDataRoot`) that refuses or throws skips `releaseRun`, so the run's fresh unbound lease
-  and Harness mode stay held, and every Production opener is refused with `ModeHeldByAnother`, until the
-  next `test run` sweeps them. When the body throws, the finalizer's cleanup verdict is discarded with the
-  exception. `acquireOwnedRunConfig` does not recheck that an `OwnedHarnessRoot`'s lease is still open, so
-  a root returned out of its bracket can install a generated config that no release or sweep reaches.
-  The target closes the lease and mode on every refused or thrown path, reports the finalizer
-  verdict with the exception, and refuses a closed run's root. The [test-harness-and-run-ownership
-  phase](../../DEVELOPMENT_PLAN/phase-19-test-harness-and-run-ownership.md) owns this gap.
-- **Demo consumers read profile and root outside the plan.** The demo's cluster, provider, mount, and
-  teardown consumers compute the cluster profile as `clusterProfileOf` of the working configuration and the
-  durable root through `ensureProfileDataPath` over the process working directory, and the guest-alias,
-  kind-node, and pod durable paths are fixed demo constants, rather than projecting each from the retained
-  exact plan (see [Direct Harness plan boundary](#direct-harness-plan-boundary)). The [worked demo
-  phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns this gap.
+The demo's cluster, provider, mount, and teardown consumers read the cluster profile from working
+configuration and derive the durable root from the process working directory. The guest-alias,
+Kind-node, and pod durable paths are demo constants. The [worked demo
+phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns their projection from the retained plan.
 
 ## What `<project>.test.dhall` means today
 
@@ -465,15 +450,13 @@ member closes only with
 `VerifiedUnboundLeaseHasNoEffects`; a stray effect-shaped record refuses.
 `withAbandonedHarnessRun` reopens each exact bound old harness scope with its bound snapshot/lease,
 `BoundInvocationRecovery`, `ProjectDestroy`, and narrow recovery/close authority, but never a generic
-journal, general harness, or `ProjectUp` authority. The recovery sum first distinguishes the normal
-Open branch from the exact persisted Closing epoch; only the Open branch may then choose
-normal/incomplete/completed plan-revision recovery and activate its matching journal. A normal revision
-with an older Open operation session must use the recorded-session interpreter and its independent
-session/operation manifest; missing/duplicate members, wrong membership, or unresolved recovery yields
-neither current-broker admission nor a new session. Completed migration activation also rechecks prior
-session settlement and yields the new revision's admission; the committed-new window cannot open a
-session. The Closing branch
-can resume only the close plan. The sweep yields `ClosedAbandonedHarnessRuns` only after a protected
+journal, general harness, or `ProjectUp` authority. The recovery sum distinguishes a normal Open
+revision from the exact persisted Closing epoch. Production owns incomplete and completed plan
+migration. An older Open Harness operation session goes through the recorded-session interpreter and
+its independently verified session and operation manifest before a current broker can open a session.
+The sweep waits for each frame's ordered release batch before moving to its parent. If a batch stops
+partway, the next run uses the durable acknowledgements to resume with the remaining owned members.
+The Closing branch resumes the close plan. The sweep yields `ClosedAbandonedHarnessRuns` only after a protected
 read finds the set empty. `withHarnessRoot` repeats the scan inside its fresh-allocation entry.
 The initial sweep validates the complete Harness lease scan and, in the same protected entry,
 releases a retained Harness mode whose exact lease is closed or absent. It preserves the lease
@@ -550,12 +533,21 @@ The Harness reverse action drives that projection from the exact retained plan/c
 returns `DestroySettled`. It independently verifies all ordinary sessions Closed and uses
 `destroySettledClosure` to construct exact Harness `ProjectClosureEvidence`. `authorizeHarnessClose`
 requires that evidence, rejects its true-pre-effect branch, and only the settled-destroy branch may move
-the project from Open to a fresh Closing epoch. A successful authorization is recorded as pending in the
+the project from Open to a fresh Closing epoch. The closing coordinator writes that epoch to the journal
+and the invocation disposition through the same redo descriptor. Reopening the session entry completes a
+prefix of that write and still refuses ordinary work while Closing. A successful authorization is recorded as pending in the
 private `OwnedHarnessCloseControl`; the exact settled evidence must then advance the control to settled.
 The ownership finalizer receives no caller-supplied close action: after generated-config and data-root
 cleanup it consumes the control exactly once and calls the trusted finalizer only from the retained
 authorization. Binding-in-progress and Closing-pending states fail closed. A genuinely pre-effect bound
 run instead takes the separate verified no-project-resources short-close path.
+A fresh Harness Up can reopen the closed journal once its own broker and live lease are verified.
+
+The bound-run finalizer verifies settled reverse or pre-effect closure before removing the run's generated
+config and data generation. If asynchronous cancellation leaves an acquired resource unresolved, the data,
+ownership record, and bound lease remain available to the abandoned-run sweep. The cancellation propagates
+to the caller. The next run settles the retained resource before reclaiming the old generation and admitting
+its own lease.
 
 The plan's preserved `.test_data/<runId>` root supports the same-run durability check. After the intermediate
 destroy settles and every session is Closed, `withFreshHarnessInvocationFrom` verifies the operator and
@@ -648,11 +640,12 @@ The workflow validation surface is:
   assertion and the live matrix reports every row passing.
 - The abandoned-run sweep recovers Harness mode after an interrupted lease close or mode acquisition.
   Malformed Harness leases and stale sweep proofs refuse a new root with durable records intact.
+- The public `test init` and `test run` cases refuse a valid off-root sibling config before lifecycle
+  work. The init cases also check that an undecodable sibling refuses and that an absent sibling admits
+  bootstrap.
 
 Not validated by any test:
 
-- an off-root `test run` or `test init` being refused before any lifecycle read or mutation (the parser
-  applies no root gate; see [Current Status](#current-status));
 - the tripwire observing a *read* of `.data`: it observes changes only, and read access rests on profile
   derivation alone;
 - a project assertion being unable to return an engine classification.
@@ -660,17 +653,21 @@ Not validated by any test:
 Phase status and live-run closure belong in
 [the development-plan index](../../DEVELOPMENT_PLAN/README.md), not this workflow page.
 
-Abandoned-run nested recovery enters through the authenticated recovery-wire boundary. The root derives
+The authenticated recovery-wire boundary supports nested abandoned-run recovery. The root derives
 each projection from snapshot-recovered parent/child frames and places the complete resource-set digest in the
 canonical adapter wire. The receiver admits only an independently verified, one-use Down/Destroy teardown
 handoff with the same project, store, broker generation, plan, edge, payload, and phase; child frames never
 receive the signing key or ordinary config handoff.
 
-If an abandoned bound run has resource records, the sweep rehydrates the complete snapshot-owned set and
-executes frames child-first through the installed closed recovery executor. Released tombstones cause no
-backend call. Each successful owned release is recorded before the parent proceeds; any refusal retains the
-old lease, mode, snapshot, and records for retry. Reclamation and final close occur only after the complete
-forest has settled as Destroy and the protected session enumeration proves every session Closed.
+If an abandoned bound run has resource records, the sweep rehydrates the complete snapshot-owned set. The
+production ownership bracket runs the verified reverse adapter for each local resource and uses an
+authenticated recovery handoff for each child batch. The forest visits child frames before their parents and
+skips released tombstones.
+The sweep requires the observed successor to match the exact requested release. Under the current
+broker it publishes that successor only while the protected row still holds the exact predecessor,
+or verifies the same successor during replay. An unresolved child stops the sweep and retains the lease, mode,
+snapshot, and outstanding records for recovery. Reclamation and final close require the complete forest
+to settle as Destroy and the protected session enumeration to prove every session Closed.
 
 The Production command follows the same ownership discipline as the Harness path: its composite root owns the
 mode and unbound lease, exact plan construction persists and verifies the canonical snapshot before binding,

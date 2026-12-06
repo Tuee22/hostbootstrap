@@ -158,6 +158,9 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
 import GHC.TypeLits (KnownSymbol, Symbol, symbolVal)
+import HostBootstrap.Config.Class (ProjectCfg (cfgContext))
+import HostBootstrap.Config.Schema (validatedConfigValue)
+import qualified HostBootstrap.Context as Context
 import HostBootstrap.HostConfig (HostConfig)
 import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import HostBootstrap.Lifecycle.Execution (withStepExecutionEffectSuccessor)
@@ -205,6 +208,7 @@ import HostBootstrap.Lifecycle.Plan (
     plannedResourcePlanDigestKernel,
     plannedStepOperationKeyKernel,
     projectPlanExecutionTermsKernel,
+    projectPlanValidatedConfigKernel,
     withChartWorkloadResourceDetailsKernel,
     withCompatibilityNodeGuestAliasProjectionKernel,
     withCompatibilityNodeResourceOfKindKernel,
@@ -275,6 +279,7 @@ digests, node identity, frame, operation key, ordered dependency prefix, and
 declared projected operations.
 -}
 stepExecutionFor ::
+    ProjectCfg cfg =>
     ProjectPlan scope specDigest planId configId cfg ->
     HostConfig ->
     StepRuntime scope planId ->
@@ -288,6 +293,10 @@ stepExecutionFor plan cfg runtime plannedStep =
   where
     ((specDigest, planDigest, configDigest, identity), (profile, generation, project, root), (operation, frame, dependencies, projected, chartWorkload)) =
         projectPlanExecutionTermsKernel plan plannedStep
+    context = cfgContext (validatedConfigValue (projectPlanValidatedConfigKernel plan))
+    frameContext
+        | Context.currentFrame context == frame = Just context
+        | otherwise = Nothing
     package =
         mintPlanExecutionPackage
             specDigest
@@ -307,6 +316,7 @@ stepExecutionFor plan cfg runtime plannedStep =
                 }
             (either (Left . Text.pack . show) Right (plannedResourceDependencyKindsKernel plan plannedStep))
             (either (Left . Text.pack . show) Right (plannedResourceMembersKernel plan plannedStep))
+            frameContext
 
 -- | The one low-level descriptor constructor path.
 mintProjectedStepExecution ::

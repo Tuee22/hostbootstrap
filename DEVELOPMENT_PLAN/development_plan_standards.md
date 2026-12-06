@@ -2487,19 +2487,16 @@ consumers; the public Colima adapter supplies the trusted resolver. Sprint 16.29
 [cluster-lifecycle, budgets, and cordoning phase](phase-16-cluster-lifecycle-and-cordoning.md) validates
 that boundary. The public library reexports the descriptive Command and Report modules.
 
-`VerifiedSessionManifest` and `InterpretedRecovery` still owe nominal scope and plan roles and
-protected-entry indexing; `CurrentBrokerSessionAdmission` still owes nominal scope, plan, and broker
-generation roles and independent axis proofs. Sprint 18.24 of the
-[recovery-and-migration phase](phase-18-recovery-and-migration.md) owns those remaining recovery
-boundaries.
+`VerifiedSessionManifest`, `OldPermitsFenced`, and `InterpretedRecovery` carry the protected-entry
+index and nominal scope and plan roles. `CurrentBrokerSessionAdmission` has three independently
+tested nominal roles for scope, plan, and broker generation. The
+[recovery-and-migration phase](phase-18-recovery-and-migration.md) also verifies that a manifest
+cannot escape its entry and that recovery checks exact session and operation pairs.
 
-`FenceEpoch scope planId` and `OldPermitsFenced scope planId` have nominal scope and plan roles and
-private constructors. This prevents coercing a held token or fence set across either index. The
-generic `currentFence`, `establishInitialFence`, and `fenceOldPermits` producers still accept raw plan
-text and caller-selected result indices; their value roles do not authenticate that text against a
-canonical plan or establish generative indices. The fence set is not yet indexed by its protected
-entry; the [recovery-and-migration phase](phase-18-recovery-and-migration.md) owns that remaining work.
-Higher admission bridges retain their separate runtime identity checks.
+`FenceEpoch scope planId` has nominal scope and plan roles and a private constructor.
+`currentFence`, `establishInitialFence`, and `fenceOldPermits` take a project permit and retain
+its journal coordinate and indices. The higher admission bridges independently authenticate
+that coordinate against the canonical plan.
 
 Ordinary Haskell values are not linear, so “consumed” is also an interpreter invariant: each transition
 checks the current generation/lease and journals the successor state or one-time nonce consumption.
@@ -3035,10 +3032,9 @@ stable-keyed `FrozenMigrationRunLease`. Only one protected transaction over the 
 the frozen lease to the `LeaseMigrated` lease and record `CompletedMigration` under the same stable key,
 switching the lineage old→new, consuming that frozen capability, returning only the new-bound lease, and
 yielding one old/new-indexed `PlanMigrationBarrier`; old- and new-bound authority cannot coexist. The old
-resource records stay in place under the superseded plan digest with their owned/released dispositions;
-nothing is archived. In the tree `commitMigrationActivation` makes the lease swap and the revision write as
-two separate writes, and the incomplete-migration readers refuse the intermediate state; Sprint 18.12 of the
-[recovery-and-migration phase](phase-18-recovery-and-migration.md) owes the single transaction.
+resource records stay in place under the superseded plan digest with their owned/released dispositions.
+The complete-set migration commit holds the lease and revision changes in one protected redo descriptor.
+Recovery finishes that descriptor before either record serves as an admission input.
 
 `activateMigratedPlan` must consume that barrier, the exact new-bound lease/active revision, local
 plan/binding, and complete set before exposing a journal or preparation authority. It rechecks that no old session
@@ -3099,7 +3095,8 @@ into a fresh `ValidatedServiceRequest`; the child does not recompute the full li
 least-authority wire. `verifyRolePlanDraft` checks the definition's draft against the signed role-plan
 digest and effect ceiling without durable mutation. `withRoleLifecycleAdmission` then reserves the
 one-use admission — a contradictory predecessor row yields `RoleAdmissionRecoveryRequired` and refuses —
-and `withRuntimeRolePlan` consumes that admission plus the verified draft, yielding only
+and `withRuntimeRolePlanForRequest` consumes that admission using the matching decoded service
+request and verified draft, yielding
 `RolePlan scope specDigest planId configId secretDigest frame revision instanceId`, the matching
 `RolePlanDigestBinding`, and a same-`planId` `VerifiedServicePlacement`. `runRoleLifecycle` is the only
 runner: it drives the masked Prereq-to-Exit sequence over that plan and placement. Each measured instance

@@ -13,5 +13,5 @@ data Broker
 
 newtype PlanAlias = PlanAlias Plan
 
-change :: VerifiedSessionManifest Scope Plan -> VerifiedSessionManifest Scope PlanAlias
+change :: VerifiedSessionManifest session Scope Plan -> VerifiedSessionManifest session Scope PlanAlias
 change = coerce

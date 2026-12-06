@@ -198,8 +198,8 @@ protected admission, then handle every `RoleAdmissionOutcome` constructor:
 
 | Outcome | Meaning | Required handling |
 |---|---|---|
-| `RoleAdmissionReserved` | the one-use admission is reserved | the only ordinary open input; open the role plan |
-| `RoleAdmissionOpenUnknown` | the matching admission is already consumed (lost acknowledgement) | reopen its exact plan with `resumeRuntimeRolePlanOpen` |
+| `RoleAdmissionReserved` | the one-use admission is reserved | consume it with the decoded request through `withRuntimeRolePlanForRequest` |
+| `RoleAdmissionOpenUnknown` | the matching admission is already consumed (lost acknowledgement) | reopen its exact plan with the decoded request through `resumeRuntimeRolePlanOpenForRequest` |
 | `RoleAdmissionRecoveryRequired` | a contradictory predecessor record exists | recovery work, not a new run |
 | `RoleAdmissionRefused` | a deterministic precondition refusal; no durable operation ran | stop; there is nothing to recover or resume |
 | `RoleAdmissionUnknown` | a protected-store failure left the reservation unclassified | not resume evidence; reclassify or escalate, never resume or reopen on it |

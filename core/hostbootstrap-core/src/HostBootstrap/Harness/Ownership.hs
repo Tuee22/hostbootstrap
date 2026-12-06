@@ -85,6 +85,8 @@ module HostBootstrap.Harness.Ownership (
 
 import Control.Exception.Safe (catch, fromException, generalBracket, onException, throwIO)
 import Control.Monad (void)
+import Control.Monad.Trans.Class (lift)
+import Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Either (isLeft)
@@ -99,6 +101,10 @@ import HostBootstrap.Authority (
     VerbUp,
     installedProjectName,
  )
+import HostBootstrap.Cluster.Backend (runRecoveredKindDelete)
+import HostBootstrap.Command.LifecycleEntry (runRecoveredChildBatchLifecycleKernel)
+import HostBootstrap.Handoff (handoffErrorMessage, installedProjectSigningKey)
+import HostBootstrap.HostConfig (buildHostConfig)
 import HostBootstrap.Harness (
     HarnessRunAborted (..),
     HarnessRunCleanupFailure (..),
@@ -134,25 +140,20 @@ import HostBootstrap.Lifecycle.Mode (
     HarnessMode,
     HarnessRoot,
     IncompleteLeaseKind (IncompleteBound, IncompleteUnbound),
-    ModeError (ModeOwnershipUnresolved, ModeSessionFailure, ModeStoreFailure, ModeWrongRecoveryScope),
+    ModeError (ModeOwnershipUnresolved, ModeStoreFailure, ModeWrongRecoveryScope),
     OpenRevisionKind (CompletedMigration, IncompleteMigration, NormalRevision),
     ProjectClosureEvidence,
     ProjectModeLease,
     RecoveredForestSettled,
-    RecoveredResourceExecutor (..),
     RunId,
     VerifiedIncompleteRunLease,
-    abandonedHarnessAdmission,
     abandonedHarnessBoundLease,
-    abandonedHarnessBroker,
     abandonedHarnessCloseRoot,
     abandonedHarnessModeLease,
     abandonedHarnessRecovery,
-    abandonedHarnessSnapshot,
     authorizeHarnessClose,
     closeHarnessRun,
     currentHarnessCloseRoot,
-    driveRecoveredForest,
     finalizeHarnessClose,
     harnessPreconditions,
     harnessRootModeLease,
@@ -161,21 +162,30 @@ import HostBootstrap.Lifecycle.Mode (
     incompleteRunLeaseKind,
     incompleteRunLeaseRunText,
     modeErrorMessage,
+    recoveredRequestOperation,
+    recoveredRequestRecordKey,
+    recoveredRunId,
+    recoveredRunSnapshot,
+    runLocalRecoveredRootReleaseKernel,
+    withRecoveredFrameTarget,
     openRevisionKind,
-    planSnapshotPlanDigest,
-    recordRecoveredResourceReleased,
     recoverAbandonedHarnessRuns,
     recoveredDestroySettledClosure,
     resumeHarnessClose,
+    settleAbandonedHarnessResources,
     runIdText,
+    verifyAbandonedHarnessRunHasNoResourcesAcquired,
+    verifyAbandonedHarnessSessionsClosed,
     verifyBoundRunHasNoProjectResourcesAcquired,
     verifyNoProjectResourcesAcquired,
     withAbandonedHarnessRun,
     withHarnessRoot,
-    withRehydratedSnapshotResourceSet,
+    withRehydratedAbandonedHarnessResourceSet,
  )
-import HostBootstrap.Lifecycle.Session (
-    verifyAllSessionsClosed,
+import HostBootstrap.Lifecycle.Rooted (
+    RecoveredResourceExecutor (RecoveredResourceExecutor),
+    recoveredRequestAdapter,
+    recoveredRequestRevision,
  )
 import HostBootstrap.Ownership.Primitive (OwnershipRow)
 import HostBootstrap.Ownership.Row (ownershipRowForHost)
@@ -199,6 +209,9 @@ import HostBootstrap.Protected (
     withProtectedEntry,
     withRunLiveness,
  )
+import HostBootstrap.Substrate (detect)
+import HostBootstrap.Substrate.Provider.Backend (runRecoveredProviderDelete)
+import System.Environment (getExecutablePath)
 import System.FilePath ((<.>), (</>))
 
 -- | Where the protected authority store lives, relative to the state root.
@@ -306,20 +319,29 @@ releaseOwnedRunConfig (OwnedHarnessRoot store project _ root _) owned = do
                         (releaseGeneratedConfig ownershipRow session key owned)
     pure (either (Left . Text.unpack . generatedConfigErrorMessage) Right outcome)
 
-refusingRecoveredResourceExecutor :: RecoveredResourceExecutor
-refusingRecoveredResourceExecutor =
-    RecoveredResourceExecutor $ \frame adapter revision _ _ ->
-        pure
-            ( Left
-                ( "no recovered backend is installed for owned resource at "
-                    <> frame
-                    <> " ("
-                    <> adapter
-                    <> " v"
-                    <> Text.pack (show revision)
-                    <> ")"
-                )
-            )
+-- | Supply the native recovery adapters only after the sweep proves ownership.
+projectRecoveredResourceExecutor :: InstalledProjectIdentity projectId -> ProtectedStore -> RecoveredResourceExecutor
+projectRecoveredResourceExecutor project store =
+    RecoveredResourceExecutor $ \context target requests acknowledge -> runExceptT $ do
+        substrate <- ExceptT (fmap (either (Left . Text.pack) Right) detect)
+        host <- lift (buildHostConfig substrate)
+        let snapshot = recoveredRunSnapshot context
+            installed = installedProjectName project
+            profile = "harness:" <> recoveredRunId context
+            runLocal request = do
+                dispatch <- case (recoveredRequestAdapter request, recoveredRequestRevision request, recoveredRequestOperation request) of
+                    ("core-managed", 1, "core:deploy-kind") -> pure $ \gate frame previous ->
+                        runRecoveredKindDelete host installed profile snapshot frame gate previous
+                    ("project-managed", 1, "core:deploy-vm") -> pure $ \gate frame previous ->
+                        fmap (either (Left . Text.pack . show) Right) (runRecoveredProviderDelete host snapshot frame gate previous)
+                    _ -> throwE ("the installed root release adapter is unavailable for " <> recoveredRequestOperation request)
+                observed <- ExceptT (runLocalRecoveredRootReleaseKernel store context request dispatch)
+                ExceptT (acknowledge (recoveredRequestRecordKey request) observed)
+            runChild = do
+                executable <- lift getExecutablePath
+                signing <- ExceptT (fmap (either (Left . Text.pack . handoffErrorMessage) Right) (installedProjectSigningKey (executable <> ".handoff.key")))
+                ExceptT (runRecoveredChildBatchLifecycleKernel host store signing ("/usr/local/bin/" <> installed) context target requests acknowledge)
+        withRecoveredFrameTarget target (const (mapM_ runLocal requests)) (\_ _ -> runChild)
 
 {- | The durable generation one harness run owns: @.test_data\/\<runId\>@
 (development_plan_standards § Z). The run identity is generative, so no two runs
@@ -341,13 +363,8 @@ protectedProjectRunOwnership ::
     SiblingDirectory ->
     DataParent ->
     HarnessRunOwnership (OwnedHarnessRoot projectId)
-protectedProjectRunOwnership project stateRoot siblingDirectory dataParent =
-    protectedProjectRunOwnershipWithRecovery
-        refusingRecoveredResourceExecutor
-        project
-        stateRoot
-        siblingDirectory
-        dataParent
+protectedProjectRunOwnership project =
+    protectedProjectRunOwnershipFor (projectRecoveredResourceExecutor project) project
 
 protectedProjectRunOwnershipWithRecovery ::
     RecoveredResourceExecutor ->
@@ -356,7 +373,14 @@ protectedProjectRunOwnershipWithRecovery ::
     SiblingDirectory ->
     DataParent ->
     HarnessRunOwnership (OwnedHarnessRoot projectId)
-protectedProjectRunOwnershipWithRecovery executor project stateRoot (SiblingDirectory siblingDirectory) (DataParent dataParent) =
+protectedProjectRunOwnershipWithRecovery executor = protectedProjectRunOwnershipFor (const executor)
+
+protectedProjectRunOwnershipFor ::
+    (ProtectedStore -> RecoveredResourceExecutor) ->
+    InstalledProjectIdentity projectId ->
+    CanonicalProjectRoot rootScope rootId ->
+    SiblingDirectory -> DataParent -> HarnessRunOwnership (OwnedHarnessRoot projectId)
+protectedProjectRunOwnershipFor executor project stateRoot (SiblingDirectory siblingDirectory) (DataParent dataParent) =
     HarnessRunOwnership
         ( ownProjectRun
             executor
@@ -397,7 +421,7 @@ ownRun ::
     IO (Either String (result, Maybe HarnessRunCleanupFailure))
 ownRun project stateRoot siblingDirectory dataParent safety body =
     ownProjectRun
-        refusingRecoveredResourceExecutor
+        (projectRecoveredResourceExecutor project)
         project
         (stateRoot </> harnessAuthorityStoreDirectory)
         siblingDirectory
@@ -410,7 +434,7 @@ ownRun project stateRoot siblingDirectory dataParent safety body =
 
 ownProjectRun ::
     forall projectId result.
-    RecoveredResourceExecutor ->
+    (ProtectedStore -> RecoveredResourceExecutor) ->
     InstalledProjectIdentity projectId ->
     FilePath ->
     FilePath ->
@@ -446,7 +470,7 @@ ownProjectRun recoveryExecutor project storeRoot siblingDirectory dataParent saf
                 store
                 project
                 (reclaimAbandonedRun store project dataParent configPath)
-                (resolveBoundRun recoveryExecutor store project dataParent configPath)
+                (resolveBoundRun (recoveryExecutor store) store project dataParent configPath)
         case swept of
             Left failure -> pure (Left (modeRefused failure))
             Right proof -> do
@@ -537,61 +561,54 @@ ownProjectRun recoveryExecutor project storeRoot siblingDirectory dataParent saf
                         ( Just
                             (HarnessDataRootCleanupFailed (Text.unpack (dataRootErrorMessage failure)))
                         )
-                Right () -> do
-                    closed <- runTerminalClose terminalClose
-                    pure $ case closed of
-                        Left reason -> Just (HarnessModeCloseFailed reason)
-                        Right () -> Nothing
-        releaseRun terminalClose receipt = do
+                Right () -> cleanupResult (runTerminalClose terminalClose (pure (Right ())))
+
+        releaseRun terminalClose receipt =
+            cleanupResult (runTerminalClose terminalClose (releaseRunObjects receipt))
+
+        cleanupResult = fmap (either Just (const Nothing))
+
+        releaseRunObjects receipt = do
             released <- giveUpDataRoot store project run receipt
             case released of
                 Left failure ->
-                    pure
-                        ( Just
-                            (HarnessDataRootCleanupFailed (Text.unpack (dataRootErrorMessage failure)))
-                        )
+                    pure (Left (HarnessDataRootCleanupFailed (Text.unpack (dataRootErrorMessage failure))))
                 Right () -> do
-                    -- A run settles its own generated-config record here, exactly
-                    -- as it settles its data root above, and for the same reason:
-                    -- once the lease closes on the next line the sweep can no
-                    -- longer reach this run, because the sweep enumerates
-                    -- incomplete *leases*. Two states reach this point with a
-                    -- record still standing — an acquire that published the origin
-                    -- record and then failed to install, and a body that acquired
-                    -- the config and never released it — and both are the dead
-                    -- run's own state. On the ordinary path the release already
-                    -- removed the file and deleted the record, so this is a no-op.
                     settled <- reclaimAbandonedConfig store project (runIdText run) configPath
-                    case settled of
-                        Left failure ->
-                            pure
-                                ( Just
-                                    ( HarnessGeneratedConfigCleanupFailed
-                                        (Text.unpack (generatedConfigErrorMessage failure))
-                                    )
-                                )
-                        Right () -> do
-                            closed <- runTerminalClose terminalClose
-                            pure $ case closed of
-                                Left reason -> Just (HarnessModeCloseFailed reason)
-                                Right () -> Nothing
-        runTerminalClose terminalClose =
+                    pure $ case settled of
+                        Left failure -> Left (HarnessGeneratedConfigCleanupFailed (Text.unpack (generatedConfigErrorMessage failure)))
+                        Right () -> Right ()
+
+        -- Prove the selected closure branch before reclaiming either object.
+        -- A bound run whose effects are unresolved retains its exact generation
+        -- and generated-config origin for the next run's recovery sweep.
+        runTerminalClose terminalClose releaseObjects =
             consumeOwnedHarnessClose
                 terminalClose
-                closeUnbound
-                closeBound
-                finalizeSettled
-        closeUnbound = do
+                HarnessModeCloseFailed
+                (closeUnbound releaseObjects)
+                (closeBound releaseObjects)
+                (finishAfterCleanup releaseObjects . finalizeSettled)
+
+        finishAfterCleanup releaseObjects finish = do
+            released <- releaseObjects
+            case released of
+                Left failure -> pure (Left failure)
+                Right () -> fmap (either (Left . HarnessModeCloseFailed) Right) finish
+
+        closeUnbound releaseObjects = do
             evidence <- verifyNoProjectResourcesAcquired (harnessRootUnboundLease root)
             case evidence of
-                Left failure -> pure (Left (Text.unpack (modeErrorMessage failure)))
+                Left failure -> pure (Left (HarnessModeCloseFailed (Text.unpack (modeErrorMessage failure))))
                 Right proof ->
-                    closeShort
-                        (currentHarnessCloseRoot root)
-                        (harnessRootModeLease root)
-                        proof
+                    finishAfterCleanup releaseObjects $
+                        closeShort
+                            (currentHarnessCloseRoot root)
+                            (harnessRootModeLease root)
+                            proof
         closeBound ::
             forall fallbackBrokerGeneration specDigest planDigest.
+            IO (Either HarnessRunCleanupFailure ()) ->
             HarnessCloseRoot projectId runId fallbackBrokerGeneration ->
             ProjectModeLease projectId (HarnessMode runId) fallbackBrokerGeneration ->
             BoundRunLease
@@ -599,12 +616,12 @@ ownProjectRun recoveryExecutor project storeRoot siblingDirectory dataParent saf
                 specDigest
                 planDigest
                 fallbackBrokerGeneration ->
-            IO (Either String ())
-        closeBound closeRoot modeLease bound = do
+            IO (Either HarnessRunCleanupFailure ())
+        closeBound releaseObjects closeRoot modeLease bound = do
             evidence <- verifyBoundRunHasNoProjectResourcesAcquired bound
             case evidence of
-                Left failure -> pure (Left (Text.unpack (modeErrorMessage failure)))
-                Right proof -> closeShort closeRoot modeLease proof
+                Left failure -> pure (Left (HarnessModeCloseFailed (Text.unpack (modeErrorMessage failure))))
+                Right proof -> finishAfterCleanup releaseObjects (closeShort closeRoot modeLease proof)
         closeShort ::
             forall fallbackBrokerGeneration.
             HarnessCloseRoot projectId runId fallbackBrokerGeneration ->
@@ -780,32 +797,15 @@ resolveBoundRun recoveryExecutor store project dataParent configPath lease =
         AbandonedHarnessRun projectId oldRunId specDigest planDigest planId brokerGeneration ->
         IO (Either ModeError ())
     closeOrRecoverResources reopened = do
-        proved <- verifyBoundRunHasNoProjectResourcesAcquired (abandonedHarnessBoundLease reopened)
+        proved <- verifyAbandonedHarnessRunHasNoResourcesAcquired reopened
         case proved of
             Right evidence -> closeWithNoResources reopened evidence
             Left _ownershipFailure -> do
-                recovered <- withRehydratedSnapshotResourceSet
+                recovered <- withRehydratedAbandonedHarnessResourceSet
                     store
-                    (abandonedHarnessSnapshot reopened)
-                    (abandonedHarnessBroker reopened)
-                    (abandonedHarnessAdmission reopened)
+                    reopened
                     $ \resources -> do
-                        settled <-
-                            driveRecoveredForest
-                                (abandonedHarnessSnapshot reopened)
-                                resources
-                                ( \frame adapter revision handle receipt -> do
-                                    executed <- executeRecoveredResource recoveryExecutor frame adapter revision handle receipt
-                                    case executed of
-                                        Left failure -> pure (Left failure)
-                                        Right () -> do
-                                            recorded <-
-                                                recordRecoveredResourceReleased
-                                                    store
-                                                    handle
-                                                    receipt
-                                            pure (either (Left . modeErrorMessage) Right recorded)
-                                )
+                        settled <- settleAbandonedHarnessResources store reopened recoveryExecutor resources
                         case settled of
                             Left failure -> pure (Left failure)
                             Right forest -> finishRecoveredClose reopened forest
@@ -819,12 +819,7 @@ resolveBoundRun recoveryExecutor store project dataParent configPath lease =
         RecoveredForestSettled (Harness projectId oldRunId) recoveredPlanId brokerGeneration ->
         IO (Either ModeError ())
     finishRecoveredClose reopened forest = do
-        closed <-
-            runInEntry store $ \session ->
-                fmap (either (Left . ModeSessionFailure) Right) $
-                    verifyAllSessionsClosed
-                        session
-                        (planSnapshotPlanDigest (abandonedHarnessSnapshot reopened))
+        closed <- runInEntry store (\session -> verifyAbandonedHarnessSessionsClosed session reopened)
         case closed of
             Left failure -> pure (Left failure)
             Right sessions ->
@@ -841,7 +836,6 @@ resolveBoundRun recoveryExecutor store project dataParent configPath lease =
                                     (abandonedHarnessBoundLease reopened)
                                     sessions
                                     closure
-                                    1
                         case authorized of
                             Left failure -> pure (Left failure)
                             Right authorization -> do

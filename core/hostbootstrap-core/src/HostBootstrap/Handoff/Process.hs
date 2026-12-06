@@ -52,6 +52,7 @@ module HostBootstrap.Handoff.Process (
     withCarriedProviderDependencyFromCarrierKernel,
     withPreparedReverseLifecycleChildProcess,
     withReverseLifecycleChildProcess,
+    withRecoveredFrameBatchChildProcessKernel,
 )
 where
 
@@ -69,13 +70,22 @@ import HostBootstrap.Effect.ChildGroup (
     terminationGraceMicros,
     withChildGroupProcess,
  )
-import HostBootstrap.Handoff (HandoffBindingInput, providerDependencyPackagesFields, providerDependencyProbeRequestFromFields, withProviderDependencyReprobeKernel)
+import HostBootstrap.Handoff (
+    HandoffBindingInput,
+    RecoveryChildPackage,
+    handoffErrorMessage,
+    providerDependencyPackagesFields,
+    providerDependencyProbeRequestFromFields,
+    renderLifecycleAcknowledgement,
+    withProviderDependencyReprobeKernel,
+ )
 import HostBootstrap.Handoff.Completion (
     withAcknowledgedBoundReverseLifecycleCompletionKernel,
     withAcknowledgedForwardLifecycleCompletionKernel,
  )
 import HostBootstrap.Handoff.Process.Route (
     LifecycleProcessRoute,
+    RegistryProcessDelivery (..),
     withLifecycleProcessRouteLaunchKernel,
     withRecoveryLifecycleProcessRouteForKernel,
  )
@@ -84,6 +94,7 @@ import HostBootstrap.Handoff.Relay (
     BrokerLink,
     RelayError,
     offerHandoffEdge,
+    offerRecoveredFrameBatchKernel,
     offerReverseDescentKernel,
     relayErrorMessage,
     withProviderDependencyReprobeEndpointKernel,
@@ -101,11 +112,12 @@ import HostBootstrap.Lifecycle.Execution.Internal (
     replaceStepRuntimeDependencyService,
     stepRuntimeDependencyPackages,
  )
+import HostBootstrap.Registry (registryDockerForwardEnvironment, writeRegistryHandoffAuth)
 import HostBootstrap.Teardown.Internal (ReverseDescent)
 import System.Exit (ExitCode)
 import System.IO (Handle)
 import System.Process (
-    CreateProcess (close_fds, create_group, std_err, std_in, std_out),
+    CreateProcess (close_fds, create_group, env, std_err, std_in, std_out),
     ProcessHandle,
     StdStream (CreatePipe, Inherit),
     proc,
@@ -318,6 +330,22 @@ withPreparedReverseLifecycleChildProcess config link request targetBinary descen
     withRecoveryLifecycleProcessRouteForKernel descent targetBinary $ \processRoute ->
         withReverseLifecycleChildProcess config link processRoute request descent
 
+-- | Complete only the report already published by the recovered frame service.
+withRecoveredFrameBatchChildProcessKernel ::
+    HostConfig -> BrokerLink scope brokerGeneration ->
+    LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
+    Word64 -> HandoffBindingInput -> RecoveryChildPackage -> IO (Maybe ByteString) ->
+    IO (Either Text ())
+withRecoveredFrameBatchChildProcessKernel config link route request input package readConfirmedReport =
+    withLifecycleChild config route $ \channel ->
+        offerRecoveredFrameBatchKernel link channel request input package $ \_offer report acknowledge -> do
+            confirmed <- readConfirmedReport
+            case confirmed of
+                Just expected | report == expected -> case renderLifecycleAcknowledgement report of
+                    Left failure -> pure (Left (Text.pack (handoffErrorMessage failure)))
+                    Right receipt -> acknowledge report receipt
+                _ -> pure (Left "the recovered child reported outside its confirmed journal completion")
+
 {- | Hold one child, its pipes, and its group for exactly one exchange.
 
 The route decides what runs: its host tool is resolved to an absolute path
@@ -335,7 +363,7 @@ withLifecycleChild ::
     (HandoffChannel -> IO (Either RelayError ())) ->
     IO (Either Text ())
 withLifecycleChild config route serve =
-    withLifecycleProcessRouteLaunchKernel route $ \tool argv -> do
+    withLifecycleProcessRouteLaunchKernel route $ \tool argv registry -> do
         resolved <- resolveInstalled config tool
         case resolved of
             Nothing ->
@@ -344,27 +372,35 @@ withLifecycleChild config route serve =
                 spawned
                     (absExePath exe)
                     (hostToolProcessArguments tool exe (map Text.unpack argv))
+                    registry
   where
-    spawned executable arguments = do
+    spawned executable arguments registry = do
         attempted <-
             Exception.try
-                ( withChildGroupProcess (childProcess executable arguments) $
-                    \inbound outbound _ child group ->
-                        case (inbound, outbound) of
-                            (Just childStdin, Just childStdout) ->
-                                Exception.bracket_
-                                    (pure ())
-                                    (terminateChildGroup group child childStdin childStdout)
-                                    ( do
-                                        result <- exchange childStdin childStdout serve
-                                        case result of
-                                            Right () -> do
-                                                _ <- timeout terminationGraceMicros (waitForProcess child)
-                                                pure result
-                                            Left _ -> pure result
-                                    )
-                            _ ->
-                                pure (Left (processFailure "the child was launched without its own pipes"))
+                ( do
+                    environment <- case registry of
+                        ContainerRegistryEnvironment credential -> Just <$> registryDockerForwardEnvironment credential
+                        _ -> pure Nothing
+                    withChildGroupProcess (childProcess executable arguments environment) $
+                        \inbound outbound _ child group ->
+                            case (inbound, outbound) of
+                                (Just childStdin, Just childStdout) ->
+                                    Exception.bracket_
+                                        (pure ())
+                                        (terminateChildGroup group child childStdin childStdout)
+                                        ( do
+                                            case registry of
+                                                ProviderRegistryInput credential -> writeRegistryHandoffAuth childStdin credential
+                                                _ -> pure ()
+                                            result <- exchange childStdin childStdout serve
+                                            case result of
+                                                Right () -> do
+                                                    _ <- timeout terminationGraceMicros (waitForProcess child)
+                                                    pure result
+                                                Left _ -> pure result
+                                        )
+                                _ ->
+                                    pure (Left (processFailure "the child was launched without its own pipes"))
                 ) ::
                 IO (Either Exception.SomeException (Either Text ()))
         case attempted of
@@ -374,10 +410,11 @@ withLifecycleChild config route serve =
             Right result -> pure result
 
 -- | The only process shape this owner ever launches.
-childProcess :: FilePath -> [String] -> CreateProcess
-childProcess executable arguments =
+childProcess :: FilePath -> [String] -> Maybe [(String, String)] -> CreateProcess
+childProcess executable arguments environment =
     (proc executable arguments)
-        { std_in = CreatePipe
+        { env = environment
+        , std_in = CreatePipe
         , std_out = CreatePipe
         , std_err = Inherit
         , create_group = True

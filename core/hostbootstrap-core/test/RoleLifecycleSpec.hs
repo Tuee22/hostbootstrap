@@ -1,6 +1,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE TypeFamilies #-}
 
 {- | The phase-indexed role lifecycle (the composition-and-network-algebra phase).
 
@@ -20,29 +22,61 @@ import Data.List (nub, sortOn)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
+import qualified Dhall
+import Expect (expectRight)
 import qualified Fixture
 import HostBootstrap.Activation
 import qualified HostBootstrap.Authority as Authority
+import HostBootstrap.Config.Class (projectCodecSpecDigest, withProductionProjectCodec)
+import HostBootstrap.Config.Fields (ValidatedServiceRequest, inspectLocalContext, renderValidatedServiceRequest)
+import HostBootstrap.Config.Vocab (Production)
+import qualified HostBootstrap.Context as Context
+import HostBootstrap.Digest (sha256Hex)
 import HostBootstrap.Lifecycle.Mode (productionRootAuthority, withProductionRoot)
+import HostBootstrap.ProjectPlan.Construct (
+    FinalizedProjectSpec,
+    finalizedProjectCodec,
+    finalizedProjectServices,
+    withFinalizedProjectSpec,
+ )
 import HostBootstrap.Protected (
+    Expectation (ExpectVersion),
     ProtectedError (ProtectedMalformedRecord),
+    ProtectedRecord,
     ProtectedSession,
     ProtectedStore,
+    RecordKey,
+    compareAndSwapProtectedRecord,
     mkRecordKey,
     openProtectedStore,
     protectedRecordBytes,
+    protectedRecordVersion,
     protectedStoreRoot,
     readProtectedRecord,
     withProtectedEntry,
+    withRunLiveness,
  )
 import HostBootstrap.RoleLifecycle
-import System.Directory (doesPathExist, renameFile)
+import HostBootstrap.Service (
+    ServiceResourceBackend (..),
+    serviceId,
+    serviceIdText,
+    serviceProgramDefinition,
+    singletonServiceRegistry,
+    withDecodedServiceProgram,
+    withSelectedServiceProgram,
+ )
+import HostBootstrap.Service.Program (ServiceBackend (..), ServicePayloads (..))
+import HostBootstrap.Step (mkStepPlan)
+import System.Directory (createDirectory, doesPathExist, renameFile)
 import System.Environment (getExecutablePath)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (spawnProcess, terminateProcess, waitForProcess)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import TestConfigSchema (withRecoverySpecReindexKernel)
+import TestFinalizedSpec (refuseForwardChildPlan, reindexFinalizedProjectSpecKernel)
 
 tests :: TestTree
 tests =
@@ -142,15 +176,16 @@ admissionTests =
         withActivationFor servingEffects listenerDraft $ \store activation ->
             withVerifiedDraft activation listenerDraft $ \verified -> do
                 first <- entry store (\session -> withRoleLifecycleAdmission session activation verified)
-                case first of
-                    RoleAdmissionReserved _ -> pure ()
+                firstKey <- case first of
+                    RoleAdmissionReserved admission -> pure (reservedRoleAdmissionKey admission)
                     other -> assertFailure ("expected a reservation, got " ++ describeAdmission other)
                 second <- entry store (\session -> withRoleLifecycleAdmission session activation verified)
                 case second of
-                    RoleAdmissionReserved secondAdmission ->
-                        assertBool
-                            "the same bounded admission key is rehydrated"
-                            (not (Text.null (reservedRoleAdmissionKey secondAdmission)))
+                    RoleAdmissionReserved secondAdmission -> do
+                        reservedRoleAdmissionKey secondAdmission @?= firstKey
+                        opened <- entry store $ \session ->
+                            consumeFixtureRolePlan session activation verified secondAdmission (\_ _ _ _ -> pure ())
+                        opened @?= Right ()
                     other -> assertFailure ("expected a rehydrated reservation, got " ++ describeAdmission other)
     , testCase "instance identities that the former sanitizer collided reserve distinct rows" $ withBaseMeasurement $ \baseMeasurement -> do
         slashInstance <- either (assertFailure . activationErrorMessage) pure (hostServiceInstance "nonce/a")
@@ -215,6 +250,8 @@ admissionTests =
                         baseMeasurement
                         ( \activation ->
                             withVerifiedDraft activation listenerDraft $ \verified -> do
+                                (_, admissionKey, _) <- entry origin $ \session ->
+                                    reserveFixtureAdmission session activation verified
                                 outcome <-
                                     entry other $ \session ->
                                         withRoleLifecycleAdmission session activation verified
@@ -228,8 +265,10 @@ admissionTests =
                                             ( "expected a cross-store refusal, got "
                                                 ++ describeAdmission otherOutcome
                                             )
+                                pure admissionKey
                         )
-                either (assertFailure . activationErrorMessage) pure refused
+                admissionKey <- either (assertFailure . activationErrorMessage) pure refused
+                entry other (\session -> readProtectedRecord session admissionKey) >>= (@?= Right Nothing)
 
                 -- If the hostile attempt touched this record, the correctly
                 -- verified activation will report recovery instead of reserving.
@@ -255,9 +294,9 @@ admissionTests =
                                             )
                         )
                 either (assertFailure . activationErrorMessage) pure admitted
-    , testCase "an origin-A reservation cannot consume a same-shaped store-B row" $ withBaseMeasurement $ \baseMeasurement -> do
+    , testCase "an origin-A reservation cannot consume a same-shaped store-B row" $ withBaseDecodedInputs $ \baseInput baseMeasurement -> do
         let manifestInput =
-                baseManifestInput
+                baseInput
                     { manifestInputPermittedEffects = servingEffects
                     , manifestInputRolePlanDigest = rolePlanDraftDigest listenerDraft
                     }
@@ -309,7 +348,7 @@ admissionTests =
                                     RoleAdmissionReserved admission -> do
                                         attempted <-
                                             entry other $ \session ->
-                                                withRuntimeRolePlan
+                                                consumeFixtureRolePlan
                                                     session
                                                     activation
                                                     verified
@@ -363,7 +402,7 @@ admissionTests =
                     RoleAdmissionReserved admission -> do
                         firstUse <-
                             entry store $ \session ->
-                                withRuntimeRolePlan session activation verified admission $
+                                consumeFixtureRolePlan session activation verified admission $
                                     \plan binding placement _cursor ->
                                         pure
                                             ( rolePlanRevision plan
@@ -374,7 +413,7 @@ admissionTests =
                         firstUse @?= Right ("rev-1", "daemon-3", "plan-1", NoExclusiveEffects)
                         secondUse <-
                             entry store $ \session ->
-                                withRuntimeRolePlan session activation verified admission $
+                                consumeFixtureRolePlan session activation verified admission $
                                     \_ _ _ _ -> pure ()
                         case secondUse of
                             Left (RoleAdmissionAlreadyConsumed _) -> pure ()
@@ -389,14 +428,14 @@ admissionTests =
                 case reserved of
                     RoleAdmissionReserved admission -> do
                         opened <- entry store $ \session ->
-                            withRuntimeRolePlan session activation verified admission $ \_ _ _ _ -> pure ()
+                            consumeFixtureRolePlan session activation verified admission $ \_ _ _ _ -> pure ()
                         opened @?= Right ()
                         retried <- entry store (\session -> withRoleLifecycleAdmission session activation verified)
                         case retried of
                             RoleAdmissionOpenUnknown _ -> pure ()
                             other -> assertFailure ("expected an open-unknown outcome, got " ++ describeAdmission other)
                         resumed <- entry store $ \session ->
-                            resumeRuntimeRolePlanOpen session activation verified $ \plan binding _ _ ->
+                            reopenFixtureRolePlan session activation verified $ \plan binding _ _ ->
                                 pure (rolePlanInstance plan, rolePlanDigestBindingRolePlanDigest binding)
                         resumed @?= Right ("pod:pod-uid-1/0", rolePlanDraftDigest listenerDraft)
                     other -> assertFailure ("expected a reservation, got " ++ describeAdmission other)
@@ -413,7 +452,7 @@ admissionTests =
                         ByteString.writeFile recordPath "not-a-protected-record"
                         attempted <-
                             entry store $ \session ->
-                                withRuntimeRolePlan session activation verified admission $
+                                consumeFixtureRolePlan session activation verified admission $
                                     \_ _ _ _ -> pure ()
                         case attempted of
                             Left (RoleAdmissionStoreFailure ProtectedMalformedRecord{}) -> pure ()
@@ -431,7 +470,7 @@ admissionTests =
                     RoleAdmissionReserved admission -> do
                         outcome <-
                             entry store $ \session ->
-                                withRuntimeRolePlan session activation verified admission $
+                                consumeFixtureRolePlan session activation verified admission $
                                     \_ binding _ _ ->
                                         pure
                                             ( rolePlanDigestBindingRolePlanDigest binding
@@ -447,7 +486,7 @@ admissionTests =
                     RoleAdmissionReserved admission -> do
                         outcome <-
                             entry store $ \session ->
-                                withRuntimeRolePlan session activation verified admission $
+                                consumeFixtureRolePlan session activation verified admission $
                                     \_ _ placement _ ->
                                         pure
                                             ( placementLeaseRequirement placement
@@ -458,7 +497,111 @@ admissionTests =
                             @?= Right (RequiresGenerationLease, [DurableStore, NetworkListen], "accelerator")
                     other -> assertFailure ("expected a reservation, got " ++ describeAdmission other)
     , testCase "checked instances retain independent framed admission-key goldens" instanceKeyVectorCase
+    , testGroup "decoded activation request guards" requestAdmissionTests
+    , testGroup "foreign admission rows" foreignAdmissionTests
     ]
+
+reserveFixtureAdmission ::
+    ProtectedSession session ->
+    VerifiedRuntimeRoleActivation scope planDigest specDigest binaryDigest frame revision instanceId ->
+    VerifiedRolePlanDraft scope planDigest frame revision instanceId rolePlanDigest ->
+    IO (ReservedRoleAdmission scope planDigest frame revision instanceId, RecordKey, ProtectedRecord)
+reserveFixtureAdmission session activation verified = do
+    outcome <- withRoleLifecycleAdmission session activation verified
+    case outcome of
+        RoleAdmissionReserved admission -> do
+            key <- expectRight (mkRecordKey (reservedRoleAdmissionKey admission))
+            observed <- expectRight =<< readProtectedRecord session key
+            reservation <- maybe (assertFailure "the reservation did not publish its record") pure observed
+            pure (admission, key, reservation)
+        other -> assertFailure ("expected a reservation, got " ++ describeAdmission other)
+
+requestAdmissionTests :: [TestTree]
+requestAdmissionTests =
+    [testGroup "consume" (map (guardCase False) mismatches), testGroup "reopen" (map (guardCase True) mismatches)]
+  where
+    mismatches =
+        [ ("configuration digest", "the decoded role wire does not have the activation's config digest", Context.Daemon,
+            \input -> input{manifestInputConfigDigest = "another-config"})
+        , ("specification digest", "the decoded role wire does not have the activation's specification digest", Context.Daemon,
+            \input -> input{manifestInputSpecDigest = "another-specification"})
+        , ("selected service", "the decoded role definition is not the service selected by the activation", Context.Daemon,
+            \input -> input{manifestInputService = "another-service"})
+        , ("frame", "the decoded role wire does not name the activation's frame", Context.Daemon,
+            \input -> input{manifestInputFrame = "another-frame"})
+        , ("service-leaf context", "the decoded role wire is not a service-leaf context", Context.HostOrchestrator, id)
+        ]
+
+    guardCase reopen (label, detail, kind, alterManifest) =
+        testCase ("refuses a mismatched " <> label <> " without changing admission") $
+            withFixtureRoleWire "accelerator" "daemon-3" kind $ \spec wire ->
+                withBaseMeasurement $ \measurement -> do
+                    let specDigest = projectCodecSpecDigest (finalizedProjectCodec spec)
+                        input = alterManifest
+                            ( baseManifestInput
+                                { manifestInputSpecDigest = specDigest
+                                , manifestInputConfigDigest = sha256Hex wire
+                                }
+                            )
+                        measured = measurement{measuredConfigDigest = manifestInputConfigDigest input}
+                    withSignedFixtureActivation input measured servingEffects listenerDraft $ \store activation ->
+                        withVerifiedDraft activation listenerDraft $ \verified -> do
+                            -- Keep the decoded specification text independent of the signed manifest.
+                            -- The test chooses the shared phantom so it can exercise the value check.
+                            reindexed <- expectRight =<< expectRight
+                                (withRecoverySpecReindexKernel specDigest specDigest (\token -> reindexFinalizedProjectSpecKernel token spec))
+                            decodeFixtureRoleRequest "accelerator" wire (\selected requestInput ->
+                                entry store $ \session -> do
+                                    (admission, key, reserved) <- reserveFixtureAdmission session activation verified
+                                    let expectedRow = TextEncoding.encodeUtf8
+                                            ((if reopen then "consumed " else "reserved ") <> rolePlanDraftDigest listenerDraft)
+                                    if reopen
+                                        then do
+                                            _ <- expectRight =<< compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion reserved)) expectedRow
+                                            pure ()
+                                        else pure ()
+                                    before <- expectRight =<< readProtectedRecord session key
+                                    fmap protectedRecordBytes before @?= Just expectedRow
+                                    let unexpected _ _ _ _ = assertFailure "a mismatched request opened a role plan"
+                                    result <- if reopen
+                                        then resumeRuntimeRolePlanOpenForRequest session activation verified selected requestInput unexpected
+                                        else withRuntimeRolePlanForRequest session activation verified admission selected requestInput unexpected
+                                    case result of
+                                        Left (RoleActivationRequestMismatch observed) -> observed @?= detail
+                                        other -> assertFailure ("expected a request mismatch, got " <> describePlan other)
+                                    readProtectedRecord session key >>= (@?= Right before)
+                                ) reindexed
+
+foreignAdmissionTests :: [TestTree]
+foreignAdmissionTests =
+    [ testCase ("a foreign " <> Text.unpack state <> " digest requires recovery without mutation") $
+        withActivationFor servingEffects listenerDraft $ \store activation ->
+            withVerifiedDraft activation listenerDraft $ \verified ->
+                entry store $ \session -> do
+                    (admission, key, original) <- reserveFixtureAdmission session activation verified
+                    let persisted = state <> " foreign-digest"
+                    _ <- expectRight =<< compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion original)) (TextEncoding.encodeUtf8 persisted)
+                    before <- expectRight =<< readProtectedRecord session key
+                    outcome <- withRoleLifecycleAdmission session activation verified
+                    case outcome of
+                        RoleAdmissionRecoveryRequired actualKey actualValue ->
+                            (actualKey, actualValue) @?= (reservedRoleAdmissionKey admission, persisted)
+                        other -> assertFailure ("expected the foreign row to require recovery, got " <> describeAdmission other)
+                    readProtectedRecord session key >>= (@?= Right before)
+    | state <- ["reserved", "consumed"]
+    ]
+    <> [ testCase "a directory at the admission address produces an unknown admission" $
+            withActivationFor servingEffects listenerDraft $ \store activation ->
+                withVerifiedDraft activation listenerDraft $ \verified -> do
+                    (admission, _, _) <- entry store $ \session -> reserveFixtureAdmission session activation verified
+                    let path = protectedStoreRoot store </> "records" </> (Text.unpack (reservedRoleAdmissionKey admission) <> ".rec")
+                    renameFile path (path <> ".previous")
+                    createDirectory path
+                    outcome <- entry store $ \session -> withRoleLifecycleAdmission session activation verified
+                    case outcome of
+                        RoleAdmissionUnknown _ -> pure ()
+                        other -> assertFailure ("expected an unreadable admission, got " <> describeAdmission other)
+       ]
 
 {- | The declared effect row and its authorization against the signed ceiling
 (§ AA).
@@ -865,7 +1008,7 @@ engineTests =
                     RoleAdmissionReserved admission -> do
                         opened <-
                             entry store $ \session ->
-                                withRuntimeRolePlan session activation verified admission $
+                                consumeFixtureRolePlan session activation verified admission $
                                     \plan _ placement cursor -> pure (plan `seq` runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor)
                         run <- either (assertFailure . roleLifecycleErrorMessage) pure opened
                         trace <- newIORef []
@@ -892,11 +1035,11 @@ engineTests =
                         -- The consume's cursor is discarded unused, as after a lost acknowledgement.
                         discarded <-
                             entry store $ \session ->
-                                withRuntimeRolePlan session activation verified admission $ \_ _ _ _ -> pure ()
+                                consumeFixtureRolePlan session activation verified admission $ \_ _ _ _ -> pure ()
                         either (assertFailure . roleLifecycleErrorMessage) pure discarded
                         let reopen =
                                 entry store $ \session ->
-                                    resumeRuntimeRolePlanOpen session activation verified $
+                                    reopenFixtureRolePlan session activation verified $
                                         \plan _ placement cursor -> pure (runRoleLifecycle store plan placement (placementLeaseRequirement placement) cursor)
                         first <- reopen >>= either (assertFailure . roleLifecycleErrorMessage) pure
                         second <- reopen >>= either (assertFailure . roleLifecycleErrorMessage) pure
@@ -959,12 +1102,12 @@ engineTests =
             report <- runRoleLifecycle store plan placement NoExclusiveEffects cursor (tracingEngine trace)
             assertBool (renderRoleExitReport report) (roleExitReportOk report)
             roleFenceGeneration store (placementService placement) (rolePlanFrame plan) >>= (@?= Right Nothing)
-    , testCase "a distinct live exclusive instance is refused before acquisition" $ withBaseMeasurement $ \baseMeasurement -> do
+    , testCase "a distinct live exclusive instance is refused before acquisition" $ withBaseDecodedInputs $ \baseInput baseMeasurement -> do
         -- Each lifecycle opens its own store entry, so both run after the admission entry closes.
         pending <- newIORef (pure ())
         peerInstance <- either (assertFailure . activationErrorMessage) pure (kubernetesInstance "pod-uid-2" 0)
         let manifestInput =
-                baseManifestInput
+                baseInput
                     { manifestInputPermittedEffects = mutatingEffects
                     , manifestInputRolePlanDigest = rolePlanDraftDigest storeDraft
                     }
@@ -982,8 +1125,8 @@ engineTests =
                                 case (outerReserved, peerReserved) of
                                     (RoleAdmissionReserved outerAdmission, RoleAdmissionReserved peerAdmission) ->
                                         do
-                                            outerOpened <- withRuntimeRolePlan session outerActivation outerDraft outerAdmission $ \outerPlan _ outerPlacement outerCursor -> do
-                                                peerOpened <- withRuntimeRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> writeIORef pending $ do
+                                            outerOpened <- consumeFixtureRolePlan session outerActivation outerDraft outerAdmission $ \outerPlan _ outerPlacement outerCursor -> do
+                                                peerOpened <- consumeFixtureRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> writeIORef pending $ do
                                                     peer <- newIORef Nothing
                                                     outerTrace <- newIORef []
                                                     outerReport <-
@@ -1008,12 +1151,12 @@ engineTests =
                     either (assertFailure . activationErrorMessage) pure peerVerified
             either (assertFailure . activationErrorMessage) pure outerVerified
             join (readIORef pending)
-    , testCase "a peer whose requirement is NoExclusiveEffects takes no lease and runs beside the live holder" $ withBaseMeasurement $ \baseMeasurement -> do
+    , testCase "a peer whose requirement is NoExclusiveEffects takes no lease and runs beside the live holder" $ withBaseDecodedInputs $ \baseInput baseMeasurement -> do
         -- Each lifecycle opens its own store entry, so both run after the admission entry closes.
         pending <- newIORef (pure ())
         peerInstance <- either (assertFailure . activationErrorMessage) pure (kubernetesInstance "pod-uid-2" 0)
         let manifestInput =
-                baseManifestInput
+                baseInput
                     { manifestInputPermittedEffects = mutatingEffects
                     , manifestInputRolePlanDigest = rolePlanDraftDigest storeDraft
                     }
@@ -1031,8 +1174,8 @@ engineTests =
                                 case (outerReserved, peerReserved) of
                                     (RoleAdmissionReserved outerAdmission, RoleAdmissionReserved peerAdmission) ->
                                         do
-                                            outerOpened <- withRuntimeRolePlan session outerActivation outerDraft outerAdmission $ \outerPlan _ outerPlacement outerCursor -> do
-                                                peerOpened <- withRuntimeRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> writeIORef pending $ do
+                                            outerOpened <- consumeFixtureRolePlan session outerActivation outerDraft outerAdmission $ \outerPlan _ outerPlacement outerCursor -> do
+                                                peerOpened <- consumeFixtureRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> writeIORef pending $ do
                                                     peer <- newIORef Nothing
                                                     outerTrace <- newIORef []
                                                     outerReport <-
@@ -1062,15 +1205,20 @@ engineTests =
         roleLeasePairCase ("a_b", "frame") ("aB", "frame")
     , testCase "service and frame tuple boundaries cannot collide" $
         roleLeasePairCase ("a.b", "c") ("a", "b.c")
-    , testCase "a service name of any length or punctuation still takes a fixed-length lease" $
+    , testCase "long service names and frames still take a fixed-length lease" $
         mapM_
             roleLeaseTakenCase
             [ (Text.replicate 300 "s", "frame")
-            , ("a/b", "frame")
-            , ("a:b", "frame")
             , ("service", "frame/child")
             , ("service", Text.replicate 110 "B")
             ]
+    , testCase "legacy service punctuation produces distinct bounded kernel lease keys" $
+        withIndependentStore $ \store -> do
+            names <- traverse (expectRight . flip roleLivenessName "frame") ["a/b", "a:b"]
+            length (nub names) @?= 2
+            forM_ names $ \name -> do
+                Text.length name @?= (Text.length "role-lease." + 64)
+                withRunLiveness store name (pure ()) >>= (@?= Right (Just ()))
     ]
 
 {- | Both plans are genuinely signed and admitted in one store. The second
@@ -1089,22 +1237,22 @@ roleLeasePairCase (firstService, firstFrame) (secondService, secondFrame) = with
                 , manifestInputRolePlanDigest = rolePlanDraftDigest storeDraft
                 }
         peerMeasurement = baseMeasurement{measuredInstance = peerInstance}
-    first <- either (assertFailure . activationErrorMessage) pure (activationManifest (manifestInput firstService firstFrame))
-    second <- either (assertFailure . activationErrorMessage) pure (activationManifest (manifestInput secondService secondFrame))
+    (first, firstMeasurement) <- buildFixtureManifest (manifestInput firstService firstFrame) baseMeasurement
+    (second, secondMeasurement) <- buildFixtureManifest (manifestInput secondService secondFrame) peerMeasurement
     withBrokerManifests (nub [first, second]) $ \broker store key -> do
         firstGrant <- either (assertFailure . activationErrorMessage) pure =<< signActivationManifest broker first
         secondGrant <- either (assertFailure . activationErrorMessage) pure =<< signActivationManifest broker second
-        outerVerified <- verifyRuntimeRoleActivation key store (selectedActivationManifest first) (receivedActivationManifest first) firstGrant baseMeasurement $ \outerActivation ->
+        outerVerified <- verifyRuntimeRoleActivation key store (selectedActivationManifest first) (receivedActivationManifest first) firstGrant firstMeasurement $ \outerActivation ->
             withVerifiedDraft outerActivation storeDraft $ \outerDraft -> do
-                peerVerified <- verifyRuntimeRoleActivation key store (selectedActivationManifest second) (receivedActivationManifest second) secondGrant peerMeasurement $ \peerActivation ->
+                peerVerified <- verifyRuntimeRoleActivation key store (selectedActivationManifest second) (receivedActivationManifest second) secondGrant secondMeasurement $ \peerActivation ->
                     withVerifiedDraft peerActivation storeDraft $ \peerDraft ->
                         entry store $ \session -> do
                             outerReserved <- withRoleLifecycleAdmission session outerActivation outerDraft
                             peerReserved <- withRoleLifecycleAdmission session peerActivation peerDraft
                             case (outerReserved, peerReserved) of
                                 (RoleAdmissionReserved outerAdmission, RoleAdmissionReserved peerAdmission) -> do
-                                    outerOpened <- withRuntimeRolePlan session outerActivation outerDraft outerAdmission $ \outerPlan _ outerPlacement outerCursor -> do
-                                        peerOpened <- withRuntimeRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> writeIORef pending $ do
+                                    outerOpened <- consumeFixtureRolePlan session outerActivation outerDraft outerAdmission $ \outerPlan _ outerPlacement outerCursor -> do
+                                        peerOpened <- consumeFixtureRolePlan session peerActivation peerDraft peerAdmission $ \peerPlan _ peerPlacement peerCursor -> writeIORef pending $ do
                                             peer <- newIORef Nothing
                                             outerTrace <- newIORef []
                                             outerReport <-
@@ -1219,6 +1367,137 @@ mutatingEffects = [roleEffectName DurableStore, roleEffectName NetworkListen]
 -- ---------------------------------------------------------------------------
 -- Activation fixtures
 
+data FixtureRolePayloads
+
+instance ServicePayloads FixtureRolePayloads where
+    type ListenApp FixtureRolePayloads = ()
+    type CallRequest FixtureRolePayloads = ()
+    type CallReply FixtureRolePayloads = ()
+    type WorkRequest FixtureRolePayloads = ()
+    type WorkReply FixtureRolePayloads = ()
+
+type FixtureRoleSpec specDigest =
+    FinalizedProjectSpec (Production Fixture.FixtureProject) specDigest Fixture.ProjectConfig
+
+-- Render the same narrowed role wire the service launcher gives to the runtime decoder.
+withFixtureRoleWire ::
+    Text ->
+    Text ->
+    Context.ContextKind ->
+    (forall specDigest. FixtureRoleSpec specDigest -> ByteString.ByteString -> IO result) ->
+    IO result
+withFixtureRoleWire service frame kind use = do
+    identity <- either assertFailure pure (serviceId (Text.unpack service))
+    let definition =
+            serviceProgramDefinition
+                identity
+                (const (Right (Just ())))
+                NoEffects
+                ServiceResourceBackend
+                    { serviceRolePlanDraft = listenerDraft
+                    , servicePrerequisite = pure PrereqSatisfied
+                    , serviceAcquireResource = const (pure Acquired)
+                    , serviceProbeResource = const (pure ProbeReadyNow)
+                    , serviceReleaseResource = const (pure Released)
+                    }
+                (ServiceBackend (const (pure (Right ()))) (\_ _ -> Nothing) (\_ _ -> Nothing) (\_ _ -> pure (Right ())) (\_ _ -> pure (Right ())) :: ServiceBackend FixtureRolePayloads)
+                (const (pure ()))
+        config = Fixture.defaultProjectConfig "role-fixture" "." kind
+        context = (Fixture.context config){Context.currentFrame = frame}
+    withProductionProjectCodec @Fixture.ProjectConfig @Fixture.FixtureProject $ \baseCodec ->
+        withFinalizedProjectSpec baseCodec (singletonServiceRegistry definition) (\_ _ -> mkStepPlan []) refuseForwardChildPlan $ \spec -> do
+            wire <- either assertFailure pure $
+                withSelectedServiceProgram
+                    "fixture projection"
+                    (inspectLocalContext context)
+                    config
+                    (finalizedProjectServices spec)
+                    (\_ codec selected _ _ _ _ -> renderValidatedServiceRequest codec selected)
+            use spec (TextEncoding.encodeUtf8 wire)
+
+withFixtureActivationInputs ::
+    ActivationManifestInput ->
+    RuntimeMeasurement ->
+    (ActivationManifestInput -> RuntimeMeasurement -> IO result) ->
+    IO result
+withFixtureActivationInputs input measurement use =
+    withFixtureRoleWire (manifestInputService input) (manifestInputFrame input) Context.Daemon $ \spec wire ->
+        let digest = sha256Hex wire
+         in use
+                input
+                    { manifestInputSpecDigest = projectCodecSpecDigest (finalizedProjectCodec spec)
+                    , manifestInputConfigDigest = digest
+                    }
+                measurement{measuredConfigDigest = digest}
+
+withFixtureRoleRequest ::
+    VerifiedRuntimeRoleActivation scope planDigest specDigest binaryDigest frame revision instanceId ->
+    (forall configId secretDigest fields service. Text -> ValidatedServiceRequest specDigest configId secretDigest fields service -> IO result) ->
+    IO result
+withFixtureRoleRequest activation use =
+    withFixtureRoleWire (activationService activation) (activationFrame activation) Context.Daemon $ \spec wire -> do
+        reindexed <- expectRight $
+            withRecoverySpecReindexKernel
+                (activationSpecDigest activation)
+                (projectCodecSpecDigest (finalizedProjectCodec spec))
+                (\token -> reindexFinalizedProjectSpecKernel token spec)
+        decodeFixtureRoleRequest (activationService activation) wire use =<< expectRight reindexed
+
+decodeFixtureRoleRequest ::
+    Text ->
+    ByteString.ByteString ->
+    (forall configId secretDigest fields service. Text -> ValidatedServiceRequest specDigest configId secretDigest fields service -> IO result) ->
+    FixtureRoleSpec specDigest ->
+    IO result
+decodeFixtureRoleRequest service wire use spec = do
+    decoded <-
+        withDecodedServiceProgram service (sha256Hex wire) Dhall.defaultInputSettings wire (finalizedProjectServices spec) $
+            \identity _ requestInput _ _ _ _ -> use (Text.pack (serviceIdText identity)) requestInput
+    either assertFailure id decoded
+
+consumeFixtureRolePlan ::
+    ProtectedSession session ->
+    VerifiedRuntimeRoleActivation scope planDigest specDigest binaryDigest frame revision instanceId ->
+    VerifiedRolePlanDraft scope planDigest frame revision instanceId rolePlanDigest ->
+    ReservedRoleAdmission scope planDigest frame revision instanceId ->
+    ( forall planId configId secretDigest service permittedEffects.
+      RolePlan scope specDigest planId configId secretDigest frame revision instanceId ->
+      RolePlanDigestBinding scope specDigest planDigest rolePlanDigest planId ->
+      VerifiedServicePlacement scope specDigest planId frame revision instanceId service permittedEffects ->
+      RoleCursor scope planId frame instanceId PrereqPhase ->
+      IO result
+    ) ->
+    IO (Either RoleLifecycleError result)
+consumeFixtureRolePlan session activation verified admission use =
+    withFixtureRoleRequest activation $ \selected requestInput ->
+        withRuntimeRolePlanForRequest session activation verified admission selected requestInput use
+
+reopenFixtureRolePlan ::
+    ProtectedSession session ->
+    VerifiedRuntimeRoleActivation scope planDigest specDigest binaryDigest frame revision instanceId ->
+    VerifiedRolePlanDraft scope planDigest frame revision instanceId rolePlanDigest ->
+    ( forall planId configId secretDigest service permittedEffects.
+      RolePlan scope specDigest planId configId secretDigest frame revision instanceId ->
+      RolePlanDigestBinding scope specDigest planDigest rolePlanDigest planId ->
+      VerifiedServicePlacement scope specDigest planId frame revision instanceId service permittedEffects ->
+      RoleCursor scope planId frame instanceId PrereqPhase ->
+      IO result
+    ) ->
+    IO (Either RoleLifecycleError result)
+reopenFixtureRolePlan session activation verified use =
+    withFixtureRoleRequest activation $ \selected requestInput ->
+        resumeRuntimeRolePlanOpenForRequest session activation verified selected requestInput use
+
+buildFixtureManifest :: ActivationManifestInput -> RuntimeMeasurement -> IO (ActivationManifest, RuntimeMeasurement)
+buildFixtureManifest input measurement =
+    withFixtureActivationInputs input measurement $ \converted measured -> do
+        manifest <- either (assertFailure . activationErrorMessage) pure (activationManifest converted)
+        pure (manifest, measured)
+
+withBaseDecodedInputs :: (ActivationManifestInput -> RuntimeMeasurement -> IO result) -> IO result
+withBaseDecodedInputs use =
+    withBaseMeasurement $ \measurement -> withFixtureActivationInputs baseManifestInput measurement use
+
 {- | A genuinely signed activation whose manifest names the given effect ceiling
 and the given draft's digest, verified against the installed public key.
 -}
@@ -1243,11 +1522,27 @@ withActivationFrom ::
       IO result
     ) ->
     IO result
-withActivationFrom base effects draft use = withBaseMeasurement $ \baseMeasurement -> do
+withActivationFrom base effects draft use =
+    withBaseMeasurement $ \measurement ->
+        withFixtureActivationInputs base measurement $ \input baseMeasurement ->
+            withSignedFixtureActivation input baseMeasurement effects draft use
+
+withSignedFixtureActivation ::
+    ActivationManifestInput ->
+    RuntimeMeasurement ->
+    [Text] ->
+    RolePlanDraft ->
+    ( forall scope planDigest specDigest binaryDigest frame revision instanceId.
+      ProtectedStore ->
+      VerifiedRuntimeRoleActivation scope planDigest specDigest binaryDigest frame revision instanceId ->
+      IO result
+    ) ->
+    IO result
+withSignedFixtureActivation input baseMeasurement effects draft use = do
     manifest <-
         either (assertFailure . activationErrorMessage) pure $
             activationManifest
-                base
+                input
                     { manifestInputPermittedEffects = effects
                     , manifestInputRolePlanDigest = rolePlanDraftDigest draft
                     }
@@ -1352,7 +1647,7 @@ withRoleFrom manifest effects draft use =
                     -- The lifecycle opens its own store entry, so it runs after this one closes.
                     opened <-
                         entry store $ \session ->
-                            withRuntimeRolePlan session activation verified admission $
+                            consumeFixtureRolePlan session activation verified admission $
                                 \plan _binding placement cursor -> pure (use store plan placement cursor)
                     run <- either (assertFailure . roleLifecycleErrorMessage) pure opened
                     run

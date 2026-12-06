@@ -18,6 +18,8 @@ module HostBootstrap.Lifecycle.ResourceRecord (
     RehydratedResourceHandle,
     RehydratedOwnershipReceipt,
     RehydratedReleasedTombstone,
+    AbandonedRootedRelease (..),
+    persistAbandonedRootedReleaseKernel,
     recordSetDigestKernel,
     renderResourceRecordBundleKernel,
     verifyResourceRecordBundleKernel,
@@ -27,7 +29,7 @@ module HostBootstrap.Lifecycle.ResourceRecord (
     verifyRecoveredResourceReleaseKernel,
     renderRecoveredResourceReleaseKernel,
     commitRecoveredResourceReleaseKernel,
-    finishRecoveredResourceReleaseKernel,
+    prepareRecoveredResourceReleaseKernel,
     checkResourceSettlementKernel,
     persistResourceSettlementKernel,
     persistResourcePhasePredecessorKernel,
@@ -42,6 +44,8 @@ module HostBootstrap.Lifecycle.ResourceRecord (
     rehydratedTombstoneFrameKernel,
     rehydratedResourceSetPlanKernel,
     rehydratedResourceSetDigestKernel,
+    recoveredResourceOwnershipAddressesKernel,
+    verifyRecoveredResourceSetOriginKernel,
     recoveredOwnedReleaseTransitionKernel,
 )
 where
@@ -127,6 +131,33 @@ data RehydratedReleasedTombstone scope planId id brokerGeneration
 
 type role RehydratedReleasedTombstone nominal nominal nominal nominal
 
+-- | Exact transition admitted from an abandoned rooted session's durable
+-- checkpoint, usable only inside the protected entry that verified it.
+type role AbandonedRootedRelease nominal
+
+data AbandonedRootedRelease session = AbandonedRootedRelease
+    { abandonedReleasePlan :: Text
+    , abandonedReleaseSession :: Text
+    , abandonedReleaseOperation :: Text
+    , abandonedReleaseGeneration :: Word64
+    , abandonedReleaseFence :: Word64
+    , abandonedReleaseFrame :: Text
+    , abandonedReleasePredecessor :: ByteString
+    , abandonedReleaseSuccessor :: ByteString
+    }
+
+-- | Publish the admitted transition while its operation is still checked in
+-- the same protected entry.
+persistAbandonedRootedReleaseKernel :: ProtectedSession session -> AbandonedRootedRelease session -> IO (Either Text ())
+persistAbandonedRootedReleaseKernel session proof =
+    persistResourceSettlementKernel
+        session
+        (abandonedReleasePlan proof)
+        (abandonedReleaseFrame proof)
+        (abandonedReleaseOperation proof)
+        (Just (abandonedReleasePredecessor proof))
+        (abandonedReleaseSuccessor proof)
+
 data RehydratedResource = RehydratedResource ResourceRecordMember
 
 data RehydratedResourceSet scope planId brokerGeneration
@@ -207,14 +238,19 @@ verifyResourceRecordBundleKernel
         require "resource record adapter revision differs" (adapter == expectedAdapter)
         pure (VerifiedResourceRecordBundle plan frame resource generation operation version phase adapter owned canonical)
 
+{- | Verify the root snapshot's complete membership at the actual owning plan
+addresses selected by its retained rooted catalog. The set's lineage and its
+canonical member contents both contribute to its stable digest.
+-}
 verifyResourceRecordSetKernel ::
     BoundPlanSnapshot scope specDigest planDigest planId ->
     CanonicalPlanSnapshot ->
     Text ->
+    Map.Map Text Text ->
     [(Text, ByteString, Bool)] ->
-    Map.Map Text Bool ->
+    Map.Map (Text, Text) Bool ->
     Either Text (VerifiedResourceRecordSet scope planId)
-verifyResourceRecordSetKernel bound canonical expectedStore keyedBytes committedDispositions = do
+verifyResourceRecordSetKernel bound canonical expectedStore framePlans keyedBytes committedDispositions = do
     require "resource record set bound snapshot differs" (boundPlanSnapshotBytesKernel bound == canonicalPlanSnapshotBytes canonical)
     require "resource record set store identity is empty" (not (Text.null expectedStore))
     require "resource record set plan digest is empty" (not (Text.null expectedPlan))
@@ -236,19 +272,19 @@ verifyResourceRecordSetKernel bound canonical expectedStore keyedBytes committed
 
     verifyOne (observedKey, raw, recoveredRelease) = do
         member@(ResourceRecordMember plan frame resource _ _ _ _ _ _ _) <- parseResourceRecord raw
-        require "resource record set member belongs to another plan" (plan == expectedPlan)
+        require "resource record set member belongs to another plan" (plan == Map.findWithDefault expectedPlan frame framePlans)
         expectedKey <- resourceRecordKeyKernel plan frame resource
         require "resource record key differs from its canonical member" (observedKey == expectedKey)
         pure (member, recoveredRelease)
 
     checkDisposition (_, True) = Right ()
-    checkDisposition (ResourceRecordMember _ _ resource _ operation _ _ _ owned _, False) =
-        case Map.lookup operation committedDispositions of
+    checkDisposition (ResourceRecordMember plan _ resource _ operation _ _ _ owned _, False) =
+        case Map.lookup (plan, operation) committedDispositions of
             Just committed -> compareDisposition operation committed owned
             Nothing
                 | Just call <- Text.stripPrefix (resource <> ":") operation
                 , not (Text.null call)
-                , Just committed <- Map.lookup resource committedDispositions ->
+                , Just committed <- Map.lookup (plan, resource) committedDispositions ->
                     compareDisposition operation committed owned
                 | otherwise -> Right ()
 
@@ -421,9 +457,16 @@ commitRecoveredResourceReleaseKernel session key released =
 the exact current predecessor. Older release evidence is inert after a
 new generation has acquired the resource.
 -}
-finishRecoveredResourceReleaseKernel ::
-    ProtectedSession session -> Text -> RecordKey -> ProtectedRecord -> IO (Either Text (ByteString, Bool))
-finishRecoveredResourceReleaseKernel session expectedPlan key current =
+-- | Read a pending release without publishing it. The caller must verify the
+-- entire resource set before it completes any of the returned writes under
+-- this same protected entry.
+prepareRecoveredResourceReleaseKernel ::
+    ProtectedSession session ->
+    Text ->
+    RecordKey ->
+    ProtectedRecord ->
+    IO (Either Text ((ByteString, Bool), Maybe (IO (Either Text ()))))
+prepareRecoveredResourceReleaseKernel session expectedPlan key current =
     case recoveredReleaseJournalKey key of
         Left failure -> pure (Left failure)
         Right journalKey -> do
@@ -435,14 +478,16 @@ finishRecoveredResourceReleaseKernel session expectedPlan key current =
                     case validatedRelease (protectedRecordBytes journal) of
                         Left failure -> pure (Left failure)
                         Right (frame, resource, released)
-                            | raw == released -> pure (Right (raw, True))
+                            | raw == released -> pure (Right ((raw, True), Nothing))
                             | renderRecoveredResourceReleaseKernel expectedPlan frame resource raw == Right released ->
-                                fmap (either (Left . protectedErrorMessage) (const (Right (released, True)))) $
-                                    compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion current)) released
+                                pure (Right ((released, True), Just (publish released)))
                             | otherwise -> pure unchanged
   where
     raw = protectedRecordBytes current
-    unchanged = Right (raw, False)
+    unchanged = Right ((raw, False), Nothing)
+    publish released =
+        fmap (either (Left . protectedErrorMessage) (const (Right ()))) $
+            compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion current)) released
     validatedRelease bytes = do
         ResourceRecordMember plan frame resource _ _ _ _ _ owned canonical <- parseResourceRecord bytes
         expectedKey <- resourceRecordKeyKernel plan frame resource
@@ -473,9 +518,9 @@ rehydrateResourceRecordSetKernel session broker (VerifiedResourceRecordSet expec
         pure (RehydratedResourceSet plan digest broker (map RehydratedResource members) <$ verified)
   where
     reverify [] = pure (Right ())
-    reverify (ResourceRecordMember _ frame resource _ _ _ _ _ _ raw : rest) = do
+    reverify (ResourceRecordMember memberPlan frame resource _ _ _ _ _ _ raw : rest) = do
         let address = "resource " <> frame <> "/" <> resource
-            keyFor = resourceRecordKeyKernel plan frame resource >>= either (Left . protectedErrorMessage) Right . mkRecordKey
+            keyFor = resourceRecordKeyKernel memberPlan frame resource >>= either (Left . protectedErrorMessage) Right . mkRecordKey
         case keyFor of
             Left failure -> pure (Left (address <> ": " <> failure))
             Right key -> do
@@ -493,14 +538,14 @@ foldRehydratedResourceSetKernel ::
     (forall id. result -> RehydratedResourceHandle scope planId id brokerGeneration -> RehydratedOwnershipReceipt scope planId id brokerGeneration -> result) ->
     (forall id. result -> RehydratedReleasedTombstone scope planId id brokerGeneration -> result) ->
     (Text, result)
-foldRehydratedResourceSetKernel (RehydratedResourceSet plan digest broker members) initial onOwned onReleased =
+foldRehydratedResourceSetKernel (RehydratedResourceSet _ digest broker members) initial onOwned onReleased =
     (digest, foldl step initial members)
   where
-    step value (RehydratedResource (ResourceRecordMember _ frame resource generation operation version phase adapter owned raw))
+    step value (RehydratedResource (ResourceRecordMember memberPlan frame resource generation operation version phase adapter owned raw))
         | owned =
             onOwned
                 value
-                (RehydratedResourceHandle plan frame resource generation broker version phase adapter raw)
+                (RehydratedResourceHandle memberPlan frame resource generation broker version phase adapter raw)
                 (RehydratedOwnershipReceipt resource generation operation)
         | otherwise =
             onReleased value (RehydratedReleasedTombstone frame resource generation version phase adapter raw)
@@ -533,6 +578,38 @@ rehydratedResourceSetPlanKernel (RehydratedResourceSet plan _ _ _) = plan
 
 rehydratedResourceSetDigestKernel :: RehydratedResourceSet scope planId brokerGeneration -> Text
 rehydratedResourceSetDigestKernel (RehydratedResourceSet _ digest _ _) = digest
+
+-- | Retain only addresses whose original record still carried ownership.
+-- They distinguish later releases from tombstones which preceded recovery.
+recoveredResourceOwnershipAddressesKernel ::
+    RehydratedResourceSet scope planId brokerGeneration -> Either Text [Text]
+recoveredResourceOwnershipAddressesKernel (RehydratedResourceSet _ _ _ members) =
+    sort <$> traverse address [member | RehydratedResource member@(ResourceRecordMember _ _ _ _ _ _ _ _ True _) <- members]
+  where
+    address (ResourceRecordMember plan frame operation _ _ _ _ _ _ _) =
+        resourceRecordKeyKernel plan frame operation
+
+-- | Join a reread resource set with the exact committed source. Once a
+-- verified release has published its successor, re-rendering only its
+-- ownership disposition reproduces the predecessor committed by the source.
+verifyRecoveredResourceSetOriginKernel ::
+    [Text] -> Text -> RehydratedResourceSet scope planId brokerGeneration -> Either Text ()
+verifyRecoveredResourceSetOriginKernel originallyOwned expected (RehydratedResourceSet plan _ _ members) = do
+    observed <- traverse restore members
+    require "the recovered resource origin names another member" $
+        all (`elem` map fst observed) originallyOwned
+    let reconstructed =
+            sha256Hex (ByteString.concat (frameWire "hostbootstrap/resource-record-set" : frameWire (TextEncoding.encodeUtf8 plan) : map (frameWire . snd) observed))
+    require "the recovered resource set differs from its committed origin" (reconstructed == expected)
+  where
+    restore (RehydratedResource (ResourceRecordMember physical frame resource generation op version phase adapter owned raw)) = do
+        key <- resourceRecordKeyKernel physical frame resource
+        require "an originally released resource acquired ownership" (not owned || key `elem` originallyOwned)
+        initial <-
+            if not owned && key `elem` originallyOwned
+                then renderResourceRecordBundleKernel physical frame resource generation op version phase adapter True
+                else Right raw
+        pure (key, initial)
 
 recoveredOwnedReleaseTransitionKernel ::
     RehydratedResourceHandle scope planId id brokerGeneration ->

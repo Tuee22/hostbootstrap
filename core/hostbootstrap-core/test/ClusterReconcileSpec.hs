@@ -2,7 +2,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 
-module ClusterReconcileSpec (tests, FixtureScope, withClusterFixtureM, withClusterPlanFixtureM, withNvkindClusterFixtureM, withHarnessClusterFixtureM, withPlannedClusterFixture, withChartWorkloadFixture, withAppliedFixtureCordon) where
+module ClusterReconcileSpec (tests, FixtureScope, withClusterFixtureM, withClusterFixtureContextM, withClusterPlanFixtureM, withNvkindClusterFixtureM, withHarnessClusterFixtureM, withPlannedClusterFixture, withChartWorkloadFixture, withAppliedFixtureCordon) where
 
 import Control.Monad (forM, forM_)
 import qualified Data.ByteString.Char8 as ByteStringChar8
@@ -48,6 +48,7 @@ import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import qualified HostBootstrap.Lifecycle.Execution as Execution
 import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (newResourceCarrierCore, newStepRuntimeCore, resourceCarrierCoreRefs)
 import HostBootstrap.Lifecycle.Prepared (PreparedGate)
+import qualified HostBootstrap.Context as Context
 import HostBootstrap.Lift (localContext)
 import HostBootstrap.Network.Port (portNumber)
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
@@ -147,7 +148,7 @@ type ChartWorkloadFixtureConsumer summary =
     BudgetPartition (Production projectId) planId budgetId LimaProvider capabilityId wallSpecId workloadSetId partitionId ->
     Execution.StepExecution (Production projectId) planId ->
     ClusterReadiness (Production projectId) planId clusterId readinessPhase ->
-    [ResolvedExposure (Production projectId) planId clusterId ()] ->
+    ResolvedExposureSet (Production projectId) planId clusterId ->
     StrongClusterBackend ->
     FilePath ->
     IO (Either ReconcileError summary)
@@ -1050,8 +1051,23 @@ withClusterFixtureUsingPlanDriverM ::
     ProviderReprobe ->
     ClusterPlanPreparedConsumer summary ->
     IO (Either ReconcileError summary)
-withClusterFixtureUsingPlanDriverM driver providerReprobe consume =
-    Fixture.withFixtureProjectPlanConfig selectExactResources testPlan $ \plan value -> do
+withClusterFixtureUsingPlanDriverM = withClusterFixtureUsingContextM id
+
+withClusterFixtureContextM ::
+    (Context.BinaryContext -> Context.BinaryContext) ->
+    ClusterPreparedConsumer summary ->
+    IO (Either ReconcileError summary)
+withClusterFixtureContextM transform consume =
+    withClusterFixtureUsingContextM transform KindDriver ReprobeAnswers (\_plan prepared -> consume prepared)
+
+withClusterFixtureUsingContextM ::
+    (Context.BinaryContext -> Context.BinaryContext) ->
+    ClusterDriver ->
+    ProviderReprobe ->
+    ClusterPlanPreparedConsumer summary ->
+    IO (Either ReconcileError summary)
+withClusterFixtureUsingContextM transform driver providerReprobe consume =
+    Fixture.withFixtureProjectPlanConfig selectConfig testPlan $ \plan value -> do
         Fixture.resources value @?= exactResources
         providerKey <- requireOperationKey "core:deploy-vm" plan
         clusterKey <- requireOperationKey "core:deploy-kind" plan
@@ -1078,6 +1094,9 @@ withClusterFixtureUsingPlanDriverM driver providerReprobe consume =
                     )
         action <- requirePlanProjection projected
         action
+  where
+    selectConfig :: Fixture.ProjectConfig scope -> Fixture.ProjectConfig scope
+    selectConfig value = (selectExactResources value){Fixture.context = transform (Fixture.context value)}
 
 prepareExactFixture ::
     ProviderReprobe ->
@@ -1214,7 +1233,7 @@ data ProviderReprobe
 
 withRunningProviderDependencyFixture ::
     ProviderReprobe ->
-    ProjectPlan.ProjectPlan scope specDigest planId configId cfg ->
+    ProjectPlan.ProjectPlan scope specDigest planId configId Fixture.ProjectConfig ->
     PlannedResource scope planId providerId ProviderResource providerFrame ->
     (RunningProviderDependency scope planId providerId -> IO (Either ReconcileError result)) ->
     IO (Either ReconcileError result)

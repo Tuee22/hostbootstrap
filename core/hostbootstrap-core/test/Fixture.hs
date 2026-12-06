@@ -58,6 +58,7 @@ module Fixture (
     withFixtureProjectPlanConfig,
     withFixtureProjectPlanContext,
     withFixtureProjectPlanRoot,
+    withFixtureProjectPlanRootFor,
     withFixtureHarnessProjectPlan,
     withFixtureHarnessProjectPlanConfig,
     withFixtureHarnessAuthority,
@@ -898,13 +899,26 @@ withFixtureProjectPlanRoot ::
       IO result
     ) ->
     IO result
-withFixtureProjectPlanRoot stepPlan use =
+withFixtureProjectPlanRoot = withFixtureProjectPlanRootFor Authority.ProjectUp
+
+withFixtureProjectPlanRootFor ::
+    Authority.ProjectVerb verb ->
+    StepPlan ->
+    ( forall projectId brokerGeneration specDigest planId configId.
+      ProtectedStore ->
+      InstalledProjectIdentity projectId ->
+      ProductionRoot projectId brokerGeneration verb ->
+      ProjectPlan (V.Production projectId) specDigest planId configId ProjectConfig ->
+      IO result
+    ) ->
+    IO result
+withFixtureProjectPlanRootFor verb stepPlan use =
     withSystemTempDirectory "hostbootstrap-fixture-project-plan-root" $ \directory -> do
         store <- openProtectedStore (directory </> "protected") >>= either (fail . show) pure
         withFixtureInstalledProject $ \project -> do
             rooted <-
                 withCanonicalProjectRoot (directory </> "fixture.dhall") "." $ \root ->
-                    withProductionRoot store project Authority.ProjectUp $ \productionRoot -> do
+                    withProductionRoot store project verb $ \productionRoot -> do
                         opened <-
                             withProductionLifecycleProfile
                                 (Authority.rootScopeAuthority (productionRootAuthority productionRoot))

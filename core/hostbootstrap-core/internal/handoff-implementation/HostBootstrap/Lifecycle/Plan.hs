@@ -151,6 +151,9 @@ module HostBootstrap.Lifecycle.Plan (
     canonicalPlanResourceMembersKernel,
     canonicalPlanRecoveryFramesKernel,
     canonicalPlanRecoveryEdgesKernel,
+    canonicalPlanRecoveryLiftRoutesKernel,
+    canonicalPlanRecoveryProviderKernel,
+    decodeCanonicalRecoveryLiftKernel,
     StepImplementationId,
     stepImplementationId,
     ReverseAdapterId,
@@ -197,12 +200,15 @@ import HostBootstrap.Lifecycle.Snapshot.Core (
 import HostBootstrap.Lift.Context (
     ConfigDelivery (..),
     ContainerLift (..),
+    ContainerPlacement (ProviderGuestContainer),
     IncusVM (..),
     LiftContext,
     LiftLayer (..),
     LimaVM (..),
     Wsl2VM (..),
+    liftContextFromLayers,
     liftLayers,
+    terminalContainer,
  )
 import HostBootstrap.Plan.Resource (
     ClusterResource,
@@ -237,7 +243,7 @@ import HostBootstrap.Step (
     StepPlanError,
     StepReverseAdapterRevision,
     chainFrames,
-    frameDescent,
+    frameDescents,
     frameId,
     frameLabel,
     mkStepPlan,
@@ -250,7 +256,7 @@ import HostBootstrap.Step (
     stepChartWorkloadResourceDeclarations,
     stepClusterObjectProbeDescriptions,
     stepDependencies,
-    stepDescents,
+    stepPlanDescentTargets,
     stepEffectPreflight,
     stepEmptyChildFrames,
     stepFrame,
@@ -387,7 +393,7 @@ data TopologyFrame = TopologyFrame
     { internalTopologyFrameId :: Text
     , internalTopologyFrameLabel :: Text
     , internalTopologyParent :: Maybe Text
-    , internalTopologyDescent :: Maybe (Text, LiftContext)
+    , internalTopologyDescents :: [(Text, LiftContext)]
     }
 
 {- | The topology projected from an exact admitted plan.
@@ -742,7 +748,7 @@ check as resource membership applies.
 -}
 canonicalPlanRecoveryFramesKernel :: CanonicalPlanSnapshot -> Either Text [(Text, [Text], Text, Word64)]
 canonicalPlanRecoveryFramesKernel snapshot =
-    map (\(frame, operations, kind, revision, _) -> (frame, operations, kind, revision)) . snd
+    map (\(RecoveryRow frame operations kind revision _ _) -> (frame, operations, kind, revision)) . snd
         <$> decodeRecoveryRows snapshot
 
 {- | The durable parent-to-child frame edges. Version 11 reads each descent's
@@ -753,8 +759,8 @@ Conflicting parents, a root with a parent, and cycles refuse.
 canonicalPlanRecoveryEdgesKernel :: CanonicalPlanSnapshot -> Either Text [(Text, Text)]
 canonicalPlanRecoveryEdgesKernel snapshot = do
     (formatVersion, rows) <- decodeRecoveryRows snapshot
-    let names = List.nub [frame | (frame, _, _, _, _) <- rows]
-        declared = List.nub [(frame, child) | (frame, _, _, _, children) <- rows, child <- children]
+    let names = List.nub [frame | RecoveryRow frame _ _ _ _ _ <- rows]
+        declared = List.nub [(frame, child) | RecoveryRow frame _ _ _ children _ <- rows, (Just child, _) <- children]
         edges
             | formatVersion == historicalLinearSnapshotFormatVersion = zip names (drop 1 names)
             | otherwise = declared
@@ -777,6 +783,81 @@ canonicalPlanRecoveryEdgesKernel snapshot = do
         Nothing -> True
         Just parent -> parent `notElem` seen && acyclic parents (parent : seen) parent
 
+{- | Return the exact canonical lift bytes for each committed edge. The
+historical linear format retains its lift even though it omits the destination.
+The path verifier above establishes each destination before any route escapes.
+-}
+canonicalPlanRecoveryLiftRoutesKernel :: CanonicalPlanSnapshot -> Either Text [(Text, Text, ByteString)]
+canonicalPlanRecoveryLiftRoutesKernel snapshot = do
+    edges <- canonicalPlanRecoveryEdgesKernel snapshot
+    (_, rows) <- decodeRecoveryRows snapshot
+    traverse (select rows) edges
+  where
+    select rows (parent, child) =
+        case List.nub [wire | RecoveryRow frame _ _ _ descents _ <- rows, frame == parent, (destination, wire) <- descents, maybe True (== child) destination] of
+            [wire] -> Right (parent, child, wire)
+            [] -> Left "the recovered descent has no canonical lift"
+            _ -> Left "the recovered descent has conflicting canonical lifts"
+
+-- | Select the recorded provider coordinates from the step that owns its call.
+canonicalPlanRecoveryProviderKernel :: CanonicalPlanSnapshot -> Text -> Text -> Either Text ProviderProbeDescription
+canonicalPlanRecoveryProviderKernel snapshot frame operation = do
+    (_, rows) <- decodeRecoveryRows snapshot
+    case [description | RecoveryRow ownerFrame (owner : _) _ _ _ (Just description) <- rows, ownerFrame == frame, owner == operation] of
+        [description] -> Right description
+        [] -> Left "the recovered provider operation has no retained backend description"
+        _ -> Left "the recovered provider operation has more than one backend description"
+
+{- | Decode an exact retained lift without delivering a config payload. The
+caller supplies the placement from the admitted execution context, alongside
+the fields carried in the canonical lift. The complete route is
+still subject to the ordinary child-launch sanitizer.
+-}
+decodeCanonicalRecoveryLiftKernel :: Maybe ContainerPlacement -> ByteString -> Either Text LiftContext
+decodeCanonicalRecoveryLiftKernel placement bytes = do
+    (layers, trailing) <- takeCanonicalList "lift-layers" (takeCanonicalLiftLayer placement) bytes
+    requireCanonical (ByteString.null trailing) "the recovered lift has trailing bytes"
+    route <- either (Left . Text.pack) Right (liftContextFromLayers layers)
+    requireCanonical (fmap clPlacement (terminalContainer route) == placement) "the retained placement does not describe this lift"
+    pure route
+
+takeCanonicalLiftLayer :: Maybe ContainerPlacement -> ByteString -> Either Text (LiftLayer, ByteString)
+takeCanonicalLiftLayer placement raw = do
+    (kind, remainder0) <- takeCanonicalText "lift layer" raw
+    (count, remainder1) <- takeCanonicalWord "lift layer field count" remainder0
+    case (kind, count) of
+        ("incus", 2) -> do
+            (name, remainder2) <- takeCanonicalTaggedText "name" remainder1
+            (image, trailing) <- takeCanonicalTaggedText "image" remainder2
+            Right (ViaVM (IncusVM (Text.unpack name) (Text.unpack image)), trailing)
+        ("lima", 1) -> withName ViaLimaVM LimaVM "name" remainder1
+        ("wsl2", 1) -> withName ViaWsl2VM Wsl2VM "distro" remainder1
+        ("container", 5) -> takeContainer remainder1
+        _
+            | kind `elem` ["incus", "lima", "wsl2", "container"] ->
+                Left "the canonical lift layer field count is malformed"
+            | otherwise -> Left "the canonical lift layer is malformed"
+  where
+    withName layer provider field input = do
+        (name, trailing) <- takeCanonicalTaggedText field input
+        Right (layer (provider (Text.unpack name)), trailing)
+
+    takeContainer input = do
+        retainedPlacement <- maybe (Left "the recovered container lift has no exact retained placement") Right placement
+        (image, remainder0) <- takeCanonicalTaggedText "image" input
+        (mounts, remainder1) <- takeCanonicalList "mounts" takeMount remainder0
+        (extraArgs, remainder2) <- takeCanonicalTextList "extra-args" remainder1
+        (removeAfter, remainder3) <- takeCanonicalTaggedBool "remove-after" remainder2
+        trailing <- consumeCanonicalTag "config-delivery" remainder3 >>= consumeCanonicalMaybe "config delivery" consumeCanonicalConfigDelivery
+        Right (ViaContainer (ContainerLift (Text.unpack image) retainedPlacement mounts (map Text.unpack extraArgs) removeAfter Nothing), trailing)
+
+    takeMount input = do
+        remainder0 <- consumeCanonicalRecordHeader "mount" 3 input
+        (sourcePath, remainder1) <- takeCanonicalTaggedText "source" remainder0
+        (targetPath, remainder2) <- takeCanonicalTaggedText "target" remainder1
+        (readonly, trailing) <- takeCanonicalTaggedBool "read-only" remainder2
+        Right (Mount sourcePath targetPath readonly, trailing)
+
 supportedSnapshotVersion :: Word64 -> Bool
 supportedSnapshotVersion version =
     version == canonicalPlanSnapshotFormatVersion || version == historicalLinearSnapshotFormatVersion
@@ -790,22 +871,35 @@ consumeCanonicalDescents version input
     | version == historicalLinearSnapshotFormatVersion = consumeCanonicalList "descents" consumeCanonicalLiftContext input
     | otherwise = snd <$> takeCanonicalDescents input
 
-takeCanonicalDescents :: ByteString -> Either Text ([Text], ByteString)
-takeCanonicalDescents input = do
-    remainder <- consumeCanonicalTag "descents" input
-    (count, items) <- takeCanonicalWord "descents count" remainder
-    go count items
+takeCanonicalDescents :: ByteString -> Either Text ([(Text, ByteString)], ByteString)
+takeCanonicalDescents = takeCanonicalList "descents" takeDescent
   where
-    go :: Word64 -> ByteString -> Either Text ([Text], ByteString)
-    go 0 trailing = Right ([], trailing)
-    go remaining bytes = do
+    takeDescent bytes = do
         remainder0 <- consumeCanonicalRecordHeader "descent" 2 bytes
         (destination, remainder1) <- takeCanonicalTaggedText "destination" remainder0
-        remainder2 <- consumeCanonicalTag "lift" remainder1 >>= consumeCanonicalLiftContext
-        (rest, final) <- go (remaining - 1) remainder2
-        Right (destination : rest, final)
+        (liftWire, trailing) <- consumeCanonicalTag "lift" remainder1 >>= takeLiftWire
+        Right ((destination, liftWire), trailing)
 
-decodeRecoveryRows :: CanonicalPlanSnapshot -> Either Text (Word64, [(Text, [Text], Text, Word64, [Text])])
+takeLiftWire :: ByteString -> Either Text (ByteString, ByteString)
+takeLiftWire bytes = do
+    trailing <- consumeCanonicalLiftContext bytes
+    Right (ByteString.take (ByteString.length bytes - ByteString.length trailing) bytes, trailing)
+
+takeCanonicalList :: Text -> (ByteString -> Either Text (value, ByteString)) -> ByteString -> Either Text ([value], ByteString)
+takeCanonicalList tag takeItem input = do
+    remainder <- consumeCanonicalTag tag input
+    (count, items) <- takeCanonicalWord (tag <> " count") remainder
+    go count items
+  where
+    go 0 trailing = Right ([], trailing)
+    go remaining bytes = do
+        (item, remainder) <- takeItem bytes
+        (rest, final) <- go (remaining - 1) remainder
+        Right (item : rest, final)
+
+data RecoveryRow = RecoveryRow Text [Text] Text Word64 [(Maybe Text, ByteString)] (Maybe ProviderProbeDescription)
+
+decodeRecoveryRows :: CanonicalPlanSnapshot -> Either Text (Word64, [RecoveryRow])
 decodeRecoveryRows snapshot = do
     remainder0 <-
         maybe (Left "the canonical plan header is malformed") Right $
@@ -824,11 +918,11 @@ decodeRecoveryRows snapshot = do
   where
     go _ 0 input = Right ([], input)
     go version remaining input = do
-        (frame, trailing) <- decodeRecoveryFrame version input
+        (frames, trailing) <- decodeRecoveryFrame version input
         (rest, final) <- go version (remaining - 1) trailing
-        Right (frame : rest, final)
+        Right (frames <> rest, final)
 
-decodeRecoveryFrame :: Word64 -> ByteString -> Either Text ((Text, [Text], Text, Word64, [Text]), ByteString)
+decodeRecoveryFrame :: Word64 -> ByteString -> Either Text ([RecoveryRow], ByteString)
 decodeRecoveryFrame version input = do
     remainder0 <- consumeCanonicalRecordHeader "step" 20 input
     (_ordinal, remainder1) <- consumeCanonicalTaggedWord "ordinal" remainder0
@@ -837,8 +931,10 @@ decodeRecoveryFrame version input = do
     (operation, remainder4) <- takeCanonicalTaggedText "operation" remainder3
     (projected, remainder5) <- takeCanonicalTextList "projected-operations" remainder4
     remainder5a <- consumeCanonicalProviderResources remainder5
-    remainder5p <- consumeCanonicalProviderProbes remainder5a
-    remainder5s <- consumeCanonicalShareProbes remainder5p >>= consumeCanonicalAliasProbes >>= consumeCanonicalClusterObjectProbes >>= consumeCanonicalEmptyChildFrames >>= consumeCanonicalRecoveryObservers
+    (providerDescription, remainder5p) <- takeCanonicalProviderProbe remainder5a
+    remainder5o <- consumeCanonicalShareProbes remainder5p >>= consumeCanonicalAliasProbes >>= consumeCanonicalClusterObjectProbes
+    (emptyChild, remainder5e) <- takeCanonicalEmptyChildFrame remainder5o
+    remainder5s <- consumeCanonicalRecoveryObservers remainder5e
     remainder5b <- consumeCanonicalList "chart-workloads" consumeCanonicalChartWorkload remainder5s
     remainder5c <- consumeCanonicalList "service-activations" consumeCanonicalServiceActivation remainder5b
     remainder6 <- consumeCanonicalTaggedText "label" remainder5c
@@ -849,9 +945,11 @@ decodeRecoveryFrame version input = do
     ((kind, revision), remainder11) <- takeCanonicalRecoveryAdapter remainder10
     (destinations, trailing) <-
         if version == historicalLinearSnapshotFormatVersion
-            then (,) [] <$> consumeCanonicalList "descents" consumeCanonicalLiftContext remainder11
-            else takeCanonicalDescents remainder11
-    Right ((frame, operation : projected, kind, revision, destinations), trailing)
+            then takeCanonicalList "descents" (fmap (\(wire, rest) -> ((Nothing, wire), rest)) . takeLiftWire) remainder11
+            else fmap (\(descents, rest) -> (map (\(child, wire) -> (Just child, wire)) descents, rest)) (takeCanonicalDescents remainder11)
+    let current = RecoveryRow frame (operation : projected) kind revision destinations providerDescription
+        children = maybe [] (\child -> [RecoveryRow child [] "preserve" 0 [] Nothing]) emptyChild
+    Right (current : children, trailing)
 
 takeCanonicalRecoveryAdapter :: ByteString -> Either Text ((Text, Word64), ByteString)
 takeCanonicalRecoveryAdapter input = do
@@ -898,16 +996,7 @@ takeCanonicalTaggedText tag input =
     consumeCanonicalTag tag input >>= takeCanonicalText (tag <> " value")
 
 takeCanonicalTextList :: Text -> ByteString -> Either Text ([Text], ByteString)
-takeCanonicalTextList tag input = do
-    remainder <- consumeCanonicalTag tag input
-    (count, items) <- takeCanonicalWord (tag <> " count") remainder
-    go count items
-  where
-    go 0 trailing = Right ([], trailing)
-    go remaining bytes = do
-        (value, trailing) <- takeCanonicalText (tag <> " item") bytes
-        (rest, final) <- go (remaining - 1) trailing
-        Right (value : rest, final)
+takeCanonicalTextList tag = takeCanonicalList tag (takeCanonicalText (tag <> " item"))
 
 consumeCanonicalProviderResources :: ByteString -> Either Text ByteString
 consumeCanonicalProviderResources input = do
@@ -924,12 +1013,17 @@ consumeCanonicalProviderResources input = do
         go (remaining - 1) trailing
 
 consumeCanonicalProviderProbes :: ByteString -> Either Text ByteString
-consumeCanonicalProviderProbes input = do
+consumeCanonicalProviderProbes = fmap snd . takeCanonicalProviderProbe
+
+takeCanonicalProviderProbe :: ByteString -> Either Text (Maybe ProviderProbeDescription, ByteString)
+takeCanonicalProviderProbe input = do
     remainder <- consumeCanonicalTag "provider-probes" input
     (count, items) <- takeCanonicalWord "provider-probes count" remainder
     case count of
-        0 -> Right items
-        1 -> consumeCanonicalProviderProbe items
+        0 -> Right (Nothing, items)
+        1 -> do
+            (probe, trailing) <- readCanonicalProviderProbe items
+            Right (Just probe, trailing)
         _ -> Left "the canonical provider probe count is malformed"
 
 consumeCanonicalShareProbes :: ByteString -> Either Text ByteString
@@ -986,63 +1080,80 @@ consumeCanonicalRecoveryObservers input = do
         _ -> Left "the canonical recovery observer count is malformed"
 
 consumeCanonicalEmptyChildFrames :: ByteString -> Either Text ByteString
-consumeCanonicalEmptyChildFrames input = do
+consumeCanonicalEmptyChildFrames = fmap snd . takeCanonicalEmptyChildFrame
+
+takeCanonicalEmptyChildFrame :: ByteString -> Either Text (Maybe Text, ByteString)
+takeCanonicalEmptyChildFrame input = do
     remainder <- consumeCanonicalTag "empty-child-frames" input
     (count, items) <- takeCanonicalWord "empty-child-frames count" remainder
     case count of
-        0 -> Right items
+        0 -> Right (Nothing, items)
         1 -> do
             fields <- consumeCanonicalRecordHeader "empty-child-frame" 2 items
-            afterId <- consumeProbeText "id" fields
-            consumeProbeText "label" afterId
+            (child, afterId) <- takeCanonicalTaggedText "id" fields
+            requireCanonical (not (Text.null child) && Text.length child <= 32768 && not (Text.any (== '\0') child)) "the canonical empty child frame identity is malformed"
+            trailing <- consumeProbeText "label" afterId
+            Right (Just child, trailing)
         _ -> Left "the canonical empty child frame count is malformed"
 
-consumeCanonicalProviderProbe :: ByteString -> Either Text ByteString
-consumeCanonicalProviderProbe input = do
+readCanonicalProviderProbe :: ByteString -> Either Text (ProviderProbeDescription, ByteString)
+readCanonicalProviderProbe input = do
     (kind, afterKind) <- takeCanonicalText "provider probe kind" input
     (count, fields) <- takeCanonicalWord "provider probe field count" afterKind
     case kind of
         "direct-provider-probe" -> do
             requireCanonical (count == 2) "the canonical Direct provider probe is malformed"
-            afterRoot <- consumeProbePath "root" isAbsolute fields
-            consumeProbeText "image" afterRoot
+            (root, afterRoot) <- takeProbePath "root" isAbsolute fields
+            (image, trailing) <- takeProbeText "image" afterRoot
+            Right (DirectProviderProbe root image, trailing)
         "incus-provider-probe" -> do
             requireCanonical (count == 7) "the canonical Incus provider probe is malformed"
-            afterName <- consumeProbeText "name" fields
-            afterImage <- consumeProbeText "image" afterName
-            afterGuard <- consumeProbeText "guard" afterImage
-            afterState <- consumeProbePath "state" isAbsolute afterGuard
-            afterCpu <- consumeCanonicalPositiveTaggedWord "cpu" afterState
-            afterMemory <- consumeProbeText "memory" afterCpu
-            consumeProbeText "storage" afterMemory
-        "lima-provider-probe" -> guest count fields
-        "wsl2-provider-probe" -> guest count fields
+            (name, afterName) <- takeProbeText "name" fields
+            (image, afterImage) <- takeProbeText "image" afterName
+            (guard, afterGuard) <- takeProbeText "guard" afterImage
+            (state, afterState) <- takeProbePath "state" isAbsolute afterGuard
+            (cpu, mem, disk, trailing) <- sizing afterState
+            Right (IncusProviderProbe name image guard state cpu mem disk, trailing)
+        "lima-provider-probe" -> guest LimaProviderProbe count fields
+        "wsl2-provider-probe" -> guest Wsl2ProviderProbe count fields
         _ -> Left "the canonical provider probe kind is malformed"
   where
-    guest count fields = do
+    guest make count fields = do
         requireCanonical (count == 6) "the canonical guest provider probe is malformed"
-        afterName <- consumeProbeText "name" fields
-        afterCpu <- consumeCanonicalPositiveTaggedWord "cpu" afterName
-        afterMemory <- consumeProbeText "memory" afterCpu
-        afterStorage <- consumeProbeText "storage" afterMemory
-        afterHost <- consumeProbePath "host" isAbsolute afterStorage
-        consumeProbePath "guest" Posix.isAbsolute afterHost
+        (name, afterName) <- takeProbeText "name" fields
+        (cpu, mem, disk, afterStorage) <- sizing afterName
+        (host, afterHost) <- takeProbePath "host" isAbsolute afterStorage
+        (insideGuest, trailing) <- takeProbePath "guest" Posix.isAbsolute afterHost
+        Right (make name cpu mem disk host insideGuest, trailing)
+
+    sizing fields = do
+        (cpu, afterCpu) <- consumeCanonicalTaggedWord "cpu" fields
+        requireCanonical (cpu > 0) "the canonical cpu value is malformed"
+        (memory, afterMemory) <- takeProbeText "memory" afterCpu
+        (storage, trailing) <- takeProbeText "storage" afterMemory
+        Right (cpu, memory, storage, trailing)
 
 consumeProbeText :: Text -> ByteString -> Either Text ByteString
-consumeProbeText tag input = do
+consumeProbeText tag = fmap snd . takeProbeText tag
+
+takeProbeText :: Text -> ByteString -> Either Text (Text, ByteString)
+takeProbeText tag input = do
     (value, trailing) <- takeCanonicalTaggedText tag input
     requireCanonical
         (not (Text.null value) && Text.length value <= 32768 && not (Text.any (== '\0') value))
         ("the canonical provider probe " <> tag <> " is malformed")
-    pure trailing
+    pure (value, trailing)
 
 consumeProbePath :: Text -> (FilePath -> Bool) -> ByteString -> Either Text ByteString
-consumeProbePath tag absolute input = do
+consumeProbePath tag absolute = fmap snd . takeProbePath tag absolute
+
+takeProbePath :: Text -> (FilePath -> Bool) -> ByteString -> Either Text (FilePath, ByteString)
+takeProbePath tag absolute input = do
     tagged <- consumeCanonicalTag tag input
     (bytes, trailing) <- maybe (Left "the canonical provider probe path is malformed") Right (takeLengthFrame tagged)
     path <- decodeCanonicalRoot bytes
     requireCanonical (absolute path) ("the canonical provider probe " <> tag <> " is not absolute")
-    pure trailing
+    pure (path, trailing)
 
 consumeCanonicalChartWorkload :: ByteString -> Either Text ByteString
 consumeCanonicalChartWorkload input = do
@@ -1196,45 +1307,7 @@ consumeCanonicalLiftContext :: ByteString -> Either Text ByteString
 consumeCanonicalLiftContext = consumeCanonicalList "lift-layers" consumeCanonicalLiftLayer
 
 consumeCanonicalLiftLayer :: ByteString -> Either Text ByteString
-consumeCanonicalLiftLayer input = do
-    (kind, remainder0) <- takeCanonicalText "lift layer" input
-    (fieldCount, remainder1) <- takeCanonicalWord "lift layer field count" remainder0
-    case kind of
-        "incus" -> do
-            requireFields 2 fieldCount
-            remainder2 <- consumeCanonicalTaggedText "name" remainder1
-            consumeCanonicalTaggedText "image" remainder2
-        "lima" -> do
-            requireFields 1 fieldCount
-            consumeCanonicalTaggedText "name" remainder1
-        "wsl2" -> do
-            requireFields 1 fieldCount
-            consumeCanonicalTaggedText "distro" remainder1
-        "container" -> do
-            requireFields 5 fieldCount
-            consumeCanonicalContainer remainder1
-        _ -> Left "the canonical lift layer is malformed"
-  where
-    requireFields expected observed =
-        requireCanonical
-            (observed == expected)
-            "the canonical lift layer field count is malformed"
-
-consumeCanonicalContainer :: ByteString -> Either Text ByteString
-consumeCanonicalContainer input = do
-    remainder0 <- consumeCanonicalTaggedText "image" input
-    remainder1 <- consumeCanonicalList "mounts" consumeCanonicalMount remainder0
-    remainder2 <- consumeCanonicalTextList "extra-args" remainder1
-    remainder3 <- consumeCanonicalTaggedBool "remove-after" remainder2
-    remainder4 <- consumeCanonicalTag "config-delivery" remainder3
-    consumeCanonicalMaybe "config delivery" consumeCanonicalConfigDelivery remainder4
-
-consumeCanonicalMount :: ByteString -> Either Text ByteString
-consumeCanonicalMount input = do
-    remainder0 <- consumeCanonicalRecordHeader "mount" 3 input
-    remainder1 <- consumeCanonicalTaggedText "source" remainder0
-    remainder2 <- consumeCanonicalTaggedText "target" remainder1
-    consumeCanonicalTaggedBool "read-only" remainder2
+consumeCanonicalLiftLayer = fmap snd . takeCanonicalLiftLayer (Just ProviderGuestContainer)
 
 consumeCanonicalConfigDelivery :: ByteString -> Either Text ByteString
 consumeCanonicalConfigDelivery input = do
@@ -1306,12 +1379,12 @@ consumeCanonicalPositiveTaggedWord tag input = do
     requireCanonical (value > 0) ("the canonical " <> tag <> " value is malformed")
     Right remainder
 
-consumeCanonicalTaggedBool :: Text -> ByteString -> Either Text ByteString
-consumeCanonicalTaggedBool tag input = do
+takeCanonicalTaggedBool :: Text -> ByteString -> Either Text (Bool, ByteString)
+takeCanonicalTaggedBool tag input = do
     remainder <- consumeCanonicalTag tag input
     case ByteString.uncons remainder of
-        Just (0, trailing) -> Right trailing
-        Just (1, trailing) -> Right trailing
+        Just (0, trailing) -> Right (False, trailing)
+        Just (1, trailing) -> Right (True, trailing)
         _ -> Left ("the canonical " <> tag <> " boolean is malformed")
 
 consumeCanonicalMaybe ::
@@ -2753,10 +2826,13 @@ resourceFrame graph resourceKind step
     currentFrame = Text.pack (frameId (stepFrame step))
 
 immediateChild :: StepPlan -> Step -> Maybe StepFrame
-immediateChild graph author =
-    case dropWhile ((/= frameId (stepFrame author)) . frameId) (NonEmpty.toList (chainFrames graph)) of
-        _current : child : _ -> Just child
-        _ -> Nothing
+immediateChild graph author = do
+    child <- case frameDescents (frameId (stepFrame author)) graph of
+        [(onlyChild, _)] -> Just onlyChild
+        _ -> case stepPlanDescentTargets graph author of
+            [(declaredChild, _)] -> Just declaredChild
+            _ -> Nothing
+    find ((== child) . frameId) (NonEmpty.toList (chainFrames graph))
 
 requireProjectedAlias :: Step -> Text -> Either PlanError ()
 requireProjectedAlias step =
@@ -2902,7 +2978,7 @@ topologyDescentEdgesKernel ::
 topologyDescentEdgesKernel (DerivedTopology frames) =
     [ (internalTopologyFrameId frame, child, context)
     | frame <- NonEmpty.toList frames
-    , Just (child, context) <- [internalTopologyDescent frame]
+    , (child, context) <- internalTopologyDescents frame
     ]
 
 topologyContainsFrameKernel :: DerivedTopology scope planId -> Text -> Bool
@@ -2923,38 +2999,29 @@ topologyDescentFromKernel ::
     DerivedTopology scope planId ->
     Text ->
     Maybe (Text, LiftContext)
-topologyDescentFromKernel (DerivedTopology frames) requested =
-    internalTopologyDescent
-        =<< find ((== requested) . internalTopologyFrameId) (NonEmpty.toList frames)
+topologyDescentFromKernel (DerivedTopology frames) requested = do
+    frame <- find ((== requested) . internalTopologyFrameId) (NonEmpty.toList frames)
+    case internalTopologyDescents frame of
+        [child] -> Just child
+        _ -> Nothing
 
-{- | Build the topology once from the same admitted graph used for every other
-projection.  Validation guarantees that the frame list is non-empty, every
-non-leaf frame has exactly one descent, and the innermost frame has none.
--}
+-- | Build every frame's incoming edge and retained lifts from the admitted graph.
 topologyFromAdmittedPlan :: StepPlan -> DerivedTopology scope planId
-topologyFromAdmittedPlan plan =
-    let firstFrame :| remainingFrames = chainFrames plan
-     in DerivedTopology
-            ( makeFrame Nothing firstFrame remainingFrames
-                :| buildFrames firstFrame remainingFrames
-            )
+topologyFromAdmittedPlan plan = DerivedTopology (fmap makeFrame ordered)
   where
-    buildFrames _ [] = []
-    buildFrames parent (frame : remaining) =
-        makeFrame (Just parent) frame remaining
-            : buildFrames frame remaining
-    makeFrame parent frame remaining =
+    ordered = chainFrames plan
+    parents =
+        [ (child, Text.pack parent)
+        | frame <- NonEmpty.toList ordered
+        , let parent = frameId frame
+        , (child, _) <- frameDescents parent plan
+        ]
+    makeFrame frame =
         TopologyFrame
             { internalTopologyFrameId = Text.pack (frameId frame)
             , internalTopologyFrameLabel = Text.pack (frameLabel frame)
-            , internalTopologyParent = Text.pack . frameId <$> parent
-            , internalTopologyDescent =
-                case remaining of
-                    child : _ ->
-                        fmap
-                            (\context -> (Text.pack (frameId child), context))
-                            (frameDescent (frameId frame) plan)
-                    [] -> Nothing
+            , internalTopologyParent = lookup (frameId frame) parents
+            , internalTopologyDescents = [(Text.pack child, lift) | (child, lift) <- frameDescents (frameId frame) plan]
             }
 
 -- | Render the sole stable canonical snapshot retained by this project plan.
@@ -3195,7 +3262,7 @@ encodeStep allSteps plan step =
             (stepDependencies plan step)
         , taggedBuilder "reverse-policy" (encodeReversePolicy (stepReversePolicy step))
         , taggedBuilder "reverse-adapter" (encodeReverseAdapterId (reverseAdapterId step))
-        , taggedList "descents" (encodeDescent (descentDestination plan step)) (stepDescents step)
+        , taggedList "descents" (\(child, route) -> encodeDescent (Text.pack child) route) (stepPlanDescentTargets plan step)
         ]
   where
     ordinal =
@@ -3387,14 +3454,6 @@ encodeReversePolicy policy =
         ProjectManagedReverse -> taggedText "project-managed" ""
 
 -- | The frame a step's descent enters: the chain frame after the step's own.
-descentDestination :: StepPlan -> Step -> Text
-descentDestination plan step =
-    case dropWhile ((/= own) . frameId) (NonEmpty.toList (chainFrames plan)) of
-        (_ : next : _) -> Text.pack (frameId next)
-        _ -> Text.pack own
-  where
-    own = frameId (stepFrame step)
-
 encodeDescent :: Text -> LiftContext -> Builder.Builder
 encodeDescent destination context =
     taggedRecord

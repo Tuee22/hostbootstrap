@@ -16,10 +16,10 @@
 --   * 'registryConfigPayload' returns the raw bytes; a caller holding them can log or
 --     persist them, and nothing here prevents that.
 --   * It is discovered at run time from the host's own Docker config
---     ('discoverHostRegistryAuth') and forwarded over stdin
---     ('dockerAuthStdinWrapper') or an environment variable ('registryAuthEnvVar')
---     that the in-container binary consumes into a transient @DOCKER_CONFIG@
---     ('withForwardedRegistryAuth') removed when the action ends.
+--     ('discoverHostRegistryAuth') and passed over standard input to the binary's
+--     typed Docker operation. That operation gives the Docker child an ephemeral
+--     config for pulls and builds, or forwards it through 'registryAuthEnvVar'.
+--     The container binary consumes that variable through 'withForwardedRegistryAuth'.
 --
 -- The payload is the minimal @config.json@ holding only Docker Hub entries with an
 -- inline credential. When the host is not logged in, discovery yields 'Nothing' and
@@ -35,40 +35,59 @@ module HostBootstrap.Registry
 
     -- * Ephemeral forwarding
     registryAuthEnvVar,
-    dockerAuthStdinWrapper,
+    RegistryDockerOperation (RegistryDockerBuild, RegistryDockerPull),
+    registryDockerInVM,
+    runRegistryDockerEntry,
+    registryDockerForwardEnvironment,
+    registryHandoffArgument,
+    writeRegistryHandoffAuth,
+    withRegistryHandoffAuth,
     withForwardedRegistryAuth,
     registryAuthLiftPlan,
     liftSubcommandWithAuth,
+    liftSubcommandWithAuthWith,
   )
 where
 
 import Control.Exception (SomeException)
+import Control.Monad (when)
+import Data.Bifunctor (first)
 import Control.Exception.Safe (bracket, try)
 import qualified Data.Aeson as A
 import qualified Data.Aeson.Key as K
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as BL
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
-import HostBootstrap.Ensure (runToolWithStdin)
+import HostBootstrap.Effect.Interpreter (interpretHostCommand)
+import HostBootstrap.Effect.Run (
+    CapturedRun (..),
+    capturedTriple,
+    renderRunFailure,
+    runCapturedWithEnvironment,
+ )
+import HostBootstrap.Effect.Vocabulary (HostCommand, hostCommand, withCommandStdin)
 import HostBootstrap.HostConfig (HostConfig)
-import HostBootstrap.HostTool (HostTool (Docker), toolCommandName)
-import HostBootstrap.Lift
-  ( SelfRef,
+import HostBootstrap.HostTool (HostTool (Docker), absExePath, discover, toolCommandName)
+import HostBootstrap.Lift (
     LiftDispatch (DispatchTool),
-    LiftLeaf (RawCmd),
+    LiftLeaf (RawCmd, SelfSub),
+    SelfRef,
     foldLeaf,
-    liftSubcommand,
-    shellQuoteArgs,
-  )
-import HostBootstrap.Lift.Context
-  ( LiftContext,
+    liftLeaf,
+    liftLeafWithStdin,
+    liftLeafWithStdinWith,
+ )
+import HostBootstrap.Lift.Context (
+    ContainerLift (clConfigDelivery, clExtraArgs),
+    LiftContext,
+    LiftLayer (ViaContainer),
     liftContextFromLayers,
     liftLayers,
-    terminalContainer,
-  )
+ )
 import System.Directory
   ( doesFileExist,
     getHomeDirectory,
@@ -77,10 +96,12 @@ import System.Directory
 #ifndef mingw32_HOST_OS
 import System.Directory (getTemporaryDirectory)
 #endif
-import System.Environment (lookupEnv, setEnv, unsetEnv)
-import System.Exit (ExitCode)
+import System.Environment (getEnvironment, lookupEnv, setEnv, unsetEnv)
+import System.Exit (ExitCode, die, exitWith)
 import System.FilePath ((</>))
+import System.IO (Handle, hFlush, hPutStr, hSetBinaryMode, stderr, stdin, stdout)
 #ifndef mingw32_HOST_OS
+import System.Posix.IO.ByteString (fdRead, stdInput)
 import System.Posix.Temp (mkdtemp)
 #endif
 
@@ -180,48 +201,58 @@ dockerConfigPath = do
       home <- getHomeDirectory
       pure (home </> ".docker" </> "config.json")
 
--- | Wrap a POSIX-@sh@ command so it pulls with a forwarded credential read from
--- @stdin@: materialise a throwaway @DOCKER_CONFIG@ from the piped payload, run the
--- inner command with it, and remove it on exit (even on failure, via @trap@).
--- Pure — the secret is /not/ in the returned string; the caller pipes it on
--- @stdin@. With an empty @stdin@ (no host login) the config is empty and Docker
--- pulls anonymously, so this wrapper is safe to apply unconditionally.
---
--- This is the VM-boundary forwarding seam: a raw in-VM @docker build@/@docker
--- pull@ is wrapped here and the host pipes 'registryConfigPayload' to it.
-dockerAuthStdinWrapper :: String -> String
-dockerAuthStdinWrapper inner =
-  "__hbcfg=$(mktemp -d); trap 'rm -rf \"$__hbcfg\"' EXIT; "
-    ++ "cat > \"$__hbcfg/config.json\"; export DOCKER_CONFIG=\"$__hbcfg\"; "
-    ++ inner
+-- | The Docker operations the binary can run with a forwarded credential.
+-- Container dispatch comes from the lift fold, while callers can describe builds and pulls.
+data RegistryDockerOperation
+  = RegistryDockerRun [String]
+  | RegistryDockerBuild [String]
+  | RegistryDockerPull String
 
--- | Describe the supported VM-to-container registry-auth lift without accepting
--- or exposing a credential. Only the stable environment-variable name appears
--- in the nested @docker run@ argv; the opaque payload is supplied later on
--- @stdin@ by 'liftSubcommandWithAuth'. Unsupported context shapes have no plan.
-registryAuthLiftPlan :: LiftContext -> [String] -> Maybe (HostTool, [String])
-registryAuthLiftPlan context subcommand =
-  case (liftLayers context, terminalContainer context, subcommand) of
-    ([provider, container], Just _, innerExe : innerArgs) -> do
-      containerContext <- either (const Nothing) Just (liftContextFromLayers [container])
-      providerContext <- either (const Nothing) Just (liftContextFromLayers [provider])
-      -- The fold owns both crossings. Registry inserts only the credential
-      -- policy between them: read stdin in the provider before Docker starts.
-      DispatchTool Docker containerArgs <-
-        pure (foldLeaf containerContext (RawCmd innerExe innerArgs))
-      let script =
-            "export "
-              ++ registryAuthEnvVar
-              ++ "=\"$(cat)\"; exec "
-              ++ shellQuoteArgs (toolCommandName Docker : containerArgs)
-      case foldLeaf providerContext (RawCmd "bash" ["-lc", script]) of
-        DispatchTool tool args | tool /= Docker -> Just (tool, args)
-        _ -> Nothing
-    _ -> Nothing
+registryDockerArguments :: RegistryDockerOperation -> [String]
+registryDockerArguments (RegistryDockerRun args) = "run" : args
+registryDockerArguments (RegistryDockerBuild args) = "build" : args
+registryDockerArguments (RegistryDockerPull image) = ["pull", image]
 
--- | Execute a registry-aware lift planned by 'registryAuthLiftPlan'. The pure
--- plan contains only the stable environment-variable name; the opaque payload
--- remains on @stdin@ at this effect seam.
+registryDockerEntryMarker :: String
+registryDockerEntryMarker = "--hostbootstrap-registry-docker"
+
+registryDockerLeaf :: SelfRef -> RegistryDockerOperation -> LiftLeaf
+registryDockerLeaf self operation =
+  SelfSub self (registryDockerEntryMarker : registryDockerArguments operation)
+
+-- | Build or pull in the provider frame. The guest binary is already installed
+-- at the provider path in 'SelfRef'. Only its measured Docker child receives the
+-- temporary credential configuration.
+registryDockerInVM ::
+  HostConfig ->
+  Maybe RegistryAuth ->
+  SelfRef ->
+  LiftContext ->
+  RegistryDockerOperation ->
+  IO (Either String (ExitCode, String, String))
+registryDockerInVM cfg auth self context operation = case auth of
+  Nothing -> liftLeaf cfg context (RawCmd (toolCommandName Docker) (registryDockerArguments operation))
+  Just credential ->
+    liftLeafWithStdin cfg context (registryDockerLeaf self operation) (T.unpack (registryConfigPayload credential))
+
+-- | Describe the authenticated provider-to-container launch. The container's
+-- ordinary lift supplies the Docker arguments and the provider's lift supplies
+-- the binary path. A configuration delivery needs standard input itself.
+registryAuthLiftPlan :: SelfRef -> LiftContext -> [String] -> Maybe (HostTool, [String])
+registryAuthLiftPlan self context subcommand = case (liftLayers context, subcommand) of
+  ([provider, ViaContainer container], _ : _)
+    | Nothing <- clConfigDelivery container -> do
+        let forwarding = container{clExtraArgs = clExtraArgs container <> ["-e", registryAuthEnvVar]}
+        containerContext <- either (const Nothing) Just (liftContextFromLayers [ViaContainer forwarding])
+        providerContext <- either (const Nothing) Just (liftContextFromLayers [provider])
+        DispatchTool Docker ("run" : containerArgs) <-
+          pure (foldLeaf containerContext (SelfSub self subcommand))
+        case foldLeaf providerContext (registryDockerLeaf self (RegistryDockerRun containerArgs)) of
+          DispatchTool tool args | tool /= Docker -> Just (tool, args)
+          _ -> Nothing
+  _ -> Nothing
+
+-- | Run the registry-aware lift through the shared described-command interpreter.
 liftSubcommandWithAuth ::
   HostConfig ->
   Maybe RegistryAuth ->
@@ -229,13 +260,109 @@ liftSubcommandWithAuth ::
   LiftContext ->
   [String] ->
   IO (Either String (ExitCode, String, String))
-liftSubcommandWithAuth cfg Nothing self context subcommand =
-  liftSubcommand cfg self context subcommand
-liftSubcommandWithAuth cfg (Just auth) self context subcommand =
-  case registryAuthLiftPlan context subcommand of
-    Just (tool, args) ->
-      runToolWithStdin cfg tool args (T.unpack (registryConfigPayload auth))
-    Nothing -> liftSubcommand cfg self context subcommand
+liftSubcommandWithAuth cfg = liftSubcommandWithAuthWith (interpretHostCommand cfg)
+
+-- | Interpret the same lift with an explicit runner.
+liftSubcommandWithAuthWith ::
+  (HostCommand -> IO (Either String CapturedRun)) ->
+  Maybe RegistryAuth ->
+  SelfRef ->
+  LiftContext ->
+  [String] ->
+  IO (Either String (ExitCode, String, String))
+liftSubcommandWithAuthWith run auth self context subcommand =
+  case (auth, registryAuthLiftPlan self context subcommand) of
+    (Just credential, Just (tool, arguments)) ->
+      fmap capturedTriple <$> run (withCommandStdin (T.unpack (registryConfigPayload credential)) (hostCommand tool arguments))
+    _ -> liftLeafWithStdinWith run context (SelfSub self subcommand) ""
+
+-- | The child-only environment used to forward the Docker Hub payload to a
+-- container. Docker reads the value named by its name-only environment option.
+registryDockerForwardEnvironment :: RegistryAuth -> IO [(String, String)]
+registryDockerForwardEnvironment credential =
+  replaceEnv registryAuthEnvVar (T.unpack (registryConfigPayload credential)) <$> getEnvironment
+
+replaceEnv :: String -> String -> [(String, String)] -> [(String, String)]
+replaceEnv name value environment = (name, value) : filter ((/= name) . fst) environment
+
+-- | Dispatch the binary's private stdin credential operation.
+runRegistryDockerEntry :: [String] -> Maybe (IO ())
+runRegistryDockerEntry (marker : args)
+  | marker == registryDockerEntryMarker =
+      Just $ do
+        operation <- case args of
+          "run" : firstArg : rest -> pure (RegistryDockerRun (firstArg : rest))
+          "build" : firstArg : rest -> pure (RegistryDockerBuild (firstArg : rest))
+          ["pull", image] -> pure (RegistryDockerPull image)
+          _ -> die "registry Docker operation: expected a run, build, or pull"
+        hSetBinaryMode stdin True
+        payload <- BS.hGet stdin (maximumRegistryAuthBytes + 1)
+        when (BS.length payload > maximumRegistryAuthBytes) (die "registry Docker operation: credential exceeds its size bound")
+        credential <- either die pure (decodeRegistryAuth payload)
+        executable <- discover Docker >>= maybe (die "registry Docker operation: Docker is unavailable") (pure . absExePath)
+        let runDocker environment =
+              first renderRunFailure <$> runCapturedWithEnvironment (Just environment) executable (registryDockerArguments operation) ""
+        result <- case operation of
+          RegistryDockerRun _ -> registryDockerForwardEnvironment credential >>= runDocker
+          _ -> withRegistryConfigDirectory (registryConfigPayload credential) $ \directory -> do
+            environment <- filter ((/= registryAuthEnvVar) . fst) <$> getEnvironment
+            runDocker (replaceEnv "DOCKER_CONFIG" directory environment)
+        CapturedRun code output diagnostic <- either die pure result
+        hPutStr stdout output
+        hPutStr stderr diagnostic
+        exitWith code
+runRegistryDockerEntry _ = Nothing
+
+maximumRegistryAuthBytes :: Int
+maximumRegistryAuthBytes = 1024 * 1024
+
+decodeRegistryAuth :: BS.ByteString -> Either String RegistryAuth
+decodeRegistryAuth payload =
+  maybe (Left "registry operation: invalid Docker Hub credential") Right (dockerHubAuthFromConfig (BL.fromStrict payload))
+
+-- | Select the credential prelude on a provider frame's private lifecycle pipe.
+registryHandoffArgument :: String
+registryHandoffArgument = "--hostbootstrap-lifecycle-registry-auth"
+
+-- | Write one bounded credential before the provider starts its handoff exchange.
+writeRegistryHandoffAuth :: Handle -> RegistryAuth -> IO ()
+writeRegistryHandoffAuth pipe credential = do
+  let payload = TE.encodeUtf8 (registryConfigPayload credential)
+      size = BS.length payload
+  when (size > maximumRegistryAuthBytes) (ioError (userError "registry handoff: credential exceeds its size bound"))
+  hSetBinaryMode pipe True
+  BL.hPut pipe (Builder.toLazyByteString (Builder.word32BE (fromIntegral size) <> Builder.byteString payload))
+  hFlush pipe
+
+-- | Consume the provider prelude, then make its credential available to that
+-- frame's nested launches and enable the frame's own Docker pulls.
+withRegistryHandoffAuth :: (RegistryAuth -> IO a) -> IO a
+#ifdef mingw32_HOST_OS
+withRegistryHandoffAuth _ =
+  die "registry handoff: the credential is consumed inside the Linux guest"
+#else
+withRegistryHandoffAuth use = do
+  header <- readCredentialInput 4
+  when (BS.length header /= 4) (die "registry handoff: incomplete credential size")
+  let size = BS.foldl' (\total byte -> total * 256 + toInteger byte) 0 header
+  when (size == 0 || size > toInteger maximumRegistryAuthBytes) (die "registry handoff: invalid credential size")
+  payload <- readCredentialInput (fromInteger size)
+  when (BS.length payload /= fromInteger size) (die "registry handoff: incomplete credential")
+  credential <- either die pure (decodeRegistryAuth payload)
+  withEphemeralDockerConfig (registryConfigPayload credential) (use credential)
+
+-- Read from the descriptor before the handoff takes ownership of the Handle.
+-- Each read stops at the remaining credential length, leaving the offer in the pipe.
+readCredentialInput :: Int -> IO BS.ByteString
+readCredentialInput size = go size []
+  where
+    go 0 chunks = pure (BS.concat (reverse chunks))
+    go remaining chunks = do
+      chunk <- fdRead stdInput (fromIntegral remaining)
+      if BS.null chunk
+        then pure (BS.concat (reverse chunks))
+        else go (remaining - BS.length chunk) (chunk : chunks)
+#endif
 
 -- | Run an action with the forwarded Docker Hub credential active for any Docker
 -- pulls the action triggers. Reads 'registryAuthEnvVar' (set by a parent that
@@ -261,29 +388,26 @@ withForwardedRegistryAuth action = do
 -- environment — whatever happens.
 withEphemeralDockerConfig :: Text -> IO a -> IO a
 withEphemeralDockerConfig payload action =
-  bracket acquireDir removePathForcibly $ \dir -> do
-    BS.writeFile (dir </> "config.json") (TE.encodeUtf8 payload)
-    bracket (activate dir) restore (const action)
+  withRegistryConfigDirectory payload $ \directory ->
+    bracket (activate directory) restore (const action)
+  where
+    activate directory = do
+      previous <- lookupEnv "DOCKER_CONFIG"
+      setEnv "DOCKER_CONFIG" directory
+      unsetEnv registryAuthEnvVar
+      pure previous
+    restore previous = maybe (unsetEnv "DOCKER_CONFIG") (setEnv "DOCKER_CONFIG") previous
+
+withRegistryConfigDirectory :: Text -> (FilePath -> IO a) -> IO a
+withRegistryConfigDirectory payload use =
+  bracket acquireDir removePathForcibly $ \directory -> do
+    BS.writeFile (directory </> "config.json") (TE.encodeUtf8 payload)
+    use directory
   where
     acquireDir = do
 #ifdef mingw32_HOST_OS
-      -- This branch materialises the transient DOCKER_CONFIG on the frame that
-      -- *consumes* a forwarded credential — which is always the in-VM /Linux/
-      -- container binary, never the Windows metal host. On Windows the host only
-      -- *discovers* the credential and pipes it over stdin ('dockerAuthStdinWrapper',
-      -- which runs in the WSL2 Linux shell); it never sets HOSTBOOTSTRAP_REGISTRY_AUTH
-      -- for itself, so 'withForwardedRegistryAuth' is a no-op there and this code is
-      -- unreachable. If it ever fires on Windows the env var was set in the wrong frame.
-      fail "withForwardedRegistryAuth: the ephemeral DOCKER_CONFIG is only consumed inside the in-VM Linux container, never on the Windows metal host (which forwards over stdin); HOSTBOOTSTRAP_REGISTRY_AUTH must not be set on a Windows frame"
+      fail "registry Docker operation: the forwarded configuration is consumed inside the Linux guest"
 #else
       base <- getTemporaryDirectory
       mkdtemp (base </> "hb-registry-")
 #endif
-    activate dir = do
-      previous <- lookupEnv "DOCKER_CONFIG"
-      setEnv "DOCKER_CONFIG" dir
-      -- Drop the forwarded secret from the environment so it is not re-exported
-      -- to grandchildren or visible for longer than the pull needs it.
-      unsetEnv registryAuthEnvVar
-      pure previous
-    restore previous = maybe (unsetEnv "DOCKER_CONFIG") (setEnv "DOCKER_CONFIG") previous

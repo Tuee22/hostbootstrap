@@ -79,19 +79,6 @@ boundary described below.
 
 These boundaries fall short of the contracts below:
 
-- The migration brackets in `Lifecycle.Mode` described under [Recovery and migration](#recovery-and-migration)
-  have no command caller: a Production `up` never freezes a revision, and no Production recovery path
-  dispatches on an incomplete or completed migration. The only revision-kind dispatcher is the Harness
-  abandoned-run resolver `resolveBoundRun`, which resumes a completed migration although migration is
-  Production-only. Harness close passes a literal Closing epoch of 1 to `authorizeHarnessClose` rather than the
-  epoch `beginClosingProject` recorded, and `writeInvocationDispositionForKey` overwrites an existing terminal
-  disposition rather than treating it as write-once. The
-  [recovery-and-migration phase](../../DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md) owns these gaps.
-- Abandoned-run recovery of a bound Harness run that holds owned resources does not complete:
-  `protectedProjectRunOwnership` installs `refusingRecoveredResourceExecutor`, so the sweep refuses and retains
-  the lease, mode, and records. The recovered-frame adapter wire that `withRecoveredChildProjectionBinding`
-  produces has no receiver that consumes it. The
-  [recovery-and-migration phase](../../DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md) owns both gaps.
 - The recoverable-open map (see [Cross-process authority handoff](#cross-process-authority-handoff)) discards a
   compare-and-swap store failure and reports it as a token or map conflict. The
   [recursive-lifecycle-command phase](../../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md) owns this
@@ -147,10 +134,17 @@ the parent edges directly and refuses conflicting parents, undeclared destinatio
 has a parent. Version 10 remains admitted for recovery and keeps its linear interpretation.
 Recovery therefore keeps a shared parent for any number of child frames, independent of step order: two
 destinations declared from one frame both recover that frame as their parent, and a frame named as the
-destination of two different frames refuses as having conflicting parents. The forward step algebra still
-admits one descent per frame and computes each destination from the chain order, so a plan that declares
-sibling frames is not yet expressible; the [recovery and migration phase](../../DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md)
-owns that change, and the sibling cases in `RecoverySpec` exercise the recovery reader over altered snapshots.
+destination of two different frames refuses as having conflicting parents. The forest driver walks the
+retained edges in postorder, settling each child before its parent even if a step in the child is listed
+earlier in the snapshot. The step algebra accepts each `descendsTo` destination under its declared parent
+and requires exactly one incoming edge for each child. `descendsVia` keeps the inferred linear destination.
+The plan derives topology and canonical snapshot rows from those same edges. Immediate projection selects
+the exact child under the supplied parent and carries that edge's lift. Linear plans keep their canonical
+encoding, including an explicitly retained empty child frame.
+The rooted catalog retains a separate root-relative path and composed lift for each child. Teardown visits
+sibling subtrees in reverse admission order and settles each child before releasing its parent.
+The public operator entry admits sibling plans through the same topology. Public Up visits the declared
+sibling routes in order, and Destroy settles the reverse sibling order before the parent releases.
 The bare live-gate plan supplies its Direct provider description to both the plan declaration and
 the backend constructor, so the recorded target and the target used for provisioning share one source.
 The demo's root VM plan likewise retains the selected Incus, Lima, or WSL2 target and its canonical
@@ -406,7 +400,8 @@ and private constructors. Neither a held token nor a held fence set can be re-in
 `ProjectPermit scope planId`, read its privately retained journal coordinate and return values at its
 indices. The permit retains that coordinate alongside its transaction version without a public digest
 reader. This binds outputs to the supplied witness; it does not authenticate an admitted `ProjectPlan`
-or make permit indices generative. The fence set is not yet indexed by its protected entry.
+or make permit indices generative. The fence set, verified session manifest, and recovery interpretation
+carry the same protected-entry index. The admitted current broker adds a nominal broker-generation index.
 
 Recovery obtains its internal permit by opening the project journal before fencing. An Open/Idle
 journal is read-only; absent state creates coordinator/project bookkeeping, and published Applying
@@ -431,8 +426,7 @@ concurrency guarantee.
 cannot be re-indexed through `coerce`. Its generic `verifyAllSessionsClosed` producer still accepts raw
 plan text with caller-selected result indices. The observation authenticates neither those indices nor
 a store identity; consumers must still compare its plan text with their bound lease. The abstract
-module export is held by the export inventory, separately from the dedicated constructor-forgery proof
-owed by the [recovery-and-migration phase](../../DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md).
+module export is held by the export inventory and the dedicated constructor-forgery fixture.
 
 **Session admission.** `openOperationSession` opens one session against the live broker generation only when
 the journal is Open, the caller's `ProjectPermit` is the current journal version, and no older session for the
@@ -593,6 +587,14 @@ Its settled-destroy closure carries the source epoch and bound-lease record vers
 or version refuses before mutation. Restarted snapshot admission also compares the bound lease's project,
 store, mode and epoch with the root and retained plan.
 
+Abandoned Harness recovery checks the root snapshot's complete resource membership against the records
+owned by its root and physical child plans. The archived catalog supplies each child address. Rehydration
+retains that address and the exact predecessor, so subsequent release publication settles the same row.
+Only the currently allocated broker can finish a pending release, and an incomplete or conflicting resource
+set refuses before those writes.
+An explicitly declared empty child keeps its incoming edge in the recovered topology. It contributes no
+operation keys, and recovery reads its identity from the existing canonical snapshot encoding.
+
 Root-local reverse work and failed-Up unwind each open a fresh operation session, register intent, and pass a
 prepared gate to the callback before its effect. Under the live cursor entry the owner records the exact
 outcome kind and detail before acknowledging the journal and closing the session. A detail record without
@@ -604,8 +606,9 @@ manifest, exact continuation receipts, target generation, mode and lease, and op
 open target session. It rejects unknown operation outcomes and inconsistent or missing terminal details
 before fencing. After interpretation it rechecks provenance and session closure. The root driver reuses an
 authenticated released, foreign, or refused outcome instead of calling that operation again; an observed
-failure remains retryable. An older foreign or failure/refusal record without its exact outcome detail
-refuses until independently attributed by the [recovery and migration phase](../../DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md).
+failure remains retryable. The owner attributes a missing legacy outcome detail from independent
+retained evidence before publishing the matching record. Ambiguous or missing evidence leaves the
+protected image intact and keeps the effect unresolved.
 
 ## Typed lifecycle transitions
 
@@ -910,10 +913,10 @@ Applying descriptor's plan with the requested plan. Disagreement returns
 `SessionRecordCorrupt` with that reason. Target ownership and the closed transaction kind's role order
 are also validated before applying the descriptor.
 
-Redo accepts a target's recorded predecessor expectation or its committed successor: ordinary targets
-retain the descriptor's stamp and desired payload, while raw Production targets retain their exact
+Redo accepts a target's recorded predecessor expectation or its committed successor: stamped targets
+retain the descriptor's stamp and desired payload, and raw targets retain their exact
 version/byte checks. A third state returns `TransactionTargetConflict key n`, where `n` is the actual
-descriptor sequence, including in `applyProductionTarget`. Invalid-target and target-conflict details
+descriptor sequence, including in `applyRawTarget`. Invalid-target and target-conflict details
 reach the caller through `SessionTransactionFailure`. Application remains ordered and stops at the
 first refusal; already applied earlier targets are not rolled back.
 
@@ -948,6 +951,10 @@ The facade's value vocabulary exposes no permit producer or runner.
 Harness closure is run-specific. Its lease remains live throughout execution and settlement; the abandoned-run
 sweep checks liveness again after recovery callbacks, attempts every incomplete run, and releases Harness mode
 only when the complete set is closed. It never treats the reserved Production lease as an abandoned Harness run.
+The Harness close authorization derives the epoch from the protected project coordinator. Its redo
+descriptor writes the Closing journal and the invocation disposition together. Exact retries preserve the
+same epoch and terminal disposition. A fresh Harness run can reopen the closed journal only after admission
+to its new live lease and broker.
 
 ## Cross-process authority handoff
 
@@ -957,6 +964,8 @@ one-layer route. A compare-and-swap version mismatch proceeds to strict catalog 
 errors retain the protected-store diagnostic. Catalog selection rechecks the exact parent/child relationship
 and projected node keys. Reverse preparation reads back its version-1 record before invoking the continuation,
 which can reopen the store and observe the same record.
+The forward interpreter requests each named child in declaration order. Its process route comes from the
+selected catalog entry, and the parent waits for the terminal result bound to that edge before advancing.
 
 The receiver authenticates the root scope capsule using the independently installed identity and verification
 key before interpreting the child package. Ordinary and recovery offers retain distinct exact bindings.
@@ -991,6 +1000,23 @@ rooted-proof refusals, with no recovery callback before the complete join. An un
 separate hostile DATA: an independently signed transcript retains the same known-key oracle as its
 matching Down control. It establishes the receiver's verb refusal, not a broker-issued unsupported verb
 or a valid later package join.
+
+`RecoverySpec` checks the exact recovered adapter and binding bytes and the signature's plan, set, and child
+coordinates. `HandoffSpec` sends the signed adapter from a Destroy broker across a real receiver process,
+acknowledges its recovery report, and verifies that the offer cannot receive a second grant. A signed
+`RecoveredFrameAdapterWire` offer requires Destroy teardown and a canonical recovered-frame adapter.
+The receiver refuses a signed untagged adapter on that kind before entering the recovery callback.
+Catalog-bound teardown uses the existing `RecoveryAdapterWire` kind.
+
+The recovered-frame batch descriptor carries the complete recovered-set digest, exact child frame,
+and ordered operation and adapter revision list. The signed package also carries the exact child
+snapshot and each physical resource predecessor. The receiver checks both bodies against the verified
+Harness Destroy teardown edge and checks each ordered member against the child snapshot before passing
+the batch to its recovery continuation. The single recovered-frame descriptor and catalog-bound
+teardown package retain their existing wire forms.
+Only the broker reopened for the exact abandoned Harness run's Destroy root can sign a batch. Mode
+binds that signing permission to the recovered project, run, store and allocated broker generation.
+An ordinary live Destroy root retains its existing recovery package signer.
 
 The receiver's embedded-payload limit is 7 MiB after valid scope authentication and before key-digest,
 binding, Challenge or branch processing. Exact-limit admission and one-byte-over refusal concern that
@@ -1159,12 +1185,45 @@ needs recovery to determine what its interrupted effect did. Recovered teardown 
 exact completed release in the journal before publishing the released member. The next fold
 can finish an interrupted publication from that exact predecessor. A later generation
 retains its own member.
+For a rooted child release, recovery can use the scoped reverse checkpoint the root wrote before resource
+publication. The checkpoint must match the earlier frame attachment and exact unresolved operation. The
+abandoned Harness sweep obtains the child plan and requester path from the catalog bound to the verified
+root snapshot, scope, store, and earlier broker. The current broker completes resource publication and
+acknowledges that operation under one protected entry. An unresolved child journal prevents the sweep from
+admitting the current broker.
+The root retains the exact non-secret child snapshots before publishing a Harness catalog. The archived
+edge fixes the snapshot's scope, physical plan, and child frame. The verifier checks the specification and
+configuration digests against the exact version-one canonical bytes after the generated config is absent.
 Rehydration rereads the protected bytes of every member against the verified set before it
 binds the set to a recovery broker. A missing or changed member prevents the callback from
 opening any handle, receipt, or released tombstone. The broker must match the current
 allocation of that store.
 The owned handle retains the verified set's plan digest, which supplies the durable key
 and bytes for recovered release. Only the owned branch supplies a release receipt.
+The private recovery request binds the reopened Destroy root and its snapshot to either the root
+frame or the recorded parent and child pair. It carries the operation, adapter revision, physical
+resource key, and exact predecessor and successor bytes. The verifier produces release evidence only
+when the adapter returns the requested successor bytes. That evidence retains the broker epoch that
+authorized the request.
+The abandoned Harness sweep publishes only this verified transition under the current broker. Inside
+the protected entry it rereads the physical row and replaces the exact predecessor or accepts an
+already recorded identical successor. A changed row or a superseded broker refuses settlement.
+The recovery executor receives one ordered batch per frame, visiting children first. Its acknowledgement
+publishes the exact outstanding member before the executor advances. The frame can close when all of its
+members settle, and the next recovery batch contains only resources that remain owned.
+For a local recovered release, the root prepares the exact operation under the current broker and rereads
+its physical predecessor inside the protected entry. It checkpoints the observed release before replacing
+the resource row and acknowledging the journal. If publication stops after the checkpoint, the next sweep
+replays those exact writes without running the native release again. A checkpoint from another frame or
+attempt refuses before the release callback runs.
+For an Incus provider release, the adapter reads backend coordinates from the operation in the retained
+canonical plan. The admitted Destroy gate and owned predecessor name the provider generation. Under the
+native ownership lock, the adapter verifies that generation and its origin before stopping or deleting
+the instance. A foreign claim stays in place, and an already absent instance can complete the same release.
+For a Kind release, the adapter also checks the entire live node inventory against the full runtime IDs
+in the retained cluster claim. It removes only those IDs and proves their absence before settling the
+native ownership record. A foreign frame or an unexpected node leaves the runtime and ownership record
+unchanged.
 
 Completed migration reconstructs a fresh local plan identity under the persisted plan
 digest. The recovery profile must name the committed migration key, and the supplied
@@ -1182,7 +1241,22 @@ and broker epoch against the durable lease.
 Activation checks the rebound resource-set digest before settling old sessions. It
 closes those sessions before admitting the new revision. A stale prepare sees the
 superseded fence before its expired permit can reach the journal write.
+The activated revision opens its own acquisition journal under the retained broker epoch. Its original
+acquisition address and exact bytes remain available for recovery.
 The predecessor and successor retain the same ownership receipt.
+The public Production `up` command compares the candidate against the active canonical snapshot. A matching
+digest continues through normal acquisition. A compatible new digest drives freeze, commit, and activation
+under the same Production root before its new acquisition opens. Refusal after commit keeps the completed
+revision available for recovery.
+After interruption, public Up reads the recorded revision kind. A frozen revision accepts the exact saved
+candidate, and a committed revision resumes activation against its persisted snapshot and bound lease.
+Public Down and Destroy open the installed project's protected state before reading generated configuration.
+For a frozen migration they select the verified old revision. For a committed migration they select the
+verified candidate. They check the retained child snapshots and routes before writing the reverse intent
+or cancelling the barrier. The authenticated reverse forest settles each child before reversing its parent.
+Down releases the cluster and stops the retained provider while keeping its claim. Destroy deletes the
+owned provider and publishes its release. After terminal migration Destroy, fresh Up verifies the retired
+intent, closed lease, and exact journal before allocating a fresh broker.
 
 Configless frame recovery selects each owned member's reverse adapter by the
 operation and frame recorded in the verified snapshot, including projected
@@ -1192,6 +1266,27 @@ and step-declared at revision 1. Frame recovery refuses a missing operation
 adapter, and released members expose only their tombstones. The single-adapter
 recovery wire is available for a child with one distinct frame adapter.
 
+Before sending a recovered batch, the reverse relay records the admitted edge and
+the exact batch package in the broker's open map. A retry under the same broker
+reuses the planned open while its token is ungranted. Once granted, the batch token
+cannot reopen the exchange. The existing handoff channel carries the authenticated
+offer, terminal report, and acknowledgment.
+
+The abandoned-run opener lends the signer for its live Harness Destroy broker. The Production migration
+opener lends its separate signer only while the exact project, protected store, broker and verb still
+match the durable reverse intent. The receiver verifies the Production payload under that offer.
+The terminal origin binds the admitted offer to the attachment token and nonce
+digest. The report carries the operations in batch order, so a changed order
+produces different terminal bytes.
+
+The root serves the recovered child through the retained process route. The
+attachment opens the exact physical child's journal, and each request can prepare
+only the next admitted batch member. The root records the checkpoint and publishes
+the exact resource successor before acknowledging settlement. Once every member
+settles, the root closes the journal and confirms the terminal receipt on the
+same exchange. When restart observes an earlier attempt, it checks the retained attachment and checkpoint
+under that attempt's recorded broker before applying the resource successor or acknowledging the operation.
+The session owner advances the attempt counter only when its exact protected predecessor still matches.
 
 Migration first constructs a prospective new plan from the scope-correct codec, wire, validated configuration,
 and hidden non-empty drafts. It persists the canonical candidate snapshot before freezing the old revision.
@@ -1206,10 +1301,9 @@ conflicting candidate bytes or incomplete membership never activate a mixed revi
 Completed migration recovery reads the candidate selected by its stable key. Local reconstruction must
 reproduce every canonical byte before it receives the recovered profile and binding. Missing, malformed,
 wrong-origin, or edited candidates retain the committed lease without granting ordinary execution authority.
-The exact exported migration and recovery operations live in `Lifecycle.Mode`; `Lifecycle.Session` and
-`Lifecycle.Transaction` own their journal and redo mechanics. Migration is Production-only. These brackets are
-library operations with no command caller, and [Current Status](#current-status) records what does not yet reach
-them.
+The public lifecycle commands call the migration and recovery brackets in `Lifecycle.Mode`.
+`Lifecycle.Session` and `Lifecycle.Transaction` own their journal and redo mechanics. Migration is
+Production-only.
 
 ### Role receipts
 

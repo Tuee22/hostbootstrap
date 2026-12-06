@@ -1,6 +1,6 @@
 # Phase 15 — Host providers and the self-reference lift
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 8 (ensure reconcilers), Phase 12 (step algebra and plan-owned resource
 projections), Phase 13 (authenticated handoff and the frame-child entry), Phase 14 (the four ownership
 clauses and host-local reservations)
@@ -14,7 +14,12 @@ and
 Incus — the suite is built by the ordinary gate on every host and decides at runtime whether its
 subject is present
 **Gate kind**: deferred
-**Gate evidence**: 2026-11-25 ; native Ubuntu 24.04.5 x86_64, KVM, Incus 6.0.0, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=failures --test-option=--hide-successes` and `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct --test-option=--hide-successes` from `core/` ; pass ; covers 681cd8c6c1f5b75f0a0f2df0cad665b76afec0c47b1b8e82fe0d2538f87b036e
+**Gate evidence**: 2026-12-06 ; x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and dedicated
+x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0, and QEMU 8.2.2,
+both with GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/`
+on the desktop and `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all
+--test-show-details=direct` from `core/` in the CPU guest ; pass ; covers
+ce693415c8bc2f2212b43d4ec674cb6b623140d42db46ced5254159be4d4a87f
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Incus.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider`
@@ -6967,21 +6972,17 @@ specified by `HostBootstrap.Digest`.
 
 None.
 
-### Sprint 15.63: Refresh provider evidence after pure backend binding [Active]
+### Sprint 15.63: Refresh provider evidence after pure backend binding [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`, `documents/engineering/incus.md`
 
 #### Objective
 
-Sprints 15.64 to 15.70 recorded later evidence refreshes; their text was lost on 2026-12-03 in a plan-file
-editing error and is not reconstructed here. The repository-wide `fourmolu` pass of 2026-12-03 expired the
-evidence again, and this sprint owes the rerun on the reformatted tree.
-
-Restore the deferred evidence expired by Sprint 17.71h's pure provider-binding projection in a covered path.
-This is evidence expiry, not a design-error reopening.
+Validate the prepared Incus and Direct provider routes on the current covered sources, including
+the pure provider-binding projection.
 
 #### Deliverables
 
@@ -7006,13 +7007,136 @@ with `cabal test all -j1 --test-option=-j1 --test-option=--hide-successes`: all 
 passed in 847.31 seconds, and the unconfirmed provider-live baseline passed. The separate
 Linux/KVM/Incus leg remains unmet.
 
+2026-11-25: Both declared legs pass on x86_64 Ubuntu 24.04.5 with KVM, Incus 6.0.0,
+GHC 9.12.4, and Cabal 3.16.1.0. That run covers
+`681cd8c6c1f5b75f0a0f2df0cad665b76afec0c47b1b8e82fe0d2538f87b036e`.
+
+2026-12-05: The disposable x86_64 Ubuntu 24.04.5 guest
+`hostbootstrap-phase15-cpu-20261205` on `matt-caledon-desktop` has 6 vCPUs, 12 GiB of RAM,
+and a 65 GiB root disk. Nested KVM reports API 12 and creates a VM descriptor. The guest
+exposes no NVIDIA markers or device and has its own empty Incus 6.0.0 instance list and a `dir`
+pool. A read-only Docker manifest probe succeeds. All 1,250 tracked source and documentation
+files match the checkout at the start of the confirmed run. The preflight VM boots and its agent
+answers after installation of `qemu-system-modules-spice` and `incus-agent`. The preflight VM is
+absent after teardown.
+
+The `hostbootstrap-provider-live-linux-cpu` suite in the confirmed `cabal test all` leg passes
+with GHC 9.12.4, Cabal 3.16.1.0, and QEMU 8.2.2. It exercises the prepared Incus lifecycle, share,
+alias, restart, and conditional deletion, and the mutation-free Direct route. The exact VM
+`hostbootstrap-provider-live-227cd8e03b782f27` and its `/var/tmp` fixture root are absent after the
+suite completes.
+
+The ordinary `cabal test all` leg passes all 5,882 core tests in 2,489.34 seconds on native
+`matt-caledon-desktop` (x86_64 Ubuntu 24.04.5, kernel 7.0.0-44, GHC 9.12.4 and Cabal 3.16.1.0).
+The full command takes 3,372.36 seconds including rebuilds. The first confirmed command exits 1
+in 3,453.72 seconds. Its live provider suite passes, and its core suite reports 43 failures from
+file-descriptor exhaustion under the guest session's soft limit of 1,024.
+
+The full confirmed command passes on retry in 2,596.01 seconds with the per-process descriptor
+limit set to 524,288, matching the native gate host. All 5,882 core cases pass in 2,491.43 seconds.
+The provider-live suite also passes. Its exact nested VM `hostbootstrap-provider-live-188e7c04370565b6`
+and fixture root `/var/tmp/hostbootstrap-provider-live--188e7c04370565b6` are absent after teardown.
+All 18 covered files measure `da2f05e057eb6c803c8cbbeb8e9bc2ec54f1f707f0d4953657ba09db8e2fe750`
+on the host and guest before and after the 2026-12-05 gate.
+The gate guest is stopped and its two temporary host forwarding rules are removed. Its disk is
+retained for the realized CPU recovery validation.
+
 #### Remaining Work
 
-- Run the confirmed Linux/KVM/Incus gate on a suitable host, record the digest and cleanup, and close the phase.
+None.
+
+### Sprint 15.64: Refresh evidence for archived Incus deletion [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Restore this phase's completion evidence after the covered source change. The archived Incus release changes `Substrate/Provider/Backend.hs` and `Substrate/Provider/Ownership.hs`, both covered provider paths.
+
+#### Deliverables
+
+- Validate the complete declared phase gate and record the covered-path digest.
+
+#### Validation
+
+On 2026-12-06 the confirmed `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all`
+command passed in `hostbootstrap-phase15-cpu-20261205`, an x86_64 Ubuntu 24.04.5 guest with kernel
+6.8.0-151, 6 vCPUs, 12 GiB of RAM, nested KVM API 12, Incus 6.0.0, QEMU 8.2.2, GHC 9.12.4,
+and Cabal 3.16.1.0. Its soft descriptor limit was 524,288 and its locale was `C.UTF-8`. The first
+invocation reached the provider result and failed while writing its summary under the ASCII locale.
+The UTF-8 retry passed all 5,907 core cases in 4,234.37 seconds and passed the native Incus
+lifecycle, share, alias, restart, delete, and mutation-free Direct refusal cases.
+
+The nested instance `hostbootstrap-provider-live-28b04c795af335c9` and its exact fixture root
+`/var/tmp/hostbootstrap-provider-live--28b04c795af335c9` were absent after the run. All 18 covered
+files measured `b253f66a17fa969d90f4e4638ee13b1231597831dbb569c5003daf0b540185af` on the host
+and inside the guest before and after the run. The guest has stopped and its temporary host
+forwarding rules were removed.
+
+The ordinary `cabal test all` leg passed all 5,907 core cases in 2,485.39 seconds on the
+x86_64 Ubuntu 24.04.5 desktop, Linux 7.0.0-44, with GHC 9.12.4 and Cabal 3.16.1.0.
+The demo workspace passed the same 5,907 core cases in 2,470.56 seconds and its 205
+cases in 2.82 seconds. After the fixture startup allowance changed, both workspaces
+passed the affected process cases and the recovered Incus ownership case, 24 cases in
+18.46 seconds and 18.76 seconds respectively. The 18 covered files in the working tree measured the
+same digest when Sprint 18.16hh landed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 15.65: Refresh provider evidence for configless migration teardown [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/EffectSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Refresh this phase's declared gate evidence. Sprint 18.21c changes the covered provider backend.
+
+#### Deliverables
+
+- Run the complete declared gate and measure the covered paths.
+
+#### Validation
+
+On 2026-12-06 UTC, the desktop and the dedicated x86_64 Ubuntu 24.04.5 CPU guest independently
+measured `ce693415c8bc2f2212b43d4ec674cb6b623140d42db46ced5254159be4d4a87f` over the 18 covered files.
+The 1,251 transferred source and documentation files matched the desktop checkout, whose governed
+documentation validator passed in 109.60 seconds. The nested Incus service restarted successfully after
+its first start was killed. `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all`
+passed all 5,924 core cases in 4,278.38 seconds and passed the live provider suite with the earlier
+one-wall fixture. The guest runs Linux 6.8.0-151 with nested KVM, Incus 6.0.0, QEMU 8.2.2,
+GHC 9.12.4, and Cabal 3.16.1.0. It used the `C.UTF-8` locale and a soft descriptor limit of 524,288.
+The nested instance `hostbootstrap-provider-live-5340a7cee37996b3` and its exact fixture directory
+were absent after the run. The desktop and guest measured the recorded digest again. The guest was
+stopped and its two temporary host forwarding rules were removed.
+
+The first desktop core run exercised all 5,924 cases. Its one-wall subprocess probe reached the one-second
+wall before publishing a PID, which failed that case and its coverage check. The corrected probe holds its
+streams open for two seconds, publishes the PID after closing both, and uses a five-second wall. It requires
+the invocation to finish in under 6.5 seconds, below the seven seconds a new wait budget would require.
+The focused case passed in 5.26 seconds. A standalone check measured 5.19 seconds for the existing
+runner and rejected a scratch build that starts a new wait budget at EOF, which took 7.43 seconds.
+The next full desktop run passed the corrected subprocess probe. It exercised all 5,924 cases and
+failed the held-directory-descriptor case when this run's temporary directory made its Unix socket
+path 111 bytes, above the 108-byte platform limit. The corresponding coverage check also failed.
+A focused rerun of the socket case passed in 0.11 seconds with a short temporary directory.
+The desktop rerun with a short temporary directory under `/dev/shm` passed all 5,924 core
+cases in 2,160.61 seconds. The ordinary provider-live driver also completed.
+
+#### Remaining Work
+
+None.
 
 ## Remaining Work
 
-- Sprint 15.63: Run the confirmed Linux/KVM/Incus gate and record the current covered-path digest.
+None.
 
 ## Documentation Requirements
 

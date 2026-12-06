@@ -1,6 +1,8 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 {- | The scope-indexed network algebra and the proof-gated registry plan.
 
@@ -16,10 +18,13 @@ import ClusterBackendSpec (withRuntimeExposure)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import HostBootstrap.Cluster.Backend (
+    ResolvedExposure,
+    ResolvedExposureSet,
     resolvedExposureClusterGeneration,
     resolvedExposureHostPort,
     resolvedExposureOwnershipOperation,
     resolvedExposureRelayIdentity,
+    resolvedExposureScope,
     withResolvedExposure,
  )
 import HostBootstrap.Network
@@ -131,7 +136,7 @@ endpointCases =
     , testCase "a local exposure retains the exact runtime identity" $ do
         outcome <- withRuntimeExposure $ \_ _ _ _ resolved ->
             case withResolvedExposure "registry" resolved $ \one ->
-                let exposure = resolvedHostExposure one
+                let exposure = resolvedLocalExposure one
                  in do
                         endpointAuthority (exposureEndpoint exposure)
                             @?= ("127.0.0.1:" <> Text.pack (show (portNumber (exposurePort exposure))))
@@ -331,6 +336,7 @@ fixtureObserve ::
 fixtureObserve fixture plan = fixtureObserveProbe fixture plan (BlobHeadProbe "sha256:deadbeef")
 
 withRouteFixture ::
+    forall result.
     ( forall lifecycleScope planId clusterId service.
       RouteFixture lifecycleScope planId clusterId service ->
       IO result
@@ -338,8 +344,8 @@ withRouteFixture ::
     IO result
 withRouteFixture consume = do
     outcome <- withRuntimeExposure $ \_ _ _ _ resolved ->
-        case withResolvedExposure "registry" resolved $ \registry ->
-            case withResolvedExposure "web" resolved $ \web ->
+        case withHostResolvedExposure "registry" resolved $ \registry ->
+            case withHostResolvedExposure "web" resolved $ \web ->
                 runFixture registry web of
                 Left refusal -> assertFailure ("resolved web exposure: " ++ show refusal)
                 Right run -> run of
@@ -347,19 +353,23 @@ withRouteFixture consume = do
             Right run -> run
     either (assertFailure . ("runtime exposure: " ++) . show) pure outcome
   where
+    runFixture ::
+        ResolvedExposure 'HostLocal scope planId clusterId registry ->
+        ResolvedExposure 'HostLocal scope planId clusterId web ->
+        IO result
     runFixture registry web = do
         store <- expectEndpoint (clusterOnlyEndpoint "minio.default.svc:9000")
         let planAt revision =
                 either
                     (error . ("host plan: " ++) . show)
                     id
-                    (hostServedRegistryPlan hostLocalClient (resolvedHostExposure registry) store (fromIntegral revision))
+                    (hostServedRegistryPlan hostLocalClient (resolvedLocalExposure registry) store (fromIntegral revision))
         other <- expectEndpoint . clusterOnlyEndpoint $ "other-store.default.svc:9000"
         let planOver authority revision =
                 either
                     (error . ("host plan: " ++) . show)
                     id
-                    (hostServedRegistryPlan hostLocalClient (resolvedHostExposure registry) (if authority == "other-store.default.svc:9000" then other else store) (fromIntegral revision))
+                    (hostServedRegistryPlan hostLocalClient (resolvedLocalExposure registry) (if authority == "other-store.default.svc:9000" then other else store) (fromIntegral revision))
         consume
             RouteFixture
                 { fixturePlan = planAt
@@ -373,6 +383,18 @@ expectObservation = either (assertFailure . ("observation: " ++) . show) pure
 
 -- Fixtures --------------------------------------------------------------------
 
+withHostResolvedExposure ::
+    Text ->
+    ResolvedExposureSet lifecycleScope planId clusterId ->
+    (forall service. ResolvedExposure 'HostLocal lifecycleScope planId clusterId service -> result) ->
+    Either String result
+withHostResolvedExposure service resolved use =
+    either (Left . show) id $
+        withResolvedExposure service resolved $ \exposure ->
+            case resolvedExposureScope exposure of
+                HostLocalName -> Right (use exposure)
+                other -> Left ("expected a host inspection, got " <> show other)
+
 withHostExposure ::
     ( forall lifecycleScope planId clusterId service.
       Exposure 'HostLocal lifecycleScope planId clusterId service ->
@@ -381,7 +403,7 @@ withHostExposure ::
     IO result
 withHostExposure consume = do
     outcome <- withRuntimeExposure $ \_ _ _ _ resolved ->
-        case withResolvedExposure "registry" resolved (consume . resolvedHostExposure) of
+        case withHostResolvedExposure "registry" resolved (consume . resolvedLocalExposure) of
             Left refusal -> assertFailure ("resolved exposure: " ++ show refusal)
             Right run -> run
     either (assertFailure . ("runtime exposure: " ++) . show) pure outcome

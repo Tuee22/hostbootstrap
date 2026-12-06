@@ -41,6 +41,7 @@ module HostBootstrap.Lifecycle.Transaction (
     productionLeaseTransactionTarget,
     productionMigrationRevisionTransactionTarget,
     productionModeTransactionTarget,
+    harnessInvocationClosingTarget,
     recoverProductionTransactions,
     ensureTransactionCoordinator,
     runLifecycleTransaction,
@@ -176,6 +177,7 @@ data TxnKind
       TxnRebindSession
     | TxnCloseSession
     | TxnBeginProjectClose
+    | TxnBeginHarnessClose
     | TxnRecordProjectClosed
     | -- Reserved for the Mode integration tranche.
       TxnCloseProductionInvocation
@@ -186,6 +188,7 @@ data TxnKind
     | TxnFinalizeProductionPreEffect
     | TxnCommitProductionMigration
     | TxnReopenProductionProject
+    | TxnReopenHarnessProject
     deriving (Eq, Show)
 
 data TargetRole
@@ -196,6 +199,7 @@ data TargetRole
     | ProductionLeaseTarget
     | ProductionMigrationRevisionTarget
     | ProductionModeTarget
+    | HarnessInvocationClosingTarget
     deriving (Eq, Show)
 
 data TargetExpectation
@@ -257,7 +261,16 @@ productionTransactionTarget role key record =
         key
         (TargetExact (recordVersionWord (protectedRecordVersion record)) (protectedRecordBytes record))
 
-{- | Recover committed Production closes before Mode reads or produces authority.
+-- | Close the raw Harness invocation row together with its project journal.
+harnessInvocationClosingTarget :: RecordKey -> Maybe ProtectedRecord -> Word64 -> TransactionTarget
+harnessInvocationClosingTarget key current epoch =
+    TransactionTarget
+        HarnessInvocationClosingTarget
+        key
+        (maybe TargetAbsent (\record -> TargetExact (recordVersionWord (protectedRecordVersion record)) (protectedRecordBytes record)) current)
+        (encodeLine ["closing", showWord epoch])
+
+{- | Recover committed mode transitions before Mode reads or produces authority.
 Other lifecycle transactions are recovered by their exact Session entry.
 -}
 recoverProductionTransactions :: ProtectedSession session -> IO (Either TransactionError ())
@@ -276,12 +289,12 @@ recoverProductionTransactions session = do
             Right (Just record) -> case decodeCoordinator (protectedRecordBytes record) of
                 Left failure -> pure (Left failure)
                 Right (CoordinatorApplying descriptor)
-                    | descriptorKind descriptor `elem` [TxnFinalizeProductionProject, TxnFinalizeProductionPreEffect, TxnCommitProductionMigration] ->
+                    | descriptorKind descriptor `elem` [TxnBeginHarnessClose, TxnFinalizeProductionProject, TxnFinalizeProductionPreEffect, TxnCommitProductionMigration] ->
                         case coordinatorKey (descriptorPlan descriptor) of
                             Right expected | key == expected -> do
                                 recovered <- recoverApplying session key record descriptor
                                 either (pure . Left) (const (go rest)) recovered
-                            _ -> pure (Left (TransactionMalformed "a Production descriptor names another coordinator"))
+                            _ -> pure (Left (TransactionMalformed "a Mode descriptor names another coordinator"))
                 Right _ -> go rest
 
 -- Coordinator record --------------------------------------------------------------
@@ -459,7 +472,7 @@ applyTarget ::
     Word64 ->
     TransactionTarget ->
     IO (Either TransactionError ())
-applyTarget session sequenceNumber target | isProductionTarget (targetRole target) = applyProductionTarget session sequenceNumber target
+applyTarget session sequenceNumber target | isRawTarget (targetRole target) = applyRawTarget session sequenceNumber target
 applyTarget session sequenceNumber target = do
     observed <- readTransactionRecord session (targetKey target)
     case observed of
@@ -487,12 +500,18 @@ isProductionTarget :: TargetRole -> Bool
 isProductionTarget role =
     role `elem` [ProductionIntentTarget, ProductionLeaseTarget, ProductionMigrationRevisionTarget, ProductionModeTarget]
 
-applyProductionTarget :: ProtectedSession session -> Word64 -> TransactionTarget -> IO (Either TransactionError ())
-applyProductionTarget session sequenceNumber target = do
+isRawTarget :: TargetRole -> Bool
+isRawTarget role = role == HarnessInvocationClosingTarget || isProductionTarget role
+
+applyRawTarget :: ProtectedSession session -> Word64 -> TransactionTarget -> IO (Either TransactionError ())
+applyRawTarget session sequenceNumber target = do
     observed <- readProtectedRecord session (targetKey target)
     case observed of
         Left failure -> pure (Left (TransactionStoreFailure failure))
         Right current -> case targetExpectation target of
+            TargetAbsent
+                | targetRole target == HarnessInvocationClosingTarget && alreadyApplied 0 current -> pure (Right ())
+                | targetRole target == HarnessInvocationClosingTarget && current == Nothing -> write ExpectAbsent
             TargetExact version original
                 | alreadyApplied version current -> pure (Right ())
                 | Just record <- current
@@ -502,11 +521,13 @@ applyProductionTarget session sequenceNumber target = do
                         then do
                             deleted <- compareAndDeleteProtectedRecord session (targetKey target) (ExpectVersion (protectedRecordVersion record))
                             pure (either (Left . TransactionStoreFailure) Right deleted)
-                        else do
-                            written <- compareAndSwapProtectedRecord session (targetKey target) (ExpectVersion (protectedRecordVersion record)) (targetDesiredPayload target)
-                            pure (either (Left . TransactionStoreFailure) (const (Right ())) written)
+                        else write (ExpectVersion (protectedRecordVersion record))
             _ -> pure (Left (TransactionTargetConflict (recordKeyText (targetKey target)) sequenceNumber))
   where
+    write expectation = do
+        written <- compareAndSwapProtectedRecord session (targetKey target) expectation (targetDesiredPayload target)
+        pure (either (Left . TransactionStoreFailure) (const (Right ())) written)
+
     alreadyApplied _ Nothing = targetRole target == ProductionModeTarget
     alreadyApplied version (Just record) =
         targetRole target /= ProductionModeTarget
@@ -538,11 +559,35 @@ validateTargets plan kind targets
         Left (TransactionInvalidTargets kind "a target key is outside the transaction plan")
     | map targetRole targets /= expectedRoles kind =
         Left (TransactionInvalidTargets kind "the target roles do not match the closed transaction kind")
+    | kind == TxnBeginHarnessClose && not (validHarnessClosingTargets targets) =
+        Left (TransactionInvalidTargets kind "Harness closing targets do not record one exact epoch")
     | kind == TxnCommitProductionMigration && not (validMigrationTargets plan targets) =
         Left (TransactionInvalidTargets kind "migration targets do not retain one exact Production lease and revision")
     | kind /= TxnCommitProductionMigration && not (validProductionTargets targets) =
         Left (TransactionInvalidTargets kind "Production targets do not name one exact project generation")
     | otherwise = Right ()
+
+validHarnessClosingTargets :: [TransactionTarget] -> Bool
+validHarnessClosingTargets [journal, invocation]
+    | Just suffix <- Text.stripPrefix "invocation." (recordKeyText (targetKey invocation))
+    , (project, encodedRun) <- Text.breakOn recordTupleSeparator suffix
+    , Just run <- Text.stripPrefix recordTupleSeparator encodedRun
+    , not (Text.null run) && run /= "production"
+    , canonicalName project && canonicalName run
+    , TargetVersion journalVersion <- targetExpectation journal
+    , journalVersion > 0 && journalVersion < maxBound
+    , Right ["closing", epoch] <- decodeLine (targetDesiredPayload journal)
+    , Just generation <- readWord epoch
+    , generation > 0
+    , showWord generation == epoch
+    , targetDesiredPayload invocation == targetDesiredPayload journal =
+        case targetExpectation invocation of
+            TargetAbsent -> True
+            TargetExact version original -> version > 0 && version < maxBound && original == encodeLine ["open"]
+            _ -> False
+  where
+    canonicalName name = mkRecordName (recordNameIdentity name) == Right name
+validHarnessClosingTargets _ = False
 
 validProductionTargets :: [TransactionTarget] -> Bool
 validProductionTargets targets =
@@ -602,6 +647,7 @@ expectedRoles kind = case kind of
     TxnRebindSession -> [SessionTarget]
     TxnCloseSession -> [SessionTarget]
     TxnBeginProjectClose -> [ProjectTarget]
+    TxnBeginHarnessClose -> [ProjectTarget, HarnessInvocationClosingTarget]
     TxnRecordProjectClosed -> [ProjectTarget]
     TxnCloseProductionInvocation -> []
     TxnFinalizeHarnessClose -> []
@@ -609,6 +655,7 @@ expectedRoles kind = case kind of
     TxnFinalizeProductionPreEffect -> [ProjectTarget, ProductionLeaseTarget, ProductionModeTarget]
     TxnCommitProductionMigration -> [ProductionLeaseTarget, ProductionMigrationRevisionTarget]
     TxnReopenProductionProject -> [ProjectTarget]
+    TxnReopenHarnessProject -> [ProjectTarget]
 
 {- | Whether a target names a record of this plan.
 
@@ -624,7 +671,7 @@ targetMatchesPlan plan target =
         Right digest ->
             let key = recordKeyText (targetKey target)
              in case targetRole target of
-                    role | isProductionTarget role -> True
+                    role | isRawTarget role -> True
                     ProjectTarget -> key == "project." <> digest
                     SessionTarget -> ("session." <> digest <> recordTupleSeparator) `Text.isPrefixOf` key
                     OperationTarget ->
@@ -747,6 +794,7 @@ kindText kind = case kind of
     TxnRebindSession -> "rebind-session"
     TxnCloseSession -> "close-session"
     TxnBeginProjectClose -> "begin-project-close"
+    TxnBeginHarnessClose -> "begin-harness-close"
     TxnRecordProjectClosed -> "record-project-closed"
     TxnCloseProductionInvocation -> "close-production-invocation"
     TxnFinalizeHarnessClose -> "finalize-harness-close"
@@ -754,6 +802,7 @@ kindText kind = case kind of
     TxnFinalizeProductionPreEffect -> "finalize-production-pre-effect"
     TxnCommitProductionMigration -> "commit-production-migration"
     TxnReopenProductionProject -> "reopen-production-project"
+    TxnReopenHarnessProject -> "reopen-harness-project"
 
 parseKind :: Text -> Maybe TxnKind
 parseKind raw = case raw of
@@ -765,6 +814,7 @@ parseKind raw = case raw of
     "rebind-session" -> Just TxnRebindSession
     "close-session" -> Just TxnCloseSession
     "begin-project-close" -> Just TxnBeginProjectClose
+    "begin-harness-close" -> Just TxnBeginHarnessClose
     "record-project-closed" -> Just TxnRecordProjectClosed
     "close-production-invocation" -> Just TxnCloseProductionInvocation
     "finalize-harness-close" -> Just TxnFinalizeHarnessClose
@@ -772,6 +822,7 @@ parseKind raw = case raw of
     "finalize-production-pre-effect" -> Just TxnFinalizeProductionPreEffect
     "commit-production-migration" -> Just TxnCommitProductionMigration
     "reopen-production-project" -> Just TxnReopenProductionProject
+    "reopen-harness-project" -> Just TxnReopenHarnessProject
     _ -> Nothing
 
 roleText :: TargetRole -> Text
@@ -783,6 +834,7 @@ roleText role = case role of
     ProductionLeaseTarget -> "production-lease"
     ProductionMigrationRevisionTarget -> "production-migration-revision"
     ProductionModeTarget -> "production-mode"
+    HarnessInvocationClosingTarget -> "harness-invocation-closing"
 
 parseRole :: Text -> Maybe TargetRole
 parseRole raw = case raw of
@@ -793,6 +845,7 @@ parseRole raw = case raw of
     "production-lease" -> Just ProductionLeaseTarget
     "production-migration-revision" -> Just ProductionMigrationRevisionTarget
     "production-mode" -> Just ProductionModeTarget
+    "harness-invocation-closing" -> Just HarnessInvocationClosingTarget
     _ -> Nothing
 
 expectationText :: TargetExpectation -> Text

@@ -56,6 +56,7 @@ module HostBootstrap.Effect.Run
 
       -- * The plain capture
     , runCaptured
+    , runCapturedWithEnvironment
 
       -- * The bounded, group-leading capture
     , RunNamespace (..)
@@ -161,10 +162,15 @@ that must embed one of these arguments in text an interpreter will re-split
 quotes it first with "HostBootstrap.Effect.Quote".
 -}
 runCaptured :: FilePath -> [String] -> String -> IO (Either RunFailure CapturedRun)
-runCaptured executable arguments input = do
+runCaptured = runCapturedWithEnvironment Nothing
+
+-- | Capture a tool with an explicit child environment when one is supplied.
+runCapturedWithEnvironment ::
+    Maybe [(String, String)] -> FilePath -> [String] -> String -> IO (Either RunFailure CapturedRun)
+runCapturedWithEnvironment environment executable arguments input = do
     result <- trySynchronous $
         withCreateProcess
-            (proc executable arguments){std_in = CreatePipe, std_out = CreatePipe, std_err = CreatePipe}
+            (proc executable arguments){env = environment, std_in = CreatePipe, std_out = CreatePipe, std_err = CreatePipe}
             $ \inputPipe outputPipe errorPipe process -> case (inputPipe, outputPipe, errorPipe) of
                 (Just inputHandle, Just outputHandle, Just errorHandle) -> do
                     mapM_ (`hSetBinaryMode` True) [inputHandle, outputHandle, errorHandle]

@@ -64,7 +64,7 @@ import HostBootstrap.Build (
 import HostBootstrap.Chain (
     renderChainPreview,
  )
-import HostBootstrap.Cluster.Backend (releaseRecordedClusterExposure, releaseRetainedCluster, runVerifiedChartWorkloadCleanupCall)
+import HostBootstrap.Cluster.Backend (releaseRecordedClusterExposure, releaseRetainedCluster, runRecoveredKindDelete, runVerifiedChartWorkloadCleanupCall)
 import HostBootstrap.Cluster.Lifecycle (
     ClusterPlan,
     ClusterProfile (..),
@@ -77,6 +77,7 @@ import HostBootstrap.Command.LifecycleEntry (
     LifecycleEntry,
     lifecycleEntryFrameName,
     runRootProjectReverseLifecycleEntry,
+    runProductionMigrationChildBatchLifecycleKernel,
     runRootProjectUpLifecycleEntry,
     withBoundProjectDestroyLifecycleEntry,
     withRootProjectReverseLifecycleEntry,
@@ -102,6 +103,7 @@ import HostBootstrap.Config.Schema (
     TestConfigReplacement (RefuseExistingTestConfig, ReplaceExistingTestConfig),
     TestConfigWriteOutcome (TestConfigExists, TestConfigReplaced, TestConfigWritten),
     ValidatedConfig,
+    VerifiedConfigWire,
     configRoleNames,
     installTestConfig,
     parseConfigRole,
@@ -212,6 +214,7 @@ import HostBootstrap.Lifecycle.Mode (
     harnessRootUnboundLease,
     modeErrorMessage,
     planSnapshotSpecDigest,
+    recoveredProjectUpCandidateDiffers,
     productionActiveMode,
     productionRootAuthority,
     productionRootModeLease,
@@ -222,10 +225,16 @@ import HostBootstrap.Lifecycle.Mode (
     withHarnessLifecycleProfile,
     withProductionLifecycleProfile,
     withProductionRoot,
+    withActivatedRecoveredProductionMigration,
+    withResumedProductionMigrationUp,
+    validateProductionMigrationReverseRoute,
+    withPreparedProductionMigrationReverse,
+    settleLocalProductionMigrationReverseKernel,
     withRecoveredProductionLifecycleProfile,
  )
 import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateOperation, preparedGatePlan)
-import HostBootstrap.Lifecycle.Session (sessionErrorMessage, verifyAllSessionsClosed)
+import HostBootstrap.Lifecycle.Session (admissionBrokerGeneration, admissionPlanDigest, sessionErrorMessage, verifyAllSessionsClosed)
+import HostBootstrap.Substrate.Provider.Backend (runRecoveredProviderDelete, runRecoveredProviderStop)
 import HostBootstrap.Lift (
     InVMSelfPath (InVMSelfPath),
     SelfRef,
@@ -276,10 +285,13 @@ import HostBootstrap.Protected (
     ProtectedRecord (protectedRecordBytes),
     ProtectedStore,
     mkRecordKey,
+    mkRecordName,
+    openExistingProtectedStore,
     openProtectedStore,
     protectedErrorMessage,
     readProtectedRecord,
     withProtectedEntry,
+    withRunLiveness,
  )
 import HostBootstrap.Reconcile (resourceRecordKey, verifyProjectChartResourceRecordBundle)
 import HostBootstrap.RoleLifecycle (
@@ -304,10 +316,10 @@ import HostBootstrap.Substrate (detect)
 import qualified HostBootstrap.Teardown as Teardown
 import Numeric.Natural (Natural)
 import Options.Applicative
-import System.Directory (doesFileExist, getCurrentDirectory, makeAbsolute, withCurrentDirectory)
+import System.Directory (doesDirectoryExist, doesFileExist, getCurrentDirectory, makeAbsolute, withCurrentDirectory)
 import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (die, exitSuccess)
-import System.FilePath (isAbsolute, normalise, takeDirectory, (</>))
+import System.FilePath (isAbsolute, normalise, takeDirectory, takeFileName, (</>))
 import System.IO (hPutStrLn, stderr)
 import Text.Read (readMaybe)
 
@@ -1312,7 +1324,7 @@ projectCommandGroup project finalizedSpec progName initBuilder =
     -- 'ValidatedConfig' snapshot, so replacing @<project>.dhall@ mid-run cannot
     -- change what the running chain executes.
     runUp dryRun =
-        withSiblingValidatedProjectConfigRoot codec (T.pack progName) Context.HostOrchestratorCommand [] $ \_wire validated ctx root -> do
+        withSiblingValidatedProjectConfigRoot codec (T.pack progName) Context.HostOrchestratorCommand [] $ \wire validated ctx root -> do
             unless (null (Context.parentChain ctx)) $
                 die "project up: operator entry requires the root frame; invoke this command from the installed root binary"
             -- A preview renders the chain an admission would run from the
@@ -1328,83 +1340,69 @@ projectCommandGroup project finalizedSpec progName initBuilder =
             installedIdentity <- validateInstalledIdentity executable
             either die pure installedIdentity
             store <- openAuthorityStore root
-            recovered <-
-                withRecoveredProductionPlan store root validated ctx $ \recoveredSpec rootAuthority _modeLease lease verified bound binding plan current _frame admittedContext ->
-                    do
-                        lifecycle <-
-                            LifecycleContext.withValidatedLifecycleContext
-                                root
-                                store
-                                plan
-                                (validatedContextValue admittedContext)
-                                ( \validatedLifecycle -> do
-                                    cfg <- hostConfig
-                                    self <- currentSelfRef (InVMSelfPath ("/usr/local/bin/" ++ progName))
-                                    runBoundProjectUp
-                                        root
-                                        cfg
-                                        self
-                                        recoveredSpec
-                                        rootAuthority
-                                        lease
-                                        verified
-                                        bound
-                                        binding
-                                        plan
-                                        current
-                                        (validatedContextValue admittedContext)
-                                        validatedLifecycle
-                                )
-                        either
-                            (die . LifecycleContext.lifecycleContextErrorMessage)
-                            pure
-                            lifecycle
-            case recovered of
-                Right () -> pure ()
-                Left failure
-                    | startsFreshProductionInvocation failure ->
-                        withFreshProductionPlan store root validated ctx Authority.ProjectUp $ \productionRoot plan current _frame admittedContext ->
-                            do
-                                let rootAuthority = productionRootAuthority productionRoot
-                                    unbound = productionRootUnboundLease productionRoot
-                                lifecycle <-
-                                    LifecycleContext.withValidatedLifecycleContext
-                                        root
-                                        store
-                                        plan
-                                        (validatedContextValue admittedContext)
-                                        ( \validatedLifecycle -> do
-                                            cfg <- hostConfig
-                                            self <- currentSelfRef (InVMSelfPath ("/usr/local/bin/" ++ progName))
-                                            persisted <-
-                                                withPersistedPlanSnapshot
-                                                    rootAuthority
-                                                    unbound
-                                                    plan
-                                                    ( \verified bound binding lease _normalRecovery ->
-                                                        runBoundProjectUp
-                                                            root
-                                                            cfg
-                                                            self
-                                                            finalizedSpec
+            resumed <-
+                withResumedProductionMigrationUp store project codec wire validated
+                    (either (Left . ModeInvalidIdentity . T.pack . show) Right (projectPlanDrafts finalizedSpec root validated)) $
+                    \authority lease verified bound binding candidate ->
+                        case withCurrentFrame candidate ctx
+                            (\current _frame admitted ->
+                                runRecoveredProjectUp store root finalizedSpec authority lease verified bound binding candidate current admitted) of
+                            Left failure -> die ("project frame: " <> show failure)
+                            Right admittedAction -> admittedAction
+            case resumed of
+                Left failure -> die (T.unpack (modeErrorMessage failure))
+                Right (Just ()) -> pure ()
+                Right Nothing -> do
+                    recovered <-
+                        withRecoveredProductionPlan store root wire validated ctx $
+                            \recoveredSpec authority _mode lease verified bound binding plan current _frame admitted ->
+                                runRecoveredProjectUp store root recoveredSpec authority lease verified bound binding plan current admitted
+                    case recovered of
+                        Right () -> pure ()
+                        Left failure
+                            | startsFreshProductionInvocation failure ->
+                                withFreshProductionPlan store root validated ctx Authority.ProjectUp $ \productionRoot plan current _frame admittedContext ->
+                                    do
+                                        let rootAuthority = productionRootAuthority productionRoot
+                                            unbound = productionRootUnboundLease productionRoot
+                                        lifecycle <-
+                                            LifecycleContext.withValidatedLifecycleContext
+                                                root
+                                                store
+                                                plan
+                                                (validatedContextValue admittedContext)
+                                                ( \validatedLifecycle -> do
+                                                    cfg <- hostConfig
+                                                    self <- currentSelfRef (InVMSelfPath ("/usr/local/bin/" ++ progName))
+                                                    persisted <-
+                                                        withPersistedPlanSnapshot
                                                             rootAuthority
-                                                            lease
-                                                            verified
-                                                            bound
-                                                            binding
+                                                            unbound
                                                             plan
-                                                            current
-                                                            (validatedContextValue admittedContext)
-                                                            validatedLifecycle
-                                                    )
-                                            either (die . ("project snapshot: " ++) . show) pure persisted
-                                        )
-                                either
-                                    (die . LifecycleContext.lifecycleContextErrorMessage)
-                                    pure
-                                    lifecycle
-                Left failure -> die ("project snapshot: " ++ show failure)
-    runDown =
+                                                            ( \verified bound binding lease _normalRecovery ->
+                                                                runBoundProjectUp
+                                                                    root
+                                                                    cfg
+                                                                    self
+                                                                    finalizedSpec
+                                                                    rootAuthority
+                                                                    lease
+                                                                    verified
+                                                                    bound
+                                                                    binding
+                                                                    plan
+                                                                    current
+                                                                    (validatedContextValue admittedContext)
+                                                                    validatedLifecycle
+                                                            )
+                                                    either (die . ("project snapshot: " ++) . show) pure persisted
+                                                )
+                                        either
+                                            (die . LifecycleContext.lifecycleContextErrorMessage)
+                                            pure
+                                            lifecycle
+                        Left failure -> die ("project snapshot: " ++ show failure)
+    runDown = withRecordedProductionMigrationReverse Authority.ProjectDown $
         withSiblingValidatedProjectConfigRoot codec (T.pack progName) Context.HostOrchestratorCommand [] $ \_wire validated ctx root -> do
             unless (null (Context.parentChain ctx)) $
                 die "project down: operator entry requires the root frame; invoke this command from the installed root binary"
@@ -1415,7 +1413,7 @@ projectCommandGroup project finalizedSpec progName initBuilder =
                 ctx
                 cfg
                 Authority.ProjectDown
-    runDestroy =
+    runDestroy = withRecordedProductionMigrationReverse Authority.ProjectDestroy $
         withSiblingValidatedProjectConfigRoot codec (T.pack progName) Context.HostOrchestratorCommand [] $ \_wire validated ctx root -> do
             unless (null (Context.parentChain ctx)) $
                 die "project destroy: operator entry requires the root frame; invoke this command from the installed root binary"
@@ -1426,6 +1424,65 @@ projectCommandGroup project finalizedSpec progName initBuilder =
                 ctx
                 cfg
                 Authority.ProjectDestroy
+
+    withRecordedProductionMigrationReverse :: Authority.ProjectVerb verb -> IO () -> IO ()
+    withRecordedProductionMigrationReverse verb ordinary = do
+        configPath <- siblingProjectConfigPath (T.pack progName)
+        cwd <- getCurrentDirectory
+        let sibling = takeDirectory configPath
+            anchor
+                | takeFileName sibling == ".build" = takeDirectory sibling
+                | otherwise = sibling
+        selected <- resumeAt configPath cwd
+        case selected of
+            Just () -> pure ()
+            Nothing
+                | cwd == anchor -> ordinary
+                | otherwise -> resumeAt configPath anchor >>= maybe ordinary pure
+      where
+        resumeAt configPath base = do
+            resolved <- withCanonicalProjectRoot configPath base $ \root -> do
+                let canonical = canonicalProjectRootPath root
+                    authorityPath = canonical </> ".hostbootstrap" </> "authority" </> T.unpack (Authority.installedProjectName project)
+                present <- doesDirectoryExist authorityPath
+                if not present
+                    then pure Nothing
+                    else do
+                        store <- either (dieAuthority . T.unpack . protectedErrorMessage) pure =<< openExistingProtectedStore authorityPath
+                        liveness <- either (dieAuthority . T.unpack . protectedErrorMessage) pure (mkRecordName (Authority.installedProjectName project))
+                        reportedFrame <- fmap T.pack <$> lookupEnv "HOSTBOOTSTRAP_CURRENT_FRAME"
+                        held <- withRunLiveness store liveness $
+                            withPreparedProductionMigrationReverse store project verb canonical (validateProductionMigrationReverseRoute verb reportedFrame) (pure ()) $
+                                \rootAuthority _lease selected _admission source resources signing finish -> do
+                                    host <- hostConfig
+                                    result <- settleLocalProductionMigrationReverseKernel store rootAuthority selected source resources
+                                        (runNativeRelease host) (runNativeStop host)
+                                        (\snapshot target requests acknowledge -> do
+                                            loaded <- loadForwardSigningKey
+                                            case loaded of
+                                                Left failure -> pure (Left (T.pack failure))
+                                                Right key ->
+                                                    runProductionMigrationChildBatchLifecycleKernel host store key (T.pack ("/usr/local/bin/" <> progName))
+                                                        rootAuthority signing snapshot target requests acknowledge)
+                                        finish
+                                    either (dieAuthority . T.unpack . modeErrorMessage) pure result
+                        case held of
+                            Left failure -> dieAuthority (T.unpack (protectedErrorMessage failure))
+                            Right Nothing -> dieAuthority "another operator invocation owns Production run liveness"
+                            Right (Just result) -> either (dieAuthority . T.unpack . modeErrorMessage) pure result
+            either (dieAuthority . show) pure resolved
+
+        runNativeRelease host snapshot frame operation adapter revision gate previous =
+            case (operation, adapter, revision) of
+                ("core:deploy-kind", "core-managed", 1) ->
+                    runRecoveredKindDelete host (Authority.installedProjectName project) "production" snapshot frame gate previous
+                ("core:deploy-vm", "project-managed", 1) ->
+                    fmap (either (Left . T.pack . show) Right) (runRecoveredProviderDelete host snapshot frame gate previous)
+                _ -> pure (Left "the retained root release adapter is unrecognized")
+
+        runNativeStop host snapshot frame gate previous =
+            fmap (either (Left . T.pack . show) Right) (runRecoveredProviderStop host snapshot frame gate previous)
+
 
     -- \| Admit the sole fresh Production plan for one command invocation.
     --
@@ -1510,9 +1567,10 @@ projectCommandGroup project finalizedSpec progName initBuilder =
     --    and the consumer all remain beneath that same binder.
     --
     withRecoveredProductionPlan ::
-        forall rootId configId result.
+        forall rootId configDigest configId result.
         ProtectedStore ->
         CanonicalProjectRoot (V.Production projectId) rootId ->
+        VerifiedConfigWire (V.Production projectId) configDigest configId ->
         ValidatedConfig
             (V.Production projectId)
             specDigest
@@ -1565,7 +1623,7 @@ projectCommandGroup project finalizedSpec progName initBuilder =
           IO result
         ) ->
         IO (Either SnapshotError result)
-    withRecoveredProductionPlan store root candidateConfig ctx use =
+    withRecoveredProductionPlan store root candidateWire candidateConfig ctx use =
         withBoundPlanSnapshot
             store
             project
@@ -1590,38 +1648,59 @@ projectCommandGroup project finalizedSpec progName initBuilder =
                             binding
                             recovery
                             ( \profile -> do
-                                inputsAction <-
-                                    either
-                                        (die . ("project recovery: " ++) . show)
-                                        pure
-                                        ( withRecoveredProductionProjectPlanInputs
-                                            profile
-                                            root
-                                            finalizedSpec
-                                            candidateConfig
-                                            ( \recoveredSpec recoveredConfig recoveredDrafts -> do
-                                                planAction <-
-                                                    either
-                                                        (die . ("project recovery: " ++) . show)
-                                                        pure
-                                                        ( withRecoveredProductionProjectPlan
-                                                            profile
-                                                            root
-                                                            verified
-                                                            bound
-                                                            binding
-                                                            recoveredConfig
-                                                            recoveredDrafts
-                                                            ( \plan ->
-                                                                case withCurrentFrame plan ctx (use recoveredSpec rootAuthority modeLease lease verified bound binding plan) of
-                                                                    Left failure -> die ("project frame: " ++ show failure)
-                                                                    Right admittedAction -> admittedAction
-                                                            )
+                                candidateDrafts <-
+                                    either (die . ("project plan: " <>) . show) pure
+                                        (projectPlanDrafts finalizedSpec root candidateConfig)
+                                differs <-
+                                    either (die . T.unpack . modeErrorMessage) pure
+                                        (recoveredProjectUpCandidateDiffers profile candidateConfig candidateDrafts)
+                                if differs
+                                    then do
+                                        migrated <-
+                                            withActivatedRecoveredProductionMigration project profile lease verified codec candidateWire candidateConfig candidateDrafts $
+                                                \newVerified newBound newBinding newLease admission candidate -> do
+                                                    unless
+                                                        ( admissionPlanDigest admission == stablePlanSnapshotDigest (renderSnapshot candidate)
+                                                            && admissionBrokerGeneration admission == Authority.brokerEpochWord (Authority.rootAuthorityEpoch rootAuthority)
                                                         )
-                                                planAction
-                                            )
-                                        )
-                                inputsAction
+                                                        (die "project migration: the active session admission differs from the committed candidate")
+                                                    case withCurrentFrame candidate ctx (use finalizedSpec rootAuthority modeLease newLease newVerified newBound newBinding candidate) of
+                                                        Left failure -> die ("project frame: " <> show failure)
+                                                        Right admittedAction -> admittedAction
+                                        either (die . T.unpack . modeErrorMessage) pure migrated
+                                    else do
+                                        inputsAction <-
+                                            either
+                                                (die . ("project recovery: " ++) . show)
+                                                pure
+                                                ( withRecoveredProductionProjectPlanInputs
+                                                    profile
+                                                    root
+                                                    finalizedSpec
+                                                    candidateConfig
+                                                    ( \recoveredSpec recoveredConfig recoveredDrafts -> do
+                                                        planAction <-
+                                                            either
+                                                                (die . ("project recovery: " ++) . show)
+                                                                pure
+                                                                ( withRecoveredProductionProjectPlan
+                                                                    profile
+                                                                    root
+                                                                    verified
+                                                                    bound
+                                                                    binding
+                                                                    recoveredConfig
+                                                                    recoveredDrafts
+                                                                    ( \plan ->
+                                                                        case withCurrentFrame plan ctx (use recoveredSpec rootAuthority modeLease lease verified bound binding plan) of
+                                                                            Left failure -> die ("project frame: " ++ show failure)
+                                                                            Right admittedAction -> admittedAction
+                                                                    )
+                                                                )
+                                                        planAction
+                                                    )
+                                                )
+                                        inputsAction
                             )
                         )
                 profiledAction
@@ -1642,6 +1721,54 @@ projectCommandGroup project finalizedSpec progName initBuilder =
     --    transition all consume the same plan identity.  A recovered Teardown cursor
     --    means this invocation's current-frame interpretation already completed.
     --
+    runRecoveredProjectUp ::
+        forall rootId brokerGeneration exactSpecDigest planDigest planId configId frame.
+        ProtectedStore ->
+        CanonicalProjectRoot (V.Production projectId) rootId ->
+        FinalizedProjectSpec
+            (V.Production projectId)
+            exactSpecDigest
+            cfg ->
+        Authority.RootInvocationAuthority
+            (V.Production projectId)
+            brokerGeneration
+            Authority.VerbUp ->
+        BoundRunLease
+            (V.Production projectId)
+            exactSpecDigest
+            planDigest
+            brokerGeneration ->
+        VerifiedPlanSnapshot
+            (V.Production projectId)
+            exactSpecDigest
+            planDigest ->
+        BoundPlanSnapshot
+            (V.Production projectId)
+            exactSpecDigest
+            planDigest
+            planId ->
+        PlanDigestBinding
+            (V.Production projectId)
+            exactSpecDigest
+            planDigest
+            planId ->
+        ProjectPlan
+            (V.Production projectId)
+            exactSpecDigest
+            planId
+            configId
+            cfg ->
+        CurrentFrame (V.Production projectId) planId frame ->
+        ValidatedContext (V.Production projectId) planId frame ->
+        IO ()
+    runRecoveredProjectUp store root exactSpec authority lease verified bound binding plan current admitted = do
+        lifecycle <-
+            LifecycleContext.withValidatedLifecycleContext root store plan (validatedContextValue admitted) $ \context -> do
+                cfg <- hostConfig
+                self <- currentSelfRef (InVMSelfPath ("/usr/local/bin/" ++ progName))
+                runBoundProjectUp root cfg self exactSpec authority lease verified bound binding plan current (validatedContextValue admitted) context
+        either (die . LifecycleContext.lifecycleContextErrorMessage) pure lifecycle
+
     runBoundProjectUp ::
         forall rootId brokerGeneration exactSpecDigest planDigest planId configId failureFrame entryFrame.
         CanonicalProjectRoot (V.Production projectId) rootId ->
@@ -2152,7 +2279,6 @@ authorizeAndMarkExactHarnessClose store project closeControl closeRoot modeLease
                                     boundLease
                                     closed
                                     closure
-                                    1
                             pure . Right $ case authorized of
                                 Left failure -> Left (T.unpack (modeErrorMessage failure))
                                 Right authorization -> Right (closure, authorization)

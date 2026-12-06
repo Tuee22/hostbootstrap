@@ -402,6 +402,10 @@ serveFakeClusterClient root argv = case argv of
                 failedAfter <- consumeRelayArm root "delete-then-refusal"
                 when failedAfter (refuse "the modeled delete completed before its client refused")
     -- The container runtime
+    ["container", "ls", "--all", "--filter", label, "--format", "{{.Names}}"]
+        | Just cluster <- stripPrefix "label=io.x-k8s.kind.cluster=" label -> do
+            nodes <- readNodes root
+            mapM_ (emitLine . fst) (filter ((nodePrefix cluster `isPrefixOf`) . fst) nodes)
     ["container", "ls", "--all", "--quiet", "--no-trunc", "--filter", filterArg] ->
         case stripAnchoredName filterArg of
             Just name -> do
@@ -434,6 +438,18 @@ serveFakeClusterClient root argv = case argv of
         when blocked (threadDelay 120000000)
         emitLine (relayIdentity relay)
     ("container" : "run" : rest) -> createRelay root rest
+    ["container", "rm", "--force", "--volumes", identity] -> do
+        held <- readNodes root
+        case filter ((== identity) . nodeIdentity . snd) held of
+            [(name, _)] -> do
+                let remaining = filter ((/= name) . fst) held
+                    hasNode cluster = any ((nodePrefix cluster `isPrefixOf`) . fst) remaining
+                writeNodes root remaining
+                clusters <- readClusters root
+                writeClusters root (filter hasNode clusters)
+                recordMutation root ("delete-node " <> name)
+                emitLine identity
+            _ -> refuse ("no uniquely retained node with identity " <> identity)
     ["container", "rm", "--force", identity] -> do
         refusing <- consumeRelayArm root "relay-removal-refusal"
         when refusing (refuse "the runtime refused relay removal")

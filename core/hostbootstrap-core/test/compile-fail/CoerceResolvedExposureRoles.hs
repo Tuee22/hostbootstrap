@@ -1,7 +1,10 @@
+{-# LANGUAGE DataKinds #-}
+
 module CoerceResolvedExposureRoles where
 
 import Data.Coerce (coerce)
 import HostBootstrap.Cluster.Backend (PreparedClusterExposure, ResolvedExposure)
+import HostBootstrap.Network (NetworkScope (HostLocal, VmLocal))
 
 data ResolvedScopeA
 data ResolvedScopeB
@@ -12,16 +15,19 @@ data ResolvedClusterB
 data ResolvedServiceA
 data ResolvedServiceB
 
-crossResolvedScope :: ResolvedExposure ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceA -> ResolvedExposure ResolvedScopeB ResolvedPlanA ResolvedClusterA ResolvedServiceA
+crossResolvedNetwork :: ResolvedExposure 'VmLocal ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceA -> ResolvedExposure 'HostLocal ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceA
+crossResolvedNetwork = coerce
+
+crossResolvedScope :: ResolvedExposure 'HostLocal ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceA -> ResolvedExposure 'HostLocal ResolvedScopeB ResolvedPlanA ResolvedClusterA ResolvedServiceA
 crossResolvedScope = coerce
 
-crossResolvedPlan :: ResolvedExposure ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceA -> ResolvedExposure ResolvedScopeA ResolvedPlanB ResolvedClusterA ResolvedServiceA
+crossResolvedPlan :: ResolvedExposure 'HostLocal ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceA -> ResolvedExposure 'HostLocal ResolvedScopeA ResolvedPlanB ResolvedClusterA ResolvedServiceA
 crossResolvedPlan = coerce
 
-crossResolvedCluster :: ResolvedExposure ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceA -> ResolvedExposure ResolvedScopeA ResolvedPlanA ResolvedClusterB ResolvedServiceA
+crossResolvedCluster :: ResolvedExposure 'HostLocal ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceA -> ResolvedExposure 'HostLocal ResolvedScopeA ResolvedPlanA ResolvedClusterB ResolvedServiceA
 crossResolvedCluster = coerce
 
-crossResolvedService :: ResolvedExposure ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceA -> ResolvedExposure ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceB
+crossResolvedService :: ResolvedExposure 'HostLocal ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceA -> ResolvedExposure 'HostLocal ResolvedScopeA ResolvedPlanA ResolvedClusterA ResolvedServiceB
 crossResolvedService = coerce
 
 data PreparedScopeA

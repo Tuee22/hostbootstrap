@@ -35,9 +35,11 @@ module HostBootstrap.Cluster.Command (
     deleteClusterCommand,
 
     -- * Asking the container runtime
+    listClusterNodeNamesCommand,
     listNodeContainerCommand,
     readNodeContainerIdCommand,
     readNodeContainerRunningCommand,
+    removeNodeContainerCommand,
     updateNodeContainerCommand,
 
     -- * Asking the Kubernetes API
@@ -98,9 +100,11 @@ clusterDriverCommands driver =
     , (creator, createClusterCommand driver "demo" (Just "/state/demo.yaml") "/tmp/private-demo.kubeconfig")
     , (creator, createClusterCommand driver "demo" Nothing "/tmp/private-demo.kubeconfig")
     , (Kind, deleteClusterCommand "demo")
+    , (Docker, listClusterNodeNamesCommand "demo")
     , (Docker, listNodeContainerCommand "demo-control-plane")
     , (Docker, readNodeContainerIdCommand "abc123")
     , (Docker, readNodeContainerRunningCommand "abc123")
+    , (Docker, removeNodeContainerCommand "abc123")
     , (Docker, updateNodeContainerCommand ["--cpus", "2"] "abc123")
     , (Kubectl, readApiReadyzCommand "kubeconfig-bytes")
     , (Kubectl, listApiNodesCommand "kubeconfig-bytes")
@@ -184,6 +188,17 @@ kindCommand = hostCommand Kind
 
 -- ---------------------------------------------------------------------------
 -- The container runtime
+
+-- | Enumerate the runtime containers carrying the requested Kind cluster label.
+listClusterNodeNamesCommand :: String -> HostCommand
+listClusterNodeNamesCommand cluster =
+    hostCommand Docker
+        ["container", "ls", "--all", "--filter", "label=io.x-k8s.kind.cluster=" <> cluster, "--format", "{{.Names}}"]
+
+-- | Remove the exact node container and its anonymous volumes.
+removeNodeContainerCommand :: String -> HostCommand
+removeNodeContainerCommand reference =
+    hostCommand Docker ["container", "rm", "--force", "--volumes", reference]
 
 {- | Ask the runtime for the container standing at one node's exact name.
 

@@ -1,5 +1,7 @@
 module RecoveryInterruptionSpec (tests) where
 
+import qualified CLISpec
+import ConditionalCase (conditionalCase)
 import Control.Concurrent (threadDelay)
 import Control.Exception (bracket, finally)
 import Control.Monad (unless)
@@ -9,6 +11,7 @@ import System.Directory (doesFileExist)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeFileName, (</>))
+import System.Info (os)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (ProcessHandle, getProcessExitCode, spawnProcess, terminateProcess, waitForProcess)
 import Test.Tasty (TestTree, testGroup)
@@ -20,30 +23,21 @@ tests =
         "recovery-interruption"
         [ boundaryCase "owned-resource-settled" "converged\n" (Just ["host"])
         , boundaryCase "owned-forest-partial" "converged\n" (Just ["vm", "host"])
-        , boundaryCase "migration-frozen" "refused-exactly\n" (Just [])
-        , boundaryCase "migration-committed" "refused-exactly\n" (Just [])
+        , testGroup "native Production migration"
+            [ conditionalCase ["recovery-interruption", "native Production migration"]
+                (os == "linux")
+                "public Production Up replays before freeze, after freeze, and after commit"
+                (CLISpec.productionUpMigrationRestartCase >> CLISpec.productionMigrationReversePreparationCases >> CLISpec.productionMigrationReverseCommandCases)
+                (assertBool "the durable publication interceptor requires Linux" (os /= "linux"))
+            ]
+        , testGroup "native Production migration resources" [RecursiveLifecycleSpec.nativeProductionMigrationResourcesCase]
         , boundaryCase "closing-persisted" "converged\n" (Just [])
-        , destroySettlementCase
+        , testGroup "harness-closing-writes" RecursiveLifecycleSpec.nativeHarnessClosingInterruptionCases
+        , testGroup "destroy-terminal-write" [RecursiveLifecycleSpec.nativeDestroyTerminalInterruptionCase]
         , adoptedReverseRestartCase
         , unknownReverseRestartCase
+        , testGroup "recovered-release-writes" RecursiveLifecycleSpec.nativeReleaseInterruptionCases
         ]
-
-destroySettlementCase :: TestTree
-destroySettlementCase =
-    testCase "destroy-settled survives a real process death with terminal lease and mode" $
-        RecursiveLifecycleSpec.withLocalGuestFrame ["recovery-interruption"] $
-            RecursiveLifecycleSpec.withFixtureEnvironment False $ \root _ -> do
-                RecursiveLifecycleSpec.runPublicProcess root False "up" >>= (@?= ExitSuccess)
-                let readyPath = root </> "destroy-ready"
-                bracket
-                    (RecursiveLifecycleSpec.spawnDestroyInterruptionProbe root readyPath)
-                    terminateAndReap
-                    ( \probe -> do
-                        awaitFile destroyBudget probe readyPath
-                        readFile readyPath >>= (@?= "destroy-settled")
-                    )
-                RecursiveLifecycleSpec.runPublicProcess root False "up" >>= (@?= ExitSuccess)
-                RecursiveLifecycleSpec.runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
 
 adoptedReverseRestartCase :: TestTree
 adoptedReverseRestartCase =
@@ -146,6 +140,5 @@ awaitFile budget probe path = go budget
     retry remaining = threadDelay 25000 >> go (remaining - 1)
 
 -- | Polls of 25 ms: a probe that runs a real lifecycle verb needs tens of seconds on a loaded host.
-defaultBudget, destroyBudget :: Int
+defaultBudget :: Int
 defaultBudget = 2400
-destroyBudget = 6000

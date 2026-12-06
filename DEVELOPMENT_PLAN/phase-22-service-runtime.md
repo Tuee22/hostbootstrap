@@ -5,13 +5,14 @@
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, plus a live `service run` on linux-cpu
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-04 ; static leg on x86_64 Ubuntu (Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0),
-live `service run` leg in an x86_64 Linux container from the published `basecontainer-cpu-amd64` base (digest
-`sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f`) with the repository mounted read-only and
-the image's own GHC 9.12.4 and Cabal 3.16.1.0 ;
-`cabal test all` from `core/`, then `cabal test hostbootstrap-core:test:hostbootstrap-core-test
---test-options="--pattern CLISpec"` from `core/` in that container ; pass ;
-covers fa40c9600362af81bcf634cf804676acd84a23a2f2e260c8bf4e1dbaeb22b3c2
+**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 LTS desktop (Linux 7.0.0-44-generic)
+and dedicated x86_64 Ubuntu 24.04.5 LTS linux-cpu guest (Linux 6.8.0-151-generic), both GHC 9.12.4
+and Cabal 3.16.1.0 ; `cabal test all -j2 --test-show-details=direct --test-log=/dev/null
+--test-machine-log=/dev/null --test-option=--hide-successes` from desktop `core/`, and live
+`service run` through `cabal test hostbootstrap-core:test:hostbootstrap-core-test -j4
+--test-show-details=direct --test-log=/dev/null --test-machine-log=/dev/null
+--test-options="--pattern CLISpec --hide-successes"` from guest `core/` ; pass ;
+covers b9f5eeaec43fda424b95467595e31fd89b4ee535512d818280dc88bc3378bd91
 **Evidence covers**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Activation.hs` `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 
 > **Purpose**: Make a project's long-running workload a service variant, selected by a signed activation and
@@ -1135,6 +1136,37 @@ On 2026-12-03, after `selectActivationPlacementKernel` moved into `HostBootstrap
 `cabal test all` from `core/` and from `demo/` (the demo's own 178 tests plus the core suite), `check_code` clean, and
 `test_all` at 100% coverage. The live leg passed in a container from the published cpu base: `CLISpec` 141 of 141.
 The `**Gate evidence**` row carries the new `**Evidence covers**` digest.
+
+#### Remaining Work
+
+None.
+
+### Sprint 22.21: Refresh service evidence for the migrated command path [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Refresh this phase's declared gate evidence after Sprint 18.20b migrated the covered command entry
+and Sprint 21.6 changed the covered role admission path.
+
+#### Deliverables
+
+- Run the complete declared gate and measure the covered paths.
+
+#### Validation
+
+On 2026-12-06 the live `service run` leg passed on the dedicated x86_64 Ubuntu 24.04.5 LTS
+linux-cpu guest with Linux 6.8.0-151-generic, GHC 9.12.4, and Cabal 3.16.1.0. All 1,253
+repository files in the validation copy matched the desktop checkout byte for byte. The guest had no NVIDIA driver marker,
+device, or `nvidia-smi` device report. `cabal test hostbootstrap-core:test:hostbootstrap-core-test
+--test-options="--pattern CLISpec --hide-successes"` from `core/` passed all 144 cases in 17.85
+seconds. The service command verified the installed signed activation, dispatched its `accelerator`
+handler, and reported `role exit: turned at Serve`. The desktop `cabal test all` run from `core/`
+passed all 5,965 tests in 2,337.04 seconds. The six covered files have the digest in the gate row.
 
 #### Remaining Work
 

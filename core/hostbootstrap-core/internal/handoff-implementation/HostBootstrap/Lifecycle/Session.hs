@@ -49,6 +49,7 @@ module HostBootstrap.Lifecycle.Session (
     AcquisitionJournal,
     acquisitionJournalStableScope,
     acquisitionJournalSnapshotDigest,
+    acquisitionJournalMigratedRevision,
     acquisitionJournalRunLease,
     acquisitionJournalBrokerGeneration,
     acquisitionJournalRecordVersion,
@@ -56,6 +57,7 @@ module HostBootstrap.Lifecycle.Session (
     validateAcquisitionJournalBindingKernel,
     withAcquisitionJournalPhase,
     openAcquisitionJournalKernel,
+    openMigratedAcquisitionJournalKernel,
 
     -- * Same-broker frame cursors
     LifecycleCursor,
@@ -84,9 +86,14 @@ module HostBootstrap.Lifecycle.Session (
     openProjectJournal,
     readProjectJournalState,
     beginClosingProject,
+    VerifiedClosingProject,
+    beginClosingAfterSessionsKernel,
+    verifyClosingProjectEpochKernel,
+    settleHarnessClosingJournalKernel,
     recordClosedProject,
     productionProjectCloseTargetKernel,
     reopenClosedProductionJournalKernel,
+    reopenClosedHarnessJournalKernel,
 
     -- * Completeness proofs
     VerifiedAllSessionsClosed,
@@ -107,10 +114,15 @@ module HostBootstrap.Lifecycle.Session (
     -- * Rooted frame session rows
     rootedFrameSessionKeyKernel,
     rootedDirectFrameSessionKeyKernel,
+    MigrationFrameAttempt,
+    migrationFrameAttemptNumber,
+    readMigrationFrameAttemptKernel,
+    advanceMigrationFrameAttemptKernel,
     openRootedFrameSessionRecordKernel,
     attachRootedFrameSessionRecordKernel,
     cancelOpenedRootedFrameSessionRecordKernel,
     rootedSettlementKeyKernel,
+    rootedSettlementKeysKernel,
     publishRootedSettlementRowKernel,
 
     -- * Fences
@@ -143,6 +155,7 @@ module HostBootstrap.Lifecycle.Session (
     acknowledgeOutcome,
     recordRootOperationOutcome,
     readRootOperationOutcome,
+    publishLegacyRootReleaseKernel,
     validatePreparedGateForSettlementKernel,
     withOperationAdvance,
 
@@ -175,6 +188,9 @@ module HostBootstrap.Lifecycle.Session (
     manifestSessions,
     manifestOperationCount,
     verifySessionManifest,
+    RecoveredSessionGenerations,
+    withVerifiedRecoveredSessionGenerationsKernel,
+    publishRecoveredSessionGenerationsKernel,
     verifyNoUnknownSessionOperations,
     UnresolvedOperation,
     unresolvedOperationFields,
@@ -183,9 +199,14 @@ module HostBootstrap.Lifecycle.Session (
     describeUnresolvedRefusal,
     RecoveryVerdict (..),
     recordRecoveryObservation,
+    reconcileAbandonedRootedReleaseKernel,
+    prepareMigrationRootReleaseKernel,
     readManifestOperationPhase,
+    readAbandonedRootedReleaseCoordinatesKernel,
+    readLegacyRootedTerminalAttemptKernel,
     readCommittedResourceDispositions,
     sourceSessionCommitment,
+    sourceSessionCommitmentFromManifestKernel,
 
     -- * The recorded-session interpreter
     RecoveredOperation (..),
@@ -221,7 +242,9 @@ module HostBootstrap.Lifecycle.Session (
 import Control.Monad (foldM, void)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
+import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Char8 as ByteStringChar8
+import qualified Data.ByteString.Lazy as LazyByteString
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
@@ -254,7 +277,7 @@ import HostBootstrap.Authority.Kernel (
     reserveCommandInvocationKernel,
     validateAllocatedBrokerEpochKernel,
  )
-import HostBootstrap.Digest (sha256Hex)
+import HostBootstrap.Digest (frameWire, sha256Hex)
 import HostBootstrap.Lifecycle.Execution (
     StepExecution,
     stepExecutionOperationKey,
@@ -293,13 +316,16 @@ import HostBootstrap.Lifecycle.Prepared.Internal (
     preparedGateEffect,
  )
 import HostBootstrap.Lifecycle.ResourceRecord (
+    AbandonedRootedRelease (..),
     RehydratedOwnershipReceipt,
     RehydratedReleasedTombstone,
     RehydratedResourceHandle,
     RehydratedResourceSet,
     VerifiedResourceRecordSet,
     foldRehydratedResourceSetKernel,
+    persistAbandonedRootedReleaseKernel,
     rehydrateResourceRecordSetKernel,
+    verifyRecoveredResourceReleaseKernel,
  )
 import HostBootstrap.Lifecycle.Transaction (
     TransactionError (..),
@@ -308,6 +334,7 @@ import HostBootstrap.Lifecycle.Transaction (
     TransactionTarget,
     TxnKind (..),
     ensureTransactionCoordinator,
+    harnessInvocationClosingTarget,
     operationTransactionTarget,
     projectTransactionTarget,
     readTransactionRecord,
@@ -458,6 +485,13 @@ acquisitionJournalSnapshotDigest :: AcquisitionJournal scope planId brokerGenera
 acquisitionJournalSnapshotDigest (AcquisitionJournal _ _ _ _ binding _) =
     acquisitionBindingSnapshotDigest binding
 
+-- | Supply the lineage only for the acquisition address opened for a migrated revision.
+acquisitionJournalMigratedRevision :: AcquisitionJournal scope planId brokerGeneration -> Maybe Text
+acquisitionJournalMigratedRevision (AcquisitionJournal _ _ key _ binding _)
+    | "acquisition-migration." `Text.isPrefixOf` recordKeyText key =
+        Just (acquisitionBindingSnapshotDigest binding)
+    | otherwise = Nothing
+
 -- | Stable run identity retained from the exact bound run lease.
 acquisitionJournalRunLease :: AcquisitionJournal scope planId brokerGeneration -> Text
 acquisitionJournalRunLease (AcquisitionJournal _ _ _ _ binding _) =
@@ -598,14 +632,16 @@ recordIdentity = recordNameIdentity
 
 recordIdentities :: Text -> [RecordKey] -> Either SessionError [Text]
 recordIdentities prefix keys =
-    traverse
-        decode
-        [Text.drop (Text.length prefix) raw | raw <- map recordKeyText keys, prefix `Text.isPrefixOf` raw]
+    traverse decode (recordIdentityComponents prefix keys)
   where
     decode encoded = do
         let identity = recordIdentity encoded
         canonical <- recordName identity
         if canonical == encoded then Right identity else Left (SessionRecordCorrupt "record identity")
+
+recordIdentityComponents :: Text -> [RecordKey] -> [Text]
+recordIdentityComponents prefix keys =
+    [suffix | key <- keys, Just suffix <- [Text.stripPrefix prefix (recordKeyText key)]]
 
 transactionFailure :: TransactionError -> SessionError
 transactionFailure failure = case failure of
@@ -647,13 +683,34 @@ openAcquisitionJournalKernel ::
     (forall liveSession. ProtectedSession liveSession -> IO (Either SessionError ())) ->
     AcquisitionBindingCoordinates ->
     IO (Either SessionError (AcquisitionJournal scope planId brokerGeneration))
-openAcquisitionJournalKernel admission store session validateLive expected =
+openAcquisitionJournalKernel = openAcquisitionJournalAt acquisitionKey
+
+-- | A migrated revision has its own acquisition address under the same broker.
+-- The ordinary address remains the immutable origin for the superseded plan.
+openMigratedAcquisitionJournalKernel ::
+    AcquisitionJournalAdmission ->
+    ProtectedStore ->
+    ProtectedSession session ->
+    (forall liveSession. ProtectedSession liveSession -> IO (Either SessionError ())) ->
+    AcquisitionBindingCoordinates ->
+    IO (Either SessionError (AcquisitionJournal scope planId brokerGeneration))
+openMigratedAcquisitionJournalKernel = openAcquisitionJournalAt migratedAcquisitionKey
+
+openAcquisitionJournalAt ::
+    (AcquisitionBindingCoordinates -> Either SessionError RecordKey) ->
+    AcquisitionJournalAdmission ->
+    ProtectedStore ->
+    ProtectedSession session ->
+    (forall liveSession. ProtectedSession liveSession -> IO (Either SessionError ())) ->
+    AcquisitionBindingCoordinates ->
+    IO (Either SessionError (AcquisitionJournal scope planId brokerGeneration))
+openAcquisitionJournalAt selectKey admission store session validateLive expected =
     case consumeAcquisitionJournalAdmissionKernel admission of
         ()
             | not (validAcquisitionBinding expected) -> invalid "binding"
             | expectedStore /= actualStore -> mismatch "protected store" expectedStore actualStore
             | expectedStore /= actualSessionStore -> mismatch "protected session store" expectedStore actualSessionStore
-            | otherwise -> either (pure . Left) openKey (acquisitionKey expected)
+            | otherwise -> either (pure . Left) openKey (selectKey expected)
   where
     expectedStore = acquisitionBindingStore expected
     actualStore = protectedStoreIdentityText (protectedStoreIdentity store)
@@ -705,6 +762,15 @@ acquisitionKey binding = do
                 recordTupleSeparator
                 (fields <> [showWord (acquisitionBindingBrokerEpoch binding)])
         )
+
+migratedAcquisitionKey :: AcquisitionBindingCoordinates -> Either SessionError RecordKey
+migratedAcquisitionKey binding = keyFor $
+    "acquisition-migration." <> sha256Hex (encodeFields
+        [ acquisitionBindingProject binding
+        , acquisitionBindingRun binding
+        , showWord (acquisitionBindingBrokerEpoch binding)
+        , acquisitionBindingSnapshotDigest binding
+        ])
 
 encodeAcquisitionRecord :: AcquisitionBindingCoordinates -> LifecyclePhase phase -> ByteString
 encodeAcquisitionRecord binding phase =
@@ -2130,6 +2196,86 @@ beginClosingProject session planDigest epoch (ProjectPermit _ presented)
                                             ]
                                     pure (ClosingProjectPermit <$> advanced)
 
+{- | The checked Closing journal for one plan inside its current protected
+entry. Even a second entry for the same store must read its own proof.
+-}
+type role VerifiedClosingProject nominal nominal nominal
+
+data VerifiedClosingProject session scope planId = VerifiedClosingProject Text Word64
+
+{- | The Harness owner's opening transition locks the exact journal and its invocation
+row in one coordinator entry. The caller supplies the verified initial invocation
+row and the package-private Mode capability.
+-}
+beginClosingAfterSessionsKernel ::
+    AcquisitionJournalAdmission ->
+    ProtectedSession session ->
+    VerifiedAllSessionsClosed scope planId ->
+    RecordKey ->
+    Maybe ProtectedRecord ->
+    IO (Either SessionError (VerifiedClosingProject session scope planId))
+beginClosingAfterSessionsKernel admission session proof invocation initial =
+    consumeAcquisitionJournalAdmissionKernel admission `seq` do
+        fresh <- verifyAllSessionsClosed session plan
+        case fresh of
+            Left failure -> pure (Left failure)
+            Right current
+                | allSessionsClosedCount current /= allSessionsClosedCount proof ->
+                    pure (Left (SessionRecordCorrupt "the closed session set changed before project closing"))
+                | otherwise -> begin
+  where
+    plan = allSessionsClosedPlanDigest proof
+    begin = case projectKey plan of
+        Left failure -> pure (Left failure)
+        Right key -> do
+            coordinated <- ensureCoordinator session plan
+            case coordinated of
+                Left failure -> pure (Left failure)
+                Right permit -> do
+                    observed <- readTransactionRecord session key
+                    case observed of
+                        Left failure -> pure (Left (transactionFailure failure))
+                        Right Nothing -> pure (Left (SessionProjectMissing plan))
+                        Right (Just row) -> case decodeJournalState (transactionRecordPayload row) of
+                            Just OpenProject -> do
+                                let epoch = transactionPermitVersion permit
+                                    journal = projectTransactionTarget key (Just row) (encodeJournalState (ClosingProject epoch))
+                                    disposition = harnessInvocationClosingTarget invocation initial epoch
+                                result <- runTransaction session plan permit TxnBeginHarnessClose [journal, disposition]
+                                pure (VerifiedClosingProject plan epoch <$ result)
+                            Just (ClosingProject _) -> pure (Left (SessionProjectClosing plan))
+                            Just ClosedProject -> pure (Left (SessionProjectClosed plan))
+                            Nothing -> pure (Left (SessionRecordCorrupt "project journal"))
+
+verifyClosingProjectEpochKernel ::
+    ProtectedSession session ->
+    Text ->
+    VerifiedClosingProject session scope planId ->
+    IO (Either SessionError Word64)
+verifyClosingProjectEpochKernel session expectedPlan (VerifiedClosingProject plan epoch)
+    | expectedPlan /= plan = pure (Left (SessionRecoveryPlanMismatch expectedPlan plan))
+    | otherwise = do
+        observed <- readClosingProjectEpoch session plan
+        pure $ do
+            current <- observed
+            if current == epoch
+                then Right epoch
+                else Left (SessionProjectClosing plan)
+
+readClosingProjectEpoch :: ProtectedSession session -> Text -> IO (Either SessionError Word64)
+readClosingProjectEpoch session plan = case projectKey plan of
+    Left failure -> pure (Left failure)
+    Right key -> do
+        observed <- readTransactionRecord session key
+        pure $ case observed of
+            Left failure -> Left (transactionFailure failure)
+            Right Nothing -> Left (SessionProjectMissing plan)
+            Right (Just record) -> case decodeJournalState (transactionRecordPayload record) of
+                Just (ClosingProject epoch) -> Right epoch
+                Just ClosedProject -> Left (SessionProjectClosed plan)
+                Just OpenProject -> Left (SessionRecordCorrupt "project is not closing")
+                Nothing -> Left (SessionRecordCorrupt "project journal")
+
 {- | Record the terminal @ClosedProject@ state, only from the exact Closing
 epoch that authorized it. An Open journal cannot jump straight to Closed.
 -}
@@ -2174,6 +2320,34 @@ recordClosedProject session planDigest epoch (ClosingProjectPermit presented) =
                                             ]
                                     pure (ClosedProjectPermit <$> advanced)
 
+{- | Finish the exact epoch already persisted by the Harness owner. A legacy
+Closing invocation may still have an Open journal. It must prove the complete
+set closed before moving the same retained epoch into the journal.
+-}
+settleHarnessClosingJournalKernel ::
+    AcquisitionJournalAdmission ->
+    ProtectedSession session ->
+    Text ->
+    Word64 ->
+    IO (Either SessionError ())
+settleHarnessClosingJournalKernel admission session plan epoch =
+    consumeAcquisitionJournalAdmissionKernel admission `seq` do
+        closed <- verifyAllSessionsClosed session plan
+        case closed of
+            Left failure -> pure (Left failure)
+            Right _ -> do
+                opened <- openProjectJournal session plan
+                case opened of
+                    Right permit -> finish =<< beginClosingProject session plan epoch permit
+                    Left (SessionProjectClosing _) -> do
+                        coordinated <- ensureCoordinator session plan
+                        finish (ClosingProjectPermit <$> coordinated)
+                    Left (SessionProjectClosed _) -> pure (Right ())
+                    Left failure -> pure (Left failure)
+  where
+    finish (Left failure) = pure (Left failure)
+    finish (Right permit) = void <$> recordClosedProject session plan epoch permit
+
 {- | Package-only finalization preparation. The returned target and permit are
 consumed by Mode through the hidden transaction runner while this protected
 entry remains held. Session opening contends on this same coordinator.
@@ -2212,7 +2386,16 @@ The caller has already checked the closed invocation lease and fresh broker.
 Old permits remain stale because the existing coordinator is advanced.
 -}
 reopenClosedProductionJournalKernel :: AcquisitionJournalAdmission -> ProtectedSession session -> Text -> IO (Either SessionError ())
-reopenClosedProductionJournalKernel admission session planDigest =
+reopenClosedProductionJournalKernel = reopenTerminalProjectJournal TxnReopenProductionProject
+
+-- | A freshly bound Harness Up can reuse the canonical digest of an earlier
+-- run. Mode has verified its live lease and the new broker before this call.
+reopenClosedHarnessJournalKernel :: AcquisitionJournalAdmission -> ProtectedSession session -> Text -> IO (Either SessionError ())
+reopenClosedHarnessJournalKernel = reopenTerminalProjectJournal TxnReopenHarnessProject
+
+reopenTerminalProjectJournal ::
+    TxnKind -> AcquisitionJournalAdmission -> ProtectedSession session -> Text -> IO (Either SessionError ())
+reopenTerminalProjectJournal kind admission session planDigest =
     consumeAcquisitionJournalAdmissionKernel admission `seq` case projectKey planDigest of
         Left failure -> pure (Left failure)
         Right key -> do
@@ -2231,7 +2414,7 @@ reopenClosedProductionJournalKernel admission session planDigest =
                                         session
                                         planDigest
                                         permit
-                                        TxnReopenProductionProject
+                                        kind
                                         [projectTransactionTarget key (Just record) (encodeJournalState OpenProject)]
                                 pure (void reopened)
                             Just OpenProject -> pure (Right ())
@@ -2460,6 +2643,57 @@ rootedDirectFrameSessionKeyKernel rootPlanDigest catalogIdentity frame = do
     named <- recordName frame
     keyFor ("rooted-frame-session-direct." <> rootedCoordinateDigest [lineage, catalog, named])
 
+-- | A validated counter belongs to the protected entry that read it.
+-- Advancing it uses that exact predecessor and leaves each frame receipt intact.
+type role MigrationFrameAttempt nominal
+
+data MigrationFrameAttempt session
+    = MigrationFrameAttempt RecordKey (Maybe RecordVersion)
+
+migrationFrameAttemptNumber :: MigrationFrameAttempt session -> Maybe Word64
+migrationFrameAttemptNumber (MigrationFrameAttempt _ version) = recordVersionWord <$> version
+
+readMigrationFrameAttemptKernel ::
+    ProtectedSession session ->
+    Text -> Text -> Text -> Text ->
+    IO (Either SessionError (MigrationFrameAttempt session))
+readMigrationFrameAttemptKernel session lineage catalog frame verb
+    | any Text.null [lineage, catalog, frame] || verb `notElem` ["down", "destroy"] =
+        pure (Left (SessionRecordCorrupt "the migration frame attempt has invalid coordinates"))
+    | otherwise = case keyFor ("migration-frame-attempt." <> sha256Hex coordinates) of
+        Left failure -> pure (Left failure)
+        Right key -> do
+            observed <- readProtectedRecord session key
+            pure $ case observed of
+                Left failure -> Left (SessionStoreFailure failure)
+                Right Nothing -> Right (MigrationFrameAttempt key Nothing)
+                Right (Just row)
+                    | let version = protectedRecordVersion row
+                    , let count = recordVersionWord version
+                    , count > 0 && protectedRecordBytes row == migrationAttemptBytes count ->
+                        Right (MigrationFrameAttempt key (Just version))
+                    | otherwise -> Left (SessionRecordCorrupt "the migration frame attempt is not canonical")
+  where
+    coordinates = ByteString.concat (map (frameWire . TextEncoding.encodeUtf8) [lineage, catalog, frame, verb])
+
+advanceMigrationFrameAttemptKernel ::
+    ProtectedSession session -> MigrationFrameAttempt session -> IO (Either SessionError Word64)
+advanceMigrationFrameAttemptKernel session attempt@(MigrationFrameAttempt key previous)
+    | migrationFrameAttemptNumber attempt == Just maxBound =
+        pure (Left (SessionRecordCorrupt "the migration frame attempt counter is exhausted"))
+    | otherwise = do
+        let next = maybe 1 (+ 1) (migrationFrameAttemptNumber attempt)
+            expectation = maybe ExpectAbsent ExpectVersion previous
+        written <- compareAndSwapProtectedRecord session key expectation (migrationAttemptBytes next)
+        pure $ case written of
+            Left failure -> Left (SessionStoreFailure failure)
+            Right version
+                | recordVersionWord version == next -> Right next
+                | otherwise -> Left (SessionRecordCorrupt "the migration frame attempt version differs")
+
+migrationAttemptBytes :: Word64 -> ByteString
+migrationAttemptBytes = LazyByteString.toStrict . Builder.toLazyByteString . Builder.word64BE
+
 {- | Publish one root-opened rooted frame session row, or converge on it.
 
 The bytes are the caller's exact canonical rendering; this operation supplies
@@ -2587,9 +2821,20 @@ rootedSettlementKeyKernel rootPlanDigest catalogIdentity frame session node ordi
     settled <- recordName node
     at <- recordName (Text.pack (show ordinal))
     keyFor
-        ( "rooted-node-settlement."
+        ( rootedSettlementKeyPrefix
             <> rootedCoordinateDigest [lineage, catalog, named, sessionName, settled, at]
         )
+
+rootedSettlementKeyPrefix :: Text
+rootedSettlementKeyPrefix = "rooted-node-settlement."
+
+-- | Read only the addresses in the rooted settlement journal. The frame
+-- owner verifies each selected row's complete coordinates before replay.
+rootedSettlementKeysKernel :: ProtectedSession session -> IO (Either SessionError [RecordKey])
+rootedSettlementKeysKernel session =
+    fmap (either (Left . SessionStoreFailure) (Right . filter matches)) (listProtectedRecords session)
+  where
+    matches = Text.isPrefixOf rootedSettlementKeyPrefix . recordKeyText
 
 {- | Hash an already-validated rooted coordinate tuple into one bounded key
 component. NUL cannot occur in a record-name component, so the framing is
@@ -3466,12 +3711,12 @@ The two epochs describe this call's fresh rotation. @from@ is the Observed
 epoch after any existing proposal has been settled; @to@ is the epoch the
 prepare gate now demands. Older generations fail the live-epoch comparison.
 -}
-type role OldPermitsFenced nominal nominal
+type role OldPermitsFenced nominal nominal nominal
 
-data OldPermitsFenced scope planId
+data OldPermitsFenced session scope planId
     = OldPermitsFenced Text Word64 Word64 [(Text, Text)]
 
-instance Show (OldPermitsFenced scope planId) where
+instance Show (OldPermitsFenced session scope planId) where
     show (OldPermitsFenced plan from to keys) =
         "OldPermitsFenced "
             <> show plan
@@ -3483,27 +3728,27 @@ instance Show (OldPermitsFenced scope planId) where
             <> show keys
 
 -- | The plan digest this fencing was taken over.
-oldPermitsFencedPlanDigest :: OldPermitsFenced scope planId -> Text
+oldPermitsFencedPlanDigest :: OldPermitsFenced session scope planId -> Text
 oldPermitsFencedPlanDigest (OldPermitsFenced plan _ _ _) = plan
 
 -- | The Observed epoch superseded by this call's fresh rotation.
-oldPermitsFencedFrom :: OldPermitsFenced scope planId -> Word64
+oldPermitsFencedFrom :: OldPermitsFenced session scope planId -> Word64
 oldPermitsFencedFrom (OldPermitsFenced _ from _ _) = from
 
 -- | The epoch the prepare gate now demands.
-oldPermitsFencedTo :: OldPermitsFenced scope planId -> Word64
+oldPermitsFencedTo :: OldPermitsFenced session scope planId -> Word64
 oldPermitsFencedTo (OldPermitsFenced _ _ to _) = to
 
 {- | The exact operation keys that were still able to receive authority under the
 superseded epoch, in sorted order.
 -}
-oldPermitsFencedOperations :: OldPermitsFenced scope planId -> [Text]
+oldPermitsFencedOperations :: OldPermitsFenced session scope planId -> [Text]
 oldPermitsFencedOperations (OldPermitsFenced _ _ _ members) = map snd members
 
 {- | The same set as @(sessionId, operationKey)@ pairs, so an interpreter can
 check that an operation holding authority was fenced under its own session.
 -}
-oldPermitsFencedMembers :: OldPermitsFenced scope planId -> [(Text, Text)]
+oldPermitsFencedMembers :: OldPermitsFenced session scope planId -> [(Text, Text)]
 oldPermitsFencedMembers (OldPermitsFenced _ _ _ members) = members
 
 {- | Fence out every permit the abandoned generation could still be holding.
@@ -3529,7 +3774,7 @@ here and the set the prepare gate would admit cannot drift apart.
 fenceOldPermits ::
     ProtectedSession session ->
     ProjectPermit scope planId ->
-    IO (Either SessionError (OldPermitsFenced scope planId))
+    IO (Either SessionError (OldPermitsFenced session scope planId))
 fenceOldPermits session permit = do
     -- A resumed interrupted rotation reports the last Observed epoch a delayed
     -- permit can still carry, not the proposal that never settled.
@@ -3727,25 +3972,25 @@ a run killed immediately after 'openOperationSession' leaves behind, and a
 manifest that dropped it would let the next admission believe the plan had no
 outstanding session.
 -}
-type role VerifiedSessionManifest nominal nominal
+type role VerifiedSessionManifest nominal nominal nominal
 
-data VerifiedSessionManifest scope planId
+data VerifiedSessionManifest session scope planId
     = VerifiedSessionManifest Text [ManifestSession]
 
-instance Show (VerifiedSessionManifest scope planId) where
+instance Show (VerifiedSessionManifest session scope planId) where
     show (VerifiedSessionManifest plan sessions) =
         "VerifiedSessionManifest " <> show plan <> " " <> show (length sessions)
 
 -- | The plan digest this manifest was taken over.
-manifestPlanDigest :: VerifiedSessionManifest scope planId -> Text
+manifestPlanDigest :: VerifiedSessionManifest session scope planId -> Text
 manifestPlanDigest (VerifiedSessionManifest plan _) = plan
 
 -- | Every session of the plan, in sorted identity order.
-manifestSessions :: VerifiedSessionManifest scope planId -> [ManifestSession]
+manifestSessions :: VerifiedSessionManifest session scope planId -> [ManifestSession]
 manifestSessions (VerifiedSessionManifest _ sessions) = sessions
 
 -- | How many operations the paired complete operation set holds.
-manifestOperationCount :: VerifiedSessionManifest scope planId -> Int
+manifestOperationCount :: VerifiedSessionManifest session scope planId -> Int
 manifestOperationCount = sum . map (length . manifestSessionOperations) . manifestSessions
 
 {- | Read an operation only if it belongs to the current complete manifest.
@@ -3790,24 +4035,48 @@ recordRootOperationOutcome session sess gate permit kind detail
         valid <- validatePreparedGateForSettlementKernel session sess gate permit
         case valid of
             Left failure -> pure (Left failure)
-            Right () -> case rootOperationOutcomeKey (sessionPlanDigest sess) (sessionRecordId sess) (preparedGateOperation gate) of
+            Right () ->
+                publishRootOperationOutcome session (sessionPlanDigest sess) (sessionRecordId sess) (preparedGateOperation gate) kind detail
+
+publishRootOperationOutcome ::
+    ProtectedSession session -> Text -> SessionId -> Text -> Text -> Text -> IO (Either SessionError ())
+publishRootOperationOutcome session plan sid operation kind detail =
+    case rootOperationOutcomeKey plan sid operation of
+        Left failure -> pure (Left failure)
+        Right key -> do
+            let bytes = encodeFields ["v1", kind, detail]
+            written <- compareAndSwapProtectedRecord session key ExpectAbsent bytes
+            case written of
+                Left failure -> pure (Left (SessionStoreFailure failure))
+                Right version
+                    | recordVersionWord version /= 1 -> pure (Left (SessionRecordCorrupt "root operation outcome version"))
+                    | otherwise -> do
+                        observed <- readProtectedRecord session key
+                        pure $ case observed of
+                            Left failure -> Left (SessionStoreFailure failure)
+                            Right (Just record)
+                                | recordVersionWord (protectedRecordVersion record) == 1
+                                , protectedRecordBytes record == bytes ->
+                                    Right ()
+                            _ -> Left (SessionRecordCorrupt "root operation outcome readback")
+
+{- | Restore the detail-free result of a released attempt. The recovery
+entry checks the independent receipt for the session and operation first.
+-}
+publishLegacyRootReleaseKernel ::
+    ProtectedSession session -> Text -> SessionId -> Text -> IO (Either SessionError ())
+publishLegacyRootReleaseKernel session plan sid operation = do
+    phase <- readManifestOperationPhase session plan sid operation
+    case phase of
+        Right (Just "Released") -> do
+            prior <- readRootOperationOutcome session plan sid operation
+            case prior of
                 Left failure -> pure (Left failure)
-                Right key -> do
-                    let bytes = encodeFields ["v1", kind, detail]
-                    written <- compareAndSwapProtectedRecord session key ExpectAbsent bytes
-                    case written of
-                        Left failure -> pure (Left (SessionStoreFailure failure))
-                        Right version
-                            | recordVersionWord version /= 1 -> pure (Left (SessionRecordCorrupt "root operation outcome version"))
-                            | otherwise -> do
-                                observed <- readProtectedRecord session key
-                                pure $ case observed of
-                                    Left failure -> Left (SessionStoreFailure failure)
-                                    Right (Just record)
-                                        | recordVersionWord (protectedRecordVersion record) == 1
-                                        , protectedRecordBytes record == bytes ->
-                                            Right ()
-                                    _ -> Left (SessionRecordCorrupt "root operation outcome readback")
+                Right Nothing -> publishRootOperationOutcome session plan sid operation "released" ""
+                Right (Just ("released", "")) -> pure (Right ())
+                Right _ -> pure (Left (SessionRecordCorrupt "legacy root release outcome conflicts"))
+        Left failure -> pure (Left failure)
+        Right _ -> pure (Left (SessionRecordCorrupt "legacy root release has no acknowledged operation"))
 
 {- | Read a root outcome only when its paired operation has the matching
 acknowledged phase. A detail row on its own never proves settlement.
@@ -3974,6 +4243,123 @@ recordRecoveryObservation session (UnresolvedOperation planDigest sid operation 
                         ]
                 pure (() <$ written)
 
+{- | Commit an exact rooted reverse checkpoint to its old operation and resource.
+The private checkpoint reader joins the original generation, journal session,
+and operation fence to the durable attachment before it returns a transition.
+The current allocated broker and exclusive protected entry guard both writes.
+-}
+reconcileAbandonedRootedReleaseKernel ::
+    ProtectedSession session ->
+    BrokerEpoch brokerGeneration ->
+    UnresolvedOperation ->
+    (Word64 -> Word64 -> IO (Either SessionError (Maybe (AbandonedRootedRelease session)))) ->
+    IO (Either SessionError ())
+reconcileAbandonedRootedReleaseKernel session epoch operation checkpoint = do
+    prepared <- prepareRecordedRootRelease (<) session epoch operation checkpoint
+    either (pure . Left) (maybe (pure (Right ())) id) prepared
+
+-- | Recover an exact checkpoint held by a still-active Production migration
+-- reverse intent under its own allocated broker.
+prepareMigrationRootReleaseKernel ::
+    ProtectedSession session ->
+    BrokerEpoch brokerGeneration ->
+    UnresolvedOperation ->
+    (Word64 -> Word64 -> IO (Either SessionError (Maybe (AbandonedRootedRelease session)))) ->
+    IO (Either SessionError (Maybe (IO (Either SessionError ()))))
+prepareMigrationRootReleaseKernel =
+    prepareRecordedRootRelease (==)
+
+prepareRecordedRootRelease ::
+    (Word64 -> Word64 -> Bool) ->
+    ProtectedSession session ->
+    BrokerEpoch brokerGeneration ->
+    UnresolvedOperation ->
+    (Word64 -> Word64 -> IO (Either SessionError (Maybe (AbandonedRootedRelease session)))) ->
+    IO (Either SessionError (Maybe (IO (Either SessionError ()))))
+prepareRecordedRootRelease generationMatches session epoch (UnresolvedOperation plan sid operation phase version payload) readCheckpoint = do
+    live <- validateAllocatedBrokerEpochKernel session epoch
+    case live of
+        Left failure -> pure (Left (SessionAuthorityFailure failure))
+        Right () -> case decodeFields payload of
+            ["EffectOutcomeUnknown", recordedSession, rawFence, "1"]
+                | phase == "EffectOutcomeUnknown"
+                , recordedSession == sessionIdText sid
+                , Just fence <- readPositiveWord rawFence
+                , rawFence == showWord fence -> checkSession fence
+            _ -> pure (Right Nothing)
+  where
+    checkSession fence = do
+        observed <- readSessionRecord session plan sid
+        case observed of
+            Left failure -> pure (Left failure)
+            Right (Just (_, state))
+                | sessionRecordIsOpen state
+                , Just generation <- readPositiveWord (sessionRecordMarker state)
+                , generationMatches generation (brokerEpochWord epoch) -> do
+                    members <- sessionOperationNames session plan sid state
+                    case members of
+                        Left failure -> pure (Left failure)
+                        Right names | operation `elem` names -> selectCheckpoint generation fence
+                        Right _ -> pure (Left (SessionOperationUnregistered operation))
+            Right _ -> pure (Left (SessionNotOpen sid))
+
+    selectCheckpoint generation fence = do
+        selected <- readCheckpoint generation fence
+        case selected of
+            Left failure -> pure (Left failure)
+            Right Nothing -> pure (Right Nothing)
+            Right (Just proof)
+                | (abandonedReleasePlan proof, abandonedReleaseSession proof, abandonedReleaseOperation proof, abandonedReleaseGeneration proof, abandonedReleaseFence proof)
+                    /= (plan, sessionIdText sid, operation, generation, fence) ->
+                    pure (Left (SessionPreparedGateMismatch "abandoned rooted release coordinates"))
+                | otherwise -> do
+                    let frame = abandonedReleaseFrame proof
+                        predecessor = abandonedReleasePredecessor proof
+                        successor = abandonedReleaseSuccessor proof
+                    current <- currentFenceAtDigest session plan
+                    case current of
+                        Left failure -> pure (Left failure)
+                        Right (FenceEpoch currentFenceWord)
+                            | currentFenceWord < fence -> pure (Left (SessionFenceSuperseded fence currentFenceWord))
+                            | otherwise -> case verifyRecoveredResourceReleaseKernel plan frame operation predecessor successor of
+                                Left failure -> pure (Left (SessionRecordCorrupt failure))
+                                Right () -> pure (Right (Just (reconcile fence proof)))
+
+    reconcile fence proof = case operationKeyFor plan sid operation of
+        Left failure -> pure (Left failure)
+        Right key -> do
+            state <- readProjectJournalState session plan
+            case state of
+                Left failure -> pure (Left failure)
+                Right ClosedProject -> pure (Left (SessionProjectClosed plan))
+                Right ClosingProject{} -> pure (Left (SessionProjectClosing plan))
+                Right OpenProject -> commit key fence proof
+
+    commit key fence proof = do
+        current <- ensureCoordinator session plan
+        case current of
+            Left failure -> pure (Left failure)
+            Right permit -> do
+                observed <- readTransactionRecord session key
+                case observed of
+                    Left failure -> pure (Left (transactionFailure failure))
+                    Right Nothing -> pure (Left (SessionOperationUnregistered operation))
+                    Right (Just record)
+                        | transactionVersionOf record /= version ->
+                            pure (Left (SessionStaleJournalVersion version (transactionVersionOf record)))
+                        | transactionRecordPayload record /= payload ->
+                            pure (Left (SessionPreparedGateMismatch "rooted release operation bytes"))
+                        | otherwise -> do
+                            persisted <- persistAbandonedRootedReleaseKernel session proof
+                            case persisted of
+                                Left failure -> pure (Left (SessionRecordCorrupt failure))
+                                Right () ->
+                                    fmap (fmap (const ())) $
+                                        runTransaction session plan permit TxnAcknowledgeOutcome
+                                            [operationTransactionTarget key (Just record) (released fence)]
+
+    released fence = encodeFields ["Released", sessionIdText sid, showWord fence, "1"]
+
 {- | Enumerate unresolved records without changing the store or treating an
 unrecognised spelling as an observed result.
 -}
@@ -4022,15 +4408,23 @@ sourceSessionCommitment :: ProtectedSession session -> Text -> Word64 -> IO (Eit
 sourceSessionCommitment _ _ 0 = pure (Left (SessionRecordCorrupt "source session generation is invalid"))
 sourceSessionCommitment session planDigest sourceGeneration = do
     observed <- verifySessionManifest session planDigest
-    case observed of
-        Left failure -> pure (Left failure)
-        Right manifest -> do
-            rows <- traverse sourceRow (manifestSessions manifest)
-            pure $ do
-                selected <- sequence rows
-                let present = [row | Just row <- selected]
-                    fields = ["root-source-sessions-v1", planDigest, showWord sourceGeneration, Text.pack (show (length present))] <> concat present
-                Right (length present, sha256Hex (encodeFields fields))
+    either (pure . Left) (sourceSessionCommitmentFromManifestKernel session sourceGeneration) observed
+
+-- | Commit only the source members of an already paired manifest.
+sourceSessionCommitmentFromManifestKernel ::
+    ProtectedSession session ->
+    Word64 ->
+    VerifiedSessionManifest session scope planId ->
+    IO (Either SessionError (Int, Text))
+sourceSessionCommitmentFromManifestKernel _ 0 _ =
+    pure (Left (SessionRecordCorrupt "source session generation is invalid"))
+sourceSessionCommitmentFromManifestKernel session sourceGeneration (VerifiedSessionManifest planDigest members) = do
+    rows <- traverse sourceRow members
+    pure $ do
+        selected <- sequence rows
+        let present = [row | Just row <- selected]
+            fields = ["root-source-sessions-v1", planDigest, showWord sourceGeneration, Text.pack (show (length present))] <> concat present
+        Right (length present, sha256Hex (encodeFields fields))
   where
     sourceRow member = case manifestSessionGeneration member of
         Nothing -> pure (Left (SessionRecordCorrupt "session generation is invalid"))
@@ -4094,28 +4488,267 @@ verifySessionManifest ::
     ProtectedSession session ->
     -- | plan digest
     Text ->
-    IO (Either SessionError (VerifiedSessionManifest scope planId))
+    IO (Either SessionError (VerifiedSessionManifest session scope planId))
 verifySessionManifest session planDigest = case sessionKeyPrefixFor planDigest of
     Left failure -> pure (Left failure)
-    Right prefix -> do
+    Right _ -> do
         coordinator <- ensureCoordinator session planDigest
-        case coordinator of
+        either (pure . Left) (const (readSessionManifestKernel session planDigest)) coordinator
+
+readSessionManifestKernel ::
+    ProtectedSession session -> Text -> IO (Either SessionError (VerifiedSessionManifest session scope planId))
+readSessionManifestKernel session planDigest = case sessionKeyPrefixFor planDigest of
+    Left failure -> pure (Left failure)
+    Right prefix -> do
+        listed <- listProtectedRecords session
+        case listed of
+            Left failure -> pure (Left (SessionStoreFailure failure))
+            Right keys
+                | Just repeated <- firstDuplicate (sort (map recordIdentity (recordIdentityComponents prefix keys))) ->
+                    pure (Left (SessionManifestDuplicateSession (SessionId repeated)))
+                | otherwise -> case recordIdentities prefix keys of
+                    Left failure -> pure (Left failure)
+                    Right identities -> do
+                        enumerated <- enumerateOperationRecords session planDigest
+                        case enumerated of
+                            Left failure -> pure (Left failure)
+                            Right records ->
+                                pairEnumeratedSets session planDigest (sort identities) records
+
+{- | Observe only the operation coordinates the rooted release checkpoint can
+   match. This preflight makes no project, session, or coordinator write.
+-}
+readAbandonedRootedReleaseCoordinatesKernel ::
+    ProtectedSession session ->
+    Text ->
+    IO (Either SessionError [(SessionId, Text, Word64, Word64)])
+readAbandonedRootedReleaseCoordinatesKernel protected plan = do
+    observed <- readSessionManifestKernel protected plan
+    case observed of
+        Left failure -> pure (Left failure)
+        Right manifest -> do
+            members <- traverse readMember (manifestSessions manifest)
+            pure (concat <$> sequence members)
+  where
+    readMember member = case manifestSessionGeneration member of
+        Nothing -> pure (Right [])
+        Just generation -> do
+            rows <- traverse (readOperation (manifestSessionId member) generation) (manifestSessionOperations member)
+            pure (concat <$> sequence rows)
+    readOperation sid generation operation = case operationKeyFor plan sid operation of
+        Left failure -> pure (Left failure)
+        Right key -> do
+            observed <- readTransactionRecord protected key
+            pure $ case observed of
+                Left failure -> Left (transactionFailure failure)
+                Right Nothing -> Left (SessionManifestOrphanOperation operation (sessionIdText sid))
+                Right (Just record) -> case decodeFields (transactionRecordPayload record) of
+                    ["EffectOutcomeUnknown", owner, rawFence, "1"]
+                        | owner == sessionIdText sid
+                        , Just fence <- readWord rawFence
+                        , fence > 0 ->
+                            Right [(sid, operation, generation, fence)]
+                    _ -> Right []
+
+{- | Observe the one terminal operation belonging to this rooted coordinate.
+   Read-only preflight can observe an open session which already settled its
+   operation. Publication also requires the exact source session to be closed.
+-}
+readLegacyRootedTerminalAttemptKernel ::
+    ProtectedSession session ->
+    Bool -> Text -> Text -> Text ->
+    IO (Either SessionError (SessionId, Word64, Word64, Word64))
+readLegacyRootedTerminalAttemptKernel protected requireClosed plan rootedToken operation = do
+    observed <- readSessionManifestKernel protected plan
+    case observed of
+        Left failure -> pure (Left failure)
+        Right manifest ->
+            case [member | member <- manifestSessions manifest, belongs member] of
+                [member]
+                    | not requireClosed || not (manifestSessionIsOpen member)
+                    , Just generation <- manifestSessionGeneration member
+                    , generation > 0 ->
+                        readTerminal member generation
+                _ -> pure (Left unattributed)
+  where
+    belongs member =
+        prefix `Text.isPrefixOf` sessionIdText (manifestSessionId member)
+            && operation `elem` manifestSessionOperations member
+    prefix = rootedToken <> "-f"
+    unattributed = SessionRecordCorrupt "the legacy rooted settlement has no unique closed terminal attempt"
+
+    readTerminal member generation = case operationKeyFor plan sid operation of
+        Left failure -> pure (Left failure)
+        Right key -> do
+            observed <- readTransactionRecord protected key
+            closed <- readSessionRecord protected plan sid
+            pure $ do
+                row <- either (Left . transactionFailure) Right observed >>= maybe (Left unattributed) Right
+                (closedRow, _) <- closed >>= maybe (Left unattributed) Right
+                case decodeFields (transactionRecordPayload row) of
+                    ["StepObservedTerminal", owner, rawFence, rawAttempt]
+                        | owner == sessionIdText sid
+                        , owner == prefix <> rawFence
+                        , Just fence <- readWord rawFence
+                        , fence > 0
+                        , Just attempt <- readWord rawAttempt
+                        , attempt > 0
+                        , Just closedStamp <- transactionRecordStamp closedRow
+                        , Just stamp <- transactionRecordStamp row
+                        , stamp > 0
+                        , if manifestSessionIsOpen member then closedStamp > 0 else closedStamp > stamp
+                        , transactionRecordPayload row == encodeFields ["StepObservedTerminal", owner, rawFence, rawAttempt] ->
+                            Right (sid, generation, fence, stamp)
+                    _ -> Left unattributed
+      where
+        sid = manifestSessionId member
+
+-- Each replacement comes from the exact receipt and acknowledged operation
+-- independently held in the same protected entry.
+type role RecoveredSessionGenerations nominal nominal nominal
+
+data RecoveredSessionGenerations session scope planId =
+    RecoveredSessionGenerations Text [ClosedLegacySession]
+
+data ClosedLegacySession =
+    ClosedLegacySession
+        RecordKey TransactionRecord
+        RecordKey TransactionRecord
+        RecordKey ProtectedRecord
+        ByteString
+
+{- | Attribute the old closed recovery marker only to the exact reverse
+   invocation that registered its one terminal operation.
+
+   The caller supplies source and target coordinates from the checked durable
+   reverse intent. Neither the current broker nor a guessed generation may
+   substitute for the generation recorded by the earlier session receipt.
+-}
+withVerifiedRecoveredSessionGenerationsKernel ::
+    ProtectedSession session ->
+    Text -> Text -> Text -> Word64 -> [(Word64, Text)] ->
+    ( VerifiedSessionManifest session scope planId ->
+      RecoveredSessionGenerations session scope planId ->
+      IO (Either SessionError result)
+    ) ->
+    IO (Either SessionError result)
+withVerifiedRecoveredSessionGenerationsKernel protected project store plan source targets use
+    | store /= protectedStoreIdentityText (sessionStoreIdentity protected) =
+        pure (Left (corrupt "protected store differs"))
+    | otherwise = do
+        observed <- readSessionManifestKernel protected plan
+        case observed of
             Left failure -> pure (Left failure)
-            Right _ -> do
-                listed <- listProtectedRecords session
-                case listed of
-                    Left failure -> pure (Left (SessionStoreFailure failure))
-                    Right keys -> case recordIdentities prefix keys of
-                        Left failure -> pure (Left failure)
-                        Right identities -> case firstDuplicate (sort identities) of
-                            Just repeated ->
-                                pure (Left (SessionManifestDuplicateSession (SessionId repeated)))
-                            Nothing -> do
-                                enumerated <- enumerateOperationRecords session planDigest
-                                case enumerated of
-                                    Left failure -> pure (Left failure)
-                                    Right records ->
-                                        pairEnumeratedSets session planDigest (sort identities) records
+            Right (VerifiedSessionManifest _ members) -> do
+                resolved <- traverse attribute members
+                case sequence resolved of
+                    Left failure -> pure (Left failure)
+                    Right pairs ->
+                        use (VerifiedSessionManifest plan (map fst pairs))
+                            (RecoveredSessionGenerations plan [row | (_, Just row) <- pairs])
+  where
+    corrupt reason = SessionRecordCorrupt ("legacy recovered session: " <> reason)
+
+    attribute member = case manifestSessionGeneration member of
+        Just _ -> pure (Right (member, Nothing))
+        Nothing
+            | manifestSessionIsOpen member -> pure (Left (corrupt "the session is open"))
+            | [operation] <- manifestSessionOperations member -> resolve member operation
+            | otherwise -> pure (Left (corrupt "the session has no unique terminal operation"))
+
+    resolve member operation =
+        case (sessionKey plan sid, operationKeyFor plan sid operation, receiptCoordinates sid operation) of
+            (Right key, Right opKey, Right (receiptKey, namedSession, namedOperation)) -> do
+                sessionRow <- readSessionRecord protected plan sid
+                operationRow <- readTransactionRecord protected opKey
+                receipt <- readProtectedRecord protected receiptKey
+                pure $ do
+                    (row, _) <- sessionRow >>= maybe (Left (SessionManifestMissingRecord sid)) Right
+                    recorded <- either (Left . transactionFailure) Right operationRow
+                        >>= maybe (Left (SessionManifestOrphanOperation operation (sessionIdText sid))) Right
+                    witness <- either (Left . SessionStoreFailure) Right receipt
+                        >>= maybe (Left (corrupt "the exact session receipt is absent")) Right
+                    let legacy = encodeSessionRecord False "recovered" [operation]
+                        rawOperation = transactionRecordPayload recorded
+                        expected generation verb =
+                            encodeFields ["v1", project, store, plan, showWord source, showWord generation, verb, namedSession, namedOperation]
+                        proven =
+                            [ generation
+                            | (generation, verb) <- targets
+                            , source > 0 && generation > source
+                            , verb == "down" || verb == "destroy"
+                            , protectedRecordBytes witness == expected generation verb
+                            ]
+                    case (decodeFields rawOperation, proven) of
+                        ([phase, owner, fence, attempt], [generation])
+                            | recordVersionWord (protectedRecordVersion witness) == 1
+                            , transactionRecordPayload row == legacy
+                            , Just closedStamp <- transactionRecordStamp row
+                            , Just operationStamp <- transactionRecordStamp recorded
+                            , closedStamp > operationStamp && operationStamp > 0
+                            , recordVersionWord (transactionRecordVersion row) > 1
+                            , phase `elem` ["Released", "ObservedForeign", "StepObservedTerminal"]
+                            , owner == sessionIdText sid
+                            , maybe False (> 0) (readWord fence)
+                            , maybe False (> 0) (readWord attempt)
+                            , rawOperation == encodeFields [phase, owner, fence, attempt] ->
+                                Right
+                                    ( member {manifestSessionGeneration = Just generation}
+                                    , Just (ClosedLegacySession key row opKey recorded receiptKey witness (encodeSessionRecord False (showWord generation) [operation]))
+                                    )
+                        _ -> Left (corrupt "the retained receipt and terminal operation do not attribute this marker")
+            _ -> pure (Left (corrupt "the receipt coordinates are invalid"))
+      where
+        sid = manifestSessionId member
+
+    receiptCoordinates sid operation = do
+        digest <- recordName plan
+        namedSession <- recordName (sessionIdText sid)
+        namedOperation <- recordName operation
+        key <- keyFor ("reverse-session." <> digest <> recordTupleSeparator <> namedSession)
+        pure (key, namedSession, namedOperation)
+
+-- | Publish the verified numeric successor under the original protected entry.
+publishRecoveredSessionGenerationsKernel ::
+    ProtectedSession session -> RecoveredSessionGenerations session scope planId -> IO (Either SessionError ())
+publishRecoveredSessionGenerationsKernel _ (RecoveredSessionGenerations _ []) = pure (Right ())
+publishRecoveredSessionGenerationsKernel protected (RecoveredSessionGenerations plan changes) = do
+    observed <- traverse verify changes
+    case sequence observed of
+        Left failure -> pure (Left failure)
+        Right _ -> do
+            current <- ensureCoordinator protected plan
+            case current of
+                Left failure -> pure (Left failure)
+                Right permit -> fmap (fmap (const ())) $
+                    foldM publish (Right permit) changes
+  where
+    verify (ClosedLegacySession key sessionRecord opKey operationRecord receiptKey receiptRecord _) = do
+        observedSession <- readTransactionRecord protected key
+        observedOperation <- readTransactionRecord protected opKey
+        observedReceipt <- readProtectedRecord protected receiptKey
+        pure $ do
+            liveSession <- either (Left . transactionFailure) Right observedSession
+            liveOperation <- either (Left . transactionFailure) Right observedOperation
+            liveReceipt <- either (Left . SessionStoreFailure) Right observedReceipt
+            case liveReceipt of
+                Just receipt
+                    | sameRecord sessionRecord liveSession
+                    , sameRecord operationRecord liveOperation
+                    , protectedRecordVersion receipt == protectedRecordVersion receiptRecord
+                    , protectedRecordBytes receipt == protectedRecordBytes receiptRecord ->
+                        Right ()
+                _ -> Left (SessionRecordCorrupt "the legacy recovered session attribution changed")
+
+    sameRecord expected observed = case observed of
+        Just row ->
+            transactionRecordVersion row == transactionRecordVersion expected
+                && transactionRecordStamp row == transactionRecordStamp expected
+                && transactionRecordPayload row == transactionRecordPayload expected
+        Nothing -> False
+    publish (Left failure) _ = pure (Left failure)
+    publish (Right permit) (ClosedLegacySession key old _ _ _ _ bytes) =
+        runTransaction protected plan permit TxnRebindSession [sessionTransactionTarget key (Just old) bytes]
 
 {- | Pair the enumerated session set with the enumerated operation set, or refuse.
 
@@ -4128,7 +4761,7 @@ pairEnumeratedSets ::
     Text ->
     [Text] ->
     [(OperationDisposition, Text, Text)] ->
-    IO (Either SessionError (VerifiedSessionManifest scope planId))
+    IO (Either SessionError (VerifiedSessionManifest session scope planId))
 pairEnumeratedSets session planDigest identities records =
     case [(opKey, sid) | (_, opKey, sid) <- records, sid `notElem` identities] of
         ((opKey, sid) : _) -> pure (Left (SessionManifestOrphanOperation opKey sid))
@@ -4193,12 +4826,12 @@ data RecoveredOperation
 Its constructor is private: it exists only as evidence that every session in the
 manifest was driven to Closed and every one of their operations was handled.
 -}
-type role InterpretedRecovery nominal nominal
+type role InterpretedRecovery nominal nominal nominal
 
-data InterpretedRecovery scope planId
+data InterpretedRecovery session scope planId
     = InterpretedRecovery Text [SessionId] [RecoveredOperation]
 
-instance Show (InterpretedRecovery scope planId) where
+instance Show (InterpretedRecovery session scope planId) where
     show (InterpretedRecovery plan sessions operations) =
         "InterpretedRecovery "
             <> show plan
@@ -4207,15 +4840,15 @@ instance Show (InterpretedRecovery scope planId) where
             <> " "
             <> show (length operations)
 
-interpretedRecoveryPlanDigest :: InterpretedRecovery scope planId -> Text
+interpretedRecoveryPlanDigest :: InterpretedRecovery session scope planId -> Text
 interpretedRecoveryPlanDigest (InterpretedRecovery plan _ _) = plan
 
 -- | Every session the interpretation drove to Closed, in the order it drove them.
-interpretedRecoverySessions :: InterpretedRecovery scope planId -> [SessionId]
+interpretedRecoverySessions :: InterpretedRecovery session scope planId -> [SessionId]
 interpretedRecoverySessions (InterpretedRecovery _ sessions _) = sessions
 
 -- | Every operation the interpretation handled, with what it did to each.
-interpretedRecoveryOperations :: InterpretedRecovery scope planId -> [RecoveredOperation]
+interpretedRecoveryOperations :: InterpretedRecovery session scope planId -> [RecoveredOperation]
 interpretedRecoveryOperations (InterpretedRecovery _ _ operations) = operations
 
 {- | Drive every session in the manifest to Closed under the fresh broker
@@ -4254,10 +4887,10 @@ chain of sole-successor advances rather than a set of independent writes.
 interpretRecordedSessions ::
     ProtectedSession session ->
     BrokerEpoch brokerGeneration ->
-    VerifiedSessionManifest scope planId ->
-    OldPermitsFenced scope planId ->
+    VerifiedSessionManifest session scope planId ->
+    OldPermitsFenced session scope planId ->
     ProjectPermit scope planId ->
-    IO (Either SessionError (InterpretedRecovery scope planId, ProjectPermit scope planId))
+    IO (Either SessionError (InterpretedRecovery session scope planId, ProjectPermit scope planId))
 interpretRecordedSessions session epoch manifest fenced permit
     | manifestPlanDigest manifest /= oldPermitsFencedPlanDigest fenced =
         pure
@@ -4268,16 +4901,37 @@ interpretRecordedSessions session epoch manifest fenced permit
                 )
             )
     | otherwise = do
-        driven <- foldM step (Right ([], [], permit)) (manifestSessions manifest)
-        pure $ case driven of
-            Left failure -> Left failure
-            Right (sessions, operations, finalPermit) ->
-                Right
-                    ( InterpretedRecovery planDigest (reverse sessions) (reverse operations)
-                    , finalPermit
-                    )
+        let members = manifestSessions manifest
+        checked <- foldM (\result member -> case result of
+            Left failure -> pure (Left failure)
+            Right () -> fmap (fmap (const ())) (readMember member)) (Right ()) members
+        case checked of
+            Left failure -> pure (Left failure)
+            Right () -> do
+                driven <- foldM step (Right ([], [], permit)) members
+                pure $ case driven of
+                    Left failure -> Left failure
+                    Right (sessions, operations, finalPermit) ->
+                        Right
+                            ( InterpretedRecovery planDigest (reverse sessions) (reverse operations)
+                            , finalPermit
+                            )
   where
     planDigest = manifestPlanDigest manifest
+
+    readMember member = do
+        observed <- readSessionRecord session planDigest (manifestSessionId member)
+        pure $ case observed of
+            Left failure -> Left failure
+            Right Nothing -> Left (SessionManifestMissingRecord (manifestSessionId member))
+            Right (Just (record, state))
+                | sessionRecordHasExactMembership state
+                , sort (sessionRecordMembers state) /= sort (manifestSessionOperations member) ->
+                    Left
+                        ( SessionRecoveryUnresolved
+                            (sessionIdText (manifestSessionId member) <> " changed membership after its manifest was verified")
+                        )
+                | otherwise -> Right (record, state)
 
     step (Left failure) _ = pure (Left failure)
     step (Right (sessions, operations, current)) member = do
@@ -4359,43 +5013,27 @@ interpretRecordedSessions session epoch manifest fenced permit
         case sessionKey planDigest (manifestSessionId member) of
             Left failure -> pure (Left failure)
             Right sKey -> do
-                observed <- readSessionRecord session planDigest (manifestSessionId member)
+                observed <- readMember member
                 case observed of
                     Left failure -> pure (Left failure)
-                    Right Nothing ->
-                        pure (Left (SessionManifestMissingRecord (manifestSessionId member)))
-                    Right (Just (record, state))
-                        -- A session already Closed needs neither rebind nor
-                        -- close; it is a member of the manifest because the set
-                        -- is complete, not because it has work outstanding.
+                    Right (record, state)
                         | not (sessionRecordIsOpen state) -> pure (Right current)
-                        -- The manifest was verified against an earlier read; an
-                        -- operation registered into the session since then makes
-                        -- the rebind overwrite a membership it never interpreted.
-                        | sessionRecordHasExactMembership state
-                            && sort (sessionRecordMembers state) /= sort (manifestSessionOperations member) ->
-                            pure
-                                ( Left
-                                    ( SessionRecoveryUnresolved
-                                        (sessionIdText (manifestSessionId member) <> " changed membership after its manifest was verified")
-                                    )
-                                )
                         | otherwise -> do
+                            let generation = Text.pack (show (brokerEpochWord epoch))
                             rebound <-
-                                runTransaction
-                                    session
-                                    planDigest
-                                    raw
-                                    TxnRebindSession
-                                    [ sessionTransactionTarget
-                                        sKey
-                                        (Just record)
-                                        ( encodeSessionRecord
-                                            True
-                                            (Text.pack (show (brokerEpochWord epoch)))
-                                            (manifestSessionOperations member)
-                                        )
-                                    ]
+                                if sessionRecordHasExactMembership state && sessionRecordMarker state == generation
+                                    then pure (Right raw)
+                                    else
+                                        runTransaction
+                                            session
+                                            planDigest
+                                            raw
+                                            TxnRebindSession
+                                            [ sessionTransactionTarget
+                                                sKey
+                                                (Just record)
+                                                (encodeSessionRecord True generation (manifestSessionOperations member))
+                                            ]
                             case rebound of
                                 Left failure -> pure (Left failure)
                                 Right next ->
@@ -4470,9 +5108,9 @@ Every input is compared rather than trusted:
 admitCurrentBroker ::
     ProtectedSession session ->
     BrokerEpoch brokerGeneration ->
-    VerifiedSessionManifest scope planId ->
-    OldPermitsFenced scope planId ->
-    InterpretedRecovery scope planId ->
+    VerifiedSessionManifest session scope planId ->
+    OldPermitsFenced session scope planId ->
+    InterpretedRecovery session scope planId ->
     IO (Either SessionError (CurrentBrokerSessionAdmission scope planId brokerGeneration))
 admitCurrentBroker session epoch manifest fenced interpreted
     | manifestPlanDigest manifest /= oldPermitsFencedPlanDigest fenced =
@@ -4501,19 +5139,28 @@ admitCurrentBroker session epoch manifest fenced interpreted
                 )
             )
     | otherwise = do
-        closed <- verifyAllSessionsClosed session (manifestPlanDigest manifest)
-        pure $ case closed of
+        let planDigest = manifestPlanDigest manifest
+        closed <- verifyAllSessionsClosed session planDigest
+        case closed of
             Left (SessionStillOpen sid) ->
-                Left (SessionRecoveryUnresolved (sessionIdText sid <> " is still open"))
-            Left failure -> Left failure
-            Right (proof :: VerifiedAllSessionsClosed scope planId) ->
-                Right
-                    ( CurrentBrokerSessionAdmission
-                        (allSessionsClosedPlanDigest proof)
-                        (brokerEpochWord epoch)
-                        (length (manifestSessions manifest))
-                        (manifestOperationCount manifest)
-                    )
+                pure (Left (SessionRecoveryUnresolved (sessionIdText sid <> " is still open")))
+            Left failure -> pure (Left failure)
+            Right (proof :: VerifiedAllSessionsClosed scope planId) -> do
+                live <- verifySessionManifest session planDigest
+                pure $ do
+                    observed <- live
+                    let members = manifestSessions observed
+                    if map membership members == map membership (manifestSessions manifest)
+                        then Right
+                            ( CurrentBrokerSessionAdmission
+                                (allSessionsClosedPlanDigest proof)
+                                (brokerEpochWord epoch)
+                                (length members)
+                                (manifestOperationCount observed)
+                            )
+                        else Left (SessionRecoveryIncomplete (length members) (length (interpretedRecoverySessions interpreted)))
+  where
+    membership member = (manifestSessionId member, manifestSessionOperations member)
 
 -- ---------------------------------------------------------------------------
 -- The prepare compare-and-swap

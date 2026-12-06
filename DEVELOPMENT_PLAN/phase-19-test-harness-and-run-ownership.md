@@ -1,19 +1,18 @@
 # Phase 19 — Test harness and exclusive run ownership
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 18 (recovery and migration)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, plus on a realized linux-cpu host
 `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'`
 from `core/`
 **Gate kind**: deferred
-**Gate evidence**: 2026-09-17 ; static leg on `matt-junction`, native x86_64 Ubuntu 24.04.4 LTS,
-Linux 7.0.0-28-generic, GHC 9.12.4, Cabal 3.16.1.0, with the realized `linux-cpu` leg on `hb-linux-cpu`,
-x86_64 Ubuntu 24.04.5 LTS, Linux 6.8.0-139-generic, GHC 9.12.4, Cabal 3.16.1.0 ;
-`cabal test all --test-show-details=direct --test-options=--hide-successes` from native `core/`, then
-`cabal --store-dir=/home/ubuntu/hostbootstrap/demo/.build/cabal-store test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption' --test-show-details=direct`
-from `core/` in the CPU VM ; pass ; covers
-5a8bbee429919f037959e3874bfd897864a16efd867b4e4d9411919fb7087aae
+**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and
+dedicated realized linux-cpu guest with Linux 6.8.0-151, both GHC 9.12.4 and Cabal 3.16.1.0 ;
+`cabal test all --test-show-details=direct` from desktop `core/`, then
+`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption' --test-show-details=direct`
+from `core/` in the CPU guest ; pass ; covers
+864feceafcbed2b7712219a382024f535deaf7be98276fe3f57ac2b562741780
 **Evidence covers**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs` `core/hostbootstrap-core/src/HostBootstrap/Harness` `core/hostbootstrap-core/internal/harness-lifecycle` `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`
 
 > **Purpose**: Make a test run an exclusively owned transaction whose failures are isolated per variant and
@@ -36,11 +35,13 @@ to the [worked-demo phase](phase-24-worked-demo.md).
 
 ## Sprints
 
-### Sprint 19.1: Exclusive run ownership [Active]
+### Sprint 19.1: Exclusive run ownership [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs`,
+`core/hostbootstrap-core/internal/harness-close/HostBootstrap/Harness/Ownership/Internal.hs`,
+`core/hostbootstrap-core/test/AuthoritySpec.hs`,
 `core/hostbootstrap-core/test/HarnessSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/harness_workflow.md`
@@ -97,15 +98,7 @@ the exact recovery-interruption command in the header passes all five real-proce
 and its coverage-manifest check, six tests in 1.18 seconds. The remeasured seven-file covers digest
 matches the header; these fixture changes are outside that production/recovery path set.
 
-#### Remaining Work
-
-- Preserve the data generation and its resource ownership records when asynchronous cancellation
-  escapes after resource acquisition and exact reverse has not settled. A real protected-store case
-  records an acquired resource, interrupts the owning body, and proves that its root, ownership
-  record and recovery lease remain available; only a terminal resource-release proof permits deletion.
-  The recovery path resolves the retained interrupted gate runs before claiming the host clean.
-
-On 2026-11-30 the remaining items below were implemented, and the full `HarnessSpec`, `CLISpec` and compile-fail groups passed
+On 2026-11-30 the ownership admission changes landed, and the full `HarnessSpec`, `CLISpec` and compile-fail groups passed
 (198 tests): `runOwned` now settles a refused or thrown data-root acquisition through `reclaimAbandonedDataRoot` and the
 terminal close, reporting either failure; `HarnessRunAborted` carries the body's synchronous exception with the
 finalizer's verdict while asynchronous exceptions propagate unchanged; the post-sweep Production-state refusal and
@@ -116,8 +109,28 @@ finalizer's verdict while asynchronous exceptions propagate unchanged; the post-
 
 On 2026-12-04 `HarnessSpec` gained "an asynchronous cancellation after the data root was replaced keeps the owned root and the unresolved
 lease", which cancels a run asynchronously once its owned generation was replaced, so the release cannot prove the root. It asserts that the
-original generation stays on disk and that a successor is refused as still owning state. It passes alone. The recorded-resource
-variant (a real acquired resource whose exact reverse has not settled) and the recovery-sweep half of the deliverable are not covered by it and remain open.
+original generation stays on disk and that a successor is refused as still owning state. It passes alone.
+
+On 2026-12-06 UTC, the ownership finalizer began checking bound close evidence before releasing the data
+generation and generated config. The real protected-store cancellation case interrupts after durable resource
+acquisition, checks that the resource, data and bound lease survive, and drives the next run's recovery through
+the exact release before the data generation disappears.
+The cancellation case and both recursive recovery cases passed the focused desktop run in 6.48
+seconds. All 1,252 transferred files matched the dedicated CPU guest before its recovery gate.
+The guest's declared `recovery-interruption` selector passed all 21 cases in 51.75 seconds on
+x86_64 Ubuntu 24.04.5 with Linux 6.8.0-151, GHC 9.12.4, and Cabal 3.16.1.0. It had six vCPUs,
+12 GiB of memory, no NVIDIA device or driver-version file, and a soft descriptor limit of 524,288.
+The desktop and guest measured `864feceafcbed2b7712219a382024f535deaf7be98276fe3f57ac2b562741780`
+over the six covered files. The guest's nested instance inventory was empty, and the guest was stopped.
+
+The full native core workspace passed all 5,945 cases in 2,184.24 seconds. The full demo
+workspace gate passed, with the same 5,945 core cases in 2,180.37 seconds. All 1,117 tracked and new
+core and demo paths matched the gate checkout. The working-tree documentation case passed in
+44.40 seconds, and the covered-source digest remained the one measured in the guest.
+
+#### Remaining Work
+
+None.
 
 ### Sprint 19.2: The engine and per-variant isolation [Done]
 
@@ -863,80 +876,46 @@ from `demo/` with `-w ghc-9.12.4` (178), `check_code` clean, `test_all` at 100% 
 
 None.
 
-## Remaining Work
+### Sprint 19.16: A hard-killed Harness test run is reversed child-first by the next run [Done]
 
-- Add `ProductionStateObservation` and `observeProductionState`, thread the `.data` path through
-  `runSuiteSelection`, observe before and after each variant's ownership bracket, and pass `durableDataPath`
-  over the canonical project root from the `test run` command.
-- Test: a `HarnessSpec` case over two variants whose first variant's forward lifecycle writes `.data/leak`
-  under a temporary project root asserts a `[v0] production-state tripwire` `TeardownFailed` row whose reason
-  names `leak`, renders every v1 case `REFUSED` with "a prior variant changed production state", and observes
-  through an `IORef` that v1's lifecycle is never entered.
-- Test: a `HarnessSpec` case whose safety probe returns `Right ()` until v0's forward lifecycle flips an
-  `IORef`, then `Left`, asserts the `[v0] production-state tripwire` row names "a production cluster started".
-- Test: a `HarnessSpec` case over two passing variants with an untouched `.data` asserts no row label
-  contains `production-state tripwire`.
-- Test: a `CLISpec` command-level case whose Harness assertion writes a file under the project root's `.data`
-  asserts the printed card carries the `production-state tripwire` row and the command exits non-zero.
-
-### Sprint 19.16: A hard-killed Harness test run is reversed child-first by the next run [Planned]
-
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
-`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
-**Production modules**: `HostBootstrap.Command`, `HostBootstrap.Lifecycle.Mode` (2; cap 3)
-**Sprint budget**: a recovery executor for the Harness route; split further if it exceeds 400 lines.
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/testing.md`, `documents/architecture/harness_workflow.md`
 
 #### Objective
 
 A Harness test run hard-killed after its child frames came up is reversed by the next `test run`'s sweep through
-the recovery descent, so `runHarnessRecovery` admits each child frame of the abandoned run. This is the recovery
-half of Sprint 19.11 and shares its executor with Sprints 18.15 and 18.16.
+the recovery descent. This is the recovery half of Sprint 19.11, using the production executor wired in Sprint
+18.16i.
 
 #### Deliverables
 
-- The Harness `test run` route carries a recovery executor that issues the recovery descent child-first, instead
-  of `refusingRecoveredResourceExecutor`.
-- A recovery Harness process case over the recursive fixture.
+- A recovery Harness process case over the recursive fixture proves the production route issues recovery
+  descent child-first after the earlier process dies.
 
 #### Validation
 
 The recovery process case named in Remaining Work exists and passes under `cabal test all` from `core/` on a
 POSIX gate host.
 
+On 2026-12-06 UTC, the real Harness fixture began publishing readiness after acquisition and waiting for
+process termination. The next public test run drives the configured recovery route. The case checks
+child Docker removal before root Incus deletion, closure of the exact abandoned lease, and no remaining
+Harness mode. The companion refusal retains the exact bound lease and provider when the child's native
+inventory includes a foreign resource. The prepared child operation remains unresolved.
+Both process cases passed in the three-case desktop selection recorded in Sprint 19.1.
+
+Both full workspace gates passed, including the two recursive cases on the native POSIX host.
+The realized linux-cpu interruption suite passed as recorded in Sprint 19.1.
+
 #### Remaining Work
 
-- Wire the recovery descent into the Harness `test run` route first (found 2026-12-01 when an early copy of
-  the recovery case below failed under Phase 16's gate and was withdrawn from `RecursiveLifecycleSpec`).
-  `HostBootstrap.Command` builds the Harness ownership with `protectedProjectRunOwnership`, which carries
-  `refusingRecoveredResourceExecutor`, and `resolveBoundRun` closes a bound run that recorded no root-owned
-  resource without descending into its VM and container frames. The abandoned run's child sessions stay open,
-  so the next `test run`'s forward descent is refused with "an older session ... is still open" and the second
-  run exits 1. The route must carry a recovery executor that issues the recovery descent child-first, and the
-  fixture must pass `test init --replace` on its second run (done in `runLifecycleRoot`). This exceeds the
-  sprint's 80-line budget on its own, so split it before the recovery case is re-added; the case's
-  `CoverageManifest` row is 33 cases and 30 row completions once it passes.
-- Add the recovery Harness process case. Give the fixture a switch that makes the container step write a ready
-  file and block; spawn the Harness `test run all`, wait for the ready file, hard-kill the root process, then run
-  `test run all` again with the switch off. Assert the second run exits `ExitSuccess`, the `reverse-attempts` file
-  shows the abandoned run's `vm` reversed before its `root`, both ahead of the second run's own reverse entries,
-  and no `mode.` or incomplete `lease.` record remains.
+None.
 
 ## Remaining Work
 
-- Sprint 19.1: close a refused data-root acquisition, keep the finalizer verdict on the exception path, cover
-  the post-sweep safety refusal, name the liveness lock neutrally, and type the ownership coordinates.
-- Sprint 19.2: report a generated-config release conflict as cleanup, block later variants after an escaped
-  exception, keep completed rows on a safety refusal, classify restart failures, and isolate a throwing
-  `runMatrix` teardown.
-- Sprint 19.9: make each `HarnessSpec` case assert the exact outcome and mechanism it names.
-- Sprint 19.16: wire the recovery descent into the Harness `test run` route and prove a hard-killed run is reversed
-  child-first by the next run.
-- Sprint 19.14: narrow the `TestSuite` assertion result to `AssertionVerdict` so a project cannot return an
-  engine classification.
+None.
 
 ## Documentation Requirements
 

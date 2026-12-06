@@ -141,7 +141,6 @@ module HostBootstrap.Lifecycle.Mode (
     mkInvocationCloseKey,
     invocationCloseKeyText,
     recordProductionInvocationAcknowledgment,
-    recordHarnessClosingEpoch,
     readRecordedOpenRevisionKind,
 
     -- * Lifecycle profiles
@@ -180,6 +179,15 @@ module HostBootstrap.Lifecycle.Mode (
     migrationProfileOldPlanDigest,
     migrationProfileEpoch,
     withProjectUpMigrationProfile,
+    recoveredProjectUpCandidateDiffers,
+    withActivatedRecoveredProductionMigration,
+    withResumedProductionMigrationUp,
+    validateProductionMigrationReverseRoute,
+    withPreparedProductionMigrationReverse,
+    ProductionMigrationReverseSigning,
+    withProductionMigrationReverseSigning,
+    settleEmptyProductionMigrationReverseKernel,
+    settleLocalProductionMigrationReverseKernel,
     withProspectiveMigrationPlan,
     withCompletedMigrationPlan,
     CompletedMigrationRecoveryProfile,
@@ -200,15 +208,41 @@ module HostBootstrap.Lifecycle.Mode (
     withRecoveredChildProjectionBinding,
     decodeRecoveryAdapterWire,
     isRecoveryAdapterWire,
-    RecoveredResourceExecutor (..),
+    RecoveredResourceExecutor,
+    RecoveredFrameTarget,
+    RecoveredResourceRequest,
+    recoveredRequestOperation,
+    recoveredRequestRecordKey,
+    recoveredRequestPredecessor,
+    recoveredRequestSuccessor,
+    RecoveredRunContext,
+    withRecoveredRunBroker,
+    recoveredRunDestroyRoot,
+    recoveredRunSnapshot,
+    recoveredRunId,
+    withRecoveredFrameBatchBindingKernel,
+    withRecoveredProductionFrameBatchBindingKernel,
+    withVerifiedRecoveredFrameWorkKernel,
+    RecoveredChildMaterial,
+    withRecoveredChildMaterialKernel,
+    withRecoveredProductionChildMaterialKernel,
+    recoveredChildMaterialParts,
+    RecoveredResourceRelease,
     RecoveredForestSettled,
     recoveredForestFrameOrder,
     recoveredForestOwnedCount,
     recoveredForestReleasedCount,
     recoveredForestPlanDigest,
     driveRecoveredForest,
+    settleAbandonedHarnessResources,
+    runLocalRecoveredRootReleaseKernel,
+    withRecoveredFrameTarget,
+    recoveredFrameTargetName,
     recordRecoveredResourceReleased,
     withRehydratedSnapshotResourceSet,
+    withRehydratedAbandonedHarnessResourceSet,
+    verifyAbandonedHarnessRunHasNoResourcesAcquired,
+    verifyAbandonedHarnessSessionsClosed,
     recoveredDestroySettledClosure,
     foldRecoveredFrameResources,
     cancelIncompletePlanMigrationForTeardown,
@@ -299,11 +333,9 @@ module HostBootstrap.Lifecycle.Mode (
     abandonedHarnessRecovery,
     abandonedHarnessCloseRoot,
     abandonedHarnessBroker,
-    abandonedHarnessFencedPermits,
-    abandonedHarnessManifest,
-    abandonedHarnessInterpretation,
     abandonedHarnessAdmission,
     withAbandonedHarnessRun,
+    withAbandonedHarnessRecoveryBroker,
 
     -- * Failures
     ModeError (..),
@@ -313,7 +345,7 @@ module HostBootstrap.Lifecycle.Mode (
 ) where
 
 import Control.Exception (mask, onException)
-import Control.Monad (void)
+import Control.Monad (foldM, void)
 import qualified Crypto.Hash as Hash
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
@@ -321,9 +353,10 @@ import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.Char (isAlphaNum, isAscii)
 import Data.Kind (Type)
-import Data.List (sort)
+import Data.List (nub, sort)
 import Data.List.NonEmpty (NonEmpty)
-import Data.Maybe (isNothing)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (catMaybes, fromMaybe, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -368,7 +401,7 @@ import HostBootstrap.Config.Authority.Internal (
     harnessRunName,
     mintHarnessAuthority,
  )
-import HostBootstrap.Config.Class (ProjectCodec)
+import HostBootstrap.Config.Class (ProjectCodec, projectCodecSpecDigest)
 import HostBootstrap.Config.Schema (
     ValidatedConfig,
     VerifiedConfigWire,
@@ -397,9 +430,13 @@ import HostBootstrap.Lifecycle.Plan (
     acquisitionJournalAdmissionKernel,
     admitPersistedCanonicalPlanSnapshotKernel,
     boundPlanSnapshotBytesKernel,
+    canonicalPlanRecoveryEdgesKernel,
+    canonicalPlanRecoveryFramesKernel,
+    canonicalPlanResourceMembersKernel,
     canonicalPlanSnapshotBytes,
     canonicalPlanSnapshotConfigDigest,
     canonicalPlanSnapshotDigest,
+    canonicalPlanSnapshotRoot,
     canonicalPlanSnapshotSpecDigest,
     consumeAcquisitionJournalAdmissionKernel,
     consumeExistingBoundSnapshotAdmissionKernel,
@@ -414,11 +451,34 @@ import HostBootstrap.Lifecycle.Plan (
     withCompletedMigrationProjectPlanKernel,
     withPersistedBoundPlanSnapshotKernel,
     withProspectiveProjectPlanKernel,
+    mintBoundPlanSnapshotKernel,
  )
 import HostBootstrap.Lifecycle.Recovery (
+    RecoveredFrameTarget,
+    RecoveredForestDriveKernel (RecoveredForestDriveKernel),
     RecoveredForestSettled,
+    RecoveredResourceExecutor,
+    RecoveredResourceRelease,
+    RecoveredResourceRequest,
+    recoveredRequestOperation,
+    recoveredRequestAdapter,
+    recoveredRequestRevision,
+    recoveredRequestRecordKey,
+    recoveredRequestPredecessor,
+    recoveredRequestSuccessor,
+    RecoveredRunContext (RecoveredRunContext, withRecoveredRunBroker, recoveredRunDestroyRoot, recoveredRunSnapshot, recoveredRunId),
+    withRecoveredFrameBatchBindingKernel,
+    withRecoveredProductionFrameBatchBindingKernel,
+    withVerifiedRecoveredFrameWorkKernel,
+    RecoveredChildMaterial,
+    withRecoveredChildMaterialKernel,
+    withRecoveredProductionChildMaterialKernel,
+    verifyRecoveredProductionChildRoutesInEntryKernel,
+    recoveredChildMaterialParts,
     RecoveredProjectFrame,
     decodeRecoveryAdapterWire,
+    driveRecoveredForestByFrameKernel,
+    driveMigratedRecoveredForestByFrameKernel,
     driveRecoveredForestKernel,
     foldRecoveredFrameResources,
     isRecoveryAdapterWire,
@@ -429,16 +489,33 @@ import HostBootstrap.Lifecycle.Recovery (
     recoveredFrameAdapter,
     recoveredFrameName,
     recoveredFrameParent,
+    recoveredFrameTargetName,
+    recoveredReleaseCoordinates,
+    runRecoveredFrameExecutor,
+    withVerifiedRecoveredFrameRequestsKernel,
     withMigratedRecoveredProjectFramesKernel,
     withRecoveredChildProjectionBinding,
+    withRecoveredFrameTarget,
     withRecoveredProjectFramesKernel,
  )
+import HostBootstrap.Handoff (HandoffScope, ProjectSigningKey, RootBroker, frameWire, handoffErrorMessage, takeHandoffFrame, withAbandonedHarnessDestroyBrokerKernel)
+import HostBootstrap.Handoff.Internal (AbandonedHarnessHandoffScope (AbandonedHarnessHandoffScope), ProductionMigrationHandoffScope (ProductionMigrationHandoffScope))
+import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence)
+import HostBootstrap.Lifecycle.Prepared.Internal (GateSupersessionGeneration (GateSupersessionGeneration), bindPreparedGateBrokerKernel)
 import HostBootstrap.Lifecycle.ResourceRecord (
+    AbandonedRootedRelease (..),
+    persistAbandonedRootedReleaseKernel,
+    recoveredResourceOwnershipAddressesKernel,
+    recoveredOwnedReleaseTransitionKernel,
+    rehydratedHandleFrameKernel,
+    rehydratedHandleOperationKernel,
+    verifyRecoveredResourceSetOriginKernel,
+    resourceRecordKeyKernel,
+    verifyRecoveredResourceReleaseKernel,
     VerifiedResourceRecordSet,
     commitRecoveredResourceReleaseKernel,
-    finishRecoveredResourceReleaseKernel,
+    prepareRecoveredResourceReleaseKernel,
     recordSetDigestKernel,
-    recoveredOwnedReleaseTransitionKernel,
     resourceRecordPrefixKernel,
     verifyResourceRecordSetKernel,
  )
@@ -448,20 +525,31 @@ import HostBootstrap.Lifecycle.ReverseRootIntent (
     encodeReverseRootIntent,
     reverseRootPhaseVersion,
  )
+import HostBootstrap.Lifecycle.Rooted (preflightLegacyRootedReleaseCheckpointKernel, readAbandonedRootedReleaseCheckpointKernel, readMigrationChildReleaseCheckpointKernel)
+import HostBootstrap.Lifecycle.RootedPlan (rebaseRecordedRootedPlanCatalogKernel, recordedRootedPlanCatalogFramesKernel)
 import HostBootstrap.Lifecycle.Session (
+    IntentOrigin (NoHistory),
+    acknowledgeOutcome,
+    closeOperationSession,
+    establishInitialFence,
+    openOperationSession,
+    publishRootedSettlementRowKernel,
+    registerOperationIntent,
+    withOperationAdvance,
+    withPreparedGate,
     AcquisitionBindingCoordinates (..),
     AcquisitionJournal,
     CurrentBrokerSessionAdmission,
-    InterpretedRecovery,
     LifecycleCursor,
     LifecycleError,
-    OldPermitsFenced,
-    ProjectJournalState (ClosedProject),
+    ProjectJournalState (ClosedProject, ClosingProject, OpenProject),
     ProjectPermit,
+    RecoveredSessionGenerations,
     RehydratedOwnershipReceipt,
     RehydratedResourceHandle,
     RehydratedResourceSet,
     SessionError (..),
+    SessionId,
     VerifiedAllSessionsClosed,
     VerifiedSessionManifest,
     acquisitionJournalBrokerGeneration,
@@ -470,11 +558,14 @@ import HostBootstrap.Lifecycle.Session (
     acquisitionJournalRunLease,
     acquisitionJournalSnapshotDigest,
     acquisitionJournalStableScope,
+    admissionBrokerGeneration,
     admissionPlanDigest,
     admitCurrentBroker,
     allSessionsClosedCount,
     allSessionsClosedPlanDigest,
+    fenceEpochWord,
     fenceOldPermits,
+    findUnresolvedSessionOperations,
     foldRehydratedResourceSet,
     interpretRecordedSessions,
     lifecycleCursorFrame,
@@ -489,16 +580,28 @@ import HostBootstrap.Lifecycle.Session (
     manifestSessionOperations,
     manifestSessions,
     openAcquisitionJournalKernel,
+    openMigratedAcquisitionJournalKernel,
     openProjectJournal,
     productionProjectCloseTargetKernel,
+    publishRecoveredSessionGenerationsKernel,
+    publishLegacyRootReleaseKernel,
+    readAbandonedRootedReleaseCoordinatesKernel,
     readCommittedResourceDispositions,
     readManifestOperationPhase,
+    beginClosingAfterSessionsKernel,
     readProjectJournalState,
+    settleHarnessClosingJournalKernel,
+    verifyClosingProjectEpochKernel,
     readRootOperationOutcome,
+    reconcileAbandonedRootedReleaseKernel,
+    prepareMigrationRootReleaseKernel,
     reopenClosedProductionJournalKernel,
+    reopenClosedHarnessJournalKernel,
     sessionErrorMessage,
     sessionIdText,
     sourceSessionCommitment,
+    sourceSessionCommitmentFromManifestKernel,
+    unresolvedOperationFields,
     validateAcquisitionJournalBindingKernel,
     validateCurrentLifecycleCursor,
     verifyAllSessionsClosed,
@@ -514,6 +617,7 @@ import HostBootstrap.Lifecycle.Session (
     withRehydratedResourceSet,
     withReverseRootSourceRecordsKernel,
     withTeardownLifecycleCursor,
+    withVerifiedRecoveredSessionGenerationsKernel,
  )
 import qualified HostBootstrap.Lifecycle.Transaction as Transaction
 import HostBootstrap.ProjectPlan (
@@ -810,15 +914,83 @@ withVerifiedResourceRecordSet session snapshot bound consume =
 -- derive membership itself instead of accepting a caller-selected set.
 withVerifiedResourceRecordSetFromSnapshot ::
     ProtectedSession session ->
+    Word64 ->
     VerifiedPlanSnapshot scope specDigest planDigest ->
     (forall planId. VerifiedResourceRecordSet scope planId -> result) ->
     IO (Either ModeError result)
-withVerifiedResourceRecordSetFromSnapshot session snapshot consume =
+withVerifiedResourceRecordSetFromSnapshot session generation snapshot consume =
     case resourceMembershipSnapshot session snapshot of
         Left failure -> pure (Left failure)
         Right canonical ->
-            withPersistedBoundPlanSnapshotKernel canonical $ \bound _ ->
-                verifySnapshotResourceRecordSet session canonical bound consume
+            withModeResult (productionSnapshotChildPlans session generation snapshot canonical) $ \childPlans ->
+                withPersistedBoundPlanSnapshotKernel canonical $ \bound _ ->
+                    verifySnapshotResourceRecordSetAtPlans session canonical bound childPlans consume
+
+-- | Use the completed source catalog's exact physical child plans for a
+-- migration. Legacy stores without a catalog still prove the whole set
+-- against the original snapshot's resource addresses.
+productionSnapshotChildPlans ::
+    ProtectedSession session ->
+    Word64 ->
+    VerifiedPlanSnapshot scope specDigest planDigest ->
+    CanonicalPlanSnapshot ->
+    IO (Either ModeError (Map.Map Text Text))
+productionSnapshotChildPlans session generation snapshot canonical =
+    productionSnapshotChildPlansAt session generation snapshot canonical "catalog" ""
+
+productionSnapshotChildPlansAt ::
+    ProtectedSession session ->
+    Word64 ->
+    VerifiedPlanSnapshot scope specDigest planDigest ->
+    CanonicalPlanSnapshot ->
+    Text -> Text ->
+    IO (Either ModeError (Map.Map Text Text))
+productionSnapshotChildPlansAt session generation snapshot canonical namespace suffix =
+    withRecordKey catalogKey $ \key -> do
+        observed <- readProtectedRecord session key
+        pure $ case observed of
+            Left failure -> Left (ModeStoreFailure failure)
+            Right Nothing -> Right Map.empty
+            Right (Just row)
+                | recordVersionWord (protectedRecordVersion row) == 1 ->
+                    either (Left . ModeMalformedRecord) Right (readPhysicalPlans (protectedRecordBytes row))
+                | otherwise -> Left (ModeMalformedRecord "the Production migration source catalog version differs")
+  where
+    project = planSnapshotProjectName snapshot
+    store = planSnapshotStoreIdentity snapshot
+    catalogKey = either (Left . ModeStoreFailure) Right $
+        mkRecordName (namespace <> "/" <> project <> "/production/" <> showWord generation <> suffix) >>= mkRecordKey
+
+    readPhysicalPlans bytes = do
+        frames <- canonicalPlanRecoveryFramesKernel canonical
+        edges <- canonicalPlanRecoveryEdgesKernel canonical
+        case frames of
+            (root, _, _, _) : _ -> do
+                entries <- recordedRootedPlanCatalogFramesKernel
+                    project "production" generation store (planSnapshotSpecDigest snapshot)
+                    (planSnapshotPlanDigest snapshot) root bytes
+                let plans = [(child, physical) | (child, physical, _ : _) <- entries]
+                    retainedEdges =
+                        [(parent, child) | (child, _, path@(_ : _)) <- entries, let parent = parentFrame root path]
+                if sort retainedEdges == sort edges && length (nub (map fst plans)) == length plans
+                    then Right (Map.fromList plans)
+                    else Left "the Production migration source catalog differs from the recorded topology"
+            [] -> Left "the Production migration source snapshot has no root frame"
+
+    parentFrame root path = case reverse path of
+        _ : parent : _ -> parent
+        _ -> root
+
+checkMigrationSourcePlans ::
+    (Text -> IO (Either ModeError ())) -> [Text] -> IO (Either ModeError ())
+checkMigrationSourcePlans check = foldM step (Right ())
+  where
+    step previous plan = withModeResult (pure previous) (const (check plan))
+
+preflightMigrationSourcePlans ::
+    ProtectedSession session -> [Text] -> IO (Either ModeError ())
+preflightMigrationSourcePlans session =
+    checkMigrationSourcePlans (fmap (either (Left . ModeSessionFailure) Right) . verifyNoUnknownSessionOperations session)
 
 resourceMembershipSnapshot ::
     ProtectedSession session ->
@@ -845,38 +1017,58 @@ verifySnapshotResourceRecordSet ::
     (VerifiedResourceRecordSet scope planId -> result) ->
     IO (Either ModeError result)
 verifySnapshotResourceRecordSet session canonical bound consume =
-    case resourceRecordPrefixKernel (canonicalPlanSnapshotDigest canonical) of
+    verifySnapshotResourceRecordSetAtPlans session canonical bound Map.empty consume
+
+verifySnapshotResourceRecordSetAtPlans ::
+    ProtectedSession session ->
+    CanonicalPlanSnapshot ->
+    BoundPlanSnapshot scope specDigest planDigest planId ->
+    Map.Map Text Text ->
+    (VerifiedResourceRecordSet scope planId -> result) ->
+    IO (Either ModeError result)
+verifySnapshotResourceRecordSetAtPlans session canonical bound childPlans consume = do
+    listed <- listProtectedRecords session
+    case listed of
+        Left failure -> pure (Left (ModeStoreFailure failure))
+        Right keys -> do
+            perPlan <- traverse (readPlan keys) (nub (canonicalPlanSnapshotDigest canonical : Map.elems childPlans))
+            case sequence perPlan >>= verifyAll of
+                Left failure -> pure (Left failure)
+                Right (verified, publications) -> fmap (consume verified <$) (publishAll publications)
+  where
+    verifyAll checked = do
+        let (observed, publications) = unzip (concatMap fst checked)
+            committed = Map.unions (map snd checked)
+            storeIdentity = protectedStoreIdentityText (sessionStoreIdentity session)
+        verified <- either (Left . ModeMalformedRecord . ("resource record set: " <>)) Right $
+            verifyResourceRecordSetKernel bound canonical storeIdentity childPlans observed committed
+        pure (verified, catMaybes publications)
+    publishAll [] = pure (Right ())
+    publishAll (write : pending) =
+        withModeResult (fmap (either (Left . releaseFailure) Right) write) $ \() -> publishAll pending
+    releaseFailure = ModeMalformedRecord . ("resource recovery release: " <>)
+    readPlan keys owner = case resourceRecordPrefixKernel owner of
         Left failure -> pure (Left (ModeMalformedRecord ("resource record prefix: " <> failure)))
         Right prefix -> do
-            listed <- listProtectedRecords session
-            case listed of
-                Left failure -> pure (Left (ModeStoreFailure failure))
-                Right keys -> do
-                    records <- traverse readOne (filter (Text.isPrefixOf prefix . recordKeyText) keys)
-                    case sequence records of
-                        Left failure -> pure (Left failure)
-                        Right observed -> do
-                            dispositions <-
-                                if null observed
-                                    then pure (Right mempty)
-                                    else readCommittedResourceDispositions session (canonicalPlanSnapshotDigest canonical)
-                            pure $ do
-                                committed <- either (Left . ModeSessionFailure) Right dispositions
-                                either
-                                    (Left . ModeMalformedRecord . ("resource record set: " <>))
-                                    (Right . consume)
-                                    (verifyResourceRecordSetKernel bound canonical (protectedStoreIdentityText (sessionStoreIdentity session)) observed committed)
-  where
-    readOne key = do
+            let matching = filter (Text.isPrefixOf prefix . recordKeyText) keys
+            records <- traverse (readOne owner) matching
+            case sequence records of
+                Left failure -> pure (Left failure)
+                Right [] -> pure (Right ([], mempty))
+                Right observed -> do
+                    dispositions <- readCommittedResourceDispositions session owner
+                    pure . either (Left . ModeSessionFailure) Right $
+                        (\committed -> (observed, Map.mapKeysMonotonic (\operation -> (owner, operation)) committed)) <$> dispositions
+    readOne owner key = do
         observed <- readProtectedRecord session key
         case observed of
             Left failure -> pure (Left (ModeStoreFailure failure))
             Right Nothing -> pure (Left (ModeMalformedRecord ("resource record disappeared: " <> recordKeyText key)))
             Right (Just record) -> do
-                finished <- finishRecoveredResourceReleaseKernel session (canonicalPlanSnapshotDigest canonical) key record
-                pure $ case finished of
-                    Left failure -> Left (ModeMalformedRecord ("resource recovery release: " <> failure))
-                    Right (bytes, released) -> Right (recordKeyText key, bytes, released)
+                prepared <- prepareRecoveredResourceReleaseKernel session owner key record
+                pure $ case prepared of
+                    Left failure -> Left (releaseFailure failure)
+                    Right ((bytes, released), publish) -> Right ((recordKeyText key, bytes, released), publish)
 
 data PlanSnapshotRecord = PlanSnapshotRecord
     { snapshotRecordRevision :: Word64
@@ -1492,7 +1684,7 @@ withUnboundLeaseEntry unbound action = do
     location = unboundRunLeaseLocation unbound
 
 -- | The admission path that produced a bound lease.
-data BindingOrigin = FreshBinding | ExistingBinding | MigratedBinding
+data BindingOrigin = FreshBinding | ExistingBinding | MigratedBinding | ActivatedMigrationBinding
     deriving (Eq)
 
 {- | A lease bound to one verified plan snapshot. Every prepared operation
@@ -1602,6 +1794,7 @@ withAcquisitionJournal root bound boundSnapshot binding plan use =
     epochWord = brokerEpochWord epoch
     leaseKey = leaseLocationLeaseKey location
     leaseVersion = boundRunLeaseRecordVersion bound
+    BoundRunLease _ _ _ _ _ _ bindingOrigin = bound
     profileName = projectPlanProfileNameKernel plan
     expectedProfileName = modeWireName (runIdentityMode runIdentity)
     indexed = projectPlanIndexedSnapshotKernel plan
@@ -1638,13 +1831,24 @@ withAcquisitionJournal root bound boundSnapshot binding plan use =
         liveResult <- validateLiveBinding session
         case liveResult of
             Left failure -> pure (Left failure)
-            Right () ->
-                openAcquisitionJournalKernel
-                    admission
-                    store
-                    session
-                    validateLiveBinding
-                    coordinates
+            Right () -> openAcquisition session
+
+    openAcquisition ::
+        forall session.
+        ProtectedSession session ->
+        IO (Either LifecycleError (AcquisitionJournal scope planId brokerGeneration))
+    openAcquisition session
+        | bindingOrigin == ActivatedMigrationBinding =
+            openMigratedAcquisitionJournalKernel admission store session validateLiveBinding coordinates
+        | FreshBinding <- bindingOrigin
+        , HarnessRunIdentity _ <- runIdentity
+        , ProjectUp <- rootAuthorityVerb root = do
+            reopened <- reopenClosedHarnessJournalKernel admission session planDigest
+            case reopened of
+                Left failure -> pure (Left failure)
+                Right () -> openAcquisitionJournalKernel admission store session validateLiveBinding coordinates
+        | otherwise =
+            openAcquisitionJournalKernel admission store session validateLiveBinding coordinates
 
     validateLiveBinding ::
         forall session.
@@ -1662,7 +1866,8 @@ withAcquisitionJournal root bound boundSnapshot binding plan use =
                         leaseResult <- validateLiveLease session
                         case leaseResult of
                             Left failure -> pure (Left failure)
-                            Right () -> validateLiveSnapshot session
+                            Right Nothing -> validateLiveSnapshot session
+                            Right (Just migration) -> validateLiveMigration session migration
 
     validateLiveMode :: forall session. ProtectedSession session -> IO (Either LifecycleError ())
     validateLiveMode session =
@@ -1680,7 +1885,7 @@ withAcquisitionJournal root bound boundSnapshot binding plan use =
                             requireText "live mode" expectedProfileName (modeWireName liveMode)
                             requireWord "live mode broker epoch" epochWord liveEpoch
 
-    validateLiveLease :: forall session. ProtectedSession session -> IO (Either LifecycleError ())
+    validateLiveLease :: forall session. ProtectedSession session -> IO (Either LifecycleError (Maybe StableMigrationKey))
     validateLiveLease session = do
         observed <- readProtectedRecord session leaseKey
         pure $ case observed of
@@ -1690,17 +1895,13 @@ withAcquisitionJournal root bound boundSnapshot binding plan use =
             Right (Just record) ->
                 case decodeLease (protectedRecordBytes record) of
                     Just (LeaseBound liveEpoch liveSpec livePlan) -> do
-                        requireWord
-                            "live lease record version"
-                            (recordVersionWord leaseVersion)
-                            (recordVersionWord (protectedRecordVersion record))
-                        requireWord "live lease broker epoch" epochWord liveEpoch
-                        requireText "live lease specification digest" specDigest liveSpec
-                        requireText "live lease plan digest" planDigest livePlan
-                        requireBytes
-                            "live lease bytes"
-                            (encodeLease (LeaseBound epochWord specDigest planDigest))
-                            (protectedRecordBytes record)
+                        checkLease record liveEpoch liveSpec livePlan (LeaseBound epochWord specDigest planDigest)
+                        Right Nothing
+                    Just held@(LeaseMigrated liveEpoch key _ _ oldPlan liveSpec livePlan)
+                        | bindingOrigin == ActivatedMigrationBinding && expectedProfileName == "production" -> do
+                            checkLease record liveEpoch liveSpec livePlan held
+                            requireText "migration stable key" ("production." <> oldPlan <> "." <> planDigest) key
+                            Right (Just (StableMigrationKey key))
                     Just other ->
                         Left
                             ( SessionAcquisitionBindingMismatch
@@ -1709,6 +1910,26 @@ withAcquisitionJournal root bound boundSnapshot binding plan use =
                                 (leaseStateName other)
                             )
                     Nothing -> Left (SessionRecordCorrupt "run lease")
+
+    checkLease record liveEpoch liveSpec livePlan expected = do
+        requireWord "live lease record version" (recordVersionWord leaseVersion) (recordVersionWord (protectedRecordVersion record))
+        requireWord "live lease broker epoch" epochWord liveEpoch
+        requireText "live lease specification digest" specDigest liveSpec
+        requireText "live lease plan digest" planDigest livePlan
+        requireBytes "live lease bytes" (encodeLease expected) (protectedRecordBytes record)
+
+    validateLiveMigration :: forall session. ProtectedSession session -> StableMigrationKey -> IO (Either LifecycleError ())
+    validateLiveMigration session key = do
+        revision <- readProtectedRecord session (leaseLocationMigrationKey location)
+        observed <- readProspectiveSnapshotForName session project key
+        pure $ do
+            marker <- either (Left . SessionStoreFailure) Right revision
+            requireMaybeBytes "completed migration" (encodeRevisionKind (CompletedMigration (stableMigrationKeyText key))) (protectedRecordBytes <$> marker)
+            (spec, planDigestValue, config, bytes) <- either (Left . modeFailure "ranked migration snapshot") Right observed
+            requireText "migrated snapshot specification digest" specDigest spec
+            requireText "migrated snapshot plan digest" planDigest planDigestValue
+            requireText "migrated snapshot configuration digest" canonicalConfig config
+            requireBytes "migrated snapshot canonical bytes" canonicalBytes bytes
 
     validateLiveSnapshot :: forall session. ProtectedSession session -> IO (Either LifecycleError ())
     validateLiveSnapshot session = do
@@ -2219,12 +2440,16 @@ withBoundPlanSnapshotKernel admission store project terminal useOpen =
                                     case retained of
                                         Left failure -> pure (Left (ModeStoreFailure failure))
                                         Right Nothing -> prepareExistingBoundSnapshotAt session location project
-                                        Right (Just _) -> do
-                                            mode <- currentMode session project
-                                            case mode of
-                                                Left failure -> pure (Left failure)
-                                                Right Nothing -> prepareExistingBoundSnapshotAt session location project
-                                                Right (Just _) -> pure (Left ModeReverseRootInProgress)
+                                        Right (Just _) ->
+                                            withModeResult (readRetiredProductionMigration session project location) $ \retired ->
+                                                case retired of
+                                                    Just _ -> pure (Left (ModeLeaseNotBindable "production" "unbound"))
+                                                    Nothing -> do
+                                                        mode <- currentMode session project
+                                                        case mode of
+                                                            Left failure -> pure (Left failure)
+                                                            Right Nothing -> prepareExistingBoundSnapshotAt session location project
+                                                            Right (Just _) -> pure (Left ModeReverseRootInProgress)
                     case prepared of
                         Left failure -> pure (Left failure)
                         Right (ExistingBoundSnapshotTerminal key) -> Right <$> terminal key
@@ -3802,24 +4027,18 @@ withExistingBoundReverseRootTransition store project verb admit use = case verb 
                             case operator of
                                 Left failure -> pure (Left (ModeAuthorityFailure failure))
                                 Right authorized -> do
+                                    let allowed = (target, projectVerbName verb) : reversePriorTargets verb source oldModeBytes
                                     recovered <-
-                                        if hasOpen
-                                            then do
-                                                preflight <- verifyRootOutcomeRecovery session plan target
-                                                case preflight of
-                                                    Left failure -> pure (Left failure)
-                                                    Right () -> do
-                                                        settled <- settleAndAdmit session epoch plan
-                                                        case settled of
-                                                            Left failure -> pure (Left failure)
-                                                            Right _ -> do
-                                                                receipts <- verifyReverseSessionReceipts session projectName storeIdentity plan source sourceSessions ((target, projectVerbName verb) : reversePriorTargets verb source oldModeBytes)
+                                        withVerifiedReverseSessionReceipts session projectName storeIdentity plan source sourceSessions allowed $ \manifest attributed ->
+                                            withModeResult (verifyRootOutcomeRecovery session plan target manifest) $ \legacyReleases ->
+                                                withModeResult (fmap (either (Left . ModeSessionFailure) Right) (publishRecoveredSessionGenerationsKernel session attributed)) $ \() ->
+                                                    withModeResult (publishLegacyReleases session plan legacyReleases) $ \() ->
+                                                        if hasOpen
+                                                            then withModeResult (settleAndAdmit session epoch plan) $ \_ -> do
+                                                                receipts <- verifyReverseSessionReceipts session projectName storeIdentity plan source sourceSessions allowed
                                                                 closed <- verifyAllSessionsClosed session plan
-                                                                pure $ do
-                                                                    receipts
-                                                                    _ <- either (Left . ModeSessionFailure) Right closed
-                                                                    Right ()
-                                            else pure (Right ())
+                                                                pure $ receipts >> either (Left . ModeSessionFailure) (const (Right ())) closed
+                                                            else pure (Right ())
                                     case recovered of
                                         Left failure -> pure (Left failure)
                                         Right () -> withExistingVerifiedRoot
@@ -3830,39 +4049,41 @@ withExistingBoundReverseRootTransition store project verb admit use = case verb 
                                             epoch
                                             verb
                                             $ \root ->
-                                                pure
-                                                    ( Right
-                                                        ( withPersistedBoundPlanSnapshotKernel canonical $ \bound binding ->
-                                                            use
-                                                                verb
-                                                                root
-                                                                (ProjectModeLease WireProduction projectName storeIdentity epoch)
-                                                                ( BoundRunLease
-                                                                    (ProductionRunIdentity productionRunKey)
-                                                                    location
-                                                                    spec
-                                                                    plan
-                                                                    epoch
-                                                                    (protectedRecordVersion leaseRecord)
-                                                                    ExistingBinding
+                                                withModeResult
+                                                    (recordRootSourceCommitment session projectName storeIdentity plan source sourceSessions) $ \() ->
+                                                        pure
+                                                            ( Right
+                                                                ( withPersistedBoundPlanSnapshotKernel canonical $ \bound binding ->
+                                                                    use
+                                                                        verb
+                                                                        root
+                                                                        (ProjectModeLease WireProduction projectName storeIdentity epoch)
+                                                                        ( BoundRunLease
+                                                                            (ProductionRunIdentity productionRunKey)
+                                                                            location
+                                                                            spec
+                                                                            plan
+                                                                            epoch
+                                                                            (protectedRecordVersion leaseRecord)
+                                                                            ExistingBinding
+                                                                        )
+                                                                        verified
+                                                                        bound
+                                                                        binding
+                                                                        ( RecoveredProductionLifecycleProfile
+                                                                            (ProductionRunIdentity productionRunKey)
+                                                                            projectName
+                                                                            storeIdentity
+                                                                            revision
+                                                                            spec
+                                                                            plan
+                                                                            config
+                                                                            canonicalBytes
+                                                                            epoch
+                                                                            NormalRevision
+                                                                        )
                                                                 )
-                                                                verified
-                                                                bound
-                                                                binding
-                                                                ( RecoveredProductionLifecycleProfile
-                                                                    (ProductionRunIdentity productionRunKey)
-                                                                    projectName
-                                                                    storeIdentity
-                                                                    revision
-                                                                    spec
-                                                                    plan
-                                                                    config
-                                                                    canonicalBytes
-                                                                    epoch
-                                                                    NormalRevision
-                                                                )
-                                                        )
-                                                    )
+                                                            )
                         (Left failure, _, _) -> pure (Left failure)
                         (_, Left failure, _) -> pure (Left failure)
                         (_, _, Left failure) -> pure (Left failure)
@@ -3912,7 +4133,6 @@ withExistingBoundReverseRootTransition store project verb admit use = case verb 
         revisionKind <- readOpenRevisionKindForKey session project productionRunKey
         sourceAcquisition <- exactWordRecord session acquisitionKey acquisitionVersion acquisitionBytes
         sourceCursor <- exactWordRecord session cursorKey cursorVersion cursorBytes
-        observed <- verifySessionManifest session plan
         snapshot <-
             readVerifiedPlanSnapshotAt
                 session
@@ -3920,12 +4140,11 @@ withExistingBoundReverseRootTransition store project verb admit use = case verb 
                 (ProductionRunIdentity productionRunKey)
                 projectName
                 storeIdentity
-        case (disposition, revisionKind, sourceAcquisition, sourceCursor, observed, snapshot) of
+        case (disposition, revisionKind, sourceAcquisition, sourceCursor, snapshot) of
             ( Right InvocationOpen
                 , Right NormalRevision
                 , Right _
                 , Right _
-                , Right manifest
                 , Right (SomeVerifiedPlanSnapshot verified)
                 ) -> case do
                     requireText "intent project" (installedProjectName project) projectName
@@ -3955,34 +4174,30 @@ withExistingBoundReverseRootTransition store project verb admit use = case verb 
                             (Just canonicalBytes)
                         ) of
                     Left failure -> pure (Left failure)
-                    Right canonical -> do
-                        receipts <- verifyReverseSessionReceipts session projectName storeIdentity plan source sessions allowedTargets
-                        case receipts of
-                            Left failure -> pure (Left failure)
-                            Right () -> do
-                                let open = filter manifestSessionIsOpen (manifestSessions manifest)
-                                if null open
-                                    then do
-                                        closed <- verifyAllSessionsClosed session plan
-                                        case closed of
-                                            Left failure -> pure (Left (ModeSessionFailure failure))
-                                            Right sessionProof -> case requireText "closed-session plan" plan (allSessionsClosedPlanDigest sessionProof) of
-                                                Left failure -> pure (Left failure)
-                                                Right () -> useCommon verified canonical False
-                                    else case recoverTarget of
-                                        Just target
-                                            | all ((== Just target) . manifestSessionGeneration) open ->
-                                                useCommon verified canonical True
-                                        _ -> mismatchIO "open reverse session" "the committed target generation" "different or uncommitted"
-            (Left failure, _, _, _, _, _) -> pure (Left failure)
-            (_, Left failure, _, _, _, _) -> pure (Left failure)
-            (_, _, Left failure, _, _, _) -> pure (Left failure)
-            (_, _, _, Left failure, _, _) -> pure (Left failure)
-            (_, _, _, _, Left failure, _) -> pure (Left (ModeSessionFailure failure))
-            (_, _, _, _, _, Left failure) -> pure (Left failure)
-            (Right InvocationOpen, Right other, _, _, _, _) ->
+                    Right canonical ->
+                        withVerifiedReverseSessionReceipts session projectName storeIdentity plan source sessions allowedTargets $ \manifest _ -> do
+                            let open = filter manifestSessionIsOpen (manifestSessions manifest)
+                            if null open
+                                then do
+                                    closed <- verifyAllSessionsClosed session plan
+                                    case closed of
+                                        Left failure -> pure (Left (ModeSessionFailure failure))
+                                        Right sessionProof -> case requireText "closed-session plan" plan (allSessionsClosedPlanDigest sessionProof) of
+                                            Left failure -> pure (Left failure)
+                                            Right () -> useCommon verified canonical False
+                                else case recoverTarget of
+                                    Just target
+                                        | all ((== Just target) . manifestSessionGeneration) open ->
+                                            useCommon verified canonical True
+                                    _ -> mismatchIO "open reverse session" "the committed target generation" "different or uncommitted"
+            (Left failure, _, _, _, _) -> pure (Left failure)
+            (_, Left failure, _, _, _) -> pure (Left failure)
+            (_, _, Left failure, _, _) -> pure (Left failure)
+            (_, _, _, Left failure, _) -> pure (Left failure)
+            (_, _, _, _, Left failure) -> pure (Left failure)
+            (Right InvocationOpen, Right other, _, _, _) ->
                 mismatchIO "source revision" "normal revision" (revisionName other)
-            (Right other, _, _, _, _, _) ->
+            (Right other, _, _, _, _) ->
                 mismatchIO "source invocation" "open" (dispositionName other)
       where
         ( projectName
@@ -4175,22 +4390,6 @@ recordProductionInvocationAcknowledgment session project bound key =
         (runIdentityKey (boundRunLeaseIdentity bound))
         (InvocationAcknowledged key)
 
-{- | Record a Harness run's Closing epoch after settled destroy and immediately
-before terminal finalization, so a persisted Closing run resumes only its own
-close journal.
--}
-recordHarnessClosingEpoch ::
-    ProtectedSession session ->
-    InstalledProjectIdentity projectId ->
-    RunId runId ->
-    Word64 ->
-    IO (Either ModeError ())
-recordHarnessClosingEpoch session project run epoch
-    | epoch == 0 =
-        pure (Left (ModeInvalidIdentity "a closing epoch must be positive"))
-    | otherwise =
-        writeInvocationDispositionForKey session project (runIdentityKey (HarnessRunIdentity run)) (InvocationClosing epoch)
-
 {- | Record which side of the migration activation barrier a revision is on, so
 the Open branch's classification is a durable observation rather than an
 inference from the current config.
@@ -4203,6 +4402,15 @@ recordOpenRevisionMigrationForKey ::
     IO (Either ModeError ())
 recordOpenRevisionMigrationForKey session project run kind =
     withOrdinaryProjectAdmission session project $
+        writeOpenRevisionMigrationAt session project run kind
+
+writeOpenRevisionMigrationAt ::
+    ProtectedSession session ->
+    InstalledProjectIdentity projectId ->
+    RunKey ->
+    OpenRevisionKind ->
+    IO (Either ModeError ())
+writeOpenRevisionMigrationAt session project run kind =
         withRecordKey (migrationKeyForRunKey project run) $ \key -> do
             observed <- readProtectedRecord session key
             case observed of
@@ -4757,6 +4965,7 @@ validateRecoveredProductionLifecycleProfile
                 ExistingBinding -> Right ()
                 FreshBinding -> evidenceMismatch "lease binding origin" "existing" "fresh"
                 MigratedBinding -> evidenceMismatch "lease binding origin" "existing" "migrated"
+                ActivatedMigrationBinding -> evidenceMismatch "lease binding origin" "existing" "activated migration"
 
         requireNonempty subject value
             | Text.null value = evidenceMismatch subject "nonempty" "empty"
@@ -5141,6 +5350,807 @@ withProjectUpMigrationProfile root modeLease bound snapshot
     BoundRunLease _ location _ _ _ _ bindingOrigin = bound
     run = runIdentityKey (boundRunLeaseIdentity bound)
 
+{- | Compare the candidate's canonical plan with the exact existing revision.
+A same-plan invocation never writes a prospective record.
+-}
+recoveredProjectUpCandidateDiffers ::
+    RecoveredProductionLifecycleProfile projectId oldSpecDigest oldPlanDigest oldPlanId brokerGeneration ->
+    ValidatedConfig (Production projectId) newSpecDigest configId (cfg (Production projectId)) ->
+    NonEmpty (PlanDraft (Production projectId) newSpecDigest (cfg (Production projectId))) ->
+    Either ModeError Bool
+recoveredProjectUpCandidateDiffers
+    (RecoveredProductionLifecycleProfile _ project store _ _ oldPlan _ _ epoch revision)
+    config drafts
+    | revision /= NormalRevision = Left (ModeWrongRecoveryScope "normal revision" (openRevisionKindName revision))
+    | otherwise =
+        either (Left . ModeInvalidIdentity . Text.pack . show) Right $
+            withProspectiveProjectPlanKernel "production" (brokerEpochWord epoch) project store config drafts $
+                \_ _ candidate -> canonicalPlanSnapshotDigest candidate /= oldPlan
+
+{- | A previously verified active Production revision can originate one migration
+under the same allocated root. Leave the protected entry before running the
+activated candidate.
+-}
+withActivatedRecoveredProductionMigration ::
+    forall projectId oldSpecDigest oldPlanDigest oldPlanId brokerGeneration newSpecDigest configDigest configId cfg result.
+    InstalledProjectIdentity projectId ->
+    RecoveredProductionLifecycleProfile projectId oldSpecDigest oldPlanDigest oldPlanId brokerGeneration ->
+    BoundRunLease (Production projectId) oldSpecDigest oldPlanDigest brokerGeneration ->
+    VerifiedPlanSnapshot (Production projectId) oldSpecDigest oldPlanDigest ->
+    ProjectCodec (Production projectId) newSpecDigest cfg ->
+    VerifiedConfigWire (Production projectId) configDigest configId ->
+    ValidatedConfig (Production projectId) newSpecDigest configId (cfg (Production projectId)) ->
+    NonEmpty (PlanDraft (Production projectId) newSpecDigest (cfg (Production projectId))) ->
+    ( forall newPlanDigest newPlanId.
+      VerifiedPlanSnapshot (Production projectId) newSpecDigest newPlanDigest ->
+      BoundPlanSnapshot (Production projectId) newSpecDigest newPlanDigest newPlanId ->
+      PlanDigestBinding (Production projectId) newSpecDigest newPlanDigest newPlanId ->
+      BoundRunLease (Production projectId) newSpecDigest newPlanDigest brokerGeneration ->
+      CurrentBrokerSessionAdmission (Production projectId) newPlanDigest brokerGeneration ->
+      ProjectPlan (Production projectId) newSpecDigest newPlanId configId cfg ->
+      IO result
+    ) ->
+    IO (Either ModeError result)
+withActivatedRecoveredProductionMigration project recovered oldBound snapshot codec wire config drafts use =
+    case profile of
+        Left failure -> pure (Left failure)
+        Right proved -> do
+            staged <- runProtected (leaseLocationStore location) $ \session ->
+                withModeResult (fmap (either (Left . ModeAuthorityFailure) Right) (validateAllocatedBrokerEpochKernel session epoch)) $ \() ->
+                    withModeResult (pure (resourceMembershipSnapshot session snapshot)) $ \canonical ->
+                        withModeResult (productionSnapshotChildPlans session (brokerEpochWord epoch) snapshot canonical) $ \children ->
+                            withModeResult (preflightMigrationSourcePlans session (nub (sourcePlan : Map.elems children))) $ \() ->
+                                withProspectiveMigrationPlan session project proved oldBound codec wire config drafts $ \plan binding candidate ->
+                                    withModeResult (pure (compatibleMigrationCandidate snapshot plan)) $ \() ->
+                                        withModeResult (withPlanMigration session project proved candidate) $ \frozen ->
+                                            withModeResult (commitMigrationActivation session project frozen epoch) $ \(bound, committed) ->
+                                                withCompletedMigrationRecovery session project bound $ \_ barrier verified _ resources ->
+                                                    if (migrationBarrierKey committed, migrationBarrierRecordSetDigest committed)
+                                                            /= (migrationBarrierKey barrier, migrationBarrierRecordSetDigest barrier)
+                                                        then pure (Left (ModeSnapshotMismatch "the new migration barrier" "a different retained barrier"))
+                                                        else withModeResult (activateMigratedPlan session barrier bound epoch plan binding resources) $ \admitted -> do
+                                                            let local = mintBoundPlanSnapshotKernel (projectPlanIndexedSnapshotKernel plan) binding
+                                                            pure (Right (use verified local binding (activatedMigrationLease bound) admitted plan))
+            either (pure . Left) (fmap Right) staged
+  where
+    RecoveredProductionLifecycleProfile run name store revision spec sourcePlan configDigest bytes epoch kind = recovered
+    BoundRunLease _ location _ _ boundEpoch _ bindingOrigin = oldBound
+    coordinates = (name, store, spec, sourcePlan, runIdentityText run, brokerEpochWord epoch)
+    boundCoordinates = (leaseLocationProjectName location, leaseLocationStoreIdentity location, boundRunLeaseSpecDigest oldBound,
+        boundRunLeasePlanDigest oldBound, boundRunLeaseRunText oldBound, brokerEpochWord boundEpoch)
+    snapshotCoordinates = (planSnapshotProjectName snapshot, planSnapshotStoreIdentity snapshot, planSnapshotSpecDigest snapshot,
+        planSnapshotPlanDigest snapshot, planSnapshotRunText snapshot, brokerEpochWord epoch)
+    profile
+        | installedProjectName project /= name || coordinates /= boundCoordinates || coordinates /= snapshotCoordinates =
+            Left (ModeSnapshotMismatch "the recovered Production origin" "different mode, store, broker, or bound snapshot")
+        | bindingOrigin /= ExistingBinding || kind /= NormalRevision =
+            Left (ModeWrongRecoveryScope "normal existing Production revision" (openRevisionKindName kind))
+        | (planSnapshotRevision snapshot, planSnapshotConfigDigest snapshot, planSnapshotCanonicalBytes snapshot)
+            /= (revision, Just configDigest, Just bytes) =
+            Left (ModeSnapshotMismatch "the exact recovered source snapshot" "different revision, configuration, or bytes")
+        | otherwise = Right (ProjectUpMigrationProfile run location spec sourcePlan epoch snapshot)
+
+{- | Open an interrupted Production migration before the ordinary bound
+snapshot opener. The protected entry performs the durable transition and
+leaves before the admitted candidate can execute.
+-}
+withResumedProductionMigrationUp ::
+    forall projectId specDigest configDigest configId cfg result.
+    ProtectedStore ->
+    InstalledProjectIdentity projectId ->
+    ProjectCodec (Production projectId) specDigest cfg ->
+    VerifiedConfigWire (Production projectId) configDigest configId ->
+    ValidatedConfig (Production projectId) specDigest configId (cfg (Production projectId)) ->
+    Either ModeError (NonEmpty (PlanDraft (Production projectId) specDigest (cfg (Production projectId)))) ->
+    ( forall brokerGeneration planDigest planId.
+      RootInvocationAuthority (Production projectId) brokerGeneration VerbUp ->
+      BoundRunLease (Production projectId) specDigest planDigest brokerGeneration ->
+      VerifiedPlanSnapshot (Production projectId) specDigest planDigest ->
+      BoundPlanSnapshot (Production projectId) specDigest planDigest planId ->
+      PlanDigestBinding (Production projectId) specDigest planDigest planId ->
+      ProjectPlan (Production projectId) specDigest planId configId cfg ->
+      IO result
+    ) ->
+    IO (Either ModeError (Maybe result))
+withResumedProductionMigrationUp store project codec wire config candidateDrafts use =
+    case makeLeaseLocation store project productionRunKey of
+        Left failure -> pure (Left failure)
+        Right location -> do
+            opened <- runProtected store $ \session ->
+                withOrdinaryProjectAdmission session project $
+                    withModeResult (readRetiredProductionMigration session project location) $ \retired ->
+                        case retired of
+                            Just _ -> pure (Right Nothing)
+                            Nothing -> withModeResult (readOpenRevisionKindForKey session project productionRunKey) $ \revision ->
+                                case revision of
+                                    NormalRevision -> pure (Right Nothing)
+                                    IncompleteMigration key ->
+                                        withModeResult (pure candidateDrafts) $ \drafts ->
+                                            withModeResult (readInvocationDispositionAt session (leaseLocationInvocationKey location)) $ \disposition ->
+                                                if isOpen disposition
+                                                    then fmap (fmap Just) (resumeIncomplete session location key drafts)
+                                                    else refuseInvocation
+                                    CompletedMigration key ->
+                                        withModeResult (pure candidateDrafts) $ \drafts ->
+                                            withModeResult (readInvocationDispositionAt session (leaseLocationInvocationKey location)) $ \disposition ->
+                                                if isOpen disposition
+                                                    then withModeResult (readExistingProductionModeEpochAt session project) $ \generation ->
+                                                        withRecordedEpoch session project generation $ \epoch ->
+                                                            fmap (fmap Just) $
+                                                                withRecoveryRoot session epoch $ \root ->
+                                                                    resumeCompleted session root epoch drafts location key
+                                                    else refuseInvocation
+            either (pure . Left) (fmap Right . sequenceA) opened
+  where
+    productionRun = ProductionRunIdentity productionRunKey
+    checkedSpec = projectCodecSpecDigest codec
+    isOpen InvocationOpen = True
+    isOpen _ = False
+    refuseInvocation = pure (Left (ModeWrongRecoveryScope "open Production migration" "terminal invocation"))
+
+    withRecoveryRoot ::
+        ProtectedSession session ->
+        BrokerEpoch brokerGeneration ->
+        (RootInvocationAuthority (Production projectId) brokerGeneration VerbUp -> IO (Either ModeError value)) ->
+        IO (Either ModeError value)
+    withRecoveryRoot session epoch resume =
+        withModeResult (readExistingProductionModeEpochAt session project) $ \generation ->
+            if generation /= brokerEpochWord epoch
+                then pure (Left (ModeEpochMismatch generation (brokerEpochWord epoch)))
+                else withModeResult (fmap (either (Left . ModeAuthorityFailure) Right) (verifyOsPrincipal session)) $ \principal ->
+                    withExistingVerifiedRoot ProductionRootScope session project principal epoch ProjectUp resume
+
+    resumeIncomplete ::
+        ProtectedSession session ->
+        LeaseLocation ->
+        Text ->
+        NonEmpty (PlanDraft (Production projectId) specDigest (cfg (Production projectId))) ->
+        IO (Either ModeError (IO result))
+    resumeIncomplete session location retainedKey drafts = do
+        observed <- readProtectedRecord session (leaseLocationLeaseKey location)
+        case observed of
+            Left failure -> pure (Left (ModeStoreFailure failure))
+            Right Nothing -> pure (Left (ModeLeaseMissing (runIdentityText productionRun)))
+            Right (Just record) -> case decodeLease (protectedRecordBytes record) of
+                Just LeaseFrozen{} ->
+                    withDurableFrozenMigration store session project productionRun $ \frozen epoch ->
+                        withRecoveryRoot session epoch $ \root ->
+                            resumeFrozen session root epoch drafts frozen
+                Just (LeaseBound generation oldSpec oldPlan) ->
+                    withRecordedEpoch session project generation $ \epoch ->
+                        withRecoveryRoot session epoch $ \root ->
+                            verifyPlanSnapshotInSession session (leaseLocationSnapshotKey location) productionRun (installedProjectName project)
+                                (leaseLocationStoreIdentity location) $ \source ->
+                                    if (planSnapshotSpecDigest source, planSnapshotPlanDigest source) /= (oldSpec, oldPlan)
+                                        then pure (Left (ModeSnapshotMismatch "the pre-freeze source revision" "different bound snapshot"))
+                                        else do
+                                            let profile = ProjectUpMigrationProfile productionRun location oldSpec oldPlan epoch source
+                                            resumeStaged session root epoch profile source retainedKey drafts
+                Just other -> pure (Left (ModeLeaseNotBindable (runIdentityText productionRun) (leaseStateName other)))
+                Nothing -> pure (Left (ModeMalformedRecord (recordKeyText (leaseLocationLeaseKey location))))
+
+    -- Read the already named candidate before re-entering the freeze. An edited
+    -- configuration must not allocate a prospective row for a different key.
+    resumeStaged ::
+        ProtectedSession session ->
+        RootInvocationAuthority (Production projectId) brokerGeneration VerbUp ->
+        BrokerEpoch brokerGeneration ->
+        ProjectUpMigrationProfile projectId oldSpec oldPlan brokerGeneration ->
+        VerifiedPlanSnapshot (Production projectId) oldSpec oldPlan ->
+        Text ->
+        NonEmpty (PlanDraft (Production projectId) specDigest (cfg (Production projectId))) ->
+        IO (Either ModeError (IO result))
+    resumeStaged session root epoch profile source retainedKey drafts =
+        case withProspectiveProjectPlanKernel "production" (brokerEpochWord epoch)
+            (installedProjectName project) (rootAuthorityStoreIdentity root) config drafts verify of
+            Left failure -> pure (Left (ModeInvalidIdentity (Text.pack (show failure))))
+            Right action -> action
+      where
+        verify ::
+            forall candidatePlanDigest candidatePlanId.
+            ProjectPlan (Production projectId) specDigest candidatePlanId configId cfg ->
+            PlanDigestBinding (Production projectId) specDigest candidatePlanDigest candidatePlanId ->
+            CanonicalPlanSnapshot ->
+            IO (Either ModeError (IO result))
+        verify candidate _ snapshot = do
+            let spec = canonicalPlanSnapshotSpecDigest snapshot
+                plan = canonicalPlanSnapshotDigest snapshot
+                configDigest = canonicalPlanSnapshotConfigDigest snapshot
+                bytes = canonicalPlanSnapshotBytes snapshot
+                key = stableMigrationKeyFor profile plan
+            if stableMigrationKeyText key /= retainedKey
+                then pure (Left (ModeSnapshotMismatch retainedKey (stableMigrationKeyText key)))
+                else if checkedSpec /= spec || verifiedConfigDigest wire /= configDigest
+                    then pure (Left (ModeSnapshotMismatch "the pre-freeze candidate configuration" "different specification or configuration"))
+                    else withModeResult (readProspectiveSnapshot session project key) $ \stored ->
+                        if stored /= (spec, plan, configDigest, bytes)
+                            then pure (Left (ModeSnapshotMismatch "the exact pre-freeze candidate" "different retained bytes"))
+                            else withModeResult (pure (compatibleMigrationCandidate source candidate)) $ \() ->
+                                withModeResult (withPlanMigration session project profile (ProspectivePlanSnapshot key spec plan configDigest bytes)) $
+                                    resumeFrozen session root epoch drafts
+
+    resumeFrozen ::
+        ProtectedSession session ->
+        RootInvocationAuthority (Production projectId) brokerGeneration VerbUp ->
+        BrokerEpoch brokerGeneration ->
+        NonEmpty (PlanDraft (Production projectId) specDigest (cfg (Production projectId))) ->
+        FrozenMigrationRunLease projectId oldSpec oldPlan retainedSpec newPlan brokerGeneration ->
+        IO (Either ModeError (IO result))
+    resumeFrozen session root epoch drafts (FrozenMigrationRunLease run location key digest oldSpec oldPlan spec plan generation)
+        | checkedSpec /= spec = pure (Left (ModeSnapshotMismatch spec checkedSpec))
+        | otherwise =
+            withRecoveredMigrationPlanSnapshot session project frozen codec wire config drafts $ \candidate binding ->
+                withModeResult (commitMigrationActivation session project frozen epoch) $ \(candidateLease, _) ->
+                    withCompletedMigrationRecovery session project candidateLease $ \_ barrier verified _ resources ->
+                        activate session root epoch candidateLease verified candidate binding barrier resources
+      where
+        frozen = FrozenMigrationRunLease run location key digest oldSpec oldPlan spec plan generation
+
+    resumeCompleted ::
+        ProtectedSession session ->
+        RootInvocationAuthority (Production projectId) brokerGeneration VerbUp ->
+        BrokerEpoch brokerGeneration ->
+        NonEmpty (PlanDraft (Production projectId) specDigest (cfg (Production projectId))) ->
+        LeaseLocation ->
+        Text ->
+        IO (Either ModeError (IO result))
+    resumeCompleted session root epoch drafts location key = do
+        observed <- readProtectedRecord session (leaseLocationLeaseKey location)
+        case observed of
+            Left failure -> pure (Left (ModeStoreFailure failure))
+            Right Nothing -> pure (Left (ModeLeaseMissing (runIdentityText productionRun)))
+            Right (Just record) -> case decodeLease (protectedRecordBytes record) of
+                Just (LeaseMigrated generation retained _ _ _ spec plan)
+                    | retained /= key -> pure (Left (ModeSnapshotMismatch key retained))
+                    | generation /= brokerEpochWord epoch -> pure (Left (ModeEpochMismatch generation (brokerEpochWord epoch)))
+                    | spec /= checkedSpec -> pure (Left (ModeSnapshotMismatch spec checkedSpec))
+                    | otherwise -> do
+                        let bound = BoundRunLease productionRun location spec plan epoch (protectedRecordVersion record) MigratedBinding
+                        withCompletedMigrationRecovery session project bound $ \profile barrier verified _ resources ->
+                            withCompletedMigrationPlan session project profile bound codec wire config drafts $ \_ candidate binding ->
+                                activate session root epoch bound verified candidate binding barrier resources
+                _ -> pure (Left (ModeMalformedRecord (recordKeyText (leaseLocationLeaseKey location))))
+
+    activate ::
+        ProtectedSession session ->
+        RootInvocationAuthority (Production projectId) brokerGeneration VerbUp ->
+        BrokerEpoch brokerGeneration ->
+        BoundRunLease (Production projectId) specDigest planDigest brokerGeneration ->
+        VerifiedPlanSnapshot (Production projectId) specDigest planDigest ->
+        ProjectPlan (Production projectId) specDigest planId configId cfg ->
+        PlanDigestBinding (Production projectId) specDigest planDigest planId ->
+        PlanMigrationBarrier projectId oldPlanDigest planDigest ->
+        RehydratedResourceSet (Production projectId) oldPlanId brokerGeneration ->
+        IO (Either ModeError (IO result))
+    activate session root epoch bound verified candidate binding barrier resources =
+        withModeResult (activateMigratedPlan session barrier bound epoch candidate binding resources) $ \admitted ->
+            if admissionPlanDigest admitted /= boundRunLeasePlanDigest bound
+                || admissionBrokerGeneration admitted /= brokerEpochWord epoch
+                then pure (Left (ModeSnapshotMismatch "the activated migration admission" "another broker or candidate"))
+                else do
+                    let local = mintBoundPlanSnapshotKernel (projectPlanIndexedSnapshotKernel candidate) binding
+                    pure (Right (use root (activatedMigrationLease bound) verified local binding candidate))
+
+-- | The exact pending reverse intent is rechecked before the project key
+-- can sign one Production resource batch.
+type role ProductionMigrationReverseSigning nominal nominal nominal
+
+newtype ProductionMigrationReverseSigning projectId brokerGeneration verb = ProductionMigrationReverseSigning
+    { withProductionMigrationReverseSigning :: forall signed.
+        (ProductionMigrationHandoffScope projectId brokerGeneration verb -> IO signed) ->
+        IO (Either Text signed)
+    }
+
+-- | Check the reported frame and native reverse adapters against the retained plan
+-- before the reverse entry prepares any operation.
+validateProductionMigrationReverseRoute :: ProjectVerb verb -> Maybe Text -> CanonicalPlanSnapshot -> Either ModeError ()
+validateProductionMigrationReverseRoute verb reportedFrame snapshot = do
+    frames <- either (Left . ModeMalformedRecord) Right (canonicalPlanRecoveryFramesKernel snapshot)
+    retainedRoot <- case frames of
+        (rootFrame, _, _, _) : _
+            | maybe True (== rootFrame) reportedFrame -> Right rootFrame
+        _ -> Left (ModeWrongRecoveryScope "the recorded root frame" "another execution frame")
+    members <- either (Left . ModeMalformedRecord) Right (canonicalPlanResourceMembersKernel snapshot)
+    mapM_ (requireAdapter retainedRoot frames) members
+  where
+    requireAdapter retainedRoot frames (frame, operation) =
+        case [(adapter, revision) | (owner, current : _, adapter, revision) <- frames, owner == frame, current == operation] of
+            [("core-managed", 1)] | operation == "core:deploy-kind" -> Right ()
+            [("project-managed", 1)]
+                | operation == "core:deploy-vm"
+                , frame == retainedRoot || projectVerbName verb == "destroy" -> Right ()
+            _ -> Left (ModeOwnershipUnresolved "production" "the retained migration requires an unrecognized reverse adapter")
+
+{- | Resolve the migration barrier for a reverse invocation using its exact
+persisted snapshots. The canonical root is checked before changing the lease
+or admitting sessions. The caller still owns reverse execution.
+-}
+withPreparedProductionMigrationReverse ::
+    forall projectId verb result.
+    ProtectedStore ->
+    InstalledProjectIdentity projectId ->
+    ProjectVerb verb ->
+    FilePath ->
+    (CanonicalPlanSnapshot -> Either ModeError ()) ->
+    IO result ->
+    ( forall brokerGeneration specDigest planDigest sourceSpecDigest sourcePlanDigest sourcePlanId.
+      RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+      BoundRunLease (Production projectId) specDigest planDigest brokerGeneration ->
+      VerifiedPlanSnapshot (Production projectId) specDigest planDigest ->
+      CurrentBrokerSessionAdmission (Production projectId) planDigest brokerGeneration ->
+      VerifiedPlanSnapshot (Production projectId) sourceSpecDigest sourcePlanDigest ->
+      RehydratedResourceSet (Production projectId) sourcePlanId brokerGeneration ->
+      ProductionMigrationReverseSigning projectId brokerGeneration verb ->
+      (RecoveredForestSettled (Production projectId) sourcePlanId brokerGeneration -> IO (Either ModeError ())) ->
+      IO result
+    ) ->
+    IO (Either ModeError (Maybe result))
+withPreparedProductionMigrationReverse store project verb rootPath checkAdapters whenSettled use =
+    case verb of
+        ProjectUp -> pure (Left (ModeWrongRecoveryScope "down-or-destroy" "up"))
+        _ -> case makeLeaseLocation store project productionRunKey of
+            Left failure -> pure (Left failure)
+            Right location -> do
+                prepared <- runProtected store $ \session ->
+                    withModeResult (readSavedIntent session) $ \saved ->
+                        withModeResult (readOpenRevisionKindForKey session project productionRunKey) $ \revision ->
+                            case (saved, revision) of
+                                (Nothing, NormalRevision) -> pure (Right Nothing)
+                                (Nothing, _) ->
+                                    withOrdinaryProjectAdmission session project (replayOpen session location revision)
+                                (Just prior, _) | followsDown prior ->
+                                    withModeResult (validateTerminal session location prior revision) $ \() ->
+                                        let renewed = prior{migrationReversePhase = MigrationReversePending, migrationReverseVerb = "destroy"}
+                                         in case revision of
+                                                NormalRevision -> fmap (fmap Just) (resumeCanceled session location renewed)
+                                                _ -> replayOpen session location revision
+                                (Just prior, _) | migrationReversePhase prior == MigrationReverseSettled ->
+                                    fmap (fmap (const (Just whenSettled))) (validateTerminal session location prior revision)
+                                (Just prior, NormalRevision)
+                                    | migrationReverseOrigin prior == InterruptedBeforeActivation ->
+                                        fmap (fmap Just) (resumeCanceled session location prior)
+                                (Just prior, IncompleteMigration key)
+                                    | migrationReverseOrigin prior == InterruptedBeforeActivation && migrationReverseKey prior == key ->
+                                        replayOpen session location revision
+                                (Just prior, CompletedMigration key)
+                                    | migrationReverseOrigin prior == InterruptedAfterActivation && migrationReverseKey prior == key ->
+                                        replayOpen session location revision
+                                _ -> pure (Left (ModeSnapshotMismatch "migration reverse revision" "different retained origin"))
+                either (pure . Left) (fmap Right . sequenceA) prepared
+  where
+    productionRun = ProductionRunIdentity productionRunKey
+
+    readSavedIntent :: ProtectedSession session -> IO (Either ModeError (Maybe MigrationReverseIntent))
+    readSavedIntent session =
+        withRecordKey (reverseRootIntentKey project) $ \key -> do
+            observed <- readProtectedRecord session key
+            pure $ case observed of
+                Left failure -> Left (ModeStoreFailure failure)
+                Right (Just record) | Just saved <- decodeMigrationReverseIntent record -> do
+                    requireProductionBinding "migration reverse project" (installedProjectName project) (migrationReverseProject saved)
+                    requireProductionBinding "migration reverse store" (protectedStoreIdentityText (sessionStoreIdentity session)) (migrationReverseStore saved)
+                    if followsDown saved
+                        then Right ()
+                        else requireProductionBinding "migration reverse verb" (projectVerbName verb) (migrationReverseVerb saved)
+                    Right (Just saved)
+                Right _ -> Right Nothing
+
+    followsDown prior =
+        migrationReversePhase prior == MigrationReverseSettled
+            && migrationReverseVerb prior == "down"
+            && projectVerbName verb == "destroy"
+
+    replayOpen :: ProtectedSession session -> LeaseLocation -> OpenRevisionKind -> IO (Either ModeError (Maybe (IO result)))
+    replayOpen session location revision =
+        withModeResult (readInvocationDispositionAt session (leaseLocationInvocationKey location)) $ \disposition ->
+            case disposition of
+                InvocationOpen -> fmap (fmap Just) (replay session location revision)
+                _ -> pure (Left (ModeWrongRecoveryScope "open Production migration" "terminal invocation"))
+
+    resumeCanceled :: ProtectedSession session -> LeaseLocation -> MigrationReverseIntent -> IO (Either ModeError (IO result))
+    resumeCanceled session location prior =
+        withRecordedEpoch session project (migrationReverseBroker prior) $ \epoch ->
+            withReverseRoot session epoch $ \root ->
+                withExistingProductionBoundSnapshotAt session location epoch $ \bound verified canonical disposition ->
+                    if canonicalPlanSnapshotRoot canonical /= rootPath
+                        || boundRunLeasePlanDigest bound /= migrationReverseSource prior
+                        || disposition /= InvocationOpen
+                        then pure (Left (ModeSnapshotMismatch "the restored migration reverse" "different bound root or revision"))
+                        else withModeResult (pure (checkAdapters canonical)) $ \() ->
+                            withModeResult (replayMigrationSourceReleases session epoch verified canonical prior) $ \() ->
+                                withVerifiedSource session epoch verified $ \resources ->
+                                    withModeResult (pure (verifyMigrationReverseResources prior resources)) $ \() ->
+                                        withModeResult (reserveMigrationReverseIntent session project prior) $ \() ->
+                                            withModeResult (settleAndAdmit session epoch (migrationReverseSource prior)) $ \admitted ->
+                                                deliverPrepared root bound verified admitted verified resources prior
+
+    validateTerminal :: ProtectedSession session -> LeaseLocation -> MigrationReverseIntent -> OpenRevisionKind -> IO (Either ModeError ())
+    validateTerminal session location prior revision =
+        withModeResult (terminalPlan session location prior revision) $ \plan -> do
+            current <- currentModeWithEpoch session project
+            lease <- readProtectedRecord session (leaseLocationLeaseKey location)
+            projectState <- readProjectJournalState session plan
+            pure $ do
+                mode <- current
+                retained <- either (Left . ModeStoreFailure) Right lease >>= maybe (Left (ModeLeaseMissing "migration reverse")) Right
+                state <- either (Left . ModeSessionFailure) Right projectState
+                let generation = migrationReverseBroker prior
+                    openLease = case (migrationReverseOrigin prior, decodeLease (protectedRecordBytes retained)) of
+                        (InterruptedBeforeActivation, Just (LeaseBound epoch _ observed)) -> epoch == generation && observed == plan
+                        (InterruptedAfterActivation, Just (LeaseMigrated epoch key digest _ source _ observed)) ->
+                            (epoch, key, digest, source, observed) == (generation, migrationReverseKey prior, migrationReverseResourceSet prior, migrationReverseSource prior, plan)
+                        _ -> False
+                case migrationReverseVerb prior of
+                    "down" | mode == Just (WireProduction, generation) && openLease -> Right ()
+                    "destroy" | isNothing mode && state == ClosedProject
+                        && decodeLease (protectedRecordBytes retained) == Just (LeaseClosed generation) -> Right ()
+                    _ -> Left (ModeSnapshotMismatch "settled migration reverse" "different terminal lease, mode, or journal")
+
+    terminalPlan :: ProtectedSession session -> LeaseLocation -> MigrationReverseIntent -> OpenRevisionKind -> IO (Either ModeError Text)
+    terminalPlan session location prior revision =
+        verifyPlanSnapshotInSession session (leaseLocationSnapshotKey location) productionRun (installedProjectName project)
+            (leaseLocationStoreIdentity location) $ \source ->
+                withModeResult (pure (checkReverseSnapshot (planSnapshotSpecDigest source) (migrationReverseSource prior) source)) $ \_ ->
+                    case (migrationReverseOrigin prior, revision) of
+                        (InterruptedBeforeActivation, NormalRevision) -> pure (Right (migrationReverseSource prior))
+                        (InterruptedAfterActivation, CompletedMigration key) | key == migrationReverseKey prior ->
+                            withModeResult (readProspectiveSnapshot session project (StableMigrationKey key)) $ \(spec, plan, config, bytes) ->
+                                withModeResult (pure (either (Left . ModeMalformedRecord) Right (admitPersistedCanonicalPlanSnapshotKernel spec plan (Just config) (Just bytes)))) $ \canonical ->
+                                    if canonicalPlanSnapshotRoot canonical == rootPath && plan == migrationReverseCandidate prior
+                                        then pure (Right plan)
+                                        else pure (Left (ModeSnapshotMismatch "settled migration candidate" "different archived root or revision"))
+                        _ -> pure (Left (ModeSnapshotMismatch "settled migration revision" "different recorded origin"))
+
+    replay :: ProtectedSession session -> LeaseLocation -> OpenRevisionKind -> IO (Either ModeError (IO result))
+    replay session location revision = case revision of
+        IncompleteMigration key -> do
+            observed <- readProtectedRecord session (leaseLocationLeaseKey location)
+            case observed of
+                Left failure -> pure (Left (ModeStoreFailure failure))
+                Right Nothing -> pure (Left (ModeLeaseMissing (runIdentityText productionRun)))
+                Right (Just record) -> case decodeLease (protectedRecordBytes record) of
+                    Just LeaseFrozen{} ->
+                        withDurableFrozenMigrationWhileAdmitted store session project productionRun $ \frozen epoch ->
+                            withReverseRoot session epoch $ \root ->
+                                resolveFrozen session location root epoch frozen
+                    Just (LeaseBound generation oldSpec oldPlan) ->
+                        withRecordedEpoch session project generation $ \epoch ->
+                            withReverseRoot session epoch $ \root ->
+                                resolveStaged session location root epoch record oldSpec oldPlan key
+                    Just other -> pure (Left (ModeLeaseNotBindable (runIdentityText productionRun) (leaseStateName other)))
+                    Nothing -> pure (Left (ModeMalformedRecord (recordKeyText (leaseLocationLeaseKey location))))
+        CompletedMigration key ->
+            withModeResult (readExistingProductionModeEpochAt session project) $ \generation ->
+                withRecordedEpoch session project generation $ \epoch ->
+                    withReverseRoot session epoch $ \root ->
+                        resolveCompleted session location root epoch key
+        NormalRevision -> pure (Left (ModeWrongRecoveryScope "interrupted migration" "normal revision"))
+
+    withReverseRoot ::
+        ProtectedSession session ->
+        BrokerEpoch brokerGeneration ->
+        (RootInvocationAuthority (Production projectId) brokerGeneration verb -> IO (Either ModeError value)) ->
+        IO (Either ModeError value)
+    withReverseRoot session epoch resume =
+        withModeResult (readExistingProductionModeEpochAt session project) $ \current ->
+            if current /= brokerEpochWord epoch
+                then pure (Left (ModeEpochMismatch current (brokerEpochWord epoch)))
+                else withModeResult (fmap (either (Left . ModeAuthorityFailure) Right) (verifyOsPrincipal session)) $ \principal ->
+                    withExistingVerifiedRoot ProductionRootScope session project principal epoch verb resume
+
+    resolveStaged ::
+        ProtectedSession session ->
+        LeaseLocation ->
+        RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+        BrokerEpoch brokerGeneration ->
+        ProtectedRecord -> Text -> Text -> Text ->
+        IO (Either ModeError (IO result))
+    resolveStaged session location root epoch record oldSpec oldPlan retainedKey =
+        verifyPlanSnapshotInSession session (leaseLocationSnapshotKey location) productionRun (installedProjectName project)
+            (leaseLocationStoreIdentity location) $ \verified ->
+                withModeResult (pure (checkReverseSnapshot oldSpec oldPlan verified >>= checkAdapters)) $ \() ->
+                    withModeResult (readProspectiveSnapshot session project (StableMigrationKey retainedKey)) $ \(_, candidatePlan, _, _) ->
+                        let profile = ProjectUpMigrationProfile productionRun location oldSpec oldPlan epoch verified
+                         in if retainedKey /= stableMigrationKeyText (stableMigrationKeyFor profile candidatePlan)
+                                then pure (Left (ModeSnapshotMismatch "the pre-freeze migration key" "a different retained candidate"))
+                                else withVerifiedSource session epoch verified $ \resources ->
+                                    withModeResult (chooseIntent session root InterruptedBeforeActivation retainedKey oldPlan candidatePlan resources) $ \intent ->
+                                        withModeResult (reserveMigrationReverseIntent session project intent) $ \() ->
+                                            withModeResult (writeOpenRevisionMigrationAt session project productionRunKey NormalRevision) $ \() ->
+                                                withModeResult (settleAndAdmit session epoch oldPlan) $ \admitted ->
+                                                    let bound = BoundRunLease productionRun location oldSpec oldPlan epoch (protectedRecordVersion record) ExistingBinding
+                                                     in deliverPrepared root bound verified admitted verified resources intent
+
+    resolveFrozen ::
+        ProtectedSession session ->
+        LeaseLocation ->
+        RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+        BrokerEpoch brokerGeneration ->
+        FrozenMigrationRunLease projectId oldSpec oldPlan newSpec newPlan brokerGeneration ->
+        IO (Either ModeError (IO result))
+    resolveFrozen session location root epoch frozen@(FrozenMigrationRunLease _ _ key _ oldSpec oldPlan _ candidatePlan _) =
+        verifyPlanSnapshotInSession session (leaseLocationSnapshotKey location) productionRun (installedProjectName project)
+            (leaseLocationStoreIdentity location) $ \observed ->
+                withModeResult (pure (checkReverseSnapshot oldSpec oldPlan observed >>= checkAdapters)) $ \() ->
+                    withVerifiedSource session epoch observed $ \resources ->
+                        withModeResult (chooseIntent session root InterruptedBeforeActivation (stableMigrationKeyText key) oldPlan candidatePlan resources) $ \intent ->
+                            withModeResult (reserveMigrationReverseIntent session project intent) $ \() ->
+                                withModeResult (cancelIncompleteMigrationUsing id verb epoch session project frozen) $ \bound ->
+                                    withModeResult (settleAndAdmit session epoch oldPlan) $ \admitted ->
+                                        let verified = reindexVerifiedSnapshotForBound bound observed
+                                         in deliverPrepared root bound verified admitted observed resources intent
+
+    resolveCompleted ::
+        ProtectedSession session ->
+        LeaseLocation ->
+        RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+        BrokerEpoch brokerGeneration ->
+        Text ->
+        IO (Either ModeError (IO result))
+    resolveCompleted session location root epoch key = do
+        observed <- readProtectedRecord session (leaseLocationLeaseKey location)
+        case observed of
+            Left failure -> pure (Left (ModeStoreFailure failure))
+            Right Nothing -> pure (Left (ModeLeaseMissing (runIdentityText productionRun)))
+            Right (Just record) -> case decodeLease (protectedRecordBytes record) of
+                Just (LeaseMigrated recordedEpoch retained _ _ oldPlan spec plan)
+                    | retained /= key -> pure (Left (ModeSnapshotMismatch key retained))
+                    | recordedEpoch /= brokerEpochWord epoch -> pure (Left (ModeEpochMismatch recordedEpoch (brokerEpochWord epoch)))
+                    | otherwise -> do
+                        let bound = BoundRunLease productionRun location spec plan epoch (protectedRecordVersion record) MigratedBinding
+                        withModeResult (readSavedIntent session) $ \saved ->
+                          withModeResult (replaySavedSource session location epoch saved) $ \() ->
+                           withCompletedMigrationRecoveryWhileAdmitted saved session project bound $ \_ barrier verified superseded resources ->
+                            withModeResult (pure (checkReverseSnapshot spec plan verified)) $ \candidate ->
+                                withModeResult (pure (checkReverseSnapshot (planSnapshotSpecDigest superseded) oldPlan superseded)) $ \source ->
+                                    withModeResult (pure (checkAdapters source >> checkAdapters candidate)) $ \() ->
+                                        withModeResult (productionSnapshotChildPlansAt session recordedEpoch verified candidate "catalog-migration" ("/" <> plan)) $ \candidateChildren ->
+                                            withModeResult (preflightMigrationSourcePlans session (nub (plan : Map.elems candidateChildren))) $ \() ->
+                                                withModeResult (verifyRetainedSourceSessions session recordedEpoch superseded source) $ \() ->
+                                                    withModeResult (chooseIntent session root InterruptedAfterActivation retained oldPlan plan resources) $ \intent ->
+                                                        withModeResult (reserveMigrationReverseIntent session project intent) $ \() ->
+                                                            withModeResult (activateMigratedPlanConfiglessWhileAdmitted saved session barrier bound epoch resources) $ \admitted ->
+                                                                deliverPrepared root (activatedMigrationLease bound) verified admitted superseded resources intent
+                _ -> pure (Left (ModeMalformedRecord (recordKeyText (leaseLocationLeaseKey location))))
+
+    checkReverseSnapshot ::
+        Text -> Text -> VerifiedPlanSnapshot (Production projectId) specDigest planDigest -> Either ModeError CanonicalPlanSnapshot
+    checkReverseSnapshot spec plan verified = do
+        canonical <- recoveryCanonicalSnapshot verified
+        if canonicalPlanSnapshotRoot canonical == rootPath
+            && (planSnapshotSpecDigest verified, planSnapshotPlanDigest verified) == (spec, plan)
+            then Right canonical
+            else Left (ModeSnapshotMismatch "the recorded Production migration root and revision" "different canonical root or revision")
+
+    reindexVerifiedSnapshotForBound ::
+        BoundRunLease (Production projectId) specDigest planDigest brokerGeneration ->
+        VerifiedPlanSnapshot (Production projectId) observedSpec observedPlan ->
+        VerifiedPlanSnapshot (Production projectId) specDigest planDigest
+    reindexVerifiedSnapshotForBound _ (VerifiedPlanSnapshot run projectName storeId version spec plan material) =
+        VerifiedPlanSnapshot run projectName storeId version spec plan material
+
+    verifyRetainedSourceSessions ::
+        ProtectedSession session -> Word64 ->
+        VerifiedPlanSnapshot (Production projectId) sourceSpec sourcePlan ->
+        CanonicalPlanSnapshot -> IO (Either ModeError ())
+    verifyRetainedSourceSessions session generation source canonical =
+        withModeResult (productionSnapshotChildPlans session generation source canonical) $ \children ->
+            withModeResult (verifyRetainedSourceRoutes session generation canonical children) $ \() ->
+                preflightMigrationSourcePlans session (nub (planSnapshotPlanDigest source : Map.elems children))
+
+    verifyRetainedSourceRoutes :: ProtectedSession session -> Word64 -> CanonicalPlanSnapshot -> Map.Map Text Text -> IO (Either ModeError ())
+    verifyRetainedSourceRoutes session generation canonical children =
+        fmap (either (Left . ModeMalformedRecord) Right) $
+            verifyRecoveredProductionChildRoutesInEntryKernel session (installedProjectName project) generation canonical children
+
+    replaySavedSource ::
+        ProtectedSession session -> LeaseLocation -> BrokerEpoch brokerGeneration ->
+        Maybe MigrationReverseIntent -> IO (Either ModeError ())
+    replaySavedSource _ _ _ Nothing = pure (Right ())
+    replaySavedSource session location epoch (Just prior) =
+        verifyPlanSnapshotInSession session (leaseLocationSnapshotKey location) productionRun (installedProjectName project)
+            (leaseLocationStoreIdentity location) $ \source ->
+                withModeResult (pure (checkReverseSnapshot (planSnapshotSpecDigest source) (migrationReverseSource prior) source)) $ \canonical ->
+                    withModeResult (pure (checkAdapters canonical)) $ \() ->
+                        replayMigrationSourceReleases session epoch source canonical prior
+
+    replayMigrationSourceReleases ::
+        ProtectedSession session -> BrokerEpoch brokerGeneration ->
+        VerifiedPlanSnapshot (Production projectId) sourceSpec sourcePlan ->
+        CanonicalPlanSnapshot -> MigrationReverseIntent -> IO (Either ModeError ())
+    replayMigrationSourceReleases session epoch source canonical prior
+        | generation /= migrationReverseBroker prior =
+            pure (Left (ModeEpochMismatch (migrationReverseBroker prior) generation))
+        | otherwise =
+            withModeResult (productionSnapshotChildPlans session generation source canonical) $ \children ->
+                withModeResult (verifyRetainedSourceRoutes session generation canonical children) $ \() ->
+                    withModeResult (prepareMigrationRootReleaseCheckpoints session projectName epoch canonical) $ \rootActions -> do
+                        prepared <- traverse checkChild (Map.toList children)
+                        case sequence prepared of
+                            Left failure -> pure (Left failure)
+                            Right childActions ->
+                                withModeResult (applyMigrationReleaseCheckpoints (concat childActions <> rootActions)) $ \() ->
+                                    checkMigrationSourcePlans closeRecoveredChild (nub (Map.elems children))
+      where
+        generation = brokerEpochWord epoch
+        projectName = installedProjectName project
+        lineage = planSnapshotPlanDigest source
+        catalog = "catalog/" <> projectName <> "/production/" <> showWord generation
+        checkChild (frame, physical) =
+            prepareMigrationReleaseCheckpoints session epoch physical $
+                readMigrationChildReleaseCheckpointKernel session lineage catalog physical frame (migrationReverseVerb prior)
+        closeRecoveredChild physical = do
+            closed <- verifyAllSessionsClosed session physical
+            case closed of
+                Right _ -> pure (Right ())
+                Left SessionStillOpen{} -> settleRevision session epoch physical
+                Left failure -> pure (Left (ModeSessionFailure failure))
+
+    withVerifiedSource ::
+        ProtectedSession session -> BrokerEpoch brokerGeneration ->
+        VerifiedPlanSnapshot (Production projectId) sourceSpec sourcePlan ->
+        (forall sourcePlanId. RehydratedResourceSet (Production projectId) sourcePlanId brokerGeneration -> IO (Either ModeError value)) ->
+        IO (Either ModeError value)
+    withVerifiedSource session epoch source continue =
+        withModeResult (pure (recoveryCanonicalSnapshot source)) $ \canonical ->
+            withModeResult (verifyRetainedSourceSessions session (brokerEpochWord epoch) source canonical) $ \() ->
+                withModeResult
+                    (withVerifiedResourceRecordSetFromSnapshot session (brokerEpochWord epoch) source $ \set -> do
+                        rehydrated <- withRehydratedResourceSet session epoch set continue
+                        either (pure . Left . ModeSessionFailure) id rehydrated)
+                    id
+
+    chooseIntent ::
+        ProtectedSession session ->
+        RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+        MigrationReverseOrigin -> Text -> Text -> Text ->
+        RehydratedResourceSet (Production projectId) sourcePlanId brokerGeneration ->
+        IO (Either ModeError MigrationReverseIntent)
+    chooseIntent session root origin key source candidate resources =
+        withModeResult (readSavedIntent session) $ \retained -> pure $ case retained of
+            Just prior -> do
+                requireProductionBinding "migration reverse key" key (migrationReverseKey prior)
+                requireProductionBinding "migration reverse source" source (migrationReverseSource prior)
+                requireProductionBinding "migration reverse candidate" candidate (migrationReverseCandidate prior)
+                requireProductionBinding "migration reverse broker" (showWord (brokerEpochWord (rootAuthorityEpoch root))) (showWord (migrationReverseBroker prior))
+                if migrationReverseOrigin prior == origin
+                    then Right ()
+                    else Left (ModeSnapshotMismatch "migration reverse barrier" "different retained origin")
+                verifyMigrationReverseResources prior resources
+                Right prior{migrationReversePhase = MigrationReversePending, migrationReverseVerb = projectVerbName verb}
+            Nothing -> do
+                owners <- either (Left . ModeMalformedRecord) Right (recoveredResourceOwnershipAddressesKernel resources)
+                Right $
+                    MigrationReverseIntent
+                        MigrationReversePending origin (projectVerbName verb) (installedProjectName project)
+                        (rootAuthorityStoreIdentity root) (brokerEpochWord (rootAuthorityEpoch root)) key source candidate
+                        (fst (foldRehydratedResourceSet resources () (\() _ _ -> ()) (\() _ -> ()))) owners
+
+    deliverPrepared ::
+        RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+        BoundRunLease (Production projectId) selectedSpec selectedPlan brokerGeneration ->
+        VerifiedPlanSnapshot (Production projectId) selectedSpec selectedPlan ->
+        CurrentBrokerSessionAdmission (Production projectId) selectedPlan brokerGeneration ->
+        VerifiedPlanSnapshot (Production projectId) sourceSpec sourcePlan ->
+        RehydratedResourceSet (Production projectId) sourcePlanId brokerGeneration ->
+        MigrationReverseIntent ->
+        IO (Either ModeError (IO result))
+    deliverPrepared root selected verified admitted source resources intent =
+        pure (Right (use root selected verified admitted source resources (signingFor root intent) $ \forest ->
+            runProtected store $ \protected -> finishMigrationReverseIntent protected project root selected verified source intent forest))
+
+    signingFor ::
+        RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+        MigrationReverseIntent ->
+        ProductionMigrationReverseSigning projectId brokerGeneration verb
+    signingFor root intent = ProductionMigrationReverseSigning $ \useScope -> do
+        current <- runProtected store $ \session ->
+            withModeResult (fmap (either (Left . ModeAuthorityFailure) Right) (validateAllocatedBrokerEpochKernel session (rootAuthorityEpoch root))) $ \() ->
+                withModeResult (readSavedIntent session) $ \saved ->
+                    pure $ if saved == Just intent then Right () else Left ModeReverseRootInProgress
+        case current of
+            Left failure -> pure (Left (modeErrorMessage failure))
+            Right () -> Right <$> useScope (ProductionMigrationHandoffScope project root)
+
+-- | Settle a verified migration whose physical source has no owned work.
+-- The forest still proves every declared frame and the selected plan.
+settleEmptyProductionMigrationReverseKernel ::
+    VerifiedPlanSnapshot (Production projectId) selectedSpec selectedPlan ->
+    VerifiedPlanSnapshot (Production projectId) sourceSpec sourcePlan ->
+    RehydratedResourceSet (Production projectId) sourcePlanId brokerGeneration ->
+    (RecoveredForestSettled (Production projectId) sourcePlanId brokerGeneration -> IO (Either ModeError ())) ->
+    IO (Either ModeError ())
+settleEmptyProductionMigrationReverseKernel selected source resources finish =
+    case (,) <$> recoveryCanonicalSnapshot selected <*> recoveryCanonicalSnapshot source of
+        Left failure -> pure (Left failure)
+        Right (candidate, superseded) -> do
+            forest <- driveMigratedRecoveredForestByFrameKernel candidate superseded resources $
+                \_ _ -> pure (Left "the migration reverse still has owned work")
+            case forest of
+                Left failure -> pure (Left (ModeOwnershipUnresolved (planSnapshotRunText source) failure))
+                Right settled -> finish settled
+
+-- | Drive root work in the migrated forest using the original physical
+-- records. Down releases Kind clusters and keeps the ownership of stopped
+-- providers. Destroy releases both types through the recovered checkpoint.
+settleLocalProductionMigrationReverseKernel ::
+    ProtectedStore ->
+    RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+    VerifiedPlanSnapshot (Production projectId) selectedSpec selectedPlan ->
+    VerifiedPlanSnapshot (Production projectId) sourceSpec sourcePlan ->
+    RehydratedResourceSet (Production projectId) sourcePlanId brokerGeneration ->
+    (CanonicalPlanSnapshot -> Text -> Text -> Text -> Word64 -> PreparedGate -> ByteString -> IO (Either Text ())) ->
+    (CanonicalPlanSnapshot -> Text -> PreparedGate -> ByteString -> IO (Either Text ())) ->
+    (CanonicalPlanSnapshot ->
+        RecoveredFrameTarget (Production projectId) sourcePlanId brokerGeneration ->
+        NonEmpty (RecoveredResourceRequest (Production projectId) sourcePlanId brokerGeneration) ->
+        (Text -> ByteString -> IO (Either Text ())) -> IO (Either Text ())) ->
+    (RecoveredForestSettled (Production projectId) sourcePlanId brokerGeneration -> IO (Either ModeError ())) ->
+    IO (Either ModeError ())
+settleLocalProductionMigrationReverseKernel store root selected source resources releaseNative stopNative executeChild finish =
+    case (,) <$> recoveryCanonicalSnapshot selected <*> recoveryCanonicalSnapshot source of
+        Left failure -> pure (Left failure)
+        Right (candidate, superseded) -> do
+            settled <-
+                driveMigratedRecoveredForestByFrameKernel candidate superseded resources $ \target batch ->
+                    withVerifiedRecoveredFrameRequestsKernel
+                        (rootAuthorityEpoch root)
+                        (canonicalPlanSnapshotDigest superseded)
+                        (executeFrame superseded)
+                        (case rootAuthorityVerb root of
+                            ProjectDown -> Just (confirmStopped superseded)
+                            _ -> Nothing)
+                        target
+                        batch
+                        (fmap (either (Left . modeErrorMessage) Right) . recordRecoveredResourceReleased store)
+            case settled of
+                Left failure -> pure (Left (ModeOwnershipUnresolved (planSnapshotRunText source) failure))
+                Right forest -> finish forest
+  where
+    executeFrame snapshot target batch acknowledge =
+        withRecoveredFrameTarget target
+            (const (foldM (runRequest snapshot acknowledge) (Right ()) batch))
+            (\_ _ -> executeChild snapshot target batch acknowledge)
+
+    runRequest snapshot acknowledge prior request =
+        case prior of
+            Left failure -> pure (Left failure)
+            Right () -> do
+                let operation = recoveredRequestOperation request
+                    stop = rootAuthorityVerbName == "down" && operation == "core:deploy-vm"
+                observed <- if stop
+                    then runLocalMigrationProviderStop store root snapshot request $ \gate frame predecessor ->
+                        stopNative snapshot frame gate predecessor
+                    else runLocalSnapshotResourceRelease store root snapshot "production" request $ \gate frame predecessor ->
+                        releaseNative snapshot frame operation (recoveredRequestAdapter request) (recoveredRequestRevision request) gate predecessor
+                either (pure . Left) (acknowledge (recoveredRequestRecordKey request)) observed
+
+    rootAuthorityVerbName = projectVerbName (rootAuthorityVerb root)
+
+    confirmStopped snapshot request =
+        fmap (either (Left . modeErrorMessage) Right) $ runProtected store $ \session ->
+            withModeResult (pure (either (Left . ModeMalformedRecord) Right (localRecoveryRootFrame snapshot))) $ \frame ->
+                verifyMigrationStopClosed session root (canonicalPlanSnapshotDigest snapshot) frame
+                    (recoveredRequestOperation request) (recoveredRequestPredecessor request)
+
+activatedMigrationLease ::
+    BoundRunLease scope specDigest planDigest brokerGeneration ->
+    BoundRunLease scope specDigest planDigest brokerGeneration
+activatedMigrationLease (BoundRunLease run location spec plan epoch version _) =
+    BoundRunLease run location spec plan epoch version ActivatedMigrationBinding
+
+compatibleMigrationCandidate ::
+    VerifiedPlanSnapshot scope oldSpec oldPlan ->
+    ProjectPlan scope newSpec newPlanId configId cfg ->
+    Either ModeError ()
+compatibleMigrationCandidate source candidate = do
+    old <- recoveryCanonicalSnapshot source
+    oldMembers <- either (Left . ModeMalformedRecord) Right (canonicalPlanResourceMembersKernel old)
+    newMembers <- either (Left . ModeMalformedRecord) Right (canonicalPlanResourceMembersKernel (projectPlanCanonicalSnapshotKernel candidate))
+    if oldMembers == newMembers
+        then Right ()
+        else Left (ModeSnapshotMismatch "the source plan's resource membership" "different candidate membership")
+
 {- | Build one migration candidate and persist it under a fresh stable key,
 before anything is frozen.
 
@@ -5273,8 +6283,12 @@ readProspectiveSnapshot ::
     InstalledProjectIdentity projectId ->
     StableMigrationKey ->
     IO (Either ModeError (Text, Text, Text, ByteString))
-readProspectiveSnapshot session project key =
-    withRecordKey (prospectiveKey project key) $ \recordKey -> do
+readProspectiveSnapshot session project = readProspectiveSnapshotForName session (installedProjectName project)
+
+readProspectiveSnapshotForName ::
+    ProtectedSession session -> Text -> StableMigrationKey -> IO (Either ModeError (Text, Text, Text, ByteString))
+readProspectiveSnapshotForName session project key =
+    withRecordKey (prospectiveKeyForName project key) $ \recordKey -> do
         observed <- readProtectedRecord session recordKey
         pure $ case observed of
             Left failure -> Left (ModeStoreFailure failure)
@@ -5479,25 +6493,36 @@ withPlanMigration session project profile candidate
 
     verifySet origin revision newSpec newPlan =
         withModeResult
-            (withVerifiedResourceRecordSetFromSnapshot session (migrationProfileSnapshot profile) recordSetDigest)
-            $ \setDigest ->
-                let frozen = FrozenMigrationRunLease run location key setDigest oldSpec oldPlan newSpec newPlan epoch
-                 in case origin of
-                        FreezeAlreadyFrozen recorded
-                            | recorded /= setDigest -> pure (Left (ModeSnapshotMismatch setDigest recorded))
-                            | otherwise ->
-                                fmap (either (Left . ModeSessionFailure) (const (Right frozen))) $
-                                    verifyAllSessionsClosed session oldPlan
-                        FreezeBound current ->
-                            withModeResult (settleRevision session (migrationProfileBrokerEpoch profile) oldPlan) $ \() ->
-                                withModeResult (recordRevision revision) $ \() -> do
-                                    written <-
-                                        compareAndSwapProtectedRecord
-                                            session
-                                            (leaseLocationLeaseKey location)
-                                            (ExpectVersion (protectedRecordVersion current))
-                                            (encodeLease (LeaseFrozen epoch keyText setDigest oldSpec oldPlan newSpec newPlan))
-                                    pure (either (Left . ModeStoreFailure) (const (Right frozen)) written)
+            (pure (resourceMembershipSnapshot session (migrationProfileSnapshot profile)))
+            $ \canonical ->
+                withModeResult (productionSnapshotChildPlans session epoch (migrationProfileSnapshot profile) canonical) $ \children ->
+                    let plans = nub (oldPlan : Map.elems children)
+                     in withModeResult (preflightMigrationSourcePlans session plans) $ \() ->
+                            withModeResult
+                                (withPersistedBoundPlanSnapshotKernel canonical $ \bound _ ->
+                                    verifySnapshotResourceRecordSetAtPlans session canonical bound children recordSetDigest)
+                                $ \setDigest ->
+                                    finishFreeze plans origin revision newSpec newPlan setDigest
+
+    finishFreeze plans origin revision newSpec newPlan setDigest =
+        let frozen = FrozenMigrationRunLease run location key setDigest oldSpec oldPlan newSpec newPlan epoch
+         in case origin of
+                FreezeAlreadyFrozen recorded
+                    | recorded /= setDigest -> pure (Left (ModeSnapshotMismatch setDigest recorded))
+                    | otherwise -> fmap (fmap (const frozen)) $
+                        checkMigrationSourcePlans
+                            (fmap (either (Left . ModeSessionFailure) (const (Right ()))) . verifyAllSessionsClosed session)
+                            plans
+                FreezeBound current ->
+                    withModeResult (checkMigrationSourcePlans (settleRevision session (migrationProfileBrokerEpoch profile)) plans) $ \() ->
+                        withModeResult (recordRevision revision) $ \() -> do
+                            written <-
+                                compareAndSwapProtectedRecord
+                                    session
+                                    (leaseLocationLeaseKey location)
+                                    (ExpectVersion (protectedRecordVersion current))
+                                    (encodeLease (LeaseFrozen epoch keyText setDigest oldSpec oldPlan newSpec newPlan))
+                            pure (either (Left . ModeStoreFailure) (const (Right frozen)) written)
 
     recordRevision NormalRevision =
         recordOpenRevisionMigrationForKey session project (runIdentityKey run) (IncompleteMigration keyText)
@@ -5526,9 +6551,22 @@ withDurableFrozenMigration ::
     ) ->
     IO (Either ModeError result)
 withDurableFrozenMigration store session project run use =
+    withOrdinaryProjectAdmission session project $
+        withDurableFrozenMigrationWhileAdmitted store session project run use
+
+withDurableFrozenMigrationWhileAdmitted ::
+    ProtectedStore ->
+    ProtectedSession session ->
+    InstalledProjectIdentity projectId ->
+    RunIdentity (Production projectId) ->
+    (forall oldSpecDigest oldPlanDigest newSpecDigest newPlanDigest brokerGeneration.
+        FrozenMigrationRunLease projectId oldSpecDigest oldPlanDigest newSpecDigest newPlanDigest brokerGeneration ->
+        BrokerEpoch brokerGeneration -> IO (Either ModeError result)) ->
+    IO (Either ModeError result)
+withDurableFrozenMigrationWhileAdmitted store session project run use =
     case makeLeaseLocation store project (runIdentityKey run) of
         Left failure -> pure (Left failure)
-        Right location -> withOrdinaryProjectAdmission session project $ do
+        Right location -> do
             observed <- readProtectedRecord session (leaseLocationLeaseKey location)
             case observed of
                 Left failure -> pure (Left (ModeStoreFailure failure))
@@ -5666,7 +6704,7 @@ withRecoveredMigrationPlanSnapshot session project frozen _codec wire config dra
             $ \snapshot ->
                 if (planSnapshotSpecDigest snapshot, planSnapshotPlanDigest snapshot) /= (oldSpec, oldPlan)
                     then pure (Left (ModeSnapshotMismatch "frozen old snapshot" "different snapshot"))
-                    else withVerifiedResourceRecordSetFromSnapshot session snapshot recordSetDigest
+                    else withVerifiedResourceRecordSetFromSnapshot session epoch snapshot recordSetDigest
 
 validateIncompleteMigrationKey :: StableMigrationKey -> OpenRevisionKind -> Either ModeError ()
 validateIncompleteMigrationKey key revision = case revision of
@@ -5695,7 +6733,7 @@ withFrozenMigrationResourceSet session frozen epoch consume =
             if (planSnapshotSpecDigest snapshot, planSnapshotPlanDigest snapshot) /= (oldSpec, oldPlan)
                 then pure (Left (ModeSnapshotMismatch "frozen resource snapshot" "different snapshot"))
                 else do
-                    exact <- withVerifiedResourceRecordSetFromSnapshot session snapshot $ \set ->
+                    exact <- withVerifiedResourceRecordSetFromSnapshot session (brokerEpochWord epoch) snapshot $ \set ->
                         if recordSetDigest set /= expectedDigest
                             then pure (Left (ModeSnapshotMismatch expectedDigest (recordSetDigest set)))
                             else do
@@ -5742,23 +6780,8 @@ recoveryCanonicalSnapshot snapshot = do
             (Just config)
             (Just bytes)
 
-{- | The recovered-resource executor seam. It lives in this sealed module so no
-consumer of the public library can construct one: an executor that reported a
-release the backend never performed would let the abandoned-run sweep record the
-resource released and close the run.
--}
-newtype RecoveredResourceExecutor = RecoveredResourceExecutor
-    { executeRecoveredResource ::
-        forall scope planId id brokerGeneration.
-        Text ->
-        Text ->
-        Word64 ->
-        RehydratedResourceHandle scope planId id brokerGeneration ->
-        RehydratedOwnershipReceipt scope planId id brokerGeneration ->
-        IO (Either Text ())
-    }
-
 driveRecoveredForest ::
+    RecoveredForestDriveKernel ->
     VerifiedPlanSnapshot scope specDigest planDigest ->
     RehydratedResourceSet scope planId brokerGeneration ->
     ( forall id.
@@ -5770,40 +6793,385 @@ driveRecoveredForest ::
       IO (Either Text ())
     ) ->
     IO (Either ModeError (RecoveredForestSettled scope planId brokerGeneration))
-driveRecoveredForest snapshot resources runOwned =
+driveRecoveredForest RecoveredForestDriveKernel snapshot resources runOwned =
     case recoveryCanonicalSnapshot snapshot of
         Left failure -> pure (Left failure)
         Right canonical ->
             fmap (either (Left . ModeOwnershipUnresolved (planSnapshotRunText snapshot)) Right) $
-                driveRecoveredForestKernel canonical resources runOwned
+                driveRecoveredForestKernel canonical resources (runOwned . recoveredFrameTargetName)
+
+settleAbandonedHarnessResources ::
+    forall projectId runId specDigest planDigest planId brokerGeneration recoveredPlanId.
+    ProtectedStore ->
+    AbandonedHarnessRun projectId runId specDigest planDigest planId brokerGeneration ->
+    RecoveredResourceExecutor ->
+    RehydratedResourceSet (Harness projectId runId) recoveredPlanId brokerGeneration ->
+    IO (Either ModeError (RecoveredForestSettled (Harness projectId runId) recoveredPlanId brokerGeneration))
+settleAbandonedHarnessResources store reopened executor resources =
+    case recoveryCanonicalSnapshot snapshot of
+        Left failure -> pure (Left failure)
+        Right canonical ->
+            fmap (either (Left . ModeOwnershipUnresolved runId) Right) $
+                driveRecoveredForestByFrameKernel canonical resources $ \target members -> do
+                    current <- runProtected store $ \session ->
+                        fmap (either (Left . ModeAuthorityFailure) Right) (validateAllocatedBrokerEpochKernel session (rootAuthorityEpoch root))
+                    case current of
+                        Left failure -> pure (Left (modeErrorMessage failure))
+                        Right () -> runRecoveredFrameExecutor executor (RecoveredRunContext runId canonical root borrowBroker) target members $
+                            fmap (either (Left . modeErrorMessage) Right) . recordRecoveredResourceReleased store
+  where
+    snapshot = abandonedHarnessSnapshot reopened
+    runId = planSnapshotRunText snapshot
+    root = abandonedHarnessDestroyRoot reopened
+    borrowBroker ::
+        ProjectSigningKey ->
+        (HandoffScope (Harness projectId runId) -> RootBroker (Harness projectId runId) brokerGeneration VerbDestroy -> IO result) ->
+        IO (Either Text result)
+    borrowBroker signing use =
+        fmap (either (Left . modeErrorMessage) Right) (withAbandonedHarnessRecoveryBroker store signing reopened use)
+
+-- | Hold the exact root record and operation permit across one native release.
+-- A durable checkpoint records the observation before the resource CAS and ACK.
+runLocalRecoveredRootReleaseKernel ::
+    ProtectedStore -> RecoveredRunContext projectId runId brokerGeneration ->
+    RecoveredResourceRequest (Harness projectId runId) planId brokerGeneration ->
+    (PreparedGate -> Text -> ByteString -> IO (Either Text ())) ->
+    IO (Either Text ByteString)
+runLocalRecoveredRootReleaseKernel store context =
+    runLocalSnapshotResourceRelease
+        store
+        (recoveredRunDestroyRoot context)
+        (recoveredRunSnapshot context)
+        (recoveredRunId context)
+
+runLocalSnapshotResourceRelease ::
+    ProtectedStore ->
+    RootInvocationAuthority scope brokerGeneration verb ->
+    CanonicalPlanSnapshot ->
+    Text ->
+    RecoveredResourceRequest scope planId brokerGeneration ->
+    (PreparedGate -> Text -> ByteString -> IO (Either Text ())) ->
+    IO (Either Text ByteString)
+runLocalSnapshotResourceRelease store root snapshot run request release =
+    fmap (either (Left . modeErrorMessage) Right) $ runProtected store $ \session ->
+        withModeResult (pure coordinates) $ \(frame, key) ->
+            withModeResult (fmap (either (Left . ModeAuthorityFailure) Right) (validateAllocatedBrokerEpochKernel session epoch)) $ \() ->
+                withModeResult (sessionResult (openProjectJournal session plan)) $ \start ->
+                    withModeResult (sessionResult (establishInitialFence session start 1)) $ \fence ->
+                        let sessionName = localReleaseSessionName project run storeIdentity plan generation (fenceEpochWord fence) operation
+                         in
+                            withModeResult (sessionResult (openOperationSession session epoch plan sessionName start)) $ \(operationSession, opened) ->
+                                withModeResult (sessionResult (registerOperationIntent session operationSession operation NoHistory opened)) $ \intent ->
+                                    sessionResult $ withPreparedGate session operationSession epoch fence operation "EffectOutcomeUnknown" intent $ \gate prepared -> do
+                                        current <- readProtectedRecord session key
+                                        case current of
+                                            Left failure -> pure (Left (SessionStoreFailure failure))
+                                            Right (Just row) | protectedRecordBytes row == predecessor -> do
+                                                let cleanupGate = bindPreparedGateBrokerKernel (GateSupersessionGeneration generation) gate
+                                                observed <- release cleanupGate frame predecessor
+                                                case observed of
+                                                    Left failure -> pure (Left (SessionRecordCorrupt failure))
+                                                    Right () -> do
+                                                        let proof = AbandonedRootedRelease plan sessionName operation generation (preparedGateFence gate) frame predecessor successor
+                                                        checkpoint <- publishLocalRecoveryCheckpoint session project run storeIdentity proof
+                                                        case checkpoint of
+                                                            Left failure -> pure (Left failure)
+                                                            Right () -> do
+                                                                persisted <- persistAbandonedRootedReleaseKernel session proof
+                                                                case persisted of
+                                                                    Left failure -> pure (Left (SessionRecordCorrupt failure))
+                                                                    Right () -> do
+                                                                        acknowledged <- acknowledgeOutcome session operationSession gate "Released" () prepared
+                                                                        case acknowledged of
+                                                                            Left failure -> pure (Left failure)
+                                                                            Right advanced -> withOperationAdvance advanced $ \() permit ->
+                                                                                fmap (successor <$) (closeOperationSession session operationSession permit)
+                                            _ -> pure (Left (SessionRecordCorrupt "the recovered root resource predecessor changed"))
+  where
+    project = rootAuthorityProjectName root
+    storeIdentity = rootAuthorityStoreIdentity root
+    epoch = rootAuthorityEpoch root
+    generation = brokerEpochWord epoch
+    plan = canonicalPlanSnapshotDigest snapshot
+    operation = recoveredRequestOperation request
+    predecessor = recoveredRequestPredecessor request
+    successor = recoveredRequestSuccessor request
+
+    coordinates = either (Left . ModeMalformedRecord) Right $ do
+        if protectedStoreIdentityText (protectedStoreIdentity store) == storeIdentity
+            then Right ()
+            else Left "the recovered root release names another protected store"
+        frame <- localRecoveryRootFrame snapshot
+        key <- resourceRecordKeyKernel plan frame operation
+        if key == recoveredRequestRecordKey request then Right () else Left "the recovered release names another physical root record"
+        verifyRecoveredResourceReleaseKernel plan frame operation predecessor successor
+        checked <- either (Left . protectedErrorMessage) Right (mkRecordKey key)
+        Right (frame, checked)
+
+    sessionResult action = fmap (either (Left . ModeSessionFailure) Right) action
+
+-- | The stop journal is bound to the original resource bytes. Its terminal
+-- operation records a verified stop while the resource row remains Owned.
+runLocalMigrationProviderStop ::
+    ProtectedStore ->
+    RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+    CanonicalPlanSnapshot ->
+    RecoveredResourceRequest (Production projectId) planId brokerGeneration ->
+    (PreparedGate -> Text -> ByteString -> IO (Either Text ())) ->
+    IO (Either Text ByteString)
+runLocalMigrationProviderStop store root snapshot request stop =
+    fmap (either (Left . modeErrorMessage) Right) $ runProtected store $ \session ->
+        withModeResult (pure coordinates) $ \(frame, key) ->
+            withModeResult (fmap (either (Left . ModeAuthorityFailure) Right) (validateAllocatedBrokerEpochKernel session epoch)) $ \() ->
+                withModeResult (readExactMigrationStop session root plan frame operation predecessor) $ \recorded -> case recorded of
+                    Just False -> pure (Right predecessor)
+                    Just True -> fmap (predecessor <$) (settleRevision session epoch plan)
+                    Nothing -> callStop session frame key
+  where
+    epoch = rootAuthorityEpoch root
+    generation = brokerEpochWord epoch
+    plan = canonicalPlanSnapshotDigest snapshot
+    operation = recoveredRequestOperation request
+    predecessor = recoveredRequestPredecessor request
+    coordinates = either (Left . ModeMalformedRecord) Right $ do
+        if operation == "core:deploy-vm" && recoveredRequestAdapter request == "project-managed" && recoveredRequestRevision request == 1
+            then Right ()
+            else Left "the retained stop does not name the Production provider"
+        frame <- localRecoveryRootFrame snapshot
+        address <- resourceRecordKeyKernel plan frame operation
+        if address == recoveredRequestRecordKey request
+            then (,) frame <$> either (Left . protectedErrorMessage) Right (mkRecordKey address)
+            else Left "the retained stop names a different physical resource"
+
+    callStop :: ProtectedSession session -> Text -> RecordKey -> IO (Either ModeError ByteString)
+    callStop session frame key = do
+        current <- readProtectedRecord session key
+        case current of
+            Left failure -> pure (Left (ModeStoreFailure failure))
+            Right (Just row) | protectedRecordBytes row == predecessor ->
+                withModeResult (sessionResult (openProjectJournal session plan)) $ \start ->
+                    withModeResult (sessionResult (establishInitialFence session start 1)) $ \fence ->
+                        withModeResult (sessionResult (openOperationSession session epoch plan (migrationStopSessionName root plan frame operation predecessor <> fenceSuffix (fenceEpochWord fence)) start)) $ \(operationSession, opened) ->
+                            withModeResult (sessionResult (registerOperationIntent session operationSession operation NoHistory opened)) $ \intent ->
+                                sessionResult $ withPreparedGate session operationSession epoch fence operation "EffectOutcomeUnknown" intent $ \gate prepared -> do
+                                    let guarded = bindPreparedGateBrokerKernel (GateSupersessionGeneration generation) gate
+                                    result <- stop guarded frame predecessor
+                                    case result of
+                                        Left failure -> pure (Left (SessionRecordCorrupt failure))
+                                        Right () -> do
+                                            acknowledged <- acknowledgeOutcome session operationSession gate "Committed" () prepared
+                                            case acknowledged of
+                                                Left failure -> pure (Left failure)
+                                                Right advanced -> withOperationAdvance advanced $ \() permit ->
+                                                    fmap (predecessor <$) (closeOperationSession session operationSession permit)
+            _ -> pure (Left (ModeSnapshotMismatch "the retained provider resource" "its exact predecessor changed"))
+
+    sessionResult action = fmap (either (Left . ModeSessionFailure) Right) action
+
+migrationStopSessionName ::
+    RootInvocationAuthority (Production projectId) brokerGeneration verb -> Text -> Text -> Text -> ByteString -> Text
+migrationStopSessionName root plan frame operation predecessor =
+    localRecoverySessionName (rootAuthorityProjectName root) "production-down" (rootAuthorityStoreIdentity root) plan
+        (brokerEpochWord (rootAuthorityEpoch root)) (frame <> ":" <> operation <> ":" <> checkpointDigest predecessor)
+
+readExactMigrationStop ::
+    ProtectedSession session ->
+    RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+    Text -> Text -> Text -> ByteString -> IO (Either ModeError (Maybe Bool))
+readExactMigrationStop session root plan frame operation predecessor =
+    withModeResult (sessionResult (verifySessionManifest session plan)) $ \manifest -> do
+        observed <- traverse observe (filter matches (manifestSessions manifest))
+        pure $ do
+            committed <- catMaybes <$> sequence observed
+            case committed of
+                [] -> Right Nothing
+                [open] -> Right (Just open)
+                _ -> Left (ModeOwnershipUnresolved "production" "more than one session claims the retained provider stop")
+  where
+    name = migrationStopSessionName root plan frame operation predecessor
+    generation = brokerEpochWord (rootAuthorityEpoch root)
+    refused = pure (Left (ModeOwnershipUnresolved "production" "the retained provider stop has no exact committed operation"))
+    sessionResult action = fmap (either (Left . ModeSessionFailure) Right) action
+
+    matches member =
+        let sid = sessionIdText (manifestSessionId member)
+         in sid == name || case Text.stripPrefix (name <> "-f") sid >>= readWord of
+                Just fence -> fence > 0 && sid == name <> fenceSuffix fence
+                Nothing -> False
+
+    observe member
+        | manifestSessionGeneration member /= Just generation = refused
+        | [owned] <- manifestSessionOperations member, owned == operation =
+            withModeResult (sessionResult (readManifestOperationPhase session plan (manifestSessionId member) operation)) $ \phase ->
+                case phase of
+                    Just "Committed" -> pure (Right (Just (manifestSessionIsOpen member)))
+                    Just "RecoveryAbandoned" | not (manifestSessionIsOpen member) -> pure (Right Nothing)
+                    _ -> refused
+        | null (manifestSessionOperations member), not (manifestSessionIsOpen member) = pure (Right Nothing)
+        | otherwise = refused
+
+verifyMigrationStopClosed ::
+    ProtectedSession session ->
+    RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+    Text -> Text -> Text -> ByteString -> IO (Either ModeError ())
+verifyMigrationStopClosed session root plan frame operation predecessor
+    | operation /= "core:deploy-vm" =
+        pure (Left (ModeOwnershipUnresolved "production" "the migration reverse still has an owned release member"))
+    | otherwise =
+        withModeResult (readExactMigrationStop session root plan frame operation predecessor) $ \recorded ->
+            pure $ case recorded of
+                Just False -> Right ()
+                _ -> Left (ModeOwnershipUnresolved "production" "the retained provider stop has no closed session")
+
+localRecoveryRootFrame :: CanonicalPlanSnapshot -> Either Text Text
+localRecoveryRootFrame snapshot = do
+    frames <- canonicalPlanRecoveryFramesKernel snapshot
+    case frames of
+        (frame, _, _, _) : _ -> Right frame
+        _ -> Left "the recovered plan contains no root frame"
+
+localRecoverySessionName :: Text -> Text -> Text -> Text -> Word64 -> Text -> Text
+localRecoverySessionName project run store plan epoch operation =
+    "recovered-root-" <> checkpointDigest (localCheckpointIdentity project run store plan epoch operation)
+
+localReleaseSessionName :: Text -> Text -> Text -> Text -> Word64 -> Word64 -> Text -> Text
+localReleaseSessionName project run store plan generation fence operation
+    | run == "production" = stable <> fenceSuffix fence
+    | otherwise = stable
+  where
+    stable = localRecoverySessionName project run store plan generation operation
+
+fenceSuffix :: Word64 -> Text
+fenceSuffix fence = "-f" <> showWord fence
+
+localCheckpointIdentity :: Text -> Text -> Text -> Text -> Word64 -> Text -> ByteString
+localCheckpointIdentity project run store plan epoch operation =
+    ByteString.concat (map (frameWire . TextEncoding.encodeUtf8) ["hostbootstrap/recovered-root-session/1", project, run, store, plan, showWord epoch, operation])
+
+checkpointDigest :: ByteString -> Text
+checkpointDigest bytes = Text.pack (show (Hash.hash bytes :: Hash.Digest Hash.SHA256))
+
+localRecoveryCheckpointAddress :: Text -> Text -> Text -> Text -> Word64 -> Word64 -> Text -> Either SessionError (RecordKey, ByteString)
+localRecoveryCheckpointAddress project run store plan generation fence operation = do
+    let header = localCheckpointIdentity project run store plan generation operation <> frameWire (TextEncoding.encodeUtf8 (showWord fence))
+    key <- either (Left . SessionStoreFailure) Right (mkRecordKey ("recovered-root-release." <> checkpointDigest header))
+    Right (key, header)
+
+publishLocalRecoveryCheckpoint :: ProtectedSession session -> Text -> Text -> Text -> AbandonedRootedRelease session -> IO (Either SessionError ())
+publishLocalRecoveryCheckpoint session project run store proof =
+    case localRecoveryCheckpointAddress project run store (abandonedReleasePlan proof) (abandonedReleaseGeneration proof) (abandonedReleaseFence proof) (abandonedReleaseOperation proof) of
+        Left failure -> pure (Left failure)
+        Right (key, header) -> do
+            let expected = header <> frameWire (TextEncoding.encodeUtf8 (abandonedReleaseFrame proof)) <> frameWire (abandonedReleasePredecessor proof) <> frameWire (abandonedReleaseSuccessor proof)
+            observed <- publishRootedSettlementRowKernel session key expected
+            pure $ do
+                (version, bytes) <- observed
+                if recordVersionWord version == 1 && bytes == expected
+                    then Right ()
+                    else Left (SessionRecordCorrupt "the root release checkpoint readback differs")
+
+recoverLocalRootReleaseCheckpoints ::
+    ProtectedSession session -> Text -> Text -> BrokerEpoch brokerGeneration -> CanonicalPlanSnapshot ->
+    IO (Either ModeError ())
+recoverLocalRootReleaseCheckpoints session project run epoch snapshot =
+    case localRecoveryRootFrame snapshot of
+        Left failure -> pure (Left (ModeMalformedRecord failure))
+        Right frame -> withModeResult (fmap (either (Left . ModeSessionFailure) Right) (findUnresolvedSessionOperations session plan)) $ \rows ->
+            foldM (recover frame) (Right ()) rows
+  where
+    plan = canonicalPlanSnapshotDigest snapshot
+
+    recover _ (Left failure) _ = pure (Left failure)
+    recover frame (Right ()) row = do
+        let (_, sid, operation, _, _, _) = unresolvedOperationFields row
+        settled <- reconcileAbandonedRootedReleaseKernel session epoch row (readSnapshotLocalReleaseCheckpoint session project run plan frame sid operation)
+        pure (either (Left . ModeSessionFailure) Right settled)
+
+prepareMigrationRootReleaseCheckpoints ::
+    ProtectedSession session -> Text -> BrokerEpoch brokerGeneration -> CanonicalPlanSnapshot ->
+    IO (Either ModeError [IO (Either ModeError ())])
+prepareMigrationRootReleaseCheckpoints session project epoch snapshot =
+    withModeResult (pure (either (Left . ModeMalformedRecord) Right (localRecoveryRootFrame snapshot))) $ \frame ->
+        prepareMigrationReleaseCheckpoints session epoch plan (readSnapshotLocalReleaseCheckpoint session project "production" plan frame)
+  where
+    plan = canonicalPlanSnapshotDigest snapshot
+
+prepareMigrationReleaseCheckpoints ::
+    ProtectedSession session -> BrokerEpoch brokerGeneration -> Text ->
+    (SessionId -> Text -> Word64 -> Word64 -> IO (Either SessionError (Maybe (AbandonedRootedRelease session)))) ->
+    IO (Either ModeError [IO (Either ModeError ())])
+prepareMigrationReleaseCheckpoints session epoch plan readCheckpoint =
+    withModeResult (fmap (either (Left . ModeSessionFailure) Right) (findUnresolvedSessionOperations session plan)) $ \rows ->
+        fmap sequence (traverse preflight rows)
+  where
+    preflight row = do
+        let (_, sid, operation, _, _, _) = unresolvedOperationFields row
+        prepared <- prepareMigrationRootReleaseKernel session epoch row (readCheckpoint sid operation)
+        pure $ case prepared of
+            Left failure -> Left (ModeSessionFailure failure)
+            Right Nothing -> Left (ModeOwnershipUnresolved "production" ("the unresolved migration operation has no exact checkpoint: " <> operation))
+            Right (Just action) -> Right (fmap (either (Left . ModeSessionFailure) Right) action)
+
+applyMigrationReleaseCheckpoints :: [IO (Either ModeError ())] -> IO (Either ModeError ())
+applyMigrationReleaseCheckpoints = foldM (\previous action -> withModeResult (pure previous) (const action)) (Right ())
+
+readSnapshotLocalReleaseCheckpoint ::
+    ProtectedSession session -> Text -> Text -> Text -> Text -> SessionId -> Text -> Word64 -> Word64 ->
+    IO (Either SessionError (Maybe (AbandonedRootedRelease session)))
+readSnapshotLocalReleaseCheckpoint session project run plan frame sid operation generation fence
+    | sessionIdText sid /= localReleaseSessionName project run store plan generation fence operation
+    , sessionIdText sid /= localRecoverySessionName project run store plan generation operation = pure (Right Nothing)
+    | otherwise = case localRecoveryCheckpointAddress project run store plan generation fence operation of
+        Left failure -> pure (Left failure)
+        Right (key, header) -> do
+            observed <- readProtectedRecord session key
+            pure $ case observed of
+                Left failure -> Left (SessionStoreFailure failure)
+                Right Nothing -> Right Nothing
+                Right (Just record) -> do
+                    (before, after) <- readLocalCheckpoint header record
+                    Right (Just (AbandonedRootedRelease plan (sessionIdText sid) operation generation fence frame before after))
+
+  where
+    store = protectedStoreIdentityText (sessionStoreIdentity session)
+
+    readLocalCheckpoint header record = either (Left . SessionRecordCorrupt) Right $ do
+        if recordVersionWord (protectedRecordVersion record) == 1 then Right () else Left "the root release checkpoint version differs"
+        body <- maybe (Left "the root release checkpoint has foreign coordinates") Right (ByteString.stripPrefix header (protectedRecordBytes record))
+        (named, remainder) <- takeField body
+        (before, successor) <- takeField remainder
+        (after, trailing) <- takeField successor
+        if named == TextEncoding.encodeUtf8 frame && ByteString.null trailing
+            then Right (before, after)
+            else Left "the root release checkpoint names another frame or has trailing fields"
+    takeField = either (Left . Text.pack . handoffErrorMessage) Right . takeHandoffFrame
 
 recordRecoveredResourceReleased ::
     ProtectedStore ->
-    RehydratedResourceHandle scope planId id brokerGeneration ->
-    RehydratedOwnershipReceipt scope planId id brokerGeneration ->
+    RecoveredResourceRelease scope planId id brokerGeneration ->
     IO (Either ModeError ())
-recordRecoveredResourceReleased store handle receipt =
-    case recoveredOwnedReleaseTransitionKernel handle receipt of
-        Left failure -> pure (Left (ModeMalformedRecord failure))
-        Right (rawKey, ownedBytes, releasedBytes) ->
-            case mkRecordKey rawKey of
-                Left failure -> pure (Left (ModeStoreFailure failure))
-                Right key -> runProtected store $ \session -> do
-                    observed <- readProtectedRecord session key
-                    case observed of
-                        Left failure -> pure (Left (ModeStoreFailure failure))
-                        Right Nothing -> pure (Left (ModeSnapshotMissing rawKey))
-                        Right (Just record)
-                            | protectedRecordBytes record `notElem` [ownedBytes, releasedBytes] ->
-                                pure (Left (ModeSnapshotMismatch "owned recovery resource record" "different record"))
-                            | otherwise -> do
-                                recorded <- commitRecoveredResourceReleaseKernel session key releasedBytes
-                                case recorded of
-                                    Left failure -> pure (Left (ModeMalformedRecord ("resource recovery release: " <> failure)))
-                                    Right () | protectedRecordBytes record == releasedBytes -> pure (Right ())
-                                    Right () -> do
-                                        replaced <- compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion record)) releasedBytes
-                                        pure (either (Left . ModeStoreFailure) (const (Right ())) replaced)
+recordRecoveredResourceReleased store settlement =
+    case mkRecordKey rawKey of
+        Left failure -> pure (Left (ModeStoreFailure failure))
+        Right key -> runProtected store $ \session ->
+            withModeResult (fmap (either (Left . ModeAuthorityFailure) Right) (validateAllocatedBrokerEpochKernel session epoch)) $ \() -> do
+                observed <- readProtectedRecord session key
+                case observed of
+                    Left failure -> pure (Left (ModeStoreFailure failure))
+                    Right Nothing -> pure (Left (ModeSnapshotMissing rawKey))
+                    Right (Just record)
+                        | protectedRecordBytes record `notElem` [ownedBytes, releasedBytes] ->
+                            pure (Left (ModeSnapshotMismatch "owned recovery resource record" "different record"))
+                        | otherwise -> do
+                            recorded <- commitRecoveredResourceReleaseKernel session key releasedBytes
+                            case recorded of
+                                Left failure -> pure (Left (ModeMalformedRecord ("resource recovery release: " <> failure)))
+                                Right () | protectedRecordBytes record == releasedBytes -> pure (Right ())
+                                Right () -> do
+                                    replaced <- compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion record)) releasedBytes
+                                    pure (either (Left . ModeStoreFailure) (const (Right ())) replaced)
+  where
+    (epoch, rawKey, ownedBytes, releasedBytes) = recoveredReleaseCoordinates settlement
 
 recoveredDestroySettledClosure ::
     BoundRunLease scope specDigest planDigest brokerGeneration ->
@@ -5828,14 +7196,51 @@ withRehydratedSnapshotResourceSet ::
     CurrentBrokerSessionAdmission scope planId brokerGeneration ->
     (forall recoveredPlanId. RehydratedResourceSet scope recoveredPlanId brokerGeneration -> IO (Either ModeError result)) ->
     IO (Either ModeError result)
-withRehydratedSnapshotResourceSet store snapshot epoch admission use
+withRehydratedSnapshotResourceSet store snapshot epoch admission =
+    withRehydratedSnapshotResourceSetAtPlans store snapshot epoch admission Map.empty
+
+withRehydratedAbandonedHarnessResourceSet ::
+    ProtectedStore ->
+    AbandonedHarnessRun projectId runId specDigest planDigest planId brokerGeneration ->
+    ( forall recoveredPlanId.
+      RehydratedResourceSet (Harness projectId runId) recoveredPlanId brokerGeneration ->
+      IO (Either ModeError result)
+    ) ->
+    IO (Either ModeError result)
+withRehydratedAbandonedHarnessResourceSet store reopened use =
+    case abandonedHarnessAdmission reopened of
+        Nothing -> pure (Left (ModeWrongRecoveryScope "open Harness resource recovery" "persisted closing"))
+        Just admission ->
+            withRehydratedSnapshotResourceSetAtPlans
+                store
+                (abandonedHarnessSnapshot reopened)
+                (abandonedHarnessBroker reopened)
+                admission
+                (abandonedHarnessChildPlans reopened)
+                use
+
+withRehydratedSnapshotResourceSetAtPlans ::
+    ProtectedStore ->
+    VerifiedPlanSnapshot scope specDigest planDigest ->
+    BrokerEpoch brokerGeneration ->
+    CurrentBrokerSessionAdmission scope planId brokerGeneration ->
+    Map.Map Text Text ->
+    (forall recoveredPlanId. RehydratedResourceSet scope recoveredPlanId brokerGeneration -> IO (Either ModeError result)) ->
+    IO (Either ModeError result)
+withRehydratedSnapshotResourceSetAtPlans store snapshot epoch admission childPlans use
     | admissionPlanDigest admission /= planSnapshotPlanDigest snapshot =
         pure (Left (ModeSnapshotMismatch (planSnapshotPlanDigest snapshot) (admissionPlanDigest admission)))
+    | admissionBrokerGeneration admission /= brokerEpochWord epoch =
+        pure (Left (ModeEvidenceMismatch "resource recovery broker" (showWord (brokerEpochWord epoch)) (showWord (admissionBrokerGeneration admission))))
     | otherwise = do
-        prepared <- runProtected store $ \session -> do
-            exact <- withVerifiedResourceRecordSetFromSnapshot session snapshot $ \set ->
-                fmap (either (Left . ModeSessionFailure) Right) (withRehydratedResourceSet session epoch set use)
-            either (pure . Left) id exact
+        prepared <- runProtected store $ \session ->
+            withModeResult (fmap (either (Left . ModeAuthorityFailure) Right) (validateAllocatedBrokerEpochKernel session epoch)) $ \() ->
+                case resourceMembershipSnapshot session snapshot of
+                    Left failure -> pure (Left failure)
+                    Right canonical -> withPersistedBoundPlanSnapshotKernel canonical $ \bound _ -> do
+                        exact <- verifySnapshotResourceRecordSetAtPlans session canonical bound childPlans $ \set ->
+                            fmap (either (Left . ModeSessionFailure) Right) (withRehydratedResourceSet session epoch set use)
+                        either (pure . Left) id exact
         case prepared of
             Left failure -> pure (Left failure)
             Right action -> action
@@ -5853,7 +7258,19 @@ cancelIncompletePlanMigrationForTeardown ::
     InstalledProjectIdentity projectId ->
     FrozenMigrationRunLease projectId oldSpecDigest oldPlanDigest newSpecDigest newPlanDigest brokerGeneration ->
     IO (Either ModeError (BoundRunLease (Production projectId) oldSpecDigest oldPlanDigest brokerGeneration))
-cancelIncompletePlanMigrationForTeardown verb recoveryEpoch session project frozen
+cancelIncompletePlanMigrationForTeardown verb recoveryEpoch session project frozen =
+    cancelIncompleteMigrationUsing (withOrdinaryProjectAdmission session project) verb recoveryEpoch session project frozen
+
+cancelIncompleteMigrationUsing ::
+    (IO (Either ModeError (BoundRunLease (Production projectId) oldSpecDigest oldPlanDigest brokerGeneration)) ->
+        IO (Either ModeError (BoundRunLease (Production projectId) oldSpecDigest oldPlanDigest brokerGeneration))) ->
+    ProjectVerb verb ->
+    BrokerEpoch brokerGeneration ->
+    ProtectedSession session ->
+    InstalledProjectIdentity projectId ->
+    FrozenMigrationRunLease projectId oldSpecDigest oldPlanDigest newSpecDigest newPlanDigest brokerGeneration ->
+    IO (Either ModeError (BoundRunLease (Production projectId) oldSpecDigest oldPlanDigest brokerGeneration))
+cancelIncompleteMigrationUsing admit verb recoveryEpoch session project frozen
     | not isTeardown = pure (Left (ModeWrongRecoveryScope "down-or-destroy" "up"))
     | brokerEpochWord recoveryEpoch /= epoch =
         pure (Left (ModeEpochMismatch epoch (brokerEpochWord recoveryEpoch)))
@@ -5861,7 +7278,7 @@ cancelIncompletePlanMigrationForTeardown verb recoveryEpoch session project froz
         pure (Left (ModeSnapshotMismatch (installedProjectName project) (leaseLocationProjectName location)))
     | leaseLocationStoreIdentity location /= protectedStoreIdentityText (sessionStoreIdentity session) =
         pure (Left (ModeSnapshotMismatch "frozen migration store" "different protected store"))
-    | otherwise = withOrdinaryProjectAdmission session project $
+    | otherwise = admit $
         withModeResult (readOpenRevisionKindForKey session project (runIdentityKey run)) $ \revision ->
             case revision of
                 NormalRevision -> readLease verifyRestored
@@ -5906,7 +7323,7 @@ cancelIncompletePlanMigrationForTeardown verb recoveryEpoch session project froz
 
     restoredLease leaseVersion = BoundRunLease run location oldSpec oldPlan recoveryEpoch leaseVersion ExistingBinding
     finish leaseVersion = do
-        recorded <- recordOpenRevisionMigrationForKey session project (runIdentityKey run) NormalRevision
+        recorded <- writeOpenRevisionMigrationAt session project (runIdentityKey run) NormalRevision
         pure (restoredLease leaseVersion <$ recorded)
 
 {- | The activation barrier: proof that the lineage switch committed.
@@ -6068,7 +7485,7 @@ validateFrozenCommitState session project frozen = do
                         then Right ()
                         else Left (ModeSnapshotMismatch setDigest observedDigest)
   where
-    FrozenMigrationRunLease run location key setDigest oldSpec oldPlan newSpec newPlan _ = frozen
+    FrozenMigrationRunLease run location key setDigest oldSpec oldPlan newSpec newPlan epoch = frozen
     readSetDigest = verifyPlanSnapshotInSession
         session
         (leaseLocationSnapshotKey location)
@@ -6078,7 +7495,7 @@ validateFrozenCommitState session project frozen = do
         $ \snapshot ->
             if (planSnapshotSpecDigest snapshot, planSnapshotPlanDigest snapshot) /= (oldSpec, oldPlan)
                 then pure (Left (ModeSnapshotMismatch "commit old snapshot" "different snapshot"))
-                else withVerifiedResourceRecordSetFromSnapshot session snapshot recordSetDigest
+                else withVerifiedResourceRecordSetFromSnapshot session epoch snapshot recordSetDigest
 
 {- | Activate the migrated plan: the last gate before the new revision may open
 a session.
@@ -6121,9 +7538,20 @@ activateMigratedPlanConfigless ::
     RehydratedResourceSet scope oldPlanId brokerGeneration ->
     IO (Either ModeError (CurrentBrokerSessionAdmission scope newPlanDigest brokerGeneration))
 activateMigratedPlanConfigless session barrier bound epoch rehydrated =
-    withOrdinaryProjectAdmissionForName session project proceed
+    withOrdinaryProjectAdmissionForName session (leaseLocationProjectName (boundRunLeaseLocation bound)) $
+        activateMigratedPlanConfiglessWhileAdmitted Nothing session barrier bound epoch rehydrated
+
+activateMigratedPlanConfiglessWhileAdmitted ::
+    Maybe MigrationReverseIntent ->
+    ProtectedSession session ->
+    PlanMigrationBarrier projectId oldPlanDigest newPlanDigest ->
+    BoundRunLease scope newSpecDigest newPlanDigest brokerGeneration ->
+    BrokerEpoch brokerGeneration ->
+    RehydratedResourceSet scope oldPlanId brokerGeneration ->
+    IO (Either ModeError (CurrentBrokerSessionAdmission scope newPlanDigest brokerGeneration))
+activateMigratedPlanConfiglessWhileAdmitted saved session barrier bound epoch rehydrated =
+    proceed
   where
-    project = leaseLocationProjectName (boundRunLeaseLocation bound)
     proceed
         | boundRunLeasePlanDigest bound /= migrationBarrierNewPlanDigest barrier =
             pure
@@ -6135,8 +7563,8 @@ activateMigratedPlanConfigless session barrier bound epoch rehydrated =
                 )
         | brokerEpochWord (boundRunLeaseEpoch bound) /= brokerEpochWord epoch =
             pure (Left (ModeEpochMismatch (brokerEpochWord (boundRunLeaseEpoch bound)) (brokerEpochWord epoch)))
-        | rehydratedDigest /= migrationBarrierRecordSetDigest barrier =
-            pure (Left (ModeSnapshotMismatch (migrationBarrierRecordSetDigest barrier) rehydratedDigest))
+        | Left failure <- verifyMigrationBarrierResources saved (migrationBarrierRecordSetDigest barrier) rehydrated =
+            pure (Left failure)
         | otherwise = do
             -- Settle the old revision's sessions first. Until this succeeds there
             -- is no admission for the new revision at all.
@@ -6144,7 +7572,6 @@ activateMigratedPlanConfigless session barrier bound epoch rehydrated =
             case oldSettled of
                 Left failure -> pure (Left failure)
                 Right () -> settleAndAdmit session epoch (migrationBarrierNewPlanDigest barrier)
-    rehydratedDigest = fst (foldRehydratedResourceSet rehydrated () (\() _ _ -> ()) (\() _ -> ()))
 
 {- | Drive one revision's recorded sessions to Closed, discarding the admission.
 
@@ -6308,7 +7735,28 @@ withCompletedMigrationRecovery ::
     ) ->
     IO (Either ModeError result)
 withCompletedMigrationRecovery session project bound use =
-    withOrdinaryProjectAdmission session project $ do
+    withOrdinaryProjectAdmission session project $
+        withCompletedMigrationRecoveryWhileAdmitted Nothing session project bound use
+
+withCompletedMigrationRecoveryWhileAdmitted ::
+    Maybe MigrationReverseIntent ->
+    ProtectedSession session ->
+    InstalledProjectIdentity projectId ->
+    BoundRunLease
+        scope
+        newSpecDigest
+        newPlanDigest
+        brokerGeneration ->
+    ( forall oldSpecDigest oldPlanDigest oldPlanId.
+      CompletedMigrationRecoveryProfile projectId newSpecDigest newPlanDigest brokerGeneration ->
+      PlanMigrationBarrier projectId oldPlanDigest newPlanDigest ->
+      VerifiedPlanSnapshot scope newSpecDigest newPlanDigest ->
+      VerifiedPlanSnapshot scope oldSpecDigest oldPlanDigest ->
+      RehydratedResourceSet scope oldPlanId brokerGeneration ->
+      IO (Either ModeError result)
+    ) ->
+    IO (Either ModeError result)
+withCompletedMigrationRecoveryWhileAdmitted saved session project bound use = do
         if leaseLocationProjectName location /= installedProjectName project
             then
                 pure
@@ -6386,19 +7834,18 @@ withCompletedMigrationRecovery session project bound use =
                                                                                     if planSnapshotPlanDigest oldSnapshot /= oldPlan
                                                                                         then pure (Left (ModeSnapshotMismatch oldPlan (planSnapshotPlanDigest oldSnapshot)))
                                                                                         else do
-                                                                                            exact <- withVerifiedResourceRecordSetFromSnapshot session oldSnapshot $ \set ->
-                                                                                                let digest = recordSetDigest set
-                                                                                                 in if maybe True (== digest) recordedBarrierDigest
-                                                                                                        then do
-                                                                                                            rebound <-
-                                                                                                                withRehydratedResourceSet session (boundRunLeaseEpoch bound) set $
-                                                                                                                    use
-                                                                                                                        (CompletedMigrationRecoveryProfile stableKey (installedProjectName project) observedStoreIdentity spec plan config bytes recordedEpoch)
-                                                                                                                        (PlanMigrationBarrier stableKey runKey digest oldPlan recordedPlan)
-                                                                                                                        (VerifiedPlanSnapshot runKey (installedProjectName project) observedStoreIdentity (planSnapshotRevision oldSnapshot) spec plan (Just (CanonicalMaterial config bytes)))
-                                                                                                                        oldSnapshot
-                                                                                                            either (pure . Left . ModeSessionFailure) id rebound
-                                                                                                        else pure (Left (ModeSnapshotMismatch digest (maybe "absent" id recordedBarrierDigest)))
+                                                                                            exact <- withVerifiedResourceRecordSetFromSnapshot session recordedEpoch oldSnapshot $ \set -> do
+                                                                                                let digest = maybe (recordSetDigest set) id recordedBarrierDigest
+                                                                                                rebound <-
+                                                                                                    withRehydratedResourceSet session (boundRunLeaseEpoch bound) set $ \resources ->
+                                                                                                        withModeResult (pure (verifyMigrationBarrierResources saved digest resources)) $ \() ->
+                                                                                                            use
+                                                                                                                (CompletedMigrationRecoveryProfile stableKey (installedProjectName project) observedStoreIdentity spec plan config bytes recordedEpoch)
+                                                                                                                (PlanMigrationBarrier stableKey runKey digest oldPlan recordedPlan)
+                                                                                                                (VerifiedPlanSnapshot runKey (installedProjectName project) observedStoreIdentity (planSnapshotRevision oldSnapshot) spec plan (Just (CanonicalMaterial config bytes)))
+                                                                                                                oldSnapshot
+                                                                                                                resources
+                                                                                                either (pure . Left . ModeSessionFailure) id rebound
                                                                                             either (pure . Left) id exact
                                                 Just other ->
                                                     pure
@@ -6438,11 +7885,14 @@ openRevisionKindName kind = case kind of
     CompletedMigration key -> "completed migration " <> key
 
 prospectiveKey :: InstalledProjectIdentity projectId -> StableMigrationKey -> Either ModeError RecordKey
-prospectiveKey project key = do
+prospectiveKey project = prospectiveKeyForName (installedProjectName project)
+
+prospectiveKeyForName :: Text -> StableMigrationKey -> Either ModeError RecordKey
+prospectiveKeyForName project key = do
     name <- either (Left . ModeStoreFailure) Right (mkRecordName ("migration:" <> stableMigrationKeyDigest key))
     storeKey
         ( "prospective."
-            <> installedProjectName project
+            <> project
             <> "."
             <> name
         )
@@ -6759,12 +8209,25 @@ verifyBoundRunHasNoProjectResourcesAcquired ::
     BoundRunLease scope specDigest planDigest brokerGeneration ->
     IO (Either ModeError (ProjectClosureEvidence scope))
 verifyBoundRunHasNoProjectResourcesAcquired bound =
-    case isBoundOwnershipKeyForPlan (leaseLocationProjectName location) run (boundRunLeasePlanDigest bound) of
+    verifyBoundRunHasNoResourcesInPlans bound []
+
+verifyAbandonedHarnessRunHasNoResourcesAcquired ::
+    AbandonedHarnessRun projectId runId specDigest planDigest planId brokerGeneration ->
+    IO (Either ModeError (ProjectClosureEvidence (Harness projectId runId)))
+verifyAbandonedHarnessRunHasNoResourcesAcquired reopened =
+    verifyBoundRunHasNoResourcesInPlans (abandonedHarnessBoundLease reopened) (Map.elems (abandonedHarnessChildPlans reopened))
+
+verifyBoundRunHasNoResourcesInPlans ::
+    BoundRunLease scope specDigest planDigest brokerGeneration -> [Text] ->
+    IO (Either ModeError (ProjectClosureEvidence scope))
+verifyBoundRunHasNoResourcesInPlans bound childPlans =
+    case traverse (isBoundOwnershipKeyForPlan (leaseLocationProjectName location) run) plans of
         Left failure -> pure (Left failure)
-        Right isOwned -> verifyLeaseLocationHasNoRecords location isOwned
+        Right ownership -> verifyLeaseLocationHasNoRecords location (\key -> any ($ key) ownership)
   where
     location = boundRunLeaseLocation bound
     run = runIdentityKey (boundRunLeaseIdentity bound)
+    plans = nub (boundRunLeasePlanDigest bound : childPlans)
 
 verifyLeaseLocationHasNoUnboundOwnership ::
     LeaseLocation ->
@@ -7883,23 +9346,23 @@ Its constructor is private and it is minted only after every session was proved
 Closed, so a close cannot be authorized while operations are outstanding.
 -}
 data HarnessCloseAuthorization projectId runId
-    = HarnessCloseAuthorization HarnessCloseOrigin (RunId runId) Word64
+    = HarnessCloseAuthorization HarnessCloseOrigin (RunId runId) Text Word64
 
 type role HarnessCloseAuthorization nominal nominal
 
 instance Show (HarnessCloseAuthorization projectId runId) where
-    show (HarnessCloseAuthorization origin run epoch) =
+    show (HarnessCloseAuthorization origin run _ epoch) =
         "HarnessCloseAuthorization " <> show origin <> " " <> show run <> " " <> show epoch
 
 harnessCloseRun :: HarnessCloseAuthorization projectId runId -> RunId runId
-harnessCloseRun (HarnessCloseAuthorization _ run _) = run
+harnessCloseRun (HarnessCloseAuthorization _ run _ _) = run
 
 harnessCloseEpoch :: HarnessCloseAuthorization projectId runId -> Word64
-harnessCloseEpoch (HarnessCloseAuthorization _ _ epoch) = epoch
+harnessCloseEpoch (HarnessCloseAuthorization _ _ _ epoch) = epoch
 
 -- | Which way the close that this authorization ends was reached.
 harnessCloseOrigin :: HarnessCloseAuthorization projectId runId -> HarnessCloseOrigin
-harnessCloseOrigin (HarnessCloseAuthorization origin _ _) = origin
+harnessCloseOrigin (HarnessCloseAuthorization origin _ _ _) = origin
 
 {- | Authorize terminal close for one harness run.
 
@@ -7927,37 +9390,43 @@ authorizeHarnessClose ::
     BoundRunLease (Harness projectId runId) specDigest planDigest brokerGeneration ->
     VerifiedAllSessionsClosed (Harness projectId runId) planId ->
     ProjectClosureEvidence (Harness projectId runId) ->
-    -- | the fresh closing epoch; must be positive
-    Word64 ->
     IO (Either ModeError (HarnessCloseAuthorization projectId runId))
-authorizeHarnessClose session project closeRoot modeLease bound closed closure epoch
-    | epoch == 0 =
-        pure (Left (ModeInvalidIdentity "a closing epoch must be positive"))
-    | otherwise = case checkHarnessCloseRoot project closeRoot modeLease run of
+authorizeHarnessClose session project closeRoot modeLease bound closed closure =
+    case checkHarnessCloseRoot project closeRoot modeLease run of
         Left failure -> pure (Left failure)
         Right ()
-            | allSessionsClosedPlanDigest closed /= boundRunLeasePlanDigest bound ->
-                pure
-                    ( Left
-                        ( ModeSnapshotMismatch
-                            (boundRunLeasePlanDigest bound)
-                            (allSessionsClosedPlanDigest closed)
-                        )
-                    )
+            | allSessionsClosedPlanDigest closed /= plan ->
+                pure (Left (ModeSnapshotMismatch plan (allSessionsClosedPlanDigest closed)))
             | projectClosureEvidenceKind closure /= SettledDestroyClose ->
                 pure (Left (ModeClosureMismatch "settled destroy" "pre-effect refusal"))
             | not (closureMatchesLease closure bound) ->
                 pure (Left (ModeClosureMismatch "settled destroy for the current lease" "different generation or lease version"))
-            | otherwise -> do
-                recorded <- recordHarnessClosingEpoch session project run epoch
-                pure
-                    ( fmap
-                        (const (HarnessCloseAuthorization origin run epoch))
-                        recorded
-                    )
+            | otherwise -> withOrdinaryProjectAdmission session project $
+                withRecordKey (invocationKeyForRunKey project runKey) $ \key -> do
+                    observed <- readProtectedRecord session key
+                    case observed of
+                        Left failure -> pure (Left (ModeStoreFailure failure))
+                        Right initial -> case maybe (Just InvocationOpen) (decodeDisposition . protectedRecordBytes) initial of
+                            Nothing -> pure (Left (ModeMalformedRecord (recordKeyText key)))
+                            Just InvocationOpen -> do
+                                begun <- beginClosingAfterSessionsKernel acquisitionJournalAdmissionKernel session closed key initial
+                                case begun of
+                                    Left failure -> pure (Left (ModeSessionFailure failure))
+                                    Right proof -> do
+                                        verified <- verifyClosingProjectEpochKernel session plan proof
+                                        pure (either (Left . ModeSessionFailure) (Right . authorize) verified)
+                            Just (InvocationClosing epoch) -> do
+                                journal <- readProjectJournalState session plan
+                                pure $ case journal of
+                                    Left failure -> Left (ModeSessionFailure failure)
+                                    Right (ClosingProject recorded) | recorded == epoch -> Right (authorize epoch)
+                                    Right state -> Left (ModeEvidenceMismatch "closing project journal" (Text.pack (show (ClosingProject epoch))) (Text.pack (show state)))
+                            Just recorded -> pure (Left (ModeEvidenceMismatch "terminal invocation disposition" "open Harness invocation" (Text.pack (show recorded))))
   where
     run = harnessBoundRunId bound
-    origin = harnessCloseRootOrigin closeRoot
+    runKey = runIdentityKey (HarnessRunIdentity run)
+    plan = boundRunLeasePlanDigest bound
+    authorize = HarnessCloseAuthorization (harnessCloseRootOrigin closeRoot) run plan
 
 {- | The checks shared by every consumer of a 'HarnessCloseRoot': the root must
 name this project, this exact run, and the same broker generation the held mode
@@ -8033,23 +9502,37 @@ resumeHarnessClose session project closeRoot modeLease bound epoch
                     session
                     project
                     (runIdentityKey (HarnessRunIdentity run))
-            pure $ case recorded of
-                Left failure -> Left failure
+            case recorded of
+                Left failure -> pure (Left failure)
                 Right (InvocationClosing persisted)
-                    | persisted == epoch ->
-                        Right (HarnessCloseAuthorization origin run epoch)
-                    | otherwise -> Left (ModeEpochMismatch persisted epoch)
+                    | persisted == epoch -> fmap (HarnessCloseAuthorization origin run plan epoch <$) $
+                        verifyHarnessClosingJournal session plan epoch
+                    | otherwise -> pure (Left (ModeEpochMismatch persisted epoch))
                 Right InvocationOpen ->
-                    Left (ModeRecoveryRequired (runIdText run <> " has no persisted close to resume"))
+                    pure (Left (ModeRecoveryRequired (runIdText run <> " has no persisted close to resume")))
                 Right (InvocationAcknowledged key) ->
-                    Left
-                        ( ModeClosureMismatch
-                            ("harness closing epoch " <> Text.pack (show epoch))
-                            ("production acknowledgment " <> invocationCloseKeyText key)
-                        )
+                    pure $
+                        Left
+                            ( ModeClosureMismatch
+                                ("harness closing epoch " <> Text.pack (show epoch))
+                                ("production acknowledgment " <> invocationCloseKeyText key)
+                            )
   where
     run = harnessBoundRunId bound
     origin = harnessCloseRootOrigin closeRoot
+
+    plan = boundRunLeasePlanDigest bound
+
+verifyHarnessClosingJournal :: ProtectedSession session -> Text -> Word64 -> IO (Either ModeError ())
+verifyHarnessClosingJournal session plan epoch = do
+    journal <- readProjectJournalState session plan
+    pure $ case journal of
+        Left failure -> Left (ModeSessionFailure failure)
+        Right (ClosingProject recorded)
+            | recorded == epoch -> Right ()
+            | otherwise -> Left (ModeEpochMismatch recorded epoch)
+        Right ClosedProject -> Right ()
+        Right _ -> Left (ModeClosureMismatch "the exact closing Harness journal" "open project")
 
 {- | Proof that a harness run reached terminal @ClosedProject@ and gave its mode
 back.
@@ -8076,15 +9559,19 @@ finalizeHarnessClose ::
     InstalledProjectIdentity projectId ->
     HarnessCloseAuthorization projectId runId ->
     IO (Either ModeError (ClosedHarnessProject projectId runId))
-finalizeHarnessClose session project authorization = do
-    closed <- closeLeaseForKey session project runKey
-    case closed of
-        Left failure -> pure (Left failure)
-        Right () -> do
-            released <- releaseMode session project (WireHarness runKey)
-            pure (fmap (const (ClosedHarnessProject run)) released)
+finalizeHarnessClose session project (HarnessCloseAuthorization _ run plan epoch) =
+    withOrdinaryProjectAdmission session project $
+        withModeResult (readInvocationDispositionForKey session project runKey) $ \disposition ->
+            case disposition of
+                InvocationClosing recorded | recorded == epoch -> do
+                    journal <- settleHarnessClosingJournalKernel acquisitionJournalAdmissionKernel session plan epoch
+                    case journal of
+                        Left failure -> pure (Left (ModeSessionFailure failure))
+                        Right () -> withModeResult (closeLeaseForKey session project runKey) $ \() -> do
+                            released <- releaseMode session project (WireHarness runKey)
+                            pure (ClosedHarnessProject run <$ released)
+                other -> pure (Left (ModeEvidenceMismatch "terminal invocation disposition" (Text.pack (show (InvocationClosing epoch))) (Text.pack (show other))))
   where
-    run = harnessCloseRun authorization
     runKey = runIdentityKey (HarnessRunIdentity run)
 
 {- | Terminal harness close for a run that provably acquired nothing: record the
@@ -8337,6 +9824,8 @@ data AbandonedHarnessRun projectId oldRunId specDigest planDigest planId brokerG
     = AbandonedHarnessRun
     { abandonedHarnessRunId :: RunId oldRunId
     -- ^ the abandoned run this reopening belongs to
+    , abandonedHarnessProject :: InstalledProjectIdentity projectId
+    -- ^ the independently installed identity retained by the reopening
     , abandonedHarnessSnapshot ::
         VerifiedPlanSnapshot (Harness projectId oldRunId) specDigest planDigest
     -- ^ the exact plan snapshot the old lease was bound to, read back durably
@@ -8355,21 +9844,69 @@ data AbandonedHarnessRun projectId oldRunId specDigest planDigest planId brokerG
     -- ^ the narrow close authority, marked 'RecoveredHarnessClose'
     , abandonedHarnessBroker :: BrokerEpoch brokerGeneration
     -- ^ the fresh authority broker every retained record was rebound onto
-    , abandonedHarnessFencedPermits ::
-        OldPermitsFenced (Harness projectId oldRunId) planId
-    -- ^ the exact set of old permits this reopening superseded
-    , abandonedHarnessManifest ::
-        VerifiedSessionManifest (Harness projectId oldRunId) planId
-    -- ^ the paired complete session and operation sets
-    , abandonedHarnessInterpretation ::
-        InterpretedRecovery (Harness projectId oldRunId) planId
-    -- ^ what the recorded-session interpreter did to each of them
     , abandonedHarnessAdmission ::
-        CurrentBrokerSessionAdmission (Harness projectId oldRunId) planId brokerGeneration
+        Maybe (CurrentBrokerSessionAdmission (Harness projectId oldRunId) planId brokerGeneration)
     -- ^ the admission only both complete sets can mint
+    , abandonedHarnessChildPlans :: Map.Map Text Text
+    -- ^ actual journal and resource plan addresses of the verified catalog's child frames
     }
 
 type role AbandonedHarnessRun nominal nominal nominal nominal nominal nominal
+
+-- | Borrow the signing capability of the reopened run's current Destroy root.
+withAbandonedHarnessRecoveryBroker ::
+    ProtectedStore ->
+    ProjectSigningKey ->
+    AbandonedHarnessRun projectId runId specDigest planDigest planId brokerGeneration ->
+    ( HandoffScope (Harness projectId runId) ->
+      RootBroker (Harness projectId runId) brokerGeneration VerbDestroy ->
+      IO result
+    ) ->
+    IO (Either ModeError result)
+withAbandonedHarnessRecoveryBroker store signing reopened use =
+    withModeResult checkCurrent $ \() ->
+        fmap (either (Left . ModeOwnershipUnresolved run . Text.pack . handoffErrorMessage) Right) $
+            withAbandonedHarnessDestroyBrokerKernel (AbandonedHarnessHandoffScope project run root) store signing use
+  where
+    root = abandonedHarnessDestroyRoot reopened
+    project = abandonedHarnessProject reopened
+    runId = abandonedHarnessRunId reopened
+    run = runIdText runId
+    runKey = runIdentityKey (HarnessRunIdentity runId)
+    epoch = rootAuthorityEpoch root
+    generation = brokerEpochWord epoch
+    BoundRunLease _ location spec plan _ version _ = abandonedHarnessBoundLease reopened
+    checkCurrent = runProtected store $ \session ->
+        withModeResult (fmap (either (Left . ModeAuthorityFailure) Right) (validateAllocatedBrokerEpochKernel session epoch)) $ \() ->
+            withModeResult (readAbandonedHarnessMode session project runId) $ \(_, heldMode) ->
+                if protectedRecordBytes heldMode /= encodeMode (WireHarness runKey) generation
+                    then pure (Left (ModeOwnershipUnresolved run "the abandoned recovery broker's mode changed"))
+                    else withModeResult (readInvocationDispositionForKey session project runKey) $ \disposition ->
+                        case disposition of
+                            InvocationOpen -> verifyLease session
+                            _ -> pure (Left (ModeOwnershipUnresolved run "the abandoned recovery invocation is no longer open"))
+
+    verifyLease :: ProtectedSession session -> IO (Either ModeError ())
+    verifyLease session = do
+        observed <- readProtectedRecord session (leaseLocationLeaseKey location)
+        pure $ case observed of
+            Left failure -> Left (ModeStoreFailure failure)
+            Right (Just record)
+                | protectedRecordVersion record == version
+                , protectedRecordBytes record == encodeLease (LeaseBound generation spec plan) -> Right ()
+            _ -> Left (ModeOwnershipUnresolved run "the abandoned recovery broker's bound lease changed")
+
+verifyAbandonedHarnessSessionsClosed ::
+    ProtectedSession session ->
+    AbandonedHarnessRun projectId runId specDigest planDigest planId brokerGeneration ->
+    IO (Either ModeError (VerifiedAllSessionsClosed (Harness projectId runId) recoveredPlanId))
+verifyAbandonedHarnessSessionsClosed session reopened =
+    withModeResult (foldM checkChild (Right ()) (nub (Map.elems (abandonedHarnessChildPlans reopened)))) $ \() ->
+        fmap (either (Left . ModeSessionFailure) Right) $
+            verifyAllSessionsClosed session (planSnapshotPlanDigest (abandonedHarnessSnapshot reopened))
+  where
+    checkChild (Left failure) _ = pure (Left failure)
+    checkChild (Right ()) plan = fmap (either (Left . ModeSessionFailure) (const (Right ()))) (verifyAllSessionsClosed session plan)
 
 {- | A reopening whose generative indices are hidden, so the protected
 transaction that mints it can complete before the continuation runs.
@@ -8477,29 +10014,47 @@ withAbandonedHarnessRun store project lease use = case incompleteRunLeaseKind le
                                         case checkSnapshotDigests recovery snapshot recordedSpec recordedPlan of
                                             Left failure -> pure (Left failure)
                                             Right () ->
-                                                withModeResult (readAbandonedHarnessMode session project run) $ \modeRecord -> do
-                                                    operator <- verifyOsPrincipal session
-                                                    case operator of
-                                                        Left failure ->
-                                                            pure (Left (ModeAuthorityFailure failure))
-                                                        Right authorized ->
-                                                            withFreshEpoch session project $ \epoch ->
-                                                                withVerifiedRoot
-                                                                    HarnessRootScope
-                                                                    session
-                                                                    project
-                                                                    authorized
-                                                                    epoch
-                                                                    ProjectDestroy
-                                                                    ( retain
-                                                                        run
-                                                                        session
-                                                                        snapshot
-                                                                        (recordedSpec, recordedPlan)
-                                                                        recovery
-                                                                        modeRecord
-                                                                        epoch
-                                                                    )
+                                                withModeResult (verifyRecoveryJournal recovery) $ \() ->
+                                                    withModeResult (readAbandonedHarnessMode session project run) $ \modeRecord -> do
+                                                        operator <- verifyOsPrincipal session
+                                                        case operator of
+                                                            Left failure ->
+                                                                pure (Left (ModeAuthorityFailure failure))
+                                                            Right authorized ->
+                                                                withModeResult (preflightRootedChildReleases session run snapshot recovery modeRecord) $ \() ->
+                                                                    withFreshEpoch session project $ \epoch ->
+                                                                        withVerifiedRoot
+                                                                            HarnessRootScope
+                                                                            session
+                                                                            project
+                                                                            authorized
+                                                                            epoch
+                                                                            ProjectDestroy
+                                                                            ( retain
+                                                                                run
+                                                                                session
+                                                                                snapshot
+                                                                                (recordedSpec, recordedPlan)
+                                                                                recovery
+                                                                                modeRecord
+                                                                                epoch
+                                                                            )
+      where
+        verifyRecoveryJournal (HarnessPersistedClosing epoch) = verifyHarnessClosingJournal session recordedPlan epoch
+        verifyRecoveryJournal (HarnessOpenRevisionRecovery _) = pure (Right ())
+
+    preflightRootedChildReleases ::
+        ProtectedSession session ->
+        RunId oldRunId ->
+        VerifiedPlanSnapshot (Harness projectId oldRunId) specDigest planDigest ->
+        HarnessBoundRecovery projectId oldRunId ->
+        (RecordKey, ProtectedRecord) ->
+        IO (Either ModeError ())
+    preflightRootedChildReleases session run snapshot recovery (_, modeRecord) =
+        case (recovery, decodeMode (protectedRecordBytes modeRecord)) of
+            (HarnessOpenRevisionRecovery revision, Just (_, current)) | NormalRevision <- openRevisionKind revision ->
+                preflightAbandonedRootedChildSessions session (installedProjectName project) ("harness:" <> runIdText run) current snapshot
+            _ -> pure (Right ())
 
     retain ::
         RunId oldRunId ->
@@ -8528,14 +10083,22 @@ withAbandonedHarnessRun store project lease use = case incompleteRunLeaseKind le
                 case rebound of
                     Left failure -> pure (Left failure)
                     Right bound -> do
-                        admitted <- readmitSessions session snapshot epoch
+                        admitted <- case recovery of
+                            HarnessPersistedClosing _ -> pure (Right (Map.empty, Nothing))
+                            HarnessOpenRevisionRecovery _ ->
+                                withModeResult (recoverRootedChildSessions session run snapshot recovery epoch) $ \(childPlans, reboundCatalog) ->
+                                    withModeResult (foldM (readmitChild session epoch) (Right ()) (nub (Map.elems childPlans))) $ \() ->
+                                        withModeResult (readmitSessions session (planSnapshotPlanDigest snapshot) epoch) $ \sessionAdmission ->
+                                            fmap ((childPlans, Just sessionAdmission) <$) $
+                                                maybe (pure (Right ())) (retainRecoveredRootedCatalog session epoch) reboundCatalog
                         pure $ case admitted of
                             Left failure -> Left failure
-                            Right (fenced, manifest, interpreted, admission) ->
+                            Right (childPlans, admission) ->
                                 Right
                                     ( SomeAbandonedHarnessRun
                                         AbandonedHarnessRun
                                             { abandonedHarnessRunId = run
+                                            , abandonedHarnessProject = project
                                             , abandonedHarnessSnapshot = snapshot
                                             , abandonedHarnessBoundLease = bound
                                             , abandonedHarnessModeLease = modeLease
@@ -8548,10 +10111,8 @@ withAbandonedHarnessRun store project lease use = case incompleteRunLeaseKind le
                                                     (installedProjectName project)
                                                     epoch
                                             , abandonedHarnessBroker = epoch
-                                            , abandonedHarnessFencedPermits = fenced
-                                            , abandonedHarnessManifest = manifest
-                                            , abandonedHarnessInterpretation = interpreted
                                             , abandonedHarnessAdmission = admission
+                                            , abandonedHarnessChildPlans = childPlans
                                             }
                                     )
 
@@ -8570,21 +10131,12 @@ withAbandonedHarnessRun store project lease use = case incompleteRunLeaseKind le
     All four run inside the reopening's own protected entry, so a concurrent
     holder cannot open a session between the interpretation and the admission. -}
     readmitSessions ::
-        forall session oldRunId planId brokerGeneration specDigest planDigest.
+        forall session oldRunId planId brokerGeneration.
         ProtectedSession session ->
-        VerifiedPlanSnapshot (Harness projectId oldRunId) specDigest planDigest ->
+        Text ->
         BrokerEpoch brokerGeneration ->
-        IO
-            ( Either
-                ModeError
-                ( OldPermitsFenced (Harness projectId oldRunId) planId
-                , VerifiedSessionManifest (Harness projectId oldRunId) planId
-                , InterpretedRecovery (Harness projectId oldRunId) planId
-                , CurrentBrokerSessionAdmission (Harness projectId oldRunId) planId brokerGeneration
-                )
-            )
-    readmitSessions session snapshot epoch = do
-        let planDigest = planSnapshotPlanDigest snapshot
+        IO (Either ModeError (CurrentBrokerSessionAdmission (Harness projectId oldRunId) planId brokerGeneration))
+    readmitSessions session planDigest epoch = do
         journalForFence <- openProjectJournal session planDigest
         fenced <- case journalForFence of
             Left failure -> pure (Left failure)
@@ -8617,15 +10169,35 @@ withAbandonedHarnessRun store project lease use = case incompleteRunLeaseKind le
                                                 manifest
                                                 fencedPermits
                                                 interpreted
-                                        pure $ case admitted of
-                                            Left failure -> Left (ModeSessionFailure failure)
-                                            Right admission ->
-                                                Right
-                                                    ( fencedPermits
-                                                    , manifest
-                                                    , interpreted
-                                                    , admission
-                                                    )
+                                        pure (either (Left . ModeSessionFailure) Right admitted)
+
+    readmitChild :: ProtectedSession session -> BrokerEpoch brokerGeneration -> Either ModeError () -> Text -> IO (Either ModeError ())
+    readmitChild _ _ (Left failure) _ = pure (Left failure)
+    readmitChild session epoch (Right ()) plan = do
+        observed <- verifySessionManifest session plan
+        case observed of
+            Left failure -> pure (Left (ModeSessionFailure failure))
+            Right manifest
+                | not (any manifestSessionIsOpen (manifestSessions manifest)) -> pure (Right ())
+                | otherwise -> do
+                    safe <- verifyNoUnknownSessionOperations session plan
+                    case safe of
+                        Left failure -> pure (Left (ModeSessionFailure failure))
+                        Right () -> fmap (fmap (const ())) (readmitSessions session plan epoch)
+
+    recoverRootedChildSessions ::
+        ProtectedSession session ->
+        RunId oldRunId ->
+        VerifiedPlanSnapshot (Harness projectId oldRunId) specDigest planDigest ->
+        HarnessBoundRecovery projectId oldRunId ->
+        BrokerEpoch brokerGeneration ->
+        IO (Either ModeError (Map.Map Text Text, Maybe (RecordKey, ByteString)))
+    recoverRootedChildSessions session run snapshot recovery epoch = case recovery of
+        HarnessOpenRevisionRecovery revision | NormalRevision <- openRevisionKind revision ->
+            withModeResult (recoverAbandonedRootedChildSessions session (installedProjectName project) ("harness:" <> runIdText run) epoch snapshot) $ \childCatalog ->
+                withModeResult (pure (recoveryCanonicalSnapshot snapshot)) $ \canonical ->
+                    fmap (childCatalog <$) (recoverLocalRootReleaseCheckpoints session (installedProjectName project) (runIdText run) epoch canonical)
+        _ -> pure (Right (Map.empty, Nothing))
 
     {- The lease and the persisted snapshot must name the same revision — except
     across a committed activation barrier, where they are *supposed* to differ.
@@ -8647,6 +10219,165 @@ withAbandonedHarnessRun store project lease use = case incompleteRunLeaseKind le
         | planSnapshotPlanDigest snapshot /= recordedPlan =
             Left (ModeSnapshotMismatch recordedPlan (planSnapshotPlanDigest snapshot))
         | otherwise = Right ()
+
+{- | Read only catalogs for the verified abandoned run. Each old child
+journal is indexed by the exact child-plan digest in that catalog, while the
+rooted attachment and checkpoint are indexed by the root plan's lineage.
+-}
+recoverAbandonedRootedChildSessions ::
+    ProtectedSession session -> Text -> Text -> BrokerEpoch brokerGeneration ->
+    VerifiedPlanSnapshot scope specDigest planDigest -> IO (Either ModeError (Map.Map Text Text, Maybe (RecordKey, ByteString)))
+recoverAbandonedRootedChildSessions session project profile epoch snapshot =
+    withModeResult (readArchivedRootedCatalogs session project profile (brokerEpochWord epoch - 1) snapshot) $ \archives ->
+        case verifyArchives archives of
+            Left failure -> pure (Left failure)
+            Right (plans, rebound, frames) -> fmap ((plans, rebound) <$) (foldM readFrame (Right ()) frames)
+  where
+    catalogPrefix = "catalog/" <> project <> "/" <> profile
+    rootPlan = planSnapshotPlanDigest snapshot
+    storeIdentity = protectedStoreIdentityText (sessionStoreIdentity session)
+
+    verifyArchives archives = do
+        let frames = [(generation, frame, plan, path) | (generation, _, _, catalog) <- archives, (frame, plan, path) <- catalog]
+        plans <- foldM rememberPlan Map.empty frames
+        projections <- traverse rebase archives
+        rebound <- case nub projections of
+            [] -> Right Nothing
+            [payload] -> do
+                key <- either (Left . ModeStoreFailure) Right $
+                    mkRecordName (catalogPrefix <> "/" <> showWord (brokerEpochWord epoch)) >>= mkRecordKey
+                Right (Just (key, payload))
+            _ -> Left (ModeMalformedRecord "recorded catalogs disagree on the retained frame projection")
+        Right (plans, rebound, frames)
+
+    rebase (generation, rootFrame, raw, _) =
+        either (Left . ModeMalformedRecord) Right $
+            rebaseRecordedRootedPlanCatalogKernel project profile generation (brokerEpochWord epoch) storeIdentity (planSnapshotSpecDigest snapshot) rootPlan rootFrame raw
+
+    rememberPlan completed (_, frame, journalPlan, _)
+        | Just expected <- Map.lookup frame completed, expected /= journalPlan =
+            Left (ModeEvidenceMismatch ("child catalog plan for " <> frame) expected journalPlan)
+        | otherwise = Right (Map.insert frame journalPlan completed)
+
+    readFrame (Left failure) _ = pure (Left failure)
+    readFrame (Right ()) (generation, frame, journalPlan, path) = do
+        rows <- findUnresolvedSessionOperations session journalPlan
+        case rows of
+            Left failure -> pure (Left (ModeSessionFailure failure))
+            Right operations -> foldM (readOperation generation frame path) (Right ()) operations
+
+    readOperation _ _ _ (Left failure) _ = pure (Left failure)
+    readOperation generation frame path (Right ()) row = do
+        let (journalPlan, sid, operation, _, _, _) = unresolvedOperationFields row
+            catalog = catalogPrefix <> "/" <> showWord generation
+            checkpoint oldGeneration fence
+                | oldGeneration == generation = readAbandonedRootedReleaseCheckpointKernel session rootPlan catalog journalPlan frame path sid operation generation fence
+                | otherwise = pure (Right Nothing)
+        reconciled <- reconcileAbandonedRootedReleaseKernel session epoch row checkpoint
+        pure (either (Left . ModeSessionFailure) (const (Right ())) reconciled)
+
+-- | Use the exact old catalogs for both read-only refusal and current-broker
+-- reconciliation. Only the latter selects a successor catalog.
+readArchivedRootedCatalogs ::
+    ProtectedSession session ->
+    Text -> Text -> Word64 ->
+    VerifiedPlanSnapshot scope specDigest planDigest ->
+    IO (Either ModeError [(Word64, Text, ByteString, [(Text, Text, [Text])])])
+readArchivedRootedCatalogs session project profile maximumGeneration snapshot =
+    case mkRecordName ("catalog/" <> project <> "/" <> profile) of
+        Left failure -> pure (Left (ModeStoreFailure failure))
+        Right encodedPrefix -> do
+            listed <- listProtectedRecords session
+            case listed of
+                Left failure -> pure (Left (ModeStoreFailure failure))
+                Right keys -> case catMaybes <$> traverse (catalogAddress encodedPrefix) keys of
+                    Left failure -> pure (Left failure)
+                    Right catalogs -> fmap sequence (traverse readCatalog catalogs)
+  where
+    catalogAddress encodedPrefix key = case Text.stripPrefix (encodedPrefix <> "..") (recordKeyText key) of
+        Nothing -> Right Nothing
+        Just suffix -> case readWord suffix of
+            Just generation | generation > 0 && generation <= maximumGeneration -> Right (Just (generation, key))
+            _ -> Left (ModeMalformedRecord (recordKeyText key))
+
+    readCatalog (generation, key) = do
+        observed <- readProtectedRecord session key
+        pure $ case observed of
+            Left failure -> Left (ModeStoreFailure failure)
+            Right (Just row)
+                | recordVersionWord (protectedRecordVersion row) == 1 ->
+                    catalogFrames generation (protectedRecordBytes row)
+            _ -> Left (ModeMalformedRecord (recordKeyText key))
+
+    catalogFrames generation raw = do
+        canonical <- recoveryCanonicalSnapshot snapshot
+        frames <- either (Left . ModeMalformedRecord) Right (canonicalPlanRecoveryFramesKernel canonical)
+        expectedEdges <- either (Left . ModeMalformedRecord) Right (canonicalPlanRecoveryEdgesKernel canonical)
+        case frames of
+            (rootFrame, _, _, _) : _ -> do
+                let storeIdentity = protectedStoreIdentityText (sessionStoreIdentity session)
+                catalog <- either (Left . ModeMalformedRecord) Right $
+                    recordedRootedPlanCatalogFramesKernel project profile generation storeIdentity (planSnapshotSpecDigest snapshot) (planSnapshotPlanDigest snapshot) rootFrame raw
+                let children = [(child, plan, path) | (child, plan, path@(_ : _)) <- catalog]
+                if sort [(frameParent rootFrame path, child) | (child, _, path) <- children] == sort expectedEdges
+                    then Right (generation, rootFrame, raw, children)
+                    else Left (ModeMalformedRecord "the recorded child catalog differs from the root snapshot topology")
+            [] -> Left (ModeMalformedRecord "the recorded rooted catalog has no root frame")
+
+    frameParent root path = case reverse path of
+        _ : parent : _ -> parent
+        _ -> root
+
+preflightAbandonedRootedChildSessions ::
+    ProtectedSession session ->
+    Text -> Text -> Word64 ->
+    VerifiedPlanSnapshot scope specDigest planDigest ->
+    IO (Either ModeError ())
+preflightAbandonedRootedChildSessions session project profile current snapshot =
+    withModeResult (readArchivedRootedCatalogs session project profile current snapshot) $ \archives ->
+        fmap sequence_ $ traverse preflight
+            [ (generation, frame, plan, path)
+            | (generation, _, _, children) <- archives
+            , (frame, plan, path) <- children
+            ]
+  where
+    preflight (generation, frame, plan, path) =
+        withModeResult (fmap (either (Left . ModeSessionFailure) Right) (readAbandonedRootedReleaseCoordinatesKernel session plan)) $ \operations ->
+            fmap sequence_ $ traverse (check generation frame plan path)
+                [(sid, operation, fence) | (sid, operation, owner, fence) <- operations, owner == generation]
+
+    check generation frame plan path (sid, operation, fence) =
+        fmap (either (Left . ModeSessionFailure) Right) $
+            preflightLegacyRootedReleaseCheckpointKernel session (planSnapshotPlanDigest snapshot)
+                ("catalog/" <> project <> "/" <> profile <> "/" <> showWord generation) plan frame path sid operation generation fence
+
+-- | Retain an authenticated catalog before opening a new rooted child journal.
+retainRecoveredRootedCatalog ::
+    ProtectedSession session -> BrokerEpoch brokerGeneration -> (RecordKey, ByteString) -> IO (Either ModeError ())
+retainRecoveredRootedCatalog session epoch (key, bytes) = do
+    validated <- validateAllocatedBrokerEpochKernel session epoch
+    case validated of
+        Left failure -> pure (Left (ModeAuthorityFailure failure))
+        Right () -> do
+            observed <- readProtectedRecord session key
+            case observed of
+                Left failure -> pure (Left (ModeStoreFailure failure))
+                Right (Just present) -> pure (verify present)
+                Right Nothing -> do
+                    written <- compareAndSwapProtectedRecord session key ExpectAbsent bytes
+                    case written of
+                        Left failure -> pure (Left (ModeStoreFailure failure))
+                        Right _ -> do
+                            retained <- readProtectedRecord session key
+                            pure $ case retained of
+                                Left failure -> Left (ModeStoreFailure failure)
+                                Right (Just present) -> verify present
+                                Right Nothing -> Left mismatch
+  where
+    mismatch = ModeMalformedRecord ("the recovery catalog readback differs at " <> recordKeyText key)
+    verify present
+        | recordVersionWord (protectedRecordVersion present) == 1 && protectedRecordBytes present == bytes = Right ()
+        | otherwise = Left mismatch
 
 {- | Recheck that the lease is still recorded @bound@ to the digests the sweep
 observed. The sweep's observation was taken at an earlier store version, so
@@ -9122,7 +10853,10 @@ preflightProductionRoot store session project rearmClosed =
                             (runKeyText productionRunKey)
                             (leaseLocationLeaseKey location)
                             rearmClosed
-                    pure (() <$ admitted)
+                    withModeResult (pure admitted) $ \_ ->
+                        if rearmClosed
+                            then fmap (() <$) (readRetiredProductionMigration session project location)
+                            else pure (Right ())
 
 {- | Retain the exact record and whether it needs Closed-Up rearming. This
 classification performs no writes and is shared by preflight and recording.
@@ -9175,20 +10909,20 @@ recordUnboundLease store session project run epoch rearmClosed =
                                     initialized
                                 )
             observed <- readUnboundLeaseAdmission session (runIdentityText run) key rearmClosed
-            case observed of
-                Left failure -> pure (Left failure)
-                Right Nothing -> writeUnbound ExpectAbsent
-                Right (Just (record, False)) ->
-                    writeUnbound (ExpectVersion (protectedRecordVersion record))
-                Right (Just (record, True)) -> do
-                    cleared <- clearInvocationDisposition location
-                    case cleared of
-                        Left failure -> pure (Left failure)
-                        Right () -> do
-                            rearmed <- clearTerminalReverseRoot
-                            case rearmed of
-                                Left failure -> pure (Left failure)
-                                Right () -> withModeResult (reopenProductionJournal location) $ \() ->
+            withModeResult (pure observed) $ \prior -> do
+                retired <- if rearmClosed then readRetiredProductionMigration session project location else pure (Right Nothing)
+                withModeResult (pure retired) $ \migration -> case (migration, prior) of
+                    (Just value, Just (record, _)) ->
+                        withModeResult (clearInvocationDisposition location) $ \() ->
+                            withModeResult (prepareRetiredMigration location value) $ \() ->
+                                withModeResult (writeUnbound (ExpectVersion (protectedRecordVersion record))) $ \unbound ->
+                                    fmap (unbound <$) (finishRetiredMigration value)
+                    (_, Nothing) -> writeUnbound ExpectAbsent
+                    (_, Just (record, False)) -> writeUnbound (ExpectVersion (protectedRecordVersion record))
+                    (_, Just (record, True)) ->
+                        withModeResult (clearInvocationDisposition location) $ \() ->
+                            withModeResult clearTerminalReverseRoot $ \() ->
+                                withModeResult (reopenProductionJournal location) $ \() ->
                                     writeUnbound (ExpectVersion (protectedRecordVersion record))
   where
     reopenProductionJournal location = do
@@ -9214,12 +10948,40 @@ recordUnboundLease store session project run epoch rearmClosed =
                         key
                         (ExpectVersion (protectedRecordVersion record))
                 pure (either (Left . ModeStoreFailure) Right deleted)
+    prepareRetiredMigration location (RetiredProductionMigration _ intent archive current original selected)
+        | brokerEpochWord epoch <= migrationReverseBroker intent = pure (Left ModeReverseRootInProgress)
+        | otherwise =
+            withModeResult (fmap (either (Left . ModeSessionFailure) Right) $
+                reopenClosedProductionJournalKernel acquisitionJournalAdmissionKernel session (snapshotRecordPlanDigest selected)) $ \() ->
+                    withModeResult (persistSnapshotRecordAt session archive original) $ \() ->
+                        withModeResult (selectSnapshot location current selected) $ \() ->
+                            withModeResult (readOpenRevisionKindForKey session project productionRunKey) $ \revision ->
+                                case revision of
+                                    NormalRevision -> pure (Right ())
+                                    _ -> writeOpenRevisionMigrationAt session project productionRunKey NormalRevision
+
+    selectSnapshot location current selected
+        | protectedRecordBytes current == bytes = pure (Right ())
+        | otherwise =
+            fmap (either (Left . ModeStoreFailure) (const (Right ()))) $
+                compareAndSwapProtectedRecord session (leaseLocationSnapshotKey location)
+                    (ExpectVersion (protectedRecordVersion current)) bytes
+      where
+        bytes = encodePlanSnapshotRecord selected
+
+    finishRetiredMigration (RetiredProductionMigration retained _ _ _ _ _) =
+        withRecordKey (reverseRootIntentKey project) $ \key ->
+            fmap (either (Left . ModeStoreFailure) Right) $
+                compareAndDeleteProtectedRecord session key (ExpectVersion (protectedRecordVersion retained))
+
     clearTerminalReverseRoot = withRecordKey (reverseRootIntentKey project) $ \key -> do
         observed <- readProtectedRecord session key
         case observed of
             Left failure -> pure (Left (ModeStoreFailure failure))
             Right Nothing -> pure (Right ())
             Right (Just record)
+                | Just _ <- decodeMigrationReverseIntent record ->
+                    pure (Left ModeReverseRootInProgress)
                 | not (reverseRootPhaseVersion ProjectDestroy 3 (recordVersionWord (protectedRecordVersion record))) ->
                     pure (Left ModeReverseRootInProgress)
                 | otherwise ->
@@ -9436,16 +11198,20 @@ reverseSessionReceiptKey plan sessionName = do
 
 rootSourceCommitmentRow ::
     ProtectedSession session -> Text -> Text -> Text -> Word64 -> Word64 -> IO (Either ModeError (RecordKey, ByteString))
-rootSourceCommitmentRow session project store plan source expectedCount = do
-    computed <- sourceSessionCommitment session plan source
-    pure $ do
-        (count, digest) <- either (Left . ModeSessionFailure) Right computed
-        if fromIntegral count /= expectedCount
-            then Left (ModeEvidenceMismatch "source session count" (showWord expectedCount) (Text.pack (show count)))
-            else do
-                planName <- recordName plan
-                key <- storeKey ("reverse-source." <> planName <> recordTupleSeparator <> showWord source)
-                Right (key, encodeFields ["v1", project, store, plan, showWord source, showWord expectedCount, digest])
+rootSourceCommitmentRow session project store plan source expectedCount =
+    fmap (rootSourceCommitmentBytes project store plan source expectedCount) $
+        sourceSessionCommitment session plan source
+
+rootSourceCommitmentBytes ::
+    Text -> Text -> Text -> Word64 -> Word64 -> Either SessionError (Int, Text) -> Either ModeError (RecordKey, ByteString)
+rootSourceCommitmentBytes project store plan source expectedCount computed = do
+    (count, digest) <- either (Left . ModeSessionFailure) Right computed
+    if fromIntegral count /= expectedCount
+        then Left (ModeEvidenceMismatch "source session count" (showWord expectedCount) (Text.pack (show count)))
+        else do
+            planName <- recordName plan
+            key <- storeKey ("reverse-source." <> planName <> recordTupleSeparator <> showWord source)
+            Right (key, encodeFields ["v1", project, store, plan, showWord source, showWord expectedCount, digest])
 
 recordRootSourceCommitment ::
     ProtectedSession session -> Text -> Text -> Text -> Word64 -> Word64 -> IO (Either ModeError ())
@@ -9479,9 +11245,10 @@ recordRootSourceCommitment session project store plan source count = do
         | otherwise = Left mismatchFailure
 
 verifyRootSourceCommitment ::
-    ProtectedSession session -> Text -> Text -> Text -> Word64 -> Word64 -> IO (Either ModeError ())
-verifyRootSourceCommitment session project store plan source count = do
-    row <- rootSourceCommitmentRow session project store plan source count
+    ProtectedSession session -> Text -> Text -> Text -> Word64 -> Word64 -> VerifiedSessionManifest session scope planId -> IO (Either ModeError ())
+verifyRootSourceCommitment session project store plan source count manifest = do
+    row <- fmap (rootSourceCommitmentBytes project store plan source count) $
+        sourceSessionCommitmentFromManifestKernel session source manifest
     case row of
         Left failure -> pure (Left failure)
         Right (key, bytes) -> do
@@ -9492,6 +11259,10 @@ verifyRootSourceCommitment session project store plan source count = do
                     | recordVersionWord (protectedRecordVersion record) == 1
                     , protectedRecordBytes record == bytes ->
                         Right ()
+                -- The exact retained intent independently fixes the original
+                -- source count. The freshly verified paired set supplies the
+                -- same empty commitment without attributing any later row.
+                Right Nothing | count == 0 -> Right ()
                 _ -> Left (ModeEvidenceMismatch "source session commitment" "exact version/bytes" "absent or different")
 
 reversePriorTargets :: ProjectVerb verb -> Word64 -> ByteString -> [(Word64, Text)]
@@ -9501,57 +11272,78 @@ reversePriorTargets verb source bytes = case (verb, decodeMode bytes) of
 
 -- Check all target outcomes before fencing or closing an interrupted session.
 -- The committed-intent and receipt checks are performed by the caller first.
-verifyRootOutcomeRecovery :: ProtectedSession session -> Text -> Word64 -> IO (Either ModeError ())
-verifyRootOutcomeRecovery session plan target = do
+verifyRootOutcomeRecovery ::
+    ProtectedSession session -> Text -> Word64 -> VerifiedSessionManifest session scope planId -> IO (Either ModeError [(SessionId, Text)])
+verifyRootOutcomeRecovery session plan target manifest = do
     safe <- verifyNoUnknownSessionOperations session plan
     case safe of
         Left failure -> pure (Left (ModeSessionFailure failure))
         Right () -> do
-            observed <- verifySessionManifest session plan
-            case observed of
-                Left failure -> pure (Left (ModeSessionFailure failure))
-                Right manifest -> do
-                    rows <- traverse checkMember [member | member <- manifestSessions manifest, manifestSessionGeneration member == Just target]
-                    pure $ do
-                        checked <- sequence (concat rows)
-                        let terminal = [(operation, result) | (operation, Just result) <- checked, fst result /= "failed"]
-                        if any (\(operation, result) -> any (\(other, value) -> operation == other && result /= value) terminal) terminal
-                            then Left (ModeSessionFailure (SessionRecordCorrupt "conflicting root operation outcomes"))
-                            else Right ()
+            rows <- traverse checkMember [member | member <- manifestSessions manifest, manifestSessionGeneration member == Just target]
+            pure $ do
+                checked <- sequence (concat rows)
+                let terminal = [(operation, result) | (_, operation, Just (result, _)) <- checked, fst result /= "failed"]
+                if any (\(operation, result) -> any (\(other, value) -> operation == other && result /= value) terminal) terminal
+                    then Left (ModeSessionFailure (SessionRecordCorrupt "conflicting root operation outcomes"))
+                    else Right [(sid, operation) | (sid, operation, Just (_, True)) <- checked]
   where
     checkMember member = traverse (checkOperation (manifestSessionId member)) (manifestSessionOperations member)
-    checkOperation sid operation = do
-        phase <- readManifestOperationPhase session plan sid operation
-        case phase of
-            Left failure -> pure (Left (ModeSessionFailure failure))
-            Right Nothing -> pure (Left (ModeSessionFailure (SessionRecordCorrupt "root operation disappeared")))
-            Right (Just recorded)
-                | recorded `elem` ["Released", "ObservedForeign", "StepObservedTerminal"] -> do
-                    result <- readRootOperationOutcome session plan sid operation
-                    pure $ case result of
-                        Left failure -> Left (ModeSessionFailure failure)
-                        Right (Just value) -> Right (operation, Just value)
-                        Right Nothing
-                            | recorded == "Released" -> Right (operation, Just ("released", ""))
-                            | otherwise -> Left (ModeSessionFailure (SessionRecordCorrupt "root operation outcome detail is absent"))
-                | otherwise -> pure (Right (operation, Nothing))
+    checkOperation sid operation =
+        fmap (either (Left . ModeSessionFailure) (Right . (,,) sid operation)) $
+            readRecoverableRootOutcome session plan sid operation
+
+-- An acknowledged release has one canonical detail-free result. The other
+-- terminal phases need their own retained kind and detail.
+readRecoverableRootOutcome ::
+    ProtectedSession session -> Text -> SessionId -> Text ->
+    IO (Either SessionError (Maybe ((Text, Text), Bool)))
+readRecoverableRootOutcome session plan sid operation = do
+    phase <- readManifestOperationPhase session plan sid operation
+    case phase of
+        Left failure -> pure (Left failure)
+        Right Nothing -> pure (Left (SessionRecordCorrupt "root operation disappeared"))
+        Right (Just recorded)
+            | recorded `elem` ["Released", "ObservedForeign", "StepObservedTerminal"] -> do
+                result <- readRootOperationOutcome session plan sid operation
+                pure $ case result of
+                    Left failure -> Left failure
+                    Right (Just value) -> Right (Just (value, False))
+                    Right Nothing
+                        | recorded == "Released" -> Right (Just (("released", ""), True))
+                        | otherwise -> Left (SessionRecordCorrupt "root operation outcome detail is absent")
+            | otherwise -> pure (Right Nothing)
+
+publishLegacyReleases ::
+    ProtectedSession session -> Text -> [(SessionId, Text)] -> IO (Either ModeError ())
+publishLegacyReleases session plan = foldM publish (Right ())
+  where
+    publish (Left failure) _ = pure (Left failure)
+    publish (Right ()) (sid, operation) =
+        fmap (either (Left . ModeSessionFailure) Right) (publishLegacyRootReleaseKernel session plan sid operation)
 
 -- The source count covers only sessions from the retained source generation or
 -- earlier. Every later session must pair with the exact receipt minted
 -- under the retained reverse intent and one of its admitted target generations.
 verifyReverseSessionReceipts ::
     ProtectedSession session -> Text -> Text -> Text -> Word64 -> Word64 -> [(Word64, Text)] -> IO (Either ModeError ())
-verifyReverseSessionReceipts session project store plan source expectedSource allowed = do
-    sourceCommitment <- verifyRootSourceCommitment session project store plan source expectedSource
-    case sourceCommitment of
-        Left failure -> pure (Left failure)
-        Right () -> do
-            observed <- verifySessionManifest session plan
-            case observed of
-                Left failure -> pure (Left (ModeSessionFailure failure))
-                Right manifest -> do
-                    verified <- traverse verifyMember (manifestSessions manifest)
-                    pure (sequence_ verified)
+verifyReverseSessionReceipts session project store plan source expectedSource allowed =
+    withVerifiedReverseSessionReceipts session project store plan source expectedSource allowed $ \_ _ ->
+        pure (Right ())
+
+withVerifiedReverseSessionReceipts ::
+    ProtectedSession session -> Text -> Text -> Text -> Word64 -> Word64 -> [(Word64, Text)] ->
+    ( VerifiedSessionManifest session scope planId ->
+      RecoveredSessionGenerations session scope planId ->
+      IO (Either ModeError result)
+    ) ->
+    IO (Either ModeError result)
+withVerifiedReverseSessionReceipts session project store plan source expectedSource allowed use = do
+    checked <-
+        withVerifiedRecoveredSessionGenerationsKernel session project store plan source allowed $ \manifest attributed -> Right <$>
+            withModeResult (verifyRootSourceCommitment session project store plan source expectedSource manifest) (\() -> do
+                verified <- traverse verifyMember (manifestSessions manifest)
+                withModeResult (pure (sequence_ verified)) (\() -> use manifest attributed))
+    pure (either (Left . ModeSessionFailure) id checked)
   where
     refused detail = Left (ModeEvidenceMismatch "reverse session provenance" "the exact admitted session and operation" detail)
     verifyMember member = case manifestSessionGeneration member of
@@ -9661,21 +11453,8 @@ readRootReverseOutcomeKernel session root plan authority cursor local =
                                                     | all (== first) rest -> Right (Just first)
                                                     | otherwise -> Left (SessionRecordCorrupt "conflicting root operation outcomes")
         _ -> pure (Left (SessionRecordCorrupt "reverse session intent does not match its live authority"))
-    readOutcome sid = do
-        phase <- readManifestOperationPhase session planDigest sid (localWorkKey local)
-        case phase of
-            Left failure -> pure (Left failure)
-            Right Nothing -> pure (Left (SessionRecordCorrupt "root operation disappeared"))
-            Right (Just recordedPhase)
-                | recordedPhase `elem` ["Released", "ObservedForeign", "StepObservedTerminal"] -> do
-                    outcome <- readRootOperationOutcome session planDigest sid (localWorkKey local)
-                    pure $ case outcome of
-                        Left failure -> Left failure
-                        Right (Just value) -> Right (Just value)
-                        Right Nothing
-                            | recordedPhase == "Released" -> Right (Just ("released", ""))
-                            | otherwise -> Left (SessionRecordCorrupt "root operation outcome detail is absent")
-                | otherwise -> pure (Right Nothing)
+    readOutcome sid =
+        fmap (fmap (fmap fst)) (readRecoverableRootOutcome session planDigest sid (localWorkKey local))
 
 {- | Record the lineage of a root-local reverse session before it is opened.
 An unattached row carries no session or effect authority; the session and its
@@ -9762,6 +11541,337 @@ refuseReverseRootIntentForName ::
 refuseReverseRootIntentForName session project =
     refuseReverseRootIntentAt session (reverseRootIntentKeyForName project)
 
+data MigrationReverseOrigin = InterruptedBeforeActivation | InterruptedAfterActivation
+    deriving (Eq)
+
+data MigrationReversePhase = MigrationReversePending | MigrationReverseSettled
+    deriving (Eq)
+
+data MigrationReverseIntent = MigrationReverseIntent
+    { migrationReversePhase :: MigrationReversePhase
+    , migrationReverseOrigin :: MigrationReverseOrigin
+    , migrationReverseVerb :: Text
+    , migrationReverseProject :: Text
+    , migrationReverseStore :: Text
+    , migrationReverseBroker :: Word64
+    , migrationReverseKey :: Text
+    , migrationReverseSource :: Text
+    , migrationReverseCandidate :: Text
+    , migrationReverseResourceSet :: Text
+    , migrationReverseOriginalOwners :: [Text]
+    }
+    deriving (Eq)
+
+encodeMigrationReverseIntent :: MigrationReverseIntent -> ByteString
+encodeMigrationReverseIntent intent =
+    encodeFields
+        [ "production-migration-reverse-v1"
+        , case migrationReversePhase intent of
+            MigrationReversePending -> "pending"
+            MigrationReverseSettled -> "settled"
+        , case migrationReverseOrigin intent of
+            InterruptedBeforeActivation -> "incomplete"
+            InterruptedAfterActivation -> "completed"
+        , migrationReverseVerb intent
+        , migrationReverseProject intent
+        , migrationReverseStore intent
+        , showWord (migrationReverseBroker intent)
+        , migrationReverseKey intent
+        , migrationReverseSource intent
+        , migrationReverseCandidate intent
+        , migrationReverseResourceSet intent
+        , Text.intercalate "," (migrationReverseOriginalOwners intent)
+        ]
+
+decodeMigrationReverseIntent :: ProtectedRecord -> Maybe MigrationReverseIntent
+decodeMigrationReverseIntent record = do
+    [domain, wirePhase, wireOrigin, verb, project, store, wireBroker, stable, source, candidate, resources, ownerList] <-
+        pure (decodeFields (protectedRecordBytes record))
+    phase <- case (wirePhase, verb, recordVersionWord (protectedRecordVersion record)) of
+        ("pending", _, 1) -> Just MigrationReversePending
+        ("settled", _, 2) -> Just MigrationReverseSettled
+        ("pending", "destroy", 3) -> Just MigrationReversePending
+        ("settled", "destroy", 4) -> Just MigrationReverseSettled
+        _ -> Nothing
+    origin <- case wireOrigin of
+        "incomplete" -> Just InterruptedBeforeActivation
+        "completed" -> Just InterruptedAfterActivation
+        _ -> Nothing
+    broker <- readWord wireBroker
+    let owners = if Text.null ownerList then [] else Text.splitOn "," ownerList
+        intent = MigrationReverseIntent phase origin verb project store broker stable source candidate resources owners
+    if domain == "production-migration-reverse-v1"
+        && verb `elem` ["down", "destroy"]
+        && all (not . Text.null) [project, store, source, candidate]
+        && broker > 0
+        && source /= candidate
+        && stable == "production." <> source <> "." <> candidate
+        && Text.length resources == 64
+        && Text.all (\character -> ('0' <= character && character <= '9') || ('a' <= character && character <= 'f')) resources
+        && all (\owner -> fmap recordKeyText (mkRecordKey owner) == Right owner && "resource." `Text.isPrefixOf` owner) owners
+        && owners == sort (nub owners)
+        && protectedRecordBytes record == encodeMigrationReverseIntent intent
+        then Just intent
+        else Nothing
+
+data RetiredProductionMigration
+    = RetiredProductionMigration ProtectedRecord MigrationReverseIntent RecordKey ProtectedRecord PlanSnapshotRecord PlanSnapshotRecord
+
+-- | Verify the terminal generation and retain the original and selected
+-- canonical snapshots. Once the active pointer advances, the archived source
+-- and live candidate continue to prove the same terminal intent.
+readRetiredProductionMigration ::
+    ProtectedSession session -> InstalledProjectIdentity projectId -> LeaseLocation ->
+    IO (Either ModeError (Maybe RetiredProductionMigration))
+readRetiredProductionMigration session project location =
+    withRecordKey (reverseRootIntentKey project) $ \intentKey -> do
+        observed <- readProtectedRecord session intentKey
+        case observed of
+            Left failure -> pure (Left (ModeStoreFailure failure))
+            Right (Just row)
+                | Just intent <- decodeMigrationReverseIntent row
+                , migrationReversePhase intent == MigrationReverseSettled
+                , migrationReverseVerb intent == "destroy" ->
+                    fmap (fmap Just) (verifyRetired row intent)
+            _ -> pure (Right Nothing)
+  where
+    getRow key = fmap (either (Left . ModeStoreFailure) Right) (readProtectedRecord session key)
+
+    verifyRetired row intent =
+        withModeResult (pure (verifyOrigin intent)) $ \() ->
+            withModeResult (currentModeWithEpoch session project) $ \mode ->
+                withModeResult (verifyLease intent mode) $ \() ->
+                    withRecordKey (storeKey ("retired-production-source." <> checkpointDigest (encodeMigrationReverseIntent intent))) $ \archive ->
+                        withModeResult (getRow (leaseLocationSnapshotKey location)) $ \active ->
+                            withModeResult (getRow archive) $ \previous ->
+                                withModeResult (pure (identifySource intent active previous)) $ \(current, original) ->
+                                    withModeResult (selectSnapshot intent original) $ \selected ->
+                                        withModeResult (pure (verifyActive original selected current)) $ \() ->
+                                            fmap (RetiredProductionMigration row intent archive current original selected <$)
+                                                (checkJournal intent mode (snapshotRecordPlanDigest selected))
+
+    verifyOrigin intent = do
+        requireProductionBinding "retired migration project" (installedProjectName project) (migrationReverseProject intent)
+        requireProductionBinding "retired migration store" (protectedStoreIdentityText (sessionStoreIdentity session)) (migrationReverseStore intent)
+
+    verifyLease intent mode = withModeResult (getRow (leaseLocationLeaseKey location)) $ \lease ->
+        pure $ case lease >>= decodeLease . protectedRecordBytes of
+            Just (LeaseClosed generation) | generation == migrationReverseBroker intent -> Right ()
+            Just (LeaseUnbound generation)
+                | Just (WireProduction, pending) <- mode
+                , pending >= generation
+                , generation > migrationReverseBroker intent -> Right ()
+            _ -> Left (ModeSnapshotMismatch "the retired migration lease" "a different lease")
+
+    identifySource intent active previous = do
+        current <- maybe (Left (ModeSnapshotMissing "production")) Right active
+        let source = fromMaybe current previous
+        original <- maybe (Left (ModeMalformedRecord "the retired migration source snapshot")) Right
+            (decodePlanSnapshotRecord (protectedRecordBytes source))
+        requireProductionBinding "retired migration source" (migrationReverseSource intent) (snapshotRecordPlanDigest original)
+        case (snapshotRecordConfigDigest original, snapshotRecordCanonicalBytes original) of
+            (Just config, Just bytes) ->
+                either (Left . ModeMalformedRecord) (const (Right (current, original))) $
+                    admitPersistedCanonicalPlanSnapshotKernel (snapshotRecordSpecDigest original) (snapshotRecordPlanDigest original) (Just config) (Just bytes)
+            _ -> Left (ModeMalformedRecord "the retired migration source lacks canonical material")
+
+    selectSnapshot intent original = case migrationReverseOrigin intent of
+        InterruptedBeforeActivation -> pure (Right original)
+        InterruptedAfterActivation ->
+            withModeResult (readProspectiveSnapshot session project (StableMigrationKey (migrationReverseKey intent))) $ \(spec, plan, config, bytes) ->
+                pure $ do
+                    requireProductionBinding "retired migration candidate" (migrationReverseCandidate intent) plan
+                    snapshot <- either (Left . ModeMalformedRecord) Right (admitPersistedCanonicalPlanSnapshotKernel spec plan (Just config) (Just bytes))
+                    canonicalSnapshotRecord initialPlanSnapshotRevision snapshot
+
+    verifyActive original selected current
+        | protectedRecordBytes current `elem` map encodePlanSnapshotRecord [original, selected] = Right ()
+        | otherwise = Left (ModeClosureMismatch "the retired migration snapshot" "a different snapshot")
+
+    checkJournal intent mode plan = do
+        journal <- readProjectJournalState session plan
+        pure $ case journal of
+            Left failure -> Left (ModeSessionFailure failure)
+            Right ClosedProject -> Right ()
+            Right OpenProject
+                | Just (WireProduction, epoch) <- mode
+                , epoch > migrationReverseBroker intent -> Right ()
+            _ -> Left (ModeClosureMismatch "the retired migration journal" "a different journal state")
+
+verifyMigrationReverseResources ::
+    MigrationReverseIntent -> RehydratedResourceSet scope planId brokerGeneration -> Either ModeError ()
+verifyMigrationReverseResources intent =
+    either (Left . ModeMalformedRecord) Right
+        . verifyRecoveredResourceSetOriginKernel (migrationReverseOriginalOwners intent) (migrationReverseResourceSet intent)
+
+verifyMigrationBarrierResources ::
+    Maybe MigrationReverseIntent -> Text ->
+    RehydratedResourceSet scope planId brokerGeneration -> Either ModeError ()
+verifyMigrationBarrierResources saved expected resources
+    | current == expected = Right ()
+    | Just intent <- saved, migrationReverseResourceSet intent == expected =
+        verifyMigrationReverseResources intent resources
+    | otherwise = Left (ModeSnapshotMismatch expected current)
+  where
+    current = fst (foldRehydratedResourceSet resources () (\() _ _ -> ()) (\() _ -> ()))
+
+-- | Hold the exact migration origin before canceling its lease or beginning
+-- reverse execution. A replay can reuse only this verb and the same source.
+reserveMigrationReverseIntent ::
+    ProtectedSession session ->
+    InstalledProjectIdentity projectId ->
+    MigrationReverseIntent ->
+    IO (Either ModeError ())
+reserveMigrationReverseIntent session project intent =
+    withRecordKey (reverseRootIntentKey project) $ \key -> do
+        observed <- readProtectedRecord session key
+        case observed of
+            Left failure -> pure (Left (ModeStoreFailure failure))
+            Right (Just retained)
+                | decodeMigrationReverseIntent retained == Just intent -> pure (Right ())
+                | migrationReverseVerb intent == "destroy"
+                , decodeMigrationReverseIntent retained ==
+                    Just intent{migrationReversePhase = MigrationReverseSettled, migrationReverseVerb = "down"} ->
+                    publish key (ExpectVersion (protectedRecordVersion retained))
+                | otherwise -> pure (Left ModeReverseRootInProgress)
+            Right Nothing -> publish key ExpectAbsent
+  where
+    bytes = encodeMigrationReverseIntent intent
+    publish key expected = do
+        published <- compareAndSwapProtectedRecord session key expected bytes
+        case published of
+            Left failure -> pure (Left (ModeStoreFailure failure))
+            Right _ -> do
+                retained <- readProtectedRecord session key
+                pure $ case retained of
+                    Left failure -> Left (ModeStoreFailure failure)
+                    Right (Just row) | decodeMigrationReverseIntent row == Just intent -> Right ()
+                    _ -> Left (ModeMalformedRecord "migration reverse intent readback")
+
+{- | Terminalize a verified, completed migration reverse from the current
+protected entry. The production redo coordinator carries the Destroy result
+through Project, intent, lease, and mode in that order.
+-}
+finishMigrationReverseIntent ::
+    ProtectedSession session ->
+    InstalledProjectIdentity projectId ->
+    RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+    BoundRunLease (Production projectId) specDigest planDigest brokerGeneration ->
+    VerifiedPlanSnapshot (Production projectId) specDigest planDigest ->
+    VerifiedPlanSnapshot (Production projectId) sourceSpec sourcePlan ->
+    MigrationReverseIntent ->
+    RecoveredForestSettled (Production projectId) resourcePlanId brokerGeneration ->
+    IO (Either ModeError ())
+finishMigrationReverseIntent session project root bound selected source intent forest =
+    withModeResult (pure exactBinding) $ \() ->
+        withRecordKey (reverseRootIntentKey project) $ \key -> do
+            retained <- readProtectedRecord session key
+            case retained of
+                Left failure -> pure (Left (ModeStoreFailure failure))
+                Right (Just row) | decodeMigrationReverseIntent row == Just intent ->
+                    withModeResult verifyTerminalSource $ \() ->
+                        withModeResult (productionModeRecord session location generation) $ \(modeKeyAt, modeRecord) ->
+                            withModeResult readMatchingLease $ \leaseRecord ->
+                                case rootAuthorityVerb root of
+                                    ProjectDown ->
+                                        fmap (either (Left . ModeStoreFailure) (const (Right ()))) $
+                                            compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion row)) terminal
+                                    ProjectDestroy -> do
+                                        prepared <- productionProjectCloseTargetKernel acquisitionJournalAdmissionKernel session plan False
+                                        case prepared of
+                                            Left failure -> pure (Left (ModeSessionFailure failure))
+                                            Right (permit, journal) ->
+                                                runProductionModeTransaction session plan permit Transaction.TxnFinalizeProductionProject
+                                                    [ journal
+                                                    , Transaction.productionIntentTransactionTarget key row terminal
+                                                    , Transaction.productionLeaseTransactionTarget (leaseLocationLeaseKey location) leaseRecord (encodeLease (LeaseClosed generation))
+                                                    , Transaction.productionModeTransactionTarget modeKeyAt modeRecord
+                                                    ]
+                                    ProjectUp -> pure (Left (ModeWrongRecoveryScope "down-or-destroy" "up"))
+                _ -> pure (Left (ModeMalformedRecord "migration reverse terminal origin"))
+  where
+    generation = brokerEpochWord (boundRunLeaseEpoch bound)
+    plan = boundRunLeasePlanDigest bound
+    location = boundRunLeaseLocation bound
+    expectedPlan = case migrationReverseOrigin intent of
+        InterruptedBeforeActivation -> migrationReverseSource intent
+        InterruptedAfterActivation -> migrationReverseCandidate intent
+    terminal = encodeMigrationReverseIntent intent{migrationReversePhase = MigrationReverseSettled}
+
+    exactBinding = do
+        requireProductionBinding "migration reverse project" (installedProjectName project) (migrationReverseProject intent)
+        requireProductionBinding "migration reverse root project" (installedProjectName project) (rootAuthorityProjectName root)
+        requireProductionBinding "migration reverse store" (protectedStoreIdentityText (sessionStoreIdentity session)) (migrationReverseStore intent)
+        requireProductionBinding "migration reverse root store" (migrationReverseStore intent) (rootAuthorityStoreIdentity root)
+        requireProductionBinding "migration reverse broker" (showWord generation) (showWord (migrationReverseBroker intent))
+        requireProductionBinding "migration reverse root broker" (showWord generation) (showWord (brokerEpochWord (rootAuthorityEpoch root)))
+        requireProductionBinding "migration reverse verb" (projectVerbName (rootAuthorityVerb root)) (migrationReverseVerb intent)
+        requireProductionBinding "migration reverse selected plan" expectedPlan plan
+        requireProductionBinding "migration reverse settled forest" expectedPlan (recoveredForestPlanDigest forest)
+        if null (recoveredForestFrameOrder forest)
+            then Left (ModeClosureMismatch "non-empty migration reverse forest" "empty forest")
+            else Right ()
+
+    verifyTerminalSource =
+        withModeResult (pure ((,) <$> recoveryCanonicalSnapshot source <*> recoveryCanonicalSnapshot selected)) $ \(sourceCanonical, selectedCanonical) ->
+            withModeResult (productionSnapshotChildPlans session generation source sourceCanonical) $ \sourceChildren ->
+                withModeResult
+                    (case migrationReverseOrigin intent of
+                        InterruptedBeforeActivation -> pure (Right sourceChildren)
+                        InterruptedAfterActivation -> productionSnapshotChildPlansAt session generation selected selectedCanonical "catalog-migration" ("/" <> plan))
+                    $ \selectedChildren ->
+                        let plans = nub (plan : planSnapshotPlanDigest source : Map.elems sourceChildren ++ Map.elems selectedChildren)
+                         in withModeResult
+                                (checkMigrationSourcePlans
+                                    (fmap (either (Left . ModeSessionFailure) (const (Right ()))) . verifyAllSessionsClosed session)
+                                    plans)
+                                (const verifyNoRemainingOwnership)
+
+    verifyNoRemainingOwnership =
+        withModeResult
+            (withVerifiedResourceRecordSetFromSnapshot session generation source $ \set ->
+                withRehydratedResourceSet session (boundRunLeaseEpoch bound) set $ \retained ->
+                    let (_, checkOwned) = foldRehydratedResourceSet retained [] (\checks handle receipt -> verifyRetained (rehydratedHandleFrameKernel handle) (describeRetained handle receipt) : checks) (\checks _ -> checks)
+                     in withModeResult (pure (verifyMigrationReverseResources intent retained)) $ \() ->
+                            foldM (\previous check -> withModeResult (pure previous) (const check)) (Right ()) checkOwned)
+            (\rehydrated -> do
+                checked <- rehydrated
+                either (pure . Left . ModeSessionFailure) id checked)
+
+    describeRetained ::
+        RehydratedResourceHandle scope planId resourceId generation ->
+        RehydratedOwnershipReceipt scope planId resourceId generation ->
+        Either Text (Text, ByteString)
+    describeRetained handle receipt = do
+        operation <- rehydratedHandleOperationKernel handle receipt
+        (_, predecessor, _) <- recoveredOwnedReleaseTransitionKernel handle receipt
+        pure (operation, predecessor)
+
+    verifyRetained frame description = case rootAuthorityVerb root of
+        ProjectDown ->
+            withModeResult (pure (either (Left . ModeMalformedRecord) Right description)) $ \(operation, predecessor) ->
+                verifyMigrationStopClosed session root (planSnapshotPlanDigest source) frame operation predecessor
+        _ -> pure (Left (ModeOwnershipUnresolved "production" "the migration reverse still has owned work"))
+
+    readMatchingLease = do
+        retained <- readProtectedRecord session (leaseLocationLeaseKey location)
+        pure $ case retained of
+            Left failure -> Left (ModeStoreFailure failure)
+            Right (Just row)
+                | protectedRecordVersion row == boundRunLeaseRecordVersion bound ->
+                    case (migrationReverseOrigin intent, decodeLease (protectedRecordBytes row)) of
+                        (InterruptedBeforeActivation, Just (LeaseBound broker spec observed))
+                            | (broker, spec, observed) == (generation, boundRunLeaseSpecDigest bound, plan) ->
+                                Right row
+                        (InterruptedAfterActivation, Just (LeaseMigrated broker key set _ recordedSource spec observed))
+                            | (broker, spec, observed) == (generation, boundRunLeaseSpecDigest bound, plan)
+                            , key == migrationReverseKey intent
+                            , recordedSource == migrationReverseSource intent
+                            , set == migrationReverseResourceSet intent ->
+                                Right row
+                        _ -> Left (ModeMalformedRecord "migration reverse selected lease")
+            _ -> Left (ModeMalformedRecord "migration reverse selected lease version")
+
 refuseReverseRootIntentAt ::
     ProtectedSession session ->
     Either ModeError RecordKey ->
@@ -9772,6 +11882,11 @@ refuseReverseRootIntentAt session keyResult =
         pure $ case observed of
             Left failure -> Left (ModeStoreFailure failure)
             Right Nothing -> Right ()
+            Right (Just record)
+                | Just intent <- decodeMigrationReverseIntent record ->
+                    if migrationReversePhase intent == MigrationReverseSettled
+                        then Right ()
+                        else Left ModeReverseRootInProgress
             Right (Just record) ->
                 case decodeReverseRootIntent ProjectDown (protectedRecordBytes record) of
                     Just ReverseRootDownTerminal{} -> Right ()

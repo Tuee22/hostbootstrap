@@ -71,6 +71,8 @@ module HostBootstrap.Cluster.Ownership (
     cordonOwnedCluster,
     releaseOwnedCluster,
     releaseRetainedOwnedCluster,
+    releaseRecoveredOwnedCluster,
+    verifyRecoveredOwnedCluster,
     clusterCommandBounds,
     interpretClusterCommand,
 )
@@ -82,6 +84,7 @@ import Crypto.Hash (Digest, SHA256, hash)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Char8 as ByteStringChar8
 import Data.Either (fromLeft)
+import Data.List (nub)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -91,11 +94,13 @@ import HostBootstrap.Cluster.Command (
     deleteClusterCommand,
     listApiNodesCommand,
     listClustersCommand,
+    listClusterNodeNamesCommand,
     listNodeContainerCommand,
     readApiReadyzCommand,
     readKubeconfigCommand,
     readNodeContainerIdCommand,
     readNodeContainerRunningCommand,
+    removeNodeContainerCommand,
     updateNodeContainerCommand,
  )
 import HostBootstrap.Cluster.Cordon (ResourceBudget, clusterNodeBudgetShare, kindNodeCordonLimits)
@@ -137,7 +142,7 @@ import HostBootstrap.Cluster.Resume (
     validateClusterOriginRecord,
  )
 import HostBootstrap.Effect.Interpreter (resolveLaunch)
-import HostBootstrap.Effect.Run (CapturedRun, RunBounds (..), RunNamespace (RunNamespace), runBoundedGroupedWithInput)
+import HostBootstrap.Effect.Run (CapturedRun, RunBounds (..), RunNamespace (RunNamespace), capturedExit, capturedStderr, capturedStdout, runBoundedGroupedWithInput)
 import HostBootstrap.Effect.Vocabulary (EffectStdio (effectStdin), EffectTarget (ToolTarget), HostCommand (..))
 import HostBootstrap.HostConfig (HostConfig)
 import HostBootstrap.HostTool (HostTool (Helm, Kind, Kubectl, Nvkind))
@@ -187,6 +192,7 @@ import HostBootstrap.Protected (
     ProtectedError,
     ProtectedSession,
     RecordKey,
+    listProtectedRecords,
     mkRecordKey,
     mkRecordSegment,
     protectedErrorMessage,
@@ -196,6 +202,7 @@ import HostBootstrap.Protected (
 import HostBootstrap.Protected.Publication (renamePublishedFile, syncPublishedFile, syncPublishedParent)
 import System.Directory (doesFileExist, getCurrentDirectory, getTemporaryDirectory, removeDirectory, removeFile)
 import System.Environment (getEnvironment)
+import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (IOMode (WriteMode), hClose, hFlush, openBinaryTempFile, withBinaryFile)
 import System.IO.Temp (createTempDirectory)
@@ -1022,7 +1029,7 @@ releaseOwnedCluster ::
     OwnedCluster ->
     IO (Either ClusterOwnershipFault ClusterReleaseOutcome)
 releaseOwnedCluster cfg session key owned =
-    releaseClusterForClaim (ownedClusterClaim owned) cfg session key owned
+    releaseClusterForClaim RemoveNamedCluster (ownedClusterClaim owned) cfg session key owned
 
 {- | Release a cluster from the claim retained in its exact durable record.
 
@@ -1044,17 +1051,59 @@ releaseRetainedOwnedCluster cfg session key owned = do
         Left fault -> pure (Left fault)
         Right held -> releaseWithClaim (maybe (ownedClusterClaim owned) id held)
   where
-    releaseWithClaim claim = releaseClusterForClaim claim cfg session key owned
+    releaseWithClaim claim = releaseClusterForClaim RemoveNamedCluster claim cfg session key owned
+
+data ClusterRemoval = RemoveNamedCluster | RemoveOwnedNodeContainers
+
+-- | A recovered release addresses every node by its exact bound container ID.
+releaseRecoveredOwnedCluster ::
+    HostConfig -> ProtectedSession session -> RecordKey -> OwnedCluster ->
+    IO (Either ClusterOwnershipFault ClusterReleaseOutcome)
+releaseRecoveredOwnedCluster cfg session key owned =
+    releaseClusterForClaim RemoveOwnedNodeContainers (ownedClusterClaim owned) cfg session key owned
+
+-- | Recovery must confirm the exact retained claim and inventory before the
+-- cluster-wide delete can reach any container selected by the driver.
+verifyRecoveredOwnedCluster ::
+    HostConfig -> ProtectedSession session -> RecordKey -> OwnedCluster ->
+    IO (Either ClusterOwnershipFault ())
+verifyRecoveredOwnedCluster cfg session key owned = do
+    retained <- retainedClaim session key
+    listed <- listProtectedRecords session
+    case validateStored retained listed of
+        Left failure -> pure (Left failure)
+        Right claim -> do
+            report <- interpret cfg (listClusterNodeNamesCommand (ownedClusterName owned))
+            pure $ do
+                observed <- either (Left . malformed . Text.pack) Right report
+                if capturedExit observed == ExitSuccess && null (capturedStderr observed)
+                    then Right ()
+                    else Left (malformed "the runtime refused the exact cluster node inventory")
+                let names = lines (capturedStdout observed)
+                if names == nub names && all (`elem` ownedClusterNodeNames owned) names && (null names || claim /= Nothing)
+                    then Right ()
+                    else Left (malformed "the runtime names nodes outside the retained cluster claim")
+  where
+    validateStored retained listed = do
+        claim <- retained
+        keys <- either (Left . ClusterOwnershipStore) Right listed
+        expected <- either (Left . ClusterOwnershipStore) Right $ traverse (nodeRecordKey owned key) (ownedClusterNodeNames owned)
+        let ownNode candidate = (recordKeyText key <> recordTupleSeparator) `Text.isPrefixOf` recordKeyText candidate
+        if (claim == Nothing || claim == Just (ownedClusterClaim owned)) && all (`elem` expected) (filter ownNode keys)
+            then Right claim
+            else Left (malformed "the retained cluster ownership has a different claim or node set")
+    malformed = ClusterOwnershipClause . OwnershipMalformed
 
 -- | Forward and retained release share every observation and conditional act.
 releaseClusterForClaim ::
+    ClusterRemoval ->
     OwnerClaim ->
     HostConfig ->
     ProtectedSession session ->
     RecordKey ->
     OwnedCluster ->
     IO (Either ClusterOwnershipFault ClusterReleaseOutcome)
-releaseClusterForClaim claim cfg session key owned = do
+releaseClusterForClaim removal claim cfg session key owned = do
     entered <- ownedClusterStandingUsing clusterReleaseStanding claim cfg session key owned
     case entered of
         Left fault -> pure (Left fault)
@@ -1067,7 +1116,7 @@ releaseClusterForClaim claim cfg session key owned = do
                 Left fault -> pure (Left fault)
                 Right nodes ->
                     withBoundNodeClaim session key (ownedClusterControlPlane owned) claim identity $
-                        \bound -> removeOwnedCluster claim cfg session key owned nodes bound
+                        \bound -> removeOwnedCluster removal claim cfg session key owned nodes bound
 
 {- | Read every node under the held claim, including absent bound nodes.
 A worker left unbound by interrupted creation uses ordinary identity binding.
@@ -1147,6 +1196,7 @@ minted from the re-observation, and the answer that releases it is the runtime's
 own absence /after/ the removal rather than before it.
 -}
 removeOwnedCluster ::
+    ClusterRemoval ->
     OwnerClaim ->
     HostConfig ->
     ProtectedSession session ->
@@ -1155,7 +1205,7 @@ removeOwnedCluster ::
     [(String, RecordKey, Maybe ObjectIdentity)] ->
     Bound session object ->
     IO (Either ClusterOwnershipFault ClusterReleaseOutcome)
-removeOwnedCluster claim cfg session key owned nodes bound = do
+removeOwnedCluster removal claim cfg session key owned nodes bound = do
     removed <- removeRemaining nodes
     case removed of
         Left fault -> pure (Left fault)
@@ -1181,11 +1231,17 @@ removeOwnedCluster claim cfg session key owned nodes bound = do
                     withBoundNodeClaim session nodeKey node claim identity $ \witness ->
                         case reobserveReportedIdentity witness origin of
                             Left fault -> pure (Left (ClusterOwnershipClause fault))
-                            Right _ -> do
-                                report <- interpret cfg (deleteClusterCommand (ownedClusterName owned))
-                                pure $ case classifyClusterMutationReport report of
-                                    Left fault -> Left (ClusterOwnershipReport fault)
-                                    Right _ -> Right ()
+                            Right _ -> case removal of
+                                RemoveNamedCluster -> issue (deleteClusterCommand (ownedClusterName owned))
+                                RemoveOwnedNodeContainers -> do
+                                    result <- issue (removeNodeContainerCommand (containerReference identity))
+                                    either (pure . Left) (const (removeRemaining rest)) result
+
+    issue command = do
+        report <- interpret cfg command
+        pure $ case classifyClusterMutationReport report of
+            Left fault -> Left (ClusterOwnershipReport fault)
+            Right _ -> Right ()
 
 -- | Retire worker records first so partial cleanup retains the root binding.
 finishOwnedRelease ::

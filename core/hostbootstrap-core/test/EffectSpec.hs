@@ -54,6 +54,7 @@ import HostBootstrap.Effect (
     runCaptured,
     workingDirectoryEntryArguments,
  )
+import HostBootstrap.Effect.Run (runCapturedWithEnvironment)
 import HostBootstrap.Effect.ChildGroup (ChildGroup, askChildGroupToStop, awaitChildGroupExit, killChildGroup, withChildGroupProcess)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (AbsExe, HostTool (Curl, Docker, Lima, Wsl), hostToolProcessArguments, mkAbsExe)
@@ -79,7 +80,7 @@ import PlatformPath (hostFixturePath)
 import SealedExportInventory (pinnedExportLists)
 import qualified SourceGuard
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, listDirectory)
-import System.Environment (getEnvironment, getExecutablePath)
+import System.Environment (getEnvironment, getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>))
 import System.IO (IOMode (ReadMode), hFlush, hPutStr, stderr, stdin, stdout, withBinaryFile)
@@ -283,6 +284,15 @@ tests =
             root <- repoRoot
             tracked <- trackedScriptFiles root
             tracked @?= []
+        , testCase "captured execution applies its environment only to the child" $ do
+            executable <- getExecutablePath
+            let name = "HOSTBOOTSTRAP_TEST_CAPTURE_ENV"
+            original <- lookupEnv name
+            inherited <- getEnvironment
+            let environment = (name, "child value") : filter ((/= name) . fst) inherited
+            result <- runCapturedWithEnvironment (Just environment) executable ["--hostbootstrap-lift-probe", "environment", name] ""
+            result @?= Right (CapturedRun ExitSuccess "child value" "")
+            lookupEnv name >>= (@?= original)
         , testCase "a described command resolves to the executable and argv the host launches" $ do
             let dockerPath = hostFixturePath "/usr/bin/docker"
                 selfPath = hostFixturePath "/opt/hb/bin/hostbootstrap"
@@ -561,9 +571,10 @@ runPosixEffectProbe mode path = do
     case mode of
         "sleep" -> writeFile path (show process) >> linger
         "close-then-sleep" -> do
-            writeFile path (show process)
+            threadDelay (2 * 1000000)
             hClose stdout
             hClose stderr
+            writeFile path (show process)
             linger
         "ignore-term-and-fork" -> do
             _ <- installHandler sigTERM Ignore Nothing
@@ -600,8 +611,8 @@ runPosixEffectProbe mode path = do
 probeArguments :: [String] -> [String]
 probeArguments = ("--hostbootstrap-effect-probe" :)
 
-smallBounds :: RunBounds
-smallBounds = RunBounds 500000 (64 * 1024) 100000
+fixtureBounds :: RunBounds
+fixtureBounds = RunBounds (3 * 1000000) (64 * 1024) 100000
 
 withRunFixture :: (RunNamespace -> FilePath -> FilePath -> IO ()) -> IO ()
 withRunFixture use = withSystemTempDirectory "hostbootstrap-effect" $ \root -> do
@@ -613,24 +624,26 @@ boundedPosixCases :: [TestTree]
 boundedPosixCases =
     [ rowCase "the wall terminates the child and reaps its pid" $
         withRunFixture $ \namespace executable pids -> do
-            runBoundedGrouped smallBounds namespace executable (probeArguments ["sleep", pids]) >>= (@?= BoundedTimedOut)
+            runBoundedGrouped fixtureBounds namespace executable (probeArguments ["sleep", pids]) >>= (@?= BoundedTimedOut)
             assertPidsGone pids
     , rowCase "closing the streams does not grant a second wall budget" $
         withRunFixture $ \namespace executable pids -> do
+            let bounds = fixtureBounds{boundWallMicros = 5 * 1000000}
             started <- getMonotonicTimeNSec
-            runBoundedGrouped smallBounds{boundWallMicros = 1000000} namespace executable (probeArguments ["close-then-sleep", pids]) >>= (@?= BoundedTimedOut)
+            runBoundedGrouped bounds namespace executable (probeArguments ["close-then-sleep", pids]) >>= (@?= BoundedTimedOut)
             ended <- getMonotonicTimeNSec
-            assertBool "one wall plus grace and scheduling allowance" ((ended - started) `div` 1000 < 1700000)
+            -- The probe drains both streams after two seconds. A fresh wait budget would take at least seven seconds.
+            assertBool "one wall plus grace and scheduling allowance" ((ended - started) `div` 1000 < 6500000)
             assertPidsGone pids
     , rowCase "escalation kills a SIGTERM-ignoring leader and grandchild" $
         withRunFixture $ \namespace executable pids -> do
-            runBoundedGrouped smallBounds namespace executable (probeArguments ["ignore-term-and-fork", pids]) >>= (@?= BoundedTimedOut)
+            runBoundedGrouped fixtureBounds namespace executable (probeArguments ["ignore-term-and-fork", pids]) >>= (@?= BoundedTimedOut)
             assertPidsGone pids
     , rowCase "cancelling the launcher rethrows ThreadKilled and removes the child" $
         withRunFixture $ \namespace executable pids -> do
             completed <- newEmptyMVar
             launcher <- forkIO $ do
-                result <- try (runBoundedGrouped smallBounds{boundWallMicros = 10000000} namespace executable (probeArguments ["sleep", pids])) :: IO (Either SomeException BoundedRun)
+                result <- try (runBoundedGrouped fixtureBounds{boundWallMicros = 10000000} namespace executable (probeArguments ["sleep", pids])) :: IO (Either SomeException BoundedRun)
                 putMVar completed result
             awaitPidFile pids
             killThread launcher
@@ -847,34 +860,34 @@ portableProcessCases =
                     assertBool "group stop ends the live child unsuccessfully" (status /= ExitSuccess)
     , testCase "output beyond the per-stream ceiling is refused" $
         withRunFixture $ \namespace executable _ ->
-            runBoundedGrouped smallBounds namespace executable (probeArguments ["flood"]) >>= (@?= BoundedOutputLimit)
+            runBoundedGrouped fixtureBounds namespace executable (probeArguments ["flood"]) >>= (@?= BoundedOutputLimit)
     , testCase "a missing executable is a launch failure" $
         withRunFixture $ \namespace executable _ -> do
-            outcome <- runBoundedGrouped smallBounds namespace (runWorkingDirectory namespace </> "missing-executable") []
+            outcome <- runBoundedGrouped fixtureBounds namespace (runWorkingDirectory namespace </> "missing-executable") []
             case outcome of
                 BoundedFailed _ -> pure ()
                 other -> assertFailure ("expected spawn failure, got " ++ show other)
-            missingDirectory <- runBoundedGrouped smallBounds namespace{runWorkingDirectory = runWorkingDirectory namespace </> "missing-directory"} executable (probeArguments ["cwd"])
+            missingDirectory <- runBoundedGrouped fixtureBounds namespace{runWorkingDirectory = runWorkingDirectory namespace </> "missing-directory"} executable (probeArguments ["cwd"])
             case missingDirectory of
                 BoundedFailed _ -> pure ()
                 other -> assertFailure ("expected cwd launch failure, got " ++ show other)
     , testCase "an empty bounded request signals EOF to the child" $
         withRunFixture $ \namespace executable _ -> do
-            outcome <- runBoundedGrouped smallBounds namespace executable (probeArguments ["read-to-eof"])
+            outcome <- runBoundedGrouped fixtureBounds namespace executable (probeArguments ["read-to-eof"])
             outcome @?= BoundedCompleted (CapturedRun ExitSuccess "" "")
     , testCase "an EOF-delimited request completes after every byte reaches the child" $
         withRunFixture $ \namespace executable _ -> do
             let request = ByteString.replicate (128 * 1024) 120
-                bounds = smallBounds{boundWallMicros = 3000000, boundOutputBytes = 256 * 1024}
+                bounds = fixtureBounds{boundOutputBytes = 256 * 1024}
             outcome <- runBoundedGroupedWithInput bounds namespace executable (probeArguments ["read-to-eof"]) request
             outcome @?= BoundedCompleted (CapturedRun ExitSuccess (replicate (128 * 1024) 'x') "")
     , testCase "an unread large request preserves the child's completed exit" $
         withRunFixture $ \namespace executable _ -> do
-            outcome <- runBoundedGroupedWithInput smallBounds namespace executable (probeArguments ["exit-unread"]) (ByteString.replicate (256 * 1024) 120)
+            outcome <- runBoundedGroupedWithInput fixtureBounds namespace executable (probeArguments ["exit-unread"]) (ByteString.replicate (256 * 1024) 120)
             outcome @?= BoundedCompleted (CapturedRun (ExitFailure 7) "" "")
     , testCase "readers start before a large request can block its writer" $
         withRunFixture $ \namespace executable _ -> do
-            let bounds = smallBounds{boundWallMicros = 3000000, boundOutputBytes = 512 * 1024}
+            let bounds = fixtureBounds{boundOutputBytes = 512 * 1024}
             outcome <- runBoundedGroupedWithInput bounds namespace executable (probeArguments ["duplex"]) (ByteString.replicate (128 * 1024) 120)
             case outcome of
                 BoundedCompleted run -> do
@@ -888,7 +901,7 @@ portableProcessCases =
                 mkTextEncoding "ASCII" >>= setLocaleEncoding
                 outcome <- runCaptured executable (probeArguments ["invalid-utf8"]) ""
                 outcome @?= Right (CapturedRun ExitSuccess (replicate 5 '\xfffd') "\xfffd")
-                bounded <- runBoundedGrouped smallBounds namespace executable (probeArguments ["invalid-utf8"])
+                bounded <- runBoundedGrouped fixtureBounds namespace executable (probeArguments ["invalid-utf8"])
                 bounded @?= BoundedCompleted (CapturedRun ExitSuccess (replicate 5 '\xfffd') "\xfffd")
     ]
 

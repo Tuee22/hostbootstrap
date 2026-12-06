@@ -889,7 +889,7 @@ tests =
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
             assertBool
                 "the demo registry plan is not projected from the exact runtime exposure"
-                ( "demoRegistryPlan = registryPlanFromExposure . resolvedHostExposure" `isInfixOf` commandsSource
+                ( "demoRegistryPlan = registryPlanFromExposure . resolvedLocalExposure" `isInfixOf` commandsSource
                     && "registryConfigYaml plan" `isInfixOf` commandsSource
                     && "blobRouteObservation plan resolved" `isInfixOf` commandsSource
                     && "settleBlobRoute plan observation" `isInfixOf` commandsSource
@@ -2091,7 +2091,11 @@ tests =
             assertBool "VM source staging still carries host authority state" ("--exclude=.hostbootstrap" `isInfixOf` commandsSource)
             assertBool "the VM build still hashes and builds two independently filtered trees" ("$ \\guestBuildContext secretArgs ->" `isInfixOf` commandsSource)
             assertBool "the exact VM build context omits the core source" ("copyBuildTree (repoRoot </> \"core\" </> \"hostbootstrap-core\")" `isInfixOf` commandsSource)
-            assertBool "the VM Docker build does not enter the transferred context" ("shellQuoteArg guestBuildContext" `isInfixOf` commandsSource)
+            assertBool "the VM Docker build uses the transferred context and Dockerfile"
+                ( isInfixOf "guestBuildContext Posix.</> T.unpack (dockerfile repoRootCfg)" commandsSource
+                    && isInfixOf "secretArgs <> [guestBuildContext]" commandsSource
+                    && isInfixOf "(RegistryDockerBuild arguments)" commandsSource
+                )
             assertBool "the VM builder digest still adds a non-canonical sha256 prefix" (not ("remoteDigest = \"sha256:\"" `isInfixOf` commandsSource))
         , testCase "the demo's harness safety check refuses a running production cluster and admits a clean host" $
             withCommandsTempDirectory $ \root -> do

@@ -11,13 +11,25 @@ module HostBootstrap.Handoff.Recovery (
     recoveryChildPackageFromWireKernel,
     renderRecoveryChildPackageKernel,
     withRecoveryChildPackageKernel,
+    RecoveredFrameWork (..),
+    RecoveredFrameMember (..),
+    renderRecoveredFrameWorkKernel,
+    readRecoveredFrameWorkKernel,
+    RecoveredFrameAdapters (..),
+    RecoveredMemberAdapter (..),
+    isRecoveredFrameBatchWireKernel,
+    renderRecoveredFrameAdaptersKernel,
+    readRecoveredFrameAdaptersKernel,
 )
 where
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
+import Data.List (nub)
 import Data.Text (Text)
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64, Word8)
 
 -- | Exact child configuration and recovery adapter transported as one payload.
@@ -72,6 +84,155 @@ withRecoveryChildPackageKernel ::
     result
 withRecoveryChildPackageKernel (RecoveryChildPackage childConfig adapter) use =
     use childConfig adapter
+
+{- | The separately tagged first field of an abandoned-frame recovery package.
+The signed outer package binds this wire to the exact one-use Destroy offer.
+Passing a decoded value alone grants no permission to run a release.
+-}
+data RecoveredFrameWork = RecoveredFrameWork
+    { recoveredWorkPlan :: Text
+    , recoveredWorkSpec :: Text
+    , recoveredWorkConfigDigest :: Text
+    , recoveredWorkFrame :: Text
+    , recoveredWorkSetDigest :: Text
+    , recoveredWorkSnapshot :: ByteString
+    , recoveredWorkMembers :: [RecoveredFrameMember]
+    }
+    deriving (Eq, Show)
+
+data RecoveredFrameMember = RecoveredFrameMember Text ByteString
+    deriving (Eq, Show)
+
+data RecoveredFrameAdapters = RecoveredFrameAdapters Text Text [RecoveredMemberAdapter]
+    deriving (Eq, Show)
+
+data RecoveredMemberAdapter = RecoveredMemberAdapter Text Text Word64
+    deriving (Eq, Show)
+
+recoveredFrameAdapterDomain :: ByteString
+recoveredFrameAdapterDomain = "hostbootstrap/recovered-frame-adapter"
+
+isRecoveredFrameBatchWireKernel :: ByteString -> Bool
+isRecoveredFrameBatchWireKernel = ByteString.isPrefixOf (recoveryFrame recoveredFrameAdapterDomain <> recoveryFrame "2")
+
+renderRecoveredFrameAdaptersKernel :: RecoveredFrameAdapters -> Either Text ByteString
+renderRecoveredFrameAdaptersKernel (RecoveredFrameAdapters digest frame members) = do
+    require (Text.length digest == 64 && Text.all (`elem` ("0123456789abcdef" :: String)) digest) "the recovered adapter set digest is malformed"
+    require (not (Text.null frame)) "the recovered adapter frame is empty"
+    require (not (null members) && length members <= recoveredFrameMemberLimit) "the recovered adapter count is outside its bounds"
+    let operations = [operation | RecoveredMemberAdapter operation _ _ <- members]
+    require (length operations == length (nub operations)) "the recovered adapter repeats an operation"
+    require (all valid members) "the recovered adapter is outside the closed table"
+    let prefix = [recoveredFrameAdapterDomain, "2", utf8 digest, utf8 frame, encodeWord (fromIntegral (length members))]
+        raw = ByteString.concat (map recoveryFrame (prefix <> concatMap memberFields members))
+    require (fromIntegral (ByteString.length raw) <= recoveryPackageLimit) "the recovered adapter exceeds its wire bound"
+    pure raw
+  where
+    valid (RecoveredMemberAdapter operation kind revision) =
+        not (Text.null operation) && kind `elem` ["preserve", "core-managed", "project-managed", "step-declared"] && revision == 1
+    memberFields (RecoveredMemberAdapter operation kind revision) = [utf8 operation, utf8 kind, encodeWord revision]
+    utf8 = TextEncoding.encodeUtf8
+    encodeWord = ByteString.pack . word64BigEndian
+
+readRecoveredFrameAdaptersKernel :: ByteString -> Either Text RecoveredFrameAdapters
+readRecoveredFrameAdaptersKernel raw = do
+    require (fromIntegral (ByteString.length raw) <= recoveryPackageLimit) "the recovered adapter exceeds its wire bound"
+    (domain, afterDomain) <- takeRecoveryFrame raw
+    (version, afterVersion) <- takeRecoveryFrame afterDomain
+    require (domain == recoveredFrameAdapterDomain && version == "2") "the recovered adapter set header is unsupported"
+    (digest, afterDigest) <- takeRecoveryText afterVersion
+    (frame, afterFrame) <- takeRecoveryText afterDigest
+    (count, entries) <- takeRecoveryWord afterFrame
+    require (count > 0 && count <= fromIntegral recoveredFrameMemberLimit) "the recovered adapter count is outside its bounds"
+    (members, trailing) <- readMembers count entries
+    require (ByteString.null trailing) "the recovered adapter has trailing bytes"
+    let admitted = RecoveredFrameAdapters digest frame members
+    canonical <- renderRecoveredFrameAdaptersKernel admitted
+    require (canonical == raw) "the recovered adapter is not canonical"
+    pure admitted
+  where
+    readMembers 0 bytes = Right ([], bytes)
+    readMembers remaining bytes = do
+        (operation, afterOperation) <- takeRecoveryText bytes
+        (kind, afterKind) <- takeRecoveryText afterOperation
+        (revision, next) <- takeRecoveryWord afterKind
+        (rest, trailing) <- readMembers (remaining - 1) next
+        pure (RecoveredMemberAdapter operation kind revision : rest, trailing)
+
+recoveredFrameMemberLimit :: Int
+recoveredFrameMemberLimit = 128
+
+recoveredFrameDomain :: ByteString
+recoveredFrameDomain = "hostbootstrap/recovered-frame-work"
+
+renderRecoveredFrameWorkKernel :: RecoveredFrameWork -> Either Text ByteString
+renderRecoveredFrameWorkKernel work = do
+    require (all (not . Text.null) [recoveredWorkPlan work, recoveredWorkSpec work, recoveredWorkConfigDigest work, recoveredWorkFrame work, recoveredWorkSetDigest work]) "has missing frame coordinates"
+    require (not (ByteString.null (recoveredWorkSnapshot work))) "has no retained snapshot"
+    require (not (null members) && length members <= recoveredFrameMemberLimit) "has an invalid recovered member count"
+    require (length operations == length (nub operations)) "has repeated recovered operations"
+    require (all valid members) "has a malformed recovered member"
+    require (fromIntegral (ByteString.length rendered) <= recoveryPackageLimit) "is larger than the bounded recovery payload"
+    pure rendered
+  where
+    members = recoveredWorkMembers work
+    operations = [operation | RecoveredFrameMember operation _ <- members]
+    valid (RecoveredFrameMember operation predecessor) = not (Text.null operation || ByteString.null predecessor)
+    rendered = ByteString.concat $
+        map recoveryFrame
+            [ recoveredFrameDomain
+            , "1"
+            , TextEncoding.encodeUtf8 (recoveredWorkPlan work)
+            , TextEncoding.encodeUtf8 (recoveredWorkSpec work)
+            , TextEncoding.encodeUtf8 (recoveredWorkConfigDigest work)
+            , TextEncoding.encodeUtf8 (recoveredWorkFrame work)
+            , TextEncoding.encodeUtf8 (recoveredWorkSetDigest work)
+            , recoveredWorkSnapshot work
+            , ByteString.pack (word64BigEndian (fromIntegral (length members)))
+            ]
+            <> concatMap memberFrames members
+    memberFrames (RecoveredFrameMember operation predecessor) =
+        map recoveryFrame [TextEncoding.encodeUtf8 operation, predecessor]
+
+readRecoveredFrameWorkKernel :: ByteString -> Either Text RecoveredFrameWork
+readRecoveredFrameWorkKernel raw = do
+    require (fromIntegral (ByteString.length raw) <= recoveryPackageLimit) "is larger than the bounded recovery payload"
+    (domain, a) <- takeRecoveryFrame raw
+    (version, b) <- takeRecoveryFrame a
+    require (domain == recoveredFrameDomain && version == "1") "has an unsupported recovered frame work header"
+    (plan, c) <- takeRecoveryText b
+    (spec, d) <- takeRecoveryText c
+    (configDigest, e) <- takeRecoveryText d
+    (frame, f) <- takeRecoveryText e
+    (setDigest, g) <- takeRecoveryText f
+    (snapshot, h) <- takeRecoveryFrame g
+    (count, entries) <- takeRecoveryWord h
+    require (count > 0 && count <= fromIntegral recoveredFrameMemberLimit) "has an invalid recovered member count"
+    (members, trailing) <- readMembers count entries
+    require (ByteString.null trailing) "has trailing bytes"
+    let result = RecoveredFrameWork plan spec configDigest frame setDigest snapshot members
+    rendered <- renderRecoveredFrameWorkKernel result
+    require (rendered == raw) "is not canonical"
+    pure result
+  where
+    readMembers 0 bytes = Right ([], bytes)
+    readMembers remaining bytes = do
+        (operation, predecessorField) <- takeRecoveryText bytes
+        (predecessor, next) <- takeRecoveryFrame predecessorField
+        (rest, trailing) <- readMembers (remaining - 1) next
+        Right (RecoveredFrameMember operation predecessor : rest, trailing)
+
+takeRecoveryText :: ByteString -> Either Text (Text, ByteString)
+takeRecoveryText bytes = do
+    (field, trailing) <- takeRecoveryFrame bytes
+    value <- either (const (Left "has a non-UTF-8 recovered frame field")) Right (TextEncoding.decodeUtf8' field)
+    pure (value, trailing)
+
+takeRecoveryWord :: ByteString -> Either Text (Word64, ByteString)
+takeRecoveryWord bytes = do
+    (field, trailing) <- takeRecoveryFrame bytes
+    require (ByteString.length field == 8) "has an invalid recovered word field"
+    pure (bigEndianWord64 (ByteString.unpack field), trailing)
 
 require :: Bool -> Text -> Either Text ()
 require True _ = Right ()

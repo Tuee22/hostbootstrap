@@ -274,22 +274,67 @@ executor validates the envelope and passes the predecessor to the admitted node,
 release transition. The root requires it to match the predecessor retained under the cleanup lease and
 checks the live journal gate before acknowledging it.
 The rooted settlement owner admits the signed exchange and checks any existing row before its journal
-continuation. New settlement addresses include the attached frame's authenticated opening nonce; exact
-legacy rows remain replayable, and conflicting legacy rows refuse rather than being overwritten. For a reverse
+continuation. New settlement addresses include the attached frame's authenticated opening nonce. A legacy
+row can be replayed only after the stored frame attachment, operation session, and fence identify its
+attempt and the exact physical successor confirms a release. A separate retry needs proof the prior attempt
+finished. Ambiguous, foreign, or unknown effects leave the protected store intact. For a reverse
 resource release, that continuation validates the live gate and exact resource,
-then publishes and reads back the admitted observation in the same protected entry before writing the
+checks that the checkpoint names the attached frame, session, node, and ordinal and carries the
+exact release transition, then publishes and reads it back in the same protected entry before writing the
 released resource and acknowledging the operation. The root publishes its response only after those writes;
-recovery of an interrupted checkpoint remains open.
-The relay terminates on an outer settlement refusal, so an interrupted reverse release is handled by a later
-recovery invocation rather than an in-process settlement retry. Recovery must validate the retained checkpoint
-against the abandoned session and current authority before using it; that consumer remains open in the
-[recovery and migration phase](../../DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md).
+an interruption can therefore leave the exact checkpoint before either journal write. The relay terminates
+on an outer settlement refusal. The recovery reader joins the stored checkpoint to the abandoned operation's
+session and fence, the original attached frame nonce, and the current protected entry. It replays the
+resource compare-and-swap and records `Released` in the original journal without calling the backend.
+The abandoned Harness sweep reads the recorded catalogs for the verified run and earlier broker generations.
+It matches the project, scope, store, and verified root snapshot to the catalog header, then uses the stored
+child plan digest and requester path to locate the exact attachment and journal. It reconciles matching
+checkpoints before interpreting the child journals and requires every recorded child session to close before
+admitting the current broker.
+After admission, the sweep publishes the same child projection under the current broker generation's
+catalog address. It compares all retained projections before publication and preserves each earlier catalog.
+If the sweep is interrupted again, the next recovery can locate the attachments and journals opened
+under the previous broker.
+When the recovered child attaches, the current broker checks the live root authority and selects that
+child’s physical plan from the rebound catalog. The protected journal opens only when the attached store,
+catalog, frame, direct requester path, and session token match the selection. The operation fence and
+permits belong to that physical child journal.
+The sweep verifies the complete catalog topology and checks that every archived entry for a child names
+the same physical plan before replaying a checkpoint. It reads each resource and the dispositions of its
+operations under that physical plan. It checks the complete combined resource set against the root snapshot
+before finishing pending release publications. A child resource stored at a second address refuses the set
+and leaves the pending predecessor unchanged.
+Before publishing a Harness or Production catalog, the root publishes the non-secret canonical snapshots of its
+projected children. Each version-one snapshot is keyed by the project, run scope, store, root plan,
+parent, child, and physical plan digest. A repeated publication accepts the exact version and bytes.
+The catalog verifier joins the retained specification, configuration digest, canonical bytes, and child
+frame before exposing a snapshot for recovery.
+A migrated acquisition derives its catalog address from the verified candidate and the admitted acquisition
+journal. The original catalog keeps its address and canonical bytes for settlement of the original plan.
+Before freezing the source revision, migration verifies its retained topology and checks unresolved effects
+under the physical plans that acquired the source resources. Their sessions must close before the source
+lease can cross the migration barrier.
+The migration reverse entry records its selected revision, exact broker and lease, and verb before
+settlement. Finalization preserves a durable terminal intent for replay. Fresh Up verifies the terminal
+Destroy intent and the closed lease before reopening the selected journal and clearing the retired
+invocation's routing records. A root-local release checkpoints
+the exact predecessor and observed successor before publishing the resource and acknowledging its journal.
+Replay consumes the same checkpoint when either of those writes was interrupted.
+Recovery decodes the lift term for each retained parent-to-child descent and composes the child’s
+root-relative route through its admitted ancestors. Every cataloged sibling retains its own route.
+A container route requires the placement archived
+for that exact child snapshot. Each recovered container layer omits generated configuration delivery.
+The signed recovered-frame batch joins those snapshot bytes to the physical predecessor of each member in
+frame order. The receiver checks the child plan, frame, adapter revisions, and complete recovered-set digest
+before handing the batch to its execution continuation.
 The private routed-gate codec carries distinct operation-fence and broker-generation fields. A private journal
 bridge selects the child plan from the rooted catalog and checks live root authority before opening its operation
 session and observed fence. Production reverse entry, while holding its project run-liveness lock and before
 opening new child sessions, enumerates each cataloged child journal. For open sessions it fences prior permits,
 interprets the complete session and operation manifest, and admits the current broker only after closure.
-Unknown effects refuse recovery. A replacement rooted operation session includes the observed fence in its
+The fence evidence names exact session and operation pairs from the same protected entry as the verified
+manifest and interpretation. A legacy recovered-session marker earns its broker generation only from
+independent terminal evidence matching that session. Unknown effects refuse recovery. A replacement rooted operation session includes the observed fence in its
 identity, preserving its closed predecessor. The producer and executor use the fence-bearing gate form;
 remaining validation and managed reverse integration are tracked in
 [the recursive lifecycle command phase](../../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md).
@@ -452,8 +497,10 @@ store, plan, source and target generations, verb, session, and operation to the 
 receipt alone grants no authority; admission checks the independently enumerated paired manifest and the
 source commitment. Before acknowledging a root-local outcome, the live prepared gate records its kind
 and exact detail in a version-one outcome row. A row without the matching acknowledged operation phase
-does not prove settlement. Recovery refuses an unknown outcome, changed receipt or detail, or an
-unattributable legacy detail rather than repeating an effect.
+does not prove settlement. A legacy intent may acquire its missing source commitment only from an
+independently verified exact source set. Legacy outcome details likewise require independent evidence
+of their exact kind and detail. An unknown outcome, changed receipt or detail, or insufficient legacy
+evidence leaves the retained records unchanged.
 
 | Row versions | Written by | Next |
 |---|---|---|

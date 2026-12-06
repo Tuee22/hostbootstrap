@@ -1,6 +1,8 @@
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RoleAnnotations #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 {- | The IO backend that produces cluster observations while holding the four
 ownership clauses, plus the loopback-bound exposure operation the cluster's
@@ -46,6 +48,7 @@ module HostBootstrap.Cluster.Backend (
     runClusterReconcileCall,
     releaseRetainedCluster,
     releaseRetainedClusterFenced,
+    runRecoveredKindDelete,
     runClusterCordonCall,
     ClusterStatusObservation (..),
     runClusterStatusCall,
@@ -71,7 +74,10 @@ module HostBootstrap.Cluster.Backend (
     PreparedClusterExposure,
     withPreparedClusterExposure,
     ResolvedExposure,
+    ResolvedExposureSet,
+    withResolvedExposures,
     withResolvedExposure,
+    resolvedExposureScope,
     resolvedExposureService,
     resolvedExposureListenAddress,
     resolvedExposureHostPort,
@@ -159,6 +165,7 @@ import HostBootstrap.Cluster.Observation.Internal (
     ClusterReadinessObservation (..),
     ClusterReconcileCallResult (..),
     ClusterReconcileObservation (..),
+    VerifiedClusterProbeResponse,
     managedClusterBackendIdentity,
     verifyClusterProbeResponse,
     withRecoveredClusterReadiness,
@@ -171,6 +178,7 @@ import HostBootstrap.Cluster.Reconcile (
     PreparedClusterCordon,
     PreparedClusterReconcile,
     appliedClusterCordonHandle,
+    appliedClusterCordonFrameContext,
     appliedClusterCordonName,
     appliedClusterCordonNodeNames,
     appliedClusterCordonOwnershipIdentity,
@@ -211,6 +219,8 @@ import HostBootstrap.Cluster.Workload (
     withPreparedChartWorkloadParts,
     withSettledChartWorkloadCleanup,
  )
+import HostBootstrap.Config.Class (ProjectCfg)
+import qualified HostBootstrap.Context as Context
 import HostBootstrap.Effect.Run (CapturedRun (..))
 import HostBootstrap.Effect.Vocabulary (HostCommand, hostCommand, withCommandStdin)
 import HostBootstrap.HostConfig (HostConfig, resolveMaybe)
@@ -243,6 +253,8 @@ import HostBootstrap.Lifecycle.Execution.Internal (
     stepExecutionRuntime,
     stepRuntimeDependencyPackages,
  )
+import HostBootstrap.Lifecycle.Plan (CanonicalPlanSnapshot, canonicalPlanSnapshotDigest, canonicalPlanSnapshotRoot)
+import HostBootstrap.Lifecycle.ResourceRecord (renderRecoveredResourceReleaseKernel)
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,
     preparedGateCommitment,
@@ -253,6 +265,7 @@ import HostBootstrap.Lifecycle.Prepared (
  )
 import HostBootstrap.Lifecycle.Prepared.Internal (preparedGateSupersessionGeneration)
 import HostBootstrap.Network.Port (Port, mkPort, portNumber)
+import HostBootstrap.Network.Scope (ScopeName (..))
 import HostBootstrap.Ownership.Object (ObjectIdentity, Origin (OriginAbsent, OriginPresent))
 import HostBootstrap.ProjectPlan (ChartWorkloadResource)
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
@@ -278,12 +291,14 @@ import HostBootstrap.Reconcile (
     ClusterResource,
     ConflictDetail (..),
     FailureDetail (..),
+    Managed,
     PlannedResource,
     PriorCommitProof,
     Provisioned,
     ReconcileError (..),
     ReconcileResult,
     RecoveryDisposition (DoNotRetry, ReprobeBeforeRetry),
+    ResourceHandle,
     UnsupportedDetail (..),
     VerifiedResourceRecordBundle,
     resourceHandleGeneration,
@@ -706,12 +721,36 @@ identities are re-read under one protected entry, and only those identities can
 reach the destructive driver call.
 -}
 releaseRetainedCluster :: HostConfig -> RetainedClusterProjection -> IO (Either ReconcileError ())
-releaseRetainedCluster cfg retained = releaseRetainedClusterWithFence cfg retained Nothing
+releaseRetainedCluster cfg retained = releaseRetainedClusterWithFence cfg retained Nothing Nothing
 
 releaseRetainedClusterFenced :: HostConfig -> ProjectPlan.ProjectPlan scope specDigest planId configId cfg -> PreparedGate -> IO (Either ReconcileError ())
 releaseRetainedClusterFenced cfg plan gate = case admittedCleanupCluster plan gate of
     Left failure -> pure (Left failure)
-    Right cluster -> releaseRetainedClusterWithFence cfg (retainedClusterProjection cluster) (Just gate)
+    Right cluster -> releaseRetainedClusterWithFence cfg (retainedClusterProjection cluster) (Just gate) Nothing
+
+-- | Release a recovered Kind claim under the exact child's signed cleanup gate.
+runRecoveredKindDelete ::
+    HostConfig -> Text -> Text -> CanonicalPlanSnapshot -> Text -> PreparedGate -> ByteString.ByteString ->
+    IO (Either Text ())
+runRecoveredKindDelete cfg project profile snapshot frame gate predecessor =
+    case selected of
+        Left failure -> pure (Left failure)
+        Right target -> do
+            released <- releaseRetainedClusterWithFence cfg (retainedClusterProjection target) (Just gate) (Just (plan <> ":" <> operation))
+            pure (either (Left . Text.pack . show) Right released)
+  where
+    plan = canonicalPlanSnapshotDigest snapshot
+    operation = "core:deploy-kind"
+    selected = do
+        if (preparedGatePlan gate, preparedGateOperation gate) == (plan, operation)
+            && preparedGateFence gate > 0
+            && maybe False (> 0) (preparedGateSupersessionGeneration gate)
+            && not (Text.null (preparedGateSession gate))
+            then Right ()
+            else Left "the recovered cluster cleanup has a foreign gate"
+        _ <- renderRecoveredResourceReleaseKernel plan frame operation predecessor
+        retainedProfile <- either (Left . Text.pack . show) Right (profileFromPlanName profile)
+        pure (resolvePlan (Text.unpack project) (canonicalPlanSnapshotRoot snapshot) retainedProfile)
 
 -- The gate chooses the admitted plan; the plan alone chooses the target.
 -- Do not accept a caller-supplied ClusterPlan beside that authority.
@@ -729,16 +768,17 @@ admittedCleanupCluster plan gate
   where
     snapshot = ProjectPlan.renderSnapshot plan
 
-releaseRetainedClusterWithFence :: HostConfig -> RetainedClusterProjection -> Maybe PreparedGate -> IO (Either ReconcileError ())
-releaseRetainedClusterWithFence cfg retained gate =
+releaseRetainedClusterWithFence :: HostConfig -> RetainedClusterProjection -> Maybe PreparedGate -> Maybe Text -> IO (Either ReconcileError ())
+releaseRetainedClusterWithFence cfg retained gate recoveredOwner =
     case retainedClusterNodeNames retained of
         [] -> pure (Left (Failure (FailureDetail "release retained cluster" "the retained cluster plan declares no nodes" DoNotRetry)))
-        nodes -> case clusterCallTarget (retainedClusterName retained) stateDirectory nodes Nothing Nothing "retained-record" of
+        nodes -> case clusterCallTarget (retainedClusterName retained) stateDirectory nodes Nothing Nothing (maybe "retained-record" id recoveredOwner) of
             Left failure -> pure (Left failure)
             Right (ClusterCallTarget _ target) ->
                 releaseTarget target{Owned.ownedClusterKubeconfig = retainedClusterKubeconfigPath retained}
   where
     stateDirectory = retainedClusterStateDirectory retained
+    ownershipFailure fault = Failure (FailureDetail "release retained cluster" (Owned.clusterOwnershipFaultMessage fault) ReprobeBeforeRetry)
     releaseTarget owned = case Owned.ownedClusterRecordKey owned of
         Left failure -> pure (Left (Failure (FailureDetail "release retained cluster" (protectedErrorMessage failure) DoNotRetry)))
         Right key -> do
@@ -748,15 +788,18 @@ releaseRetainedClusterWithFence cfg retained gate =
                 Right store -> do
                     outcome <-
                         withProtectedEntry store $ \session -> do
-                            admitted <- admitClusterCleanupFence session gate
+                            verified <- case recoveredOwner of
+                                Nothing -> pure (Right ())
+                                Just _ -> fmap (either (Left . ownershipFailure) Right) (Owned.verifyRecoveredOwnedCluster cfg session key owned)
+                            admitted <- either (pure . Left) (const (admitClusterCleanupFence session gate)) verified
                             case admitted of
                                 Left failure -> pure (Right (Left failure))
                                 Right () -> do
-                                    released <- releaseClusterAfterExposure cfg session key owned
+                                    released <- releaseClusterAfterExposureUsing (isJust recoveredOwner) cfg session key owned
                                     pure
                                         ( Right
                                             ( case released of
-                                                Left fault -> Left (Failure (FailureDetail "release retained cluster" (Owned.clusterOwnershipFaultMessage fault) ReprobeBeforeRetry))
+                                                Left fault -> Left (ownershipFailure fault)
                                                 Right (Left reason) -> Left (Failure (FailureDetail "release retained cluster" reason DoNotRetry))
                                                 Right (Right Owned.ClusterReleased) -> Right ()
                                                 Right (Right Owned.ClusterAlreadyReleased) -> Right ()
@@ -804,13 +847,13 @@ admitClusterCleanupFence session (Just gate) =
         pure (either (storeExposureFailure "publish routed cleanup fence") (const (Right ())) written)
     refuse reason = Left (Conflict (ConflictDetail "cluster cleanup" "current routed cleanup fence" "stale or invalid routed cleanup fence" reason))
 
-releaseClusterAfterExposure ::
-    HostConfig ->
+releaseClusterAfterExposureUsing ::
+    Bool -> HostConfig ->
     ProtectedSession session ->
     RecordKey ->
     Owned.OwnedCluster ->
     IO (Either Owned.ClusterOwnershipFault (Either Text Owned.ClusterReleaseOutcome))
-releaseClusterAfterExposure cfg session key owned =
+releaseClusterAfterExposureUsing recovered cfg session key owned =
     case clusterExposureRecordKey (Owned.ownedClusterName owned) of
         Left failure -> pure (Left (Owned.ClusterOwnershipStore failure))
         Right exposureKey -> do
@@ -818,12 +861,14 @@ releaseClusterAfterExposure cfg session key owned =
             case exposure of
                 Left failure -> pure (Left (Owned.ClusterOwnershipStore failure))
                 Right (Just _) -> pure (Right (Left "the owned exposure relay must be released before the cluster"))
-                Right Nothing -> do
-                    record <- readProtectedRecord session key
-                    case record of
-                        Left failure -> pure (Left (Owned.ClusterOwnershipStore failure))
-                        Right Nothing -> pure (Right (Left "the cluster ownership record is absent"))
-                        Right (Just _) -> fmap (fmap Right) (Owned.releaseRetainedOwnedCluster cfg session key owned)
+                Right Nothing
+                    | recovered -> fmap (fmap Right) (Owned.releaseRecoveredOwnedCluster cfg session key owned)
+                    | otherwise -> do
+                        record <- readProtectedRecord session key
+                        case record of
+                            Left failure -> pure (Left (Owned.ClusterOwnershipStore failure))
+                            Right Nothing -> pure (Right (Left "the cluster ownership record is absent"))
+                            Right (Just _) -> fmap (fmap Right) (Owned.releaseRetainedOwnedCluster cfg session key owned)
 
 {- | Apply the exact admitted cluster slice only after ownership settlement has
 minted cordon authority.
@@ -940,7 +985,7 @@ registerClusterRuntimeDependencyPackage backend execution scopeCommitment gate a
     case exposed of
         Left failure -> pure (Left failure)
         Right settledExposure -> do
-            let origin = clusterBackendOrigin backend <> ":" <> exposureSetCommitment settledExposure
+            let origin = clusterBackendOrigin backend <> ":" <> exposureSetOrigin settledExposure
             fresh <- reprobeClusterReadiness readiness
             case fresh of
                 Left failure -> pure (Left failure)
@@ -974,7 +1019,7 @@ registerClusterRuntimeDependencyPackage backend execution scopeCommitment gate a
                                                         resolved <- either (Left . Text.pack . show) Right observed
                                                         if exposureSetCommitment resolved /= exposureSetCommitment settledExposure
                                                             then Left "cluster runtime exposure identity or mapping changed"
-                                                            else renderRuntimeDependencyExposureResponse package nonce (map exposureResponseFields resolved)
+                                                            else renderRuntimeDependencyExposureResponse package nonce (withResolvedExposures resolved (map exposureResponseFields))
                                                 Left _ -> case withRuntimeDependencyProbeRequest package request id of
                                                     Left _ -> serveClusterChartRequest backend package request
                                                     Right nonce -> consumeNonce usedNonces nonce $ do
@@ -999,7 +1044,7 @@ consumeNonce usedNonces nonce action = do
         then pure (Left "cluster runtime dependency nonce has already been consumed")
         else action
 
-exposureResponseFields :: ResolvedExposure scope planId clusterId service -> (Text, Text, Port, Text, Port, Text, Word64, Text)
+exposureResponseFields :: ResolvedExposure network scope planId clusterId service -> (Text, Text, Port, Text, Port, Text, Word64, Text)
 exposureResponseFields resolved =
     ( resolvedExposureService resolved
     , resolvedExposureListenAddress resolved
@@ -1011,9 +1056,15 @@ exposureResponseFields resolved =
     , resolvedExposureOwnershipOperation resolved
     )
 
-exposureSetCommitment :: [ResolvedExposure scope planId clusterId service] -> Text
-exposureSetCommitment = digestText . Text.intercalate "\NUL" . concatMap fields
+exposureSetOrigin :: ResolvedExposureSet scope planId clusterId -> Text
+exposureSetOrigin resolved@(ResolvedExposureSet scope _) =
+    exposureScopeTag scope <> ":" <> exposureSetCommitment resolved
+
+exposureSetCommitment :: ResolvedExposureSet scope planId clusterId -> Text
+exposureSetCommitment (ResolvedExposureSet scope mappings) =
+    digestText (Text.concat (map frameField ("hostbootstrap/inspected-exposure-set/v1" : exposureScopeTag scope : concatMap fields mappings)))
   where
+    frameField field = Text.pack (show (Text.length field)) <> ":" <> field
     fields resolved =
         let (service, address, hostPort, target, targetPort, relay, generation, operation) = exposureResponseFields resolved
          in [ service
@@ -1086,6 +1137,7 @@ only in the supplied continuation after a nonce-bound service observation and
 a second fresh backend observation both succeed.
 -}
 withFreshClusterRuntimeDependency ::
+    forall scope planId clusterId clusterFrame result.
     StepExecution scope planId ->
     Text ->
     PlannedResource scope planId clusterId ClusterResource clusterFrame ->
@@ -1093,7 +1145,7 @@ withFreshClusterRuntimeDependency ::
     Text ->
     Word64 ->
     Text ->
-    (forall phase. ClusterReadiness scope planId clusterId phase -> [ResolvedExposure scope planId clusterId ()] -> result) ->
+    (forall phase. ClusterReadiness scope planId clusterId phase -> ResolvedExposureSet scope planId clusterId -> result) ->
     IO (Either ReconcileError result)
 withFreshClusterRuntimeDependency execution scopeCommitment plannedCluster dependencyKey route now nonce consume = do
     packages <- stepRuntimeDependencyPackages runtime
@@ -1111,7 +1163,7 @@ withFreshClusterRuntimeDependency execution scopeCommitment plannedCluster depen
                     package
                     id of
                     Left refusal -> pure (dependencyFailure refusal)
-                    Right _ -> do
+                    Right origin -> do
                         initial <- invokeProbe handle package nonce
                         case initial of
                             Left failure -> pure (Left failure)
@@ -1124,7 +1176,7 @@ withFreshClusterRuntimeDependency execution scopeCommitment plannedCluster depen
                                         case exposureResponse >>= verifyRuntimeDependencyExposureResponse package exposureNonce of
                                             Left refusal -> pure (dependencyFailure refusal)
                                             Right fields ->
-                                                case traverse (resolvedExposureFromFields (runtimeDependencyPackageGeneration package)) fields of
+                                                case recoverResolvedExposureSet origin (runtimeDependencyPackageGeneration package) fields of
                                                     Left refusal -> pure (dependencyFailure refusal)
                                                     Right resolved -> do
                                                         sequenceRef <- newIORef (0 :: Word64)
@@ -1141,6 +1193,11 @@ withFreshClusterRuntimeDependency execution scopeCommitment plannedCluster depen
   where
     runtime = stepExecutionRuntime execution
     dependencyFailure reason = Left (Failure (FailureDetail "recover cluster runtime dependency" reason ReprobeBeforeRetry))
+    invokeProbe ::
+        ResourceHandle scope planId clusterId ClusterResource Managed observedPhase ->
+        RuntimeDependencyPackage scope planId ->
+        Text ->
+        IO (Either ReconcileError (VerifiedClusterProbeResponse scope planId clusterId))
     invokeProbe handle package requestNonce =
         case runtimeDependencyProbeRequest package requestNonce of
             Left refusal -> pure (dependencyFailure refusal)
@@ -1150,14 +1207,35 @@ withFreshClusterRuntimeDependency execution scopeCommitment plannedCluster depen
                     Left refusal -> dependencyFailure refusal
                     Right bytes -> verifyClusterProbeResponse handle package requestNonce bytes
 
+recoverResolvedExposureSet ::
+    Text ->
+    Word64 ->
+    [(Text, Text, Port, Text, Port, Text, Word64, Text)] ->
+    Either Text (ResolvedExposureSet scope planId clusterId)
+recoverResolvedExposureSet origin generation fields =
+    case reverse (Text.splitOn ":" origin) of
+        commitment : scopeTag : _ : _ -> do
+            ExposureNetwork scope <- case scopeTag of
+                "host-local" -> Right (ExposureNetwork HostLocalName)
+                "vm-local" -> Right (ExposureNetwork VmLocalName)
+                _ -> Left "cluster runtime exposure has no retained loopback scope"
+            resolved <- ResolvedExposureSet scope <$> traverse (resolvedExposureFromFields scope generation) fields
+            if exposureSetCommitment resolved == commitment
+                then Right resolved
+                else Left "cluster runtime exposure differs from the retained inspection"
+        _ -> Left "cluster runtime exposure has no retained inspection commitment"
+
 resolvedExposureFromFields ::
+    ScopeName network ->
     Word64 ->
     (Text, Text, Port, Text, Port, Text, Word64, Text) ->
-    Either Text (ResolvedExposure scope planId clusterId ())
-resolvedExposureFromFields expectedGeneration (service, address, hostPort, target, targetPort, relay, generation, operation)
+    Either Text (ResolvedExposure network scope planId clusterId ())
+resolvedExposureFromFields scope expectedGeneration (service, address, hostPort, target, targetPort, relay, generation, operation)
     | address /= "127.0.0.1" = Left "cluster runtime exposure is not loopback-bound"
     | generation /= expectedGeneration = Left "cluster runtime exposure generation changed"
-    | otherwise = Right (ResolvedExposure service hostPort target targetPort relay generation operation)
+    | otherwise =
+        Right (ResolvedExposure scope service hostPort target targetPort
+            (RuntimeIdentity (RelayIdentity relay) (ClusterGeneration generation) (OwnershipOperation operation)))
 
 clusterBackendOrigin :: StrongClusterBackend -> Text
 clusterBackendOrigin backend =
@@ -1293,9 +1371,11 @@ data PreparedClusterExposure scope planId clusterId clusterFrame = PreparedClust
     , preparedExposureGeneration :: Word64
     , preparedExposureImage :: Text
     , preparedExposureIntents :: [ExposureIntent]
+    , preparedExposureNetwork :: ExposureNetwork
     }
 
 withPreparedClusterExposure ::
+    ProjectCfg cfg =>
     AppliedClusterCordon scope specDigest planId configId cfg clusterId clusterFrame providerId providerFrame budgetId provider capabilityId wallSpecId workloadSetId partitionId phase ->
     Text ->
     [ExposureIntent] ->
@@ -1306,7 +1386,8 @@ withPreparedClusterExposure applied image intents consume
     | null intents = invalid "at least one service exposure is required"
     | length intents > maxExposureCount = invalid "too many service exposures"
     | not (distinct (map exposureIntentService intents)) = invalid "service identities must be distinct"
-    | otherwise =
+    | otherwise = do
+        network <- maybe (invalid "the inspecting frame is absent") exposureNetworkFor (appliedClusterCordonFrameContext applied)
         Right
             ( consume
                 PreparedClusterExposure
@@ -1319,62 +1400,93 @@ withPreparedClusterExposure applied image intents consume
                     , preparedExposureGeneration = managedClusterGeneration handle
                     , preparedExposureImage = image
                     , preparedExposureIntents = intents
+                    , preparedExposureNetwork = network
                     }
             )
   where
     handle = appliedClusterCordonHandle applied
     invalid reason = Left (Failure (FailureDetail "prepare cluster exposure" reason DoNotRetry))
+    exposureNetworkFor context = case Context.contextPlacement context of
+        Right Context.HostOrchestratorPlacement -> Right (ExposureNetwork HostLocalName)
+        Right Context.DirectLinuxGpuContainerPlacement -> Right (ExposureNetwork HostLocalName)
+        Right (Context.VMOrchestratorPlacement _) -> Right (ExposureNetwork VmLocalName)
+        Right Context.VMBackedProjectContainerPlacement -> Right (ExposureNetwork VmLocalName)
+        Right Context.TestHarnessPlacement
+            | any ((== Context.VMOrchestrator) . Context.frameKind) (Context.parentChain context) ->
+                Right (ExposureNetwork VmLocalName)
+            | otherwise -> Right (ExposureNetwork HostLocalName)
+        _ -> invalid "the inspecting frame has no supported local relay scope"
 
-type role ResolvedExposure nominal nominal nominal nominal
+data ExposureNetwork where
+    ExposureNetwork :: ScopeName network -> ExposureNetwork
 
-{- | A runtime-inspected mapping.  Its constructor is private: only a successful
-exact relay inspection can mint the value.
+exposureScopeTag :: ScopeName network -> Text
+exposureScopeTag HostLocalName = "host-local"
+exposureScopeTag VmLocalName = "vm-local"
+exposureScopeTag ClusterOnlyName = "cluster-only"
+
+type role ResolvedExposure nominal nominal nominal nominal nominal
+
+{- | The observed loopback mapping and the inspecting frame's scope. The
+inspection supplies the scope before this value can be projected as an endpoint.
 -}
-data ResolvedExposure scope planId clusterId service
-    = ResolvedExposure
-        Text
-        Port
-        Text
-        Port
-        Text
-        Word64
-        Text
+data ResolvedExposure network scope planId clusterId service
+    = ResolvedExposure (ScopeName network) Text Port Text Port RuntimeIdentity
+
+type role ResolvedExposureSet nominal nominal nominal
+
+-- | All relay mappings from one exact inspection have the same local scope.
+data ResolvedExposureSet scope planId clusterId where
+    ResolvedExposureSet ::
+        ScopeName network ->
+        [ResolvedExposure network scope planId clusterId ()] ->
+        ResolvedExposureSet scope planId clusterId
+
+withResolvedExposures ::
+    ResolvedExposureSet scope planId clusterId ->
+    (forall network. [ResolvedExposure network scope planId clusterId ()] -> result) ->
+    result
+withResolvedExposures (ResolvedExposureSet _ mappings) use = use mappings
 
 withResolvedExposure ::
     Text ->
-    [ResolvedExposure scope planId clusterId seed] ->
-    (forall service. ResolvedExposure scope planId clusterId service -> result) ->
+    ResolvedExposureSet scope planId clusterId ->
+    (forall network service. ResolvedExposure network scope planId clusterId service -> result) ->
     Either ReconcileError result
 withResolvedExposure service resolved consume =
-    case filter ((== service) . resolvedExposureService) resolved of
-        [ResolvedExposure name hostPort target targetPort relay generation operation] ->
-            Right (consume (ResolvedExposure name hostPort target targetPort relay generation operation))
-        [] -> exposureFailure "open resolved cluster exposure" "the requested service is absent" DoNotRetry
-        _ -> exposureFailure "open resolved cluster exposure" "the requested service is duplicated" DoNotRetry
+    withResolvedExposures resolved $ \mappings ->
+        case filter ((== service) . resolvedExposureService) mappings of
+            [ResolvedExposure scope name hostPort target targetPort identity] ->
+                Right (consume (ResolvedExposure scope name hostPort target targetPort identity))
+            [] -> exposureFailure "open resolved cluster exposure" "the requested service is absent" DoNotRetry
+            _ -> exposureFailure "open resolved cluster exposure" "the requested service is duplicated" DoNotRetry
 
-resolvedExposureService :: ResolvedExposure scope planId clusterId service -> Text
-resolvedExposureService (ResolvedExposure service _ _ _ _ _ _) = service
+resolvedExposureScope :: ResolvedExposure network scope planId clusterId service -> ScopeName network
+resolvedExposureScope (ResolvedExposure scope _ _ _ _ _) = scope
 
-resolvedExposureListenAddress :: ResolvedExposure scope planId clusterId service -> Text
+resolvedExposureService :: ResolvedExposure network scope planId clusterId service -> Text
+resolvedExposureService (ResolvedExposure _ service _ _ _ _) = service
+
+resolvedExposureListenAddress :: ResolvedExposure network scope planId clusterId service -> Text
 resolvedExposureListenAddress _ = "127.0.0.1"
 
-resolvedExposureHostPort :: ResolvedExposure scope planId clusterId service -> Port
-resolvedExposureHostPort (ResolvedExposure _ port _ _ _ _ _) = port
+resolvedExposureHostPort :: ResolvedExposure network scope planId clusterId service -> Port
+resolvedExposureHostPort (ResolvedExposure _ _ port _ _ _) = port
 
-resolvedExposureTargetHost :: ResolvedExposure scope planId clusterId service -> Text
-resolvedExposureTargetHost (ResolvedExposure _ _ target _ _ _ _) = target
+resolvedExposureTargetHost :: ResolvedExposure network scope planId clusterId service -> Text
+resolvedExposureTargetHost (ResolvedExposure _ _ _ target _ _) = target
 
-resolvedExposureTargetPort :: ResolvedExposure scope planId clusterId service -> Port
-resolvedExposureTargetPort (ResolvedExposure _ _ _ port _ _ _) = port
+resolvedExposureTargetPort :: ResolvedExposure network scope planId clusterId service -> Port
+resolvedExposureTargetPort (ResolvedExposure _ _ _ _ port _) = port
 
-resolvedExposureRelayIdentity :: ResolvedExposure scope planId clusterId service -> Text
-resolvedExposureRelayIdentity (ResolvedExposure _ _ _ _ relay _ _) = relay
+resolvedExposureRelayIdentity :: ResolvedExposure network scope planId clusterId service -> Text
+resolvedExposureRelayIdentity (ResolvedExposure _ _ _ _ _ (RuntimeIdentity (RelayIdentity relay) _ _)) = relay
 
-resolvedExposureClusterGeneration :: ResolvedExposure scope planId clusterId service -> Word64
-resolvedExposureClusterGeneration (ResolvedExposure _ _ _ _ _ generation _) = generation
+resolvedExposureClusterGeneration :: ResolvedExposure network scope planId clusterId service -> Word64
+resolvedExposureClusterGeneration (ResolvedExposure _ _ _ _ _ (RuntimeIdentity _ (ClusterGeneration generation) _)) = generation
 
-resolvedExposureOwnershipOperation :: ResolvedExposure scope planId clusterId service -> Text
-resolvedExposureOwnershipOperation (ResolvedExposure _ _ _ _ _ _ operation) = operation
+resolvedExposureOwnershipOperation :: ResolvedExposure network scope planId clusterId service -> Text
+resolvedExposureOwnershipOperation (ResolvedExposure _ _ _ _ _ (RuntimeIdentity _ _ (OwnershipOperation operation))) = operation
 
 -- | The identity of the relay container an inspection observed.
 newtype RelayIdentity = RelayIdentity Text
@@ -1398,9 +1510,8 @@ data RuntimeIdentity = RuntimeIdentity
     }
     deriving (Eq, Show)
 
-resolvedExposureRuntimeIdentity :: ResolvedExposure scope planId clusterId service -> RuntimeIdentity
-resolvedExposureRuntimeIdentity (ResolvedExposure _ _ _ _ relay generation operation) =
-    RuntimeIdentity (RelayIdentity relay) (ClusterGeneration generation) (OwnershipOperation operation)
+resolvedExposureRuntimeIdentity :: ResolvedExposure network scope planId clusterId service -> RuntimeIdentity
+resolvedExposureRuntimeIdentity (ResolvedExposure _ _ _ _ _ identity) = identity
 
 data ExposureRecord
     = ExposurePending Text Text Text
@@ -1428,7 +1539,7 @@ recordedClusterExposureHostPort (RecordedClusterExposure hostPort) = hostPort
 runClusterExposureCall ::
     StrongClusterBackend ->
     PreparedClusterExposure scope planId clusterId clusterFrame ->
-    IO (Either ReconcileError [ResolvedExposure scope planId clusterId ()])
+    IO (Either ReconcileError (ResolvedExposureSet scope planId clusterId))
 runClusterExposureCall backend prepared = do
     case exposureTarget prepared of
         Left refusal -> pure (Left refusal)
@@ -1510,6 +1621,7 @@ observeRecordedClusterExposure cfg stateDirectory name service
   where
     operation = "observe recorded cluster exposure"
     invalid reason = exposureFailure operation reason DoNotRetry
+    readRecorded :: ProtectedSession session -> RecordKey -> IO (Either ReconcileError RecordedClusterExposure)
     readRecorded session key = do
         readBack <- readProtectedRecord session key
         case readBack of
@@ -1576,6 +1688,7 @@ releaseRecordedClusterExposureWithFence cfg plan gate =
         KindDriver -> "kind"
         NvkindDriver -> "nvkind"
     stateDirectory = dataPath plan </> "cluster" </> driverName </> "state"
+    releaseRecorded :: ProtectedSession session -> RecordKey -> IO (Either ReconcileError ())
     releaseRecorded session key = do
         observed <- readProtectedRecord session key
         case observed of
@@ -1600,6 +1713,7 @@ releaseRecordedClusterExposureWithFence cfg plan gate =
                                             Left refusal -> pure (Left refusal)
                                             Right True -> pure (recordedConflict "the relay identity remains after removal")
                                             Right False -> forget session key protected
+    forget :: ProtectedSession session -> RecordKey -> ProtectedRecord -> IO (Either ReconcileError ())
     forget session key protected = do
         deleted <- compareAndDeleteProtectedRecord session key (ExpectVersion (protectedRecordVersion protected))
         pure (either (storeExposureFailure "forget recorded exposure") (const (Right ())) deleted)
@@ -1672,7 +1786,7 @@ reconcileExposure ::
     HostConfig ->
     ProtectedSession session ->
     PreparedClusterExposure scope planId clusterId clusterFrame ->
-    IO (Either ReconcileError [ResolvedExposure scope planId clusterId ()])
+    IO (Either ReconcileError (ResolvedExposureSet scope planId clusterId))
 reconcileExposure cfg session prepared = do
     keyed <- pure (exposureRecordKey prepared)
     case keyed of
@@ -1684,7 +1798,7 @@ reconcileExposure cfg session prepared = do
                 Right Nothing -> beginExposure cfg session key prepared
                 Right (Just record) -> resumeExposure cfg session key record prepared
 
-beginExposure :: HostConfig -> ProtectedSession session -> RecordKey -> PreparedClusterExposure scope planId clusterId clusterFrame -> IO (Either ReconcileError [ResolvedExposure scope planId clusterId ()])
+beginExposure :: HostConfig -> ProtectedSession session -> RecordKey -> PreparedClusterExposure scope planId clusterId clusterFrame -> IO (Either ReconcileError (ResolvedExposureSet scope planId clusterId))
 beginExposure cfg session key prepared = do
     nonce <- nonceText <$> (getRandomBytes 32 :: IO ByteString.ByteString)
     let name = relayName prepared nonce
@@ -1694,7 +1808,7 @@ beginExposure cfg session key prepared = do
         Left failure -> pure (storeExposureFailure "publish pending exposure" failure)
         Right version -> realizeExposure cfg session key version prepared pending
 
-resumeExposure :: HostConfig -> ProtectedSession session -> RecordKey -> ProtectedRecord -> PreparedClusterExposure scope planId clusterId clusterFrame -> IO (Either ReconcileError [ResolvedExposure scope planId clusterId ()])
+resumeExposure :: HostConfig -> ProtectedSession session -> RecordKey -> ProtectedRecord -> PreparedClusterExposure scope planId clusterId clusterFrame -> IO (Either ReconcileError (ResolvedExposureSet scope planId clusterId))
 resumeExposure cfg session key protected prepared =
     case parseExposureRecord (protectedRecordBytes protected) of
         Left reason -> pure (exposureConflict prepared reason)
@@ -1705,7 +1819,7 @@ resumeExposure cfg session key protected prepared =
             | digest /= exposureSpecDigest prepared || name /= relayName prepared nonce -> pure (exposureConflict prepared "the managed exposure record names another operation")
             | otherwise -> inspectManagedExposure cfg session prepared managed
 
-realizeExposure :: HostConfig -> ProtectedSession session -> RecordKey -> RecordVersion -> PreparedClusterExposure scope planId clusterId clusterFrame -> ExposureRecord -> IO (Either ReconcileError [ResolvedExposure scope planId clusterId ()])
+realizeExposure :: HostConfig -> ProtectedSession session -> RecordKey -> RecordVersion -> PreparedClusterExposure scope planId clusterId clusterFrame -> ExposureRecord -> IO (Either ReconcileError (ResolvedExposureSet scope planId clusterId))
 realizeExposure cfg session key version prepared (ExposurePending _ nonce name) = do
     listed <- listRelayByName cfg name
     identity <- case listed of
@@ -1730,7 +1844,7 @@ realizeExposure cfg session key version prepared (ExposurePending _ nonce name) 
                         Right _ -> inspectManagedExposure cfg session prepared managed
 realizeExposure _ _ _ _ prepared _ = pure (exposureConflict prepared "an impossible managed record reached pending realization")
 
-inspectManagedExposure :: HostConfig -> ProtectedSession session -> PreparedClusterExposure scope planId clusterId clusterFrame -> ExposureRecord -> IO (Either ReconcileError [ResolvedExposure scope planId clusterId ()])
+inspectManagedExposure :: HostConfig -> ProtectedSession session -> PreparedClusterExposure scope planId clusterId clusterFrame -> ExposureRecord -> IO (Either ReconcileError (ResolvedExposureSet scope planId clusterId))
 inspectManagedExposure cfg session prepared (ExposureManaged _ nonce name expectedIdentity expectedMappings) = do
     listed <- listRelayByName cfg name
     case listed of
@@ -1750,7 +1864,7 @@ inspectManagedExposure cfg session prepared (ExposureManaged _ nonce name expect
                                 else resolvedSet prepared observation
 inspectManagedExposure _ _ prepared _ = pure (exposureConflict prepared "a pending record cannot be opened as managed exposure")
 
-restartExposure :: HostConfig -> ProtectedSession session -> PreparedClusterExposure scope planId clusterId clusterFrame -> IO (Either ReconcileError [ResolvedExposure scope planId clusterId ()])
+restartExposure :: HostConfig -> ProtectedSession session -> PreparedClusterExposure scope planId clusterId clusterFrame -> IO (Either ReconcileError (ResolvedExposureSet scope planId clusterId))
 restartExposure cfg session prepared = do
     released <- releaseExposure cfg session prepared
     case released of
@@ -1935,23 +2049,28 @@ successfulCommand cfg command = do
     outcome <- successfulRun <$> Owned.interpretClusterCommand cfg command
     pure (either (\reason -> exposureFailure "run exposure runtime command" reason ReprobeBeforeRetry) Right outcome)
 
-resolvedSet :: PreparedClusterExposure scope planId clusterId clusterFrame -> RelayObservation -> Either ReconcileError [ResolvedExposure scope planId clusterId ()]
+resolvedSet ::
+    forall scope planId clusterId clusterFrame.
+    PreparedClusterExposure scope planId clusterId clusterFrame ->
+    RelayObservation ->
+    Either ReconcileError (ResolvedExposureSet scope planId clusterId)
 resolvedSet _ RelayStopped = exposureFailure "resolve exposure relay" "the owned exposure relay is stopped" ReprobeBeforeRetry
 resolvedSet prepared observation@(RelayObservation relay _ _ _ generation operation _ _) =
-    traverse resolve (intentBindings prepared)
+    case preparedExposureNetwork prepared of
+        ExposureNetwork scope -> ResolvedExposureSet scope <$> traverse (resolve scope) (intentBindings prepared)
   where
-    resolve (intent, listener, _) = case lookup listener (observationPorts observation) of
+    resolve :: ScopeName network -> (ExposureIntent, Int, Text) -> Either ReconcileError (ResolvedExposure network scope planId clusterId ())
+    resolve scope (intent, listener, _) = case lookup listener (observationPorts observation) of
         Just hostPort
             | Just admittedHost <- mkPort hostPort ->
                 Right
                     ( ResolvedExposure
+                        scope
                         (exposureIntentService intent)
                         admittedHost
                         (exposureIntentTargetHost intent)
                         (exposureIntentTargetPort intent)
-                        relay
-                        generation
-                        operation
+                        (RuntimeIdentity (RelayIdentity relay) (ClusterGeneration generation) (OwnershipOperation operation))
                     )
             | otherwise -> exposureConflict prepared "an inspected mapping names a port outside the admitted range"
         Nothing -> exposureConflict prepared "an inspected mapping has no matching semantic service"

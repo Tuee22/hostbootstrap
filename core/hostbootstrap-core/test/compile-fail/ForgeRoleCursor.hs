@@ -8,7 +8,7 @@ import HostBootstrap.RoleLifecycle
 forgedCursor :: RoleCursor s p f i PrereqPhase
 forgedCursor = RoleCursor Prereq
 
--- The narrowed role plan exists only inside 'withRuntimeRolePlan', after the
+-- The narrowed role plan exists only inside 'withRuntimeRolePlanForRequest', after the
 -- one-use lifecycle admission was compare-and-swap-consumed.
 forgedPlan :: RolePlan s sd p c sec f r i
 forgedPlan = RolePlan "daemon-3" "rev-1" "pod:pod-uid-1/0" []

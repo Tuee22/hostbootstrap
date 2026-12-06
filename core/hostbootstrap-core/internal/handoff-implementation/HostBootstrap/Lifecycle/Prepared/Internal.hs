@@ -29,6 +29,7 @@ module HostBootstrap.Lifecycle.Prepared.Internal (
     preparedGateJournalVersion,
     preparedGateEffect,
     bindPreparedGateEffect,
+    bindPreparedGateBrokerKernel,
     mintPreparedGate,
     mintRoutedPreparedGate,
     PreparedNodeGrant,
@@ -235,6 +236,12 @@ mintPreparedGate
     (GateAttempt attempt)
     (GateJournalVersion journalVersion) =
         PreparedGate plan operation session fence Nothing attempt journalVersion Nothing
+
+-- | Retain the broker allocation alongside a locally prepared cleanup gate.
+-- The caller holds the protected entry that validates the allocation and permit.
+bindPreparedGateBrokerKernel :: GateSupersessionGeneration -> PreparedGate -> PreparedGate
+bindPreparedGateBrokerKernel (GateSupersessionGeneration generation) (PreparedGate plan operation session fence _ attempt version effect) =
+    PreparedGate plan operation session fence (Just generation) attempt version effect
 
 -- | Mint a routed gate without treating its broker generation as a fence epoch.
 mintRoutedPreparedGate ::

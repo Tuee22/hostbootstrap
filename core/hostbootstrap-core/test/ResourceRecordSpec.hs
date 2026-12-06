@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 
-module ResourceRecordSpec (tests, withRecoveryFixture, withRecoveryFixtureFor, withReleasedRecoveryFixture, withReleasedRecoveryFixtureFor, withRecoveryRootFixtureFor, withAlteredSnapshot, replaceSnapshotField, withCanonicalResourceFixture, withCanonicalResourceFixtureFor, withCanonicalReleasedResourceFixture, writeRawOpenRevision, wrongRecoveryMembership, replaceFrame) where
+module ResourceRecordSpec (tests, recordFixtureRecoveredResourceReleased, withRecoveryFixture, withRecoveryFixtureFor, withReleasedRecoveryFixture, withReleasedRecoveryFixtureFor, withRecoveryRootFixtureFor, withRecoveryDestroyRootFixtureFor, withAlteredRecoveryFixture, withAlteredSnapshot, replaceSnapshotField, withCanonicalResourceFixture, withCanonicalResourceFixtureFor, withCanonicalReleasedResourceFixture, resourceRecords, writeRawOpenRevision, wrongRecoveryMembership, allFrames, replaceFrame) where
 
 import Data.Bits (shiftL, shiftR, (.|.))
 import qualified Data.ByteString as ByteString
@@ -15,7 +15,7 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64, Word8)
 import qualified Fixture
-import HostBootstrap.Authority (BrokerEpoch, InstalledProjectIdentity, VerbUp, installedProjectName)
+import HostBootstrap.Authority (BrokerEpoch, InstalledProjectIdentity, ProjectVerb (ProjectDestroy), VerbDestroy, VerbUp, installedProjectName)
 import qualified HostBootstrap.Authority.Testing as AuthorityFixture
 import HostBootstrap.Config.Vocab (Production)
 import HostBootstrap.Digest (sha256Hex)
@@ -40,6 +40,8 @@ import HostBootstrap.Lifecycle.Mode (
  )
 import HostBootstrap.Lifecycle.Session (
     IntentOrigin (NoHistory),
+    RehydratedOwnershipReceipt,
+    RehydratedResourceHandle,
     RehydratedResourceSet,
     SessionError (SessionRecordCorrupt),
     acknowledgeOutcome,
@@ -63,7 +65,7 @@ import HostBootstrap.ProjectPlan (
     stablePlanSnapshotDigest,
     withPlannedResourceOfKind,
  )
-import HostBootstrap.ProjectPlan.Snapshot (BoundPlanSnapshot, withPersistedPlanSnapshot)
+import HostBootstrap.ProjectPlan.Snapshot (BoundPlanSnapshot, withFreshBoundPlanSnapshot, withPersistedPlanSnapshot)
 import HostBootstrap.Protected (
     Expectation (ExpectAbsent, ExpectVersion),
     ProtectedError,
@@ -98,6 +100,7 @@ import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import qualified TestLifecyclePlan as Plan
+import TestRootedSession (recoveredOwnedReleaseTransitionKernel, verifyRecoveredForestReleaseKernel)
 
 tests :: TestTree
 tests =
@@ -336,12 +339,25 @@ assertRecoveredReleasePublication = do
                 writeRecord store key owned
                 recordFixtureDisposition store epoch digest "core:deploy-kind" "call" "acquired" "Committed"
                 deferred <- withSetSession store $ \session ->
-                    withFixtureRehydratedResourceSet session epoch verified bound $ \resources ->
+                    withFixtureRehydratedResourceSet session epoch verified bound $ \_ resources ->
                         snd $
                             foldRehydratedResourceSet
                                 resources
                                 (assertFailure "expected one owned recovery resource")
-                                (\_ handle receipt -> recordRecoveredResourceReleased store handle receipt)
+                                ( \_ handle receipt -> do
+                                    (observedKey, predecessor, expected) <-
+                                        either (assertFailure . Text.unpack) pure (recoveredOwnedReleaseTransitionKernel handle receipt)
+                                    observedKey @?= key
+                                    predecessor @?= owned
+                                    expected @?= replaceFrame 10 "released" owned
+                                    case verifyRecoveredForestReleaseKernel epoch handle receipt (replaceFrame 5 "8" expected) of
+                                        Left failure -> failure @?= "the recovered backend did not observe the exact requested release"
+                                        Right _ -> assertFailure "another resource generation was accepted as the released member"
+                                    case verifyRecoveredForestReleaseKernel epoch handle receipt expected of
+                                        Left failure -> assertFailure (Text.unpack failure)
+                                        Right _ -> pure ()
+                                    recordFixtureRecoveredResourceReleased store epoch handle receipt
+                                )
                                 (\_ _ -> assertFailure "expected owned recovery resource")
                 either (assertFailure . show) (>>= (@?= Right ())) deferred
                 let released = replaceFrame 10 "released" owned
@@ -499,6 +515,21 @@ withAlteredSnapshot ::
     ) ->
     IO (Either ModeError result)
 withAlteredSnapshot steps change use =
+    withAlteredSnapshotRoot steps change $ \store _root plan verified ->
+        use store (Fixture.canonicalSnapshotFromProjectPlan plan) verified
+
+withAlteredSnapshotRoot ::
+    StepPlan ->
+    (ByteString.ByteString -> Maybe ByteString.ByteString) ->
+    ( forall projectId brokerGeneration specDigest planId configId verifiedSpec verifiedPlan.
+      ProtectedStore ->
+      ProductionRoot projectId brokerGeneration VerbUp ->
+      ProjectPlan (Production projectId) specDigest planId configId Fixture.ProjectConfig ->
+      VerifiedPlanSnapshot (Production projectId) verifiedSpec verifiedPlan ->
+      IO (Either ModeError result)
+    ) ->
+    IO (Either ModeError result)
+withAlteredSnapshotRoot steps change use =
     Fixture.withFixtureProjectPlanRoot steps $ \store project root plan -> do
         let unbound = productionRootUnboundLease root
             canonical = Fixture.canonicalSnapshotFromProjectPlan plan
@@ -517,7 +548,40 @@ withAlteredSnapshot steps change use =
                         material
         fields <- traverse (either (assertFailure . show) pure . mkRecordName) [installedProjectName project, unboundRunLeaseRunText unbound]
         writeRecord store ("snapshot." <> Text.intercalate recordTupleSeparator fields) bytes
-        verifyPlanSnapshot unbound (use store canonical)
+        verifyPlanSnapshot unbound (use store root plan)
+
+-- | Populate and rehydrate the complete resource set of a changed topology.
+withAlteredRecoveryFixture ::
+    StepPlan ->
+    (ByteString.ByteString -> Maybe ByteString.ByteString) ->
+    ( forall projectId specDigest planDigest planId brokerGeneration.
+      VerifiedPlanSnapshot (Production projectId) specDigest planDigest ->
+      RehydratedResourceSet (Production projectId) planId brokerGeneration ->
+      IO result
+    ) ->
+    IO result
+withAlteredRecoveryFixture steps change use = do
+    opened <- withAlteredSnapshotRoot steps change $ \store root plan verified -> do
+        let digest = planSnapshotPlanDigest verified
+            original = Fixture.canonicalSnapshotFromProjectPlan plan
+        altered <- either (assertFailure . show) pure $
+            Plan.admitPersistedCanonicalPlanSnapshotKernel (Plan.canonicalPlanSnapshotSpecDigest original) digest (planSnapshotConfigDigest verified) (planSnapshotCanonicalBytes verified)
+        alteredMembers <- either (assertFailure . show) pure (Plan.canonicalPlanResourceMembersKernel altered)
+        mapM_ (writeMember store digest) alteredMembers
+        Plan.withPersistedBoundPlanSnapshotKernel altered $ \bound _ ->
+            withSetSession store $ \session ->
+                withFixtureRehydratedResourceSet session (projectModeLeaseEpoch (productionRootModeLease root)) verified bound (const (use verified))
+    either (assertFailure . show) id opened
+  where
+    writeMember store digest (frame, resource) = do
+        key <- resourceKey digest frame resource
+        let resourceBytes = TextEncoding.encodeUtf8 resource
+            fields =
+                [ "hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 digest, TextEncoding.encodeUtf8 frame
+                , resourceBytes, "7", resourceBytes, "3", "running", "adapter-v1", "owned"
+                ]
+            bytes = ByteString.concat (map frameWire fields)
+        writeRecord store key bytes
 
 replaceSnapshotField ::
     ByteString.ByteString ->
@@ -615,16 +679,17 @@ rehydratedDispositions =
         case records of
             [(providerKey, provider), (clusterKey, cluster)] -> do
                 let releasedCluster = replaceFrame 10 "released" cluster
+                    epoch = projectModeLeaseEpoch (productionRootModeLease root)
                 writeRecord store providerKey provider
                 writeRecord store clusterKey releasedCluster
                 prepared <- withSetSession store $ \session ->
-                    withFixtureRehydratedResourceSet session (projectModeLeaseEpoch (productionRootModeLease root)) verified bound $ \rehydrated ->
+                    withFixtureRehydratedResourceSet session epoch verified bound $ \_ rehydrated ->
                         snd $
                             foldRehydratedResourceSet
                                 rehydrated
                                 ([], 0)
                                 ( \(owned, released) handle receipt ->
-                                    (recordRecoveredResourceReleased store handle receipt : owned, released)
+                                    (recordFixtureRecoveredResourceReleased store epoch handle receipt : owned, released)
                                 )
                                 (\(owned, released) _tombstone -> (owned, released + 1))
                 case prepared of
@@ -701,7 +766,7 @@ assertSupersededRehydration = do
         Fixture.withFixtureInstalledProject $ \project -> withSetSession store $ \session -> do
             allocated <- AuthorityFixture.withFreshBrokerEpochKernel session project $ \_ -> pure (Right ())
             either (assertFailure . show) pure allocated
-            withFixtureRehydratedResourceSet session (projectModeLeaseEpoch (productionRootModeLease root)) verified bound (const ())
+            withFixtureRehydratedResourceSet session (projectModeLeaseEpoch (productionRootModeLease root)) verified bound (\_ _ -> ())
     case observed of
         Left (ModeSessionFailure (SessionRecordCorrupt message)) ->
             assertBool (Text.unpack message) ("does not match the allocated counter" `Text.isInfixOf` message)
@@ -712,11 +777,11 @@ withFixtureRehydratedResourceSet ::
     BrokerEpoch brokerGeneration ->
     VerifiedPlanSnapshot scope specDigest planDigest ->
     BoundPlanSnapshot scope specDigest planDigest planId ->
-    (RehydratedResourceSet scope planId brokerGeneration -> result) ->
+    (Text -> RehydratedResourceSet scope planId brokerGeneration -> result) ->
     IO (Either ModeError result)
 withFixtureRehydratedResourceSet session epoch snapshot bound use = do
     prepared <- withVerifiedResourceRecordSet session snapshot bound $ \set ->
-        withRehydratedResourceSet session epoch set use
+        withRehydratedResourceSet session epoch set (use (recordSetDigest set))
     case prepared of
         Left failure -> pure (Left failure)
         Right action -> fmap (either (Left . ModeSessionFailure) Right) action
@@ -871,7 +936,7 @@ withRecoveryFixtureDisposition released planSteps use =
                         else records
             mapM_ (uncurry (writeRecord store)) durableRecords
             withSetSession store $ \session ->
-                withFixtureRehydratedResourceSet session (projectModeLeaseEpoch (productionRootModeLease root)) verified bound (use verified)
+                withFixtureRehydratedResourceSet session (projectModeLeaseEpoch (productionRootModeLease root)) verified bound (const (use verified))
         either (error . show) id opened
 
 withRecoveryRootFixtureFor ::
@@ -896,12 +961,40 @@ withRecoveryRootFixtureFor planSteps use =
                     records <- resourceRecords plan
                     mapM_ (uncurry (writeRecord store)) records
                     deferred <- withSetSession store $ \session ->
-                        withFixtureRehydratedResourceSet session (projectModeLeaseEpoch (productionRootModeLease root)) verified bound (use store project root verified)
+                        withFixtureRehydratedResourceSet session (projectModeLeaseEpoch (productionRootModeLease root)) verified bound (const (use store project root verified))
                     case deferred of
                         Left failure -> error (show failure)
                         Right action -> action
                 )
         either (error . show) pure opened
+
+-- | Admit the fixture's persisted snapshot under a real Destroy root so the
+-- recovery wire can be signed for that invocation and its broker generation.
+withRecoveryDestroyRootFixtureFor ::
+    StepPlan ->
+    ( forall projectId brokerGeneration specDigest planDigest planId.
+      ProtectedStore ->
+      InstalledProjectIdentity projectId ->
+      ProductionRoot projectId brokerGeneration VerbDestroy ->
+      VerifiedPlanSnapshot (Production projectId) specDigest planDigest ->
+      Text ->
+      RehydratedResourceSet (Production projectId) planId brokerGeneration ->
+      IO result
+    ) ->
+    IO result
+withRecoveryDestroyRootFixtureFor planSteps use =
+    Fixture.withFixtureProjectPlanRootFor ProjectDestroy planSteps $ \store project root plan -> do
+        let unbound = productionRootUnboundLease root
+            epoch = projectModeLeaseEpoch (productionRootModeLease root)
+        persistCanonicalPlanSnapshot unbound 1 (Fixture.canonicalSnapshotFromProjectPlan plan)
+            >>= either (assertFailure . show) pure
+        opened <- withFreshBoundPlanSnapshot unbound plan $ \verified bound _binding -> do
+            records <- resourceRecords plan
+            mapM_ (uncurry (writeRecord store)) records
+            deferred <- withSetSession store $ \session ->
+                withFixtureRehydratedResourceSet session epoch verified bound (use store project root verified)
+            either (assertFailure . show) id deferred
+        either (assertFailure . show) pure opened
 
 withResource ::
     ( forall projectId specDigest planId configId resourceId frame.
@@ -968,3 +1061,17 @@ frameWire bytes = ByteString.pack (word64BigEndian (fromIntegral (ByteString.len
 
 word64BigEndian :: Word64 -> [Word8]
 word64BigEndian value = [fromIntegral (shiftR value shift) | shift <- [56, 48 .. 0]]
+
+-- | Turn a fixture's successful release into the same proof the sweep would publish.
+recordFixtureRecoveredResourceReleased ::
+    ProtectedStore ->
+    BrokerEpoch brokerGeneration ->
+    RehydratedResourceHandle scope planId id brokerGeneration ->
+    RehydratedOwnershipReceipt scope planId id brokerGeneration ->
+    IO (Either ModeError ())
+recordFixtureRecoveredResourceReleased store epoch handle receipt =
+    case do
+        (_, _, expected) <- recoveredOwnedReleaseTransitionKernel handle receipt
+        verifyRecoveredForestReleaseKernel epoch handle receipt expected of
+        Left failure -> pure (Left (ModeMalformedRecord failure))
+        Right proof -> recordRecoveredResourceReleased store proof

@@ -14,12 +14,15 @@ import HostBootstrap.Cluster.Backend (
     resolvedExposureListenAddress,
     resolvedExposureOwnershipOperation,
     resolvedExposureRelayIdentity,
+    resolvedExposureScope,
     resolvedExposureService,
     runChartWorkloadCall,
     runChartWorkloadCleanupCall,
     withFreshClusterRuntimeDependency,
     withPreparedChartWorkload,
+    withResolvedExposures,
  )
+import qualified HostBootstrap.Network as Network
 import HostBootstrap.Network.Port (portNumber)
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
 import HostBootstrap.Reconcile (
@@ -94,24 +97,23 @@ tests =
         , testCase "successor recovery returns freshly inspected exact exposures" $ do
             recovered <-
                 ClusterReconcileSpec.withChartWorkloadFixture $ \_plan _cluster _chart _workloads _partition _execution _readiness exposures _backend _root ->
-                    pure
-                        ( Right
-                            [ ( resolvedExposureService exposure
-                              , resolvedExposureListenAddress exposure
-                              , resolvedExposureHostPort exposure
-                              , resolvedExposureRelayIdentity exposure
-                              , resolvedExposureClusterGeneration exposure
-                              , resolvedExposureOwnershipOperation exposure
-                              )
-                            | exposure <- exposures
-                            ]
+                    pure $ Right $ withResolvedExposures exposures $ map $ \exposure ->
+                        ( resolvedExposureService exposure
+                        , Network.scopeNameOf (resolvedExposureScope exposure)
+                        , resolvedExposureListenAddress exposure
+                        , resolvedExposureHostPort exposure
+                        , resolvedExposureRelayIdentity exposure
+                        , resolvedExposureClusterGeneration exposure
+                        , resolvedExposureOwnershipOperation exposure
                         )
             case recovered of
-                Right mappings -> do
-                    map (\(service, _, _, _, _, _) -> service) mappings @?= ["registry"]
-                    assertBool "the recovered endpoint is not loopback-bound" (all (\(_, address, _, _, _, _) -> address == "127.0.0.1") mappings)
-                    assertBool "the recovered host port was not runtime-selected" (all (\(_, _, port, _, _, _) -> portNumber port /= 30500) mappings)
-                    assertBool "the recovered exposure lacks runtime identity" (all (\(_, _, _, relay, generation, operation) -> not (Text.null relay) && generation > 0 && not (Text.null operation)) mappings)
+                Right [(service, scope, address, port, relay, generation, operation)] -> do
+                    service @?= "registry"
+                    scope @?= Network.HostLocal
+                    address @?= "127.0.0.1"
+                    assertBool "the recovered host port was not runtime-selected" (portNumber port /= 30500)
+                    assertBool "the recovered exposure lacks runtime identity" (not (Text.null relay) && generation > 0 && not (Text.null operation))
+                Right mappings -> assertFailure ("unexpected recovered mappings: " <> show mappings)
                 Left refusal -> assertFailure (show refusal)
         ]
 

@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RoleAnnotations #-}
 
 {- | Package-private admission for fixed-domain root signing and durable joins.
 
@@ -12,6 +13,8 @@ The registered-edge reread policy is separate descriptive DATA. It neither
 consumes signing admission nor performs protected-store operations.
 -}
 module HostBootstrap.Handoff.Internal (
+    AbandonedHarnessHandoffScope (..),
+    ProductionMigrationHandoffScope (..),
     RecoverySigningKernel,
     recoverySigningKernel,
     consumeRecoverySigningKernel,
@@ -27,8 +30,27 @@ where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
+import Data.Text (Text)
 import Data.Word (Word64)
+import HostBootstrap.Authority.Kernel (InstalledProjectIdentity, RootInvocationAuthority, VerbDestroy)
 import HostBootstrap.Handoff.Rooted (RootedLifecycleResponse)
+import HostBootstrap.ProjectScope (Harness, Production)
+
+-- | The abandoned-run opener alone supplies this bound Destroy scope.
+type role AbandonedHarnessHandoffScope nominal nominal nominal
+data AbandonedHarnessHandoffScope projectId runId brokerGeneration
+    = AbandonedHarnessHandoffScope
+        (InstalledProjectIdentity projectId)
+        Text
+        (RootInvocationAuthority (Harness projectId runId) brokerGeneration VerbDestroy)
+
+-- | Mode supplies this scope after checking the exact persisted reverse intent.
+type role ProductionMigrationHandoffScope nominal nominal nominal
+
+data ProductionMigrationHandoffScope projectId brokerGeneration verb
+    = ProductionMigrationHandoffScope
+        (InstalledProjectIdentity projectId)
+        (RootInvocationAuthority (Production projectId) brokerGeneration verb)
 
 -- | Nominal, unconstructible outside this Cabal-hidden module.
 data RecoverySigningKernel = RecoverySigningKernel

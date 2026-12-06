@@ -406,8 +406,9 @@ and its rooted service retains the exact Offer and advances one forest through r
 child-executed local settlement, completed deeper descent, canonical close, and acknowledged receipt.
 
 Recursive admission is implemented on that same footing. One shared immediate-target kernel,
-`withImmediateTargetKernel`, which takes no `ValidatedLifecycleContext`, owns descriptor, context,
-configuration, and target-plan validation for a single declared descent, and the recursive catalog delegates to it.
+`withImmediateTargetAtKernel`, which takes no `ValidatedLifecycleContext`, owns descriptor, context,
+configuration, and target-plan validation for the named immediate descent. Both the recursive catalog and
+the child interpreter supply the selected child identity.
 
 That projection workflow reads route shape through `liftLayers`. Edge selection and child-context
 derivation require exactly one layer; direct-host rebasing requires both compared routes to be singleton
@@ -854,10 +855,14 @@ are L1's delta.
 
 The role admission key is a bounded domain-separated digest of the signed plan/frame/revision and measured
 instance. Its durable row moves from `Reserved <role-plan-digest>` to `Consumed <role-plan-digest>`.
-A lost reservation acknowledgement rehydrates the same version-bound reservation; a lost cursor-delivery
-acknowledgement reports `RoleAdmissionOpenUnknown`, and `resumeRuntimeRolePlanOpen` reconstructs only that
-same consumed lineage. The nominal plan, binding, placement, effect authorization, and cursor indices cannot
-be coerced across identities. The initial cursor is one-use even in-process. Callback results are
+`withRuntimeRolePlanForRequest` joins the reservation to the decoded service request. It checks the
+config and spec digests, selected service, frame, and leaf context before touching the admission row.
+A lost reservation acknowledgement rehydrates the same version-bound reservation. A lost cursor-delivery
+acknowledgement reports `RoleAdmissionOpenUnknown`, and `resumeRuntimeRolePlanOpenForRequest` can
+reopen the matching Consumed row. Before Prereq the runner compare-and-swaps that exact version to
+`Opened`, so competing reopened cursors have one winner. The plan, binding, placement, effect
+authorization, and cursor have nominal identity indices. The initial cursor is one-use even in-process.
+Callback results are
 evaluated to weak head normal form inside the masked exception boundary; a caught exception, synchronous or
 asynchronous, becomes the phase's typed failure and the runner still reaches Drain. The target contract
 forces each result to normal form, so a failure deferred inside its detail text is also caught, and

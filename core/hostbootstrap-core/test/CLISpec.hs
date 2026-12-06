@@ -7,7 +7,7 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
-module CLISpec (harnessCoreFailedUpCase, readOnlyRecordsSupported, runIdentityMismatchProbe, runSchemaFixture, tests) where
+module CLISpec (harnessCoreFailedUpCase, productionUpMigrationCase, productionUpSameRevisionCase, productionUpMigrationRestartCase, productionMigrationReversePreparationCases, productionMigrationReverseCommandCases, runProductionMigrationProbe, readOnlyRecordsSupported, runIdentityMismatchProbe, runSchemaFixture, tests) where
 
 import ActivationSpec (withBrokerFor)
 import ConditionalCase (conditionalCase)
@@ -80,8 +80,10 @@ import HostBootstrap.Harness (
 import HostBootstrap.Lifecycle.Execution (stepExecutionFrame, stepExecutionPlanDigest)
 import HostBootstrap.Lifecycle.Mode (
     ProductionRoot,
+    boundRunLeasePlanDigest,
     inspectPlanSnapshot,
     modeErrorMessage,
+    planSnapshotPlanDigest,
     planSnapshotViewPlanDigest,
     planSnapshotViewRevision,
     planSnapshotViewSpecDigest,
@@ -94,6 +96,8 @@ import HostBootstrap.Lifecycle.Mode (
     withLifecycleCursor,
     withProductionLifecycleProfile,
     withProductionRoot,
+    withPreparedProductionMigrationReverse,
+    settleEmptyProductionMigrationReverseKernel,
  )
 import HostBootstrap.Lift.Context (ConfigDelivery (..), ContainerLift (..), ContainerPlacement (..), IncusVM (IncusVM), LimaVM (LimaVM), Wsl2VM (Wsl2VM), emptyVMStack, inContainer, inLimaVM, inVM, inWsl2VM, vmContext)
 import HostBootstrap.ProjectPlan (
@@ -180,8 +184,8 @@ import HostBootstrap.Step (DelayedEffectGuarantee (NoDelayedEffect), ProjectStep
 import SourceGuard (repoRelativePath)
 import qualified SourceGuard
 import PrivateFile (writePrivateFile)
-import System.Directory (Permissions (writable), createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, getCurrentDirectory, getFileSize, getPermissions, listDirectory, removeFile, removePathForcibly, setPermissions, withCurrentDirectory)
-import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
+import System.Directory (Permissions (writable), createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, findExecutable, getCurrentDirectory, getFileSize, getPermissions, listDirectory, removeFile, removePathForcibly, setPermissions, withCurrentDirectory)
+import System.Environment (getEnvironment, getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import qualified System.Environment.Blank as BlankEnvironment
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), die)
 import System.FilePath (takeDirectory, (</>))
@@ -190,7 +194,8 @@ import System.IO.Error (isPermissionError)
 import System.IO.Temp (withSystemTempDirectory, withSystemTempFile)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Info (os)
-import System.Process (CreateProcess (std_in, std_out), StdStream (CreatePipe), createProcess, proc, readProcessWithExitCode, waitForProcess)
+import System.Process (CreateProcess (env, std_in, std_out), StdStream (CreatePipe), createProcess, proc, readCreateProcessWithExitCode, readProcessWithExitCode, waitForProcess)
+import qualified System.Process as Process
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import qualified TestLifecyclePlan
@@ -2952,6 +2957,185 @@ tests =
                     ("source session commitment" `T.isInfixOf` diagnostic)
                 readIORef effects >>= (@?= 1)
                 readProtectedStoreImage (isolatedStoreRoot paths) >>= (@?= before)
+        , testCase "a legacy reverse intent only regenerates its independently empty source commitment" $
+            forM_ [False, True] $ \emptySource ->
+                withIsolatedProjectConfig $ \paths -> do
+                    effects <- newIORef (0 :: Int)
+                    let chain :: FixtureFragment
+                        chain _ _ =
+                            [ reversedBy
+                                ( \_ _ -> do
+                                    attempt <- readIORef effects
+                                    modifyIORef' effects (+ 1)
+                                    pure (if attempt == 0 then TeardownFailed "fixture retained failure" else TeardownReleased)
+                                )
+                                (deployVMStep "launch the VM" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                            ]
+                        spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+                        run verb = captureCLIExitStderr (withArgs ["project", verb] (runHostBootstrapCLI spec))
+                        image = readProtectedStoreImage (isolatedStoreRoot paths)
+                    (up, _) <- run "up"
+                    up @?= Right ()
+                    store <- expectRight =<< openProtectedStore (isolatedStoreRoot paths)
+                    let deleteFixtureRecord (rawKey, _, _) = do
+                            key <- expectRight (mkRecordKey rawKey)
+                            expectRight =<< withProtectedEntry store (\session -> do
+                                observed <- expectRight =<< readProtectedRecord session key
+                                record <- maybe (assertFailure "a fixture record disappeared") pure observed
+                                compareAndDeleteProtectedRecord session key (ExpectVersion (protectedRecordVersion record)))
+                    when emptySource $ do
+                        acquired <- image
+                        mapM_ deleteFixtureRecord (recordsWithPrefix "op." acquired <> recordsWithPrefix "session." acquired)
+                    (initial, _) <- run "down"
+                    initial @?= Left (ExitFailure 1)
+                    readIORef effects >>= (@?= 1)
+                    recorded <- image
+                    commitment@(_, _, bytes) <- expectSingleRecord "reverse-source." recorded
+                    case ByteStringChar8.split '\t' bytes of
+                        ["v1", _, _, _, _, count, _] -> count @?= if emptySource then "0" else "1"
+                        _ -> assertFailure "the fixture source commitment is malformed"
+                    _ <- deleteFixtureRecord commitment
+                    before <- image
+                    (retried, reason) <- run "down"
+                    if emptySource
+                        then do
+                            assertBool (T.unpack reason) (retried == Right ())
+                            readIORef effects >>= (@?= 2)
+                            after <- image
+                            expectSingleRecord "reverse-source." after >>= (@?= commitment)
+                        else do
+                            retried @?= Left (ExitFailure 1)
+                            assertBool (T.unpack reason) ("source session commitment" `T.isInfixOf` reason)
+                            readIORef effects >>= (@?= 1)
+                            image >>= (@?= before)
+        , testCase "project down attributes a legacy recovered session only with its exact terminal receipt" $
+            forM_ ["exact", "absent", "foreign", "changed version"] $ \witness ->
+                withIsolatedProjectConfig $ \paths -> do
+                    calls <- newIORef (0 :: Int)
+                    let chain :: FixtureFragment
+                        chain _ _ =
+                            [ reversedBy
+                                ( \_ _ -> do
+                                    attempt <- readIORef calls
+                                    modifyIORef' calls (+ 1)
+                                    pure (if attempt == 0 then TeardownFailed "fixture known failure" else TeardownReleased)
+                                )
+                                (deployVMStep "launch the VM" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                            ]
+                        spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+                        run verb = captureCLIExitStderr (withArgs ["project", verb] (runHostBootstrapCLI spec))
+                        keyOf (name, _, _) = name
+                        image = readProtectedStoreImage (isolatedStoreRoot paths)
+                        file key = isolatedStoreRoot paths </> "records" </> T.unpack key <> ".rec"
+                        atVersion key version bytes =
+                            ByteString.writeFile (file key) ("hbps1 " <> ByteStringChar8.pack (show (version :: Word64)) <> "\n" <> bytes)
+                    (up, _) <- run "up"
+                    up @?= Right ()
+                    initial <- image
+                    (sourceKey, _, _) <- expectSingleRecord "session." initial
+                    (down, _) <- run "down"
+                    down @?= Left (ExitFailure 1)
+                    readIORef calls >>= (@?= 1)
+                    afterFailure <- image
+                    (key, version, bytes) <- case filter ((/= sourceKey) . keyOf) (recordsWithPrefix "session." afterFailure) of
+                        [row] -> pure row
+                        rows -> assertFailure ("expected one target session: " <> show rows)
+                    generation <- case ByteStringChar8.split '\t' bytes of
+                        magic : stamped : generation : trailing
+                            | "\nclosed" `ByteString.isSuffixOf` stamped -> do
+                                atVersion key version (ByteStringChar8.intercalate "\t" ([magic, stamped, "recovered"] <> trailing))
+                                pure generation
+                        _ -> assertFailure "the exact target session did not close"
+                    receipt@(receiptKey, receiptVersion, receiptBytes) <- expectSingleRecord "reverse-session." afterFailure
+                    case witness :: String of
+                        "absent" -> removeFile (file receiptKey)
+                        "foreign" -> case ByteStringChar8.split '\t' receiptBytes of
+                            fields@[_, _, _, _, _, _, _, _, _] ->
+                                atVersion receiptKey receiptVersion (ByteStringChar8.intercalate "\t" (init fields <> ["other-operation"]))
+                            _ -> assertFailure "the target receipt is malformed"
+                        "changed version" -> atVersion receiptKey (receiptVersion + 1) receiptBytes
+                        _ -> pure ()
+                    before <- image
+                    (retry, diagnostic) <- run "down"
+                    if witness == "exact"
+                        then do
+                            assertBool (T.unpack diagnostic) (retry == Right ())
+                            readIORef calls >>= (@?= 2)
+                            after <- image
+                            case filter ((== key) . keyOf) after of
+                                [(_, promotedVersion, promoted)] -> do
+                                    promotedVersion @?= version + 1
+                                    drop 2 (ByteStringChar8.split '\t' promoted) @?= drop 2 (ByteStringChar8.split '\t' bytes)
+                                    assertBool "the original receipt generation survives" (generation `elem` ByteStringChar8.split '\t' promoted)
+                                _ -> assertFailure "the attributed session was lost"
+                            assertBool "the exact receipt was preserved" (receipt `elem` after)
+                            (replayed, _) <- run "down"
+                            replayed @?= Right ()
+                            readIORef calls >>= (@?= 2)
+                        else do
+                            retry @?= Left (ExitFailure 1)
+                            assertBool (T.unpack diagnostic) ("legacy recovered session" `T.isInfixOf` diagnostic)
+                            readIORef calls >>= (@?= 1)
+                            image >>= (@?= before)
+        , testCase "project down restores only the attributable legacy root release" $
+            forM_
+                [ ("released", TeardownReleased)
+                , ("foreign", TeardownForeignRetained "fixture foreign owner")
+                , ("refused", TeardownRefused "fixture operation refused")
+                , ("failed", TeardownReleased)
+                ]
+                $ \(removedKind, firstResult) -> withIsolatedProjectConfig $ \paths -> do
+                    observed <- newIORef (0 :: Int)
+                    retried <- newIORef (0 :: Int)
+                    let chain :: FixtureFragment
+                        chain _ _ =
+                            [ reversedBy
+                                ( \_ _ -> do
+                                    attempt <- readIORef retried
+                                    modifyIORef' retried (+ 1)
+                                    pure (if attempt == 0 then TeardownFailed "fixture retained failure" else TeardownReleased)
+                                )
+                                (projectStep (fixtureProjectStepId "legacy-outcome-retry") ProjectManagedReverse "retry after definitive failure" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                            , reversedBy
+                                (\_ _ -> modifyIORef' observed (+ 1) >> pure firstResult)
+                                (projectStep (fixtureProjectStepId "legacy-root-outcome") ProjectManagedReverse "root outcome" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                            ]
+                        spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+                        run verb = captureCLIExitStderr (withArgs ["project", verb] (runHostBootstrapCLI spec))
+                        root = isolatedStoreRoot paths
+                        image = readProtectedStoreImage root
+                        nameOf (_, _, payload) = case ByteStringChar8.split '\t' payload of
+                            "v1" : name : _ -> name
+                            _ -> ""
+                    (up, _) <- run "up"
+                    up @?= Right ()
+                    (down, _) <- run "down"
+                    down @?= Left (ExitFailure 1)
+                    readIORef observed >>= (@?= 1)
+                    readIORef retried >>= (@?= 1)
+                    old <- image
+                    original@(key, _, _) <- case filter ((== removedKind) . nameOf) (recordsWithPrefix "root-outcome." old) of
+                        [row] -> pure row
+                        rows -> assertFailure ("expected one exact outcome: " <> show rows)
+                    removeFile (root </> "records" </> T.unpack key <> ".rec")
+                    before <- image
+                    (retry, diagnostic) <- run "down"
+                    if removedKind == "released"
+                        then do
+                            assertBool (T.unpack diagnostic) (retry == Right ())
+                            readIORef observed >>= (@?= 1)
+                            readIORef retried >>= (@?= 2)
+                            committed <- image
+                            assertBool "the exact outcome was reconstructed at its original address and version" (original `elem` committed)
+                            (replayed, _) <- run "down"
+                            replayed @?= Right ()
+                            image >>= (@?= committed)
+                        else do
+                            retry @?= Left (ExitFailure 1)
+                            assertBool (T.unpack diagnostic) ("root operation outcome detail is absent" `T.isInfixOf` diagnostic)
+                            readIORef observed >>= (@?= 1)
+                            readIORef retried >>= (@?= 1)
+                            image >>= (@?= before)
         , testCase "project down retry reuses an open released root operation once" $
             withIsolatedProjectConfig $ \paths -> do
                 released <- newIORef (0 :: Int)
@@ -3424,7 +3608,7 @@ tests =
                         (not (contains fragment (SourceGuard.haskellTokens (T.unpack source))))
                 count fragment = SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens fragment) (unwords productionTokens)
             sort (map (repoRelativePath packageRoot) entryImporters)
-                @?= ["src/HostBootstrap/Command.hs"]
+                @?= ["src/HostBootstrap/Command.hs", "src/HostBootstrap/Harness/Ownership.hs"]
             assertBool "the lifecycle entry must be a main-library other-module" $
                 "HostBootstrap.Command.LifecycleEntry" `elem` SourceGuard.fieldModules "other-modules" mainLibrary
             mapM_
@@ -3457,7 +3641,7 @@ tests =
                 , "teardownPlan plan current verb"
                 , "withAcquisitionJournal"
                 , "withCurrentLifecycleCursor journal frame verb"
-                , "withRootedPlanCatalogKernel finalized rootAuthority plan current lifecycleContext"
+                , "withRootedPlanCatalogKernel finalized root plan current lifecycleContext"
                 , "settleRootedPlanCatalog store catalog"
                 , "compareAndSwapProtectedRecord session key ExpectAbsent manifest"
                 , "rootedPlanCatalogManifestMatchesKernel catalog (protectedRecordBytes record)"
@@ -3922,6 +4106,284 @@ cliChartStep action =
         "api"
         ["namespace:demo-system", "deployment:demo"]
         (deployChartStep "observe chart" (StepFrame "host-orchestrator-0" "metal") action)
+
+productionUpMigrationCase :: IO ()
+productionUpMigrationCase =
+    withProductionRevisionFixture $ \paths up -> do
+        up
+        prior <- readProtectedStoreImage (isolatedStoreRoot paths)
+        (_, _, oldLease) <- expectSingleRecord "lease." prior
+        (sourceSpec, sourcePlan) <- case ByteStringChar8.split '\t' oldLease of
+            ["bound", _, spec, digest] -> pure (spec, digest)
+            _ -> assertFailure "the first public Up must bind a normal revision"
+        let original = Fixture.defaultProjectConfig (isolatedProjectName paths) (T.pack (isolatedCanonicalRoot paths)) HostOrchestrator
+            candidate = original{Fixture.resources = Fixture.Resources 5 "8GiB" "20GiB"}
+        Schema.writeProjectConfigFile Fixture.projectConfigCodec (isolatedConfigPath paths) candidate
+        up
+        after <- readProtectedStoreImage (isolatedStoreRoot paths)
+        (_, _, newLease) <- expectSingleRecord "lease." after
+        (_, _, revision) <- expectSingleRecord "migration." after
+        let retained prefix = recordsWithPrefix prefix after @?= recordsWithPrefix prefix prior
+        assertRecordCount "acquisition." 1 prior
+        assertRecordCount "catalog.." 1 prior
+        retained "acquisition."
+        retained "catalog.."
+        assertRecordCount "acquisition-migration." 1 after
+        assertRecordCount "catalog-migration.." 1 after
+        assertRecordCount "prospective." 1 after
+        case ByteStringChar8.split '\t' newLease of
+            ["migrated", _, key, recordSetDigest, oldSpec, oldPlan, newSpec, newPlan] -> do
+                (oldSpec, oldPlan) @?= (sourceSpec, sourcePlan)
+                newSpec @?= sourceSpec
+                assertBool "the updated config must select a different plan" (oldPlan /= newPlan)
+                key @?= "production." <> oldPlan <> "." <> newPlan
+                revision @?= "completed\t" <> key
+                let encoded field = Builder.word64BE (fromIntegral (ByteString.length field)) <> Builder.byteString field
+                    sourceSet = LazyByteString.toStrict $ Builder.toLazyByteString $
+                        encoded "hostbootstrap/resource-record-set" <> encoded oldPlan
+                recordSetDigest @?= TextEncoding.encodeUtf8 (digestBytes sourceSet)
+            _ -> assertFailure "the second public Up must retain the migration barrier"
+        up
+        replayed <- readProtectedStoreImage (isolatedStoreRoot paths)
+        forM_ ["acquisition.", "catalog..", "acquisition-migration.", "catalog-migration..", "lease.", "migration.", "prospective."] $ \prefix ->
+            recordsWithPrefix prefix replayed @?= recordsWithPrefix prefix after
+
+productionUpSameRevisionCase :: IO ()
+productionUpSameRevisionCase =
+    withProductionRevisionFixture $ \paths up -> do
+        up
+        up
+        after <- readProtectedStoreImage (isolatedStoreRoot paths)
+        assertRecordCount "prospective." 0 after
+        assertRecordCount "migration." 0 after
+
+productionUpMigrationRestartCase :: IO ()
+productionUpMigrationRestartCase =
+    forM_ [("prefix", "incomplete"), ("frozen", "incomplete"), ("committed", "completed")] $ \(boundary, revisionKind) ->
+        forM_ [False, True] $ \editAfterInterruption ->
+            withProductionRevisionFixture $ \paths up -> do
+                up
+                let root = isolatedCanonicalRoot paths
+                    config = Fixture.defaultProjectConfig (isolatedProjectName paths) (T.pack root) HostOrchestrator
+                    candidate = config{Fixture.resources = Fixture.Resources 5 "8GiB" "20GiB"}
+                    changed = config{Fixture.resources = Fixture.Resources 6 "8GiB" "20GiB"}
+                    readImage = readProtectedStoreImage (isolatedStoreRoot paths)
+                Schema.writeProjectConfigFile Fixture.projectConfigCodec (isolatedConfigPath paths) candidate
+                interceptor <- compileMigrationWriteInterceptor root
+                executable <- getExecutablePath
+                inherited <- getEnvironment
+                let child = proc executable ["--hostbootstrap-production-migration-probe", "up"]
+                    instrumentation = [("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_MIGRATION_BOUNDARY", boundary)]
+                    clean = filter ((`notElem` map fst instrumentation) . fst) inherited
+                (stopped, output, diagnostic) <- readCreateProcessWithExitCode child{env = Just (instrumentation <> clean)} ""
+                assertBool (show stopped <> ": " <> output <> diagnostic) (stopped == ExitFailure (-9))
+                before <- readImage
+                (_, _, barrier) <- expectSingleRecord "migration." before
+                assertBool "the expected migration state was not durable at interruption"
+                    ((revisionKind <> "\t") `ByteString.isPrefixOf` barrier)
+                when (boundary == "prefix") $ do
+                    (_, _, lease) <- expectSingleRecord "lease." before
+                    assertBool "the retained incomplete lease is still bound" (ByteString.isPrefixOf "bound\t" lease)
+                if editAfterInterruption
+                    then do
+                        Schema.writeProjectConfigFile Fixture.projectConfigCodec (isolatedConfigPath paths) changed
+                        (refused, _, reason) <- readCreateProcessWithExitCode child{env = Just clean} ""
+                        assertBool ("the changed candidate was not refused: " <> reason)
+                            (refused /= ExitSuccess && "expected " `isPrefixOf` reason && " but the persisted record says " `isInfixOf` reason)
+                        readImage >>= (@?= before)
+                    else do
+                        (resumed, _, reason) <- readCreateProcessWithExitCode child{env = Just clean} ""
+                        assertBool ("the exact candidate did not resume: " <> reason) (resumed == ExitSuccess)
+                        after <- readImage
+                        (_, _, lease) <- expectSingleRecord "lease." after
+                        case ByteStringChar8.split '\t' lease of
+                            ["migrated", _, key, _, _, _, _, _] -> do
+                                (_, _, revision) <- expectSingleRecord "migration." after
+                                revision @?= "completed\t" <> key
+                            _ -> assertFailure "the resumed candidate did not retain its migrated lease"
+                        assertRecordCount "catalog-migration.." 1 after
+
+productionMigrationReversePreparationCases :: IO ()
+productionMigrationReversePreparationCases =
+    forM_ ["prefix", "frozen", "committed"] $ \boundary ->
+        withProductionRevisionFixture $ \paths up -> do
+            up
+            let root = isolatedCanonicalRoot paths
+                config = Fixture.defaultProjectConfig (isolatedProjectName paths) (T.pack root) HostOrchestrator
+                candidate = config{Fixture.resources = Fixture.Resources 5 "8GiB" "20GiB"}
+                image = readProtectedStoreImage (isolatedStoreRoot paths)
+            acquired <- image
+            (_, _, oldLease) <- expectSingleRecord "lease." acquired
+            original <- case ByteStringChar8.split '\t' oldLease of
+                ["bound", _, _, plan] -> expectRight (TextEncoding.decodeUtf8' plan)
+                _ -> assertFailure "the source Production lease is not bound"
+            Schema.writeProjectConfigFile Fixture.projectConfigCodec (isolatedConfigPath paths) candidate
+            interceptor <- compileMigrationWriteInterceptor root
+            executable <- getExecutablePath
+            inherited <- getEnvironment
+            let instrumentation = [("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_MIGRATION_BOUNDARY", boundary)]
+                clean = filter ((notElemIn instrumentation) . fst) inherited
+                command = proc executable ["--hostbootstrap-production-migration-probe", "up"]
+            (killed, _, diagnostic) <- readCreateProcessWithExitCode command{env = Just (instrumentation <> clean)} ""
+            assertBool diagnostic (killed == ExitFailure (-9))
+            removeFile (isolatedConfigPath paths)
+            store <- expectRight =<< openProtectedStore (isolatedStoreRoot paths)
+            selected <- expectRight =<< withInstalledProjectIdentity (isolatedProjectName paths) (\project ->
+                if boundary /= "committed"
+                    then expectRight =<< withPreparedProductionMigrationReverse store project Authority.ProjectDown root (const (Right ())) (assertFailure "unexpected settled Down")
+                        (\authority lease snapshot _ source resources _signing finish -> do
+                            expectRight =<< settleEmptyProductionMigrationReverseKernel snapshot source resources finish
+                            pure (Authority.projectVerbName (Authority.rootAuthorityVerb authority), boundRunLeasePlanDigest lease, planSnapshotPlanDigest snapshot, planSnapshotPlanDigest source))
+                    else expectRight =<< withPreparedProductionMigrationReverse store project Authority.ProjectDestroy root (const (Right ())) (assertFailure "unexpected settled Destroy")
+                        (\authority lease snapshot _ source resources _signing finish -> do
+                            expectRight =<< settleEmptyProductionMigrationReverseKernel snapshot source resources finish
+                            pure (Authority.projectVerbName (Authority.rootAuthorityVerb authority), boundRunLeasePlanDigest lease, planSnapshotPlanDigest snapshot, planSnapshotPlanDigest source)))
+            durable <- image
+            (_, _, revised) <- expectSingleRecord "migration." durable
+            (_, _, lease) <- expectSingleRecord "lease." durable
+            case (boundary, selected, ByteStringChar8.split '\t' lease) of
+                (branch, Just ("down", plan, snapshot, source), ["bound", _, _, recorded]) | branch /= "committed" -> do
+                    (plan, snapshot, recorded) @?= (original, original, TextEncoding.encodeUtf8 original)
+                    source @?= original
+                    revised @?= "normal"
+                    assertRecordCount "mode." 1 durable
+                ("committed", Just ("destroy", plan, snapshot, source), ["closed", _]) -> do
+                    plan @?= snapshot
+                    source @?= original
+                    assertBool "completed activation uses the persisted candidate" (plan /= original)
+                    revised @?= "completed\tproduction." <> TextEncoding.encodeUtf8 original <> "." <> TextEncoding.encodeUtf8 plan
+                    assertRecordCount "mode." 0 durable
+                other -> assertFailure ("unexpected configless migration preparation: " <> show other)
+            doesFileExist (isolatedConfigPath paths) >>= (@?= False)
+            repeated <- expectRight =<< withInstalledProjectIdentity (isolatedProjectName paths) (\project ->
+                if boundary /= "committed"
+                    then expectRight =<< withPreparedProductionMigrationReverse store project Authority.ProjectDown root (const (Right ())) (pure "settled")
+                        (\_ _ _ _ _ _ _ _ -> assertFailure "terminal Down cannot rerun the forest")
+                    else expectRight =<< withPreparedProductionMigrationReverse store project Authority.ProjectDestroy root (const (Right ())) (pure "settled")
+                        (\_ _ _ _ _ _ _ _ -> assertFailure "terminal Destroy cannot rerun the forest"))
+            repeated @?= Just ("settled" :: String)
+            image >>= (@?= durable)
+  where
+    notElemIn pairs key = all ((/= key) . fst) pairs
+
+productionMigrationReverseCommandCases :: IO ()
+productionMigrationReverseCommandCases =
+    forM_ [("prefix", "down"), ("frozen", "down"), ("committed", "destroy")] $ \(boundary, reverseVerb) ->
+        forM_ [False, True] $ \editConfig ->
+            withProductionRevisionFixture $ \paths up -> do
+                up
+                let root = isolatedCanonicalRoot paths
+                    config = Fixture.defaultProjectConfig (isolatedProjectName paths) (T.pack root) HostOrchestrator
+                    candidate = config{Fixture.resources = Fixture.Resources 5 "8GiB" "20GiB"}
+                    different = config{Fixture.resources = Fixture.Resources 6 "8GiB" "20GiB"}
+                    configPath = isolatedConfigPath paths
+                    image = readProtectedStoreImage (isolatedStoreRoot paths)
+                Schema.writeProjectConfigFile Fixture.projectConfigCodec configPath candidate
+                interceptor <- compileMigrationWriteInterceptor root
+                executable <- getExecutablePath
+                inherited <- getEnvironment
+                let instrumentation = [("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_MIGRATION_BOUNDARY", boundary)]
+                    clean = filter ((\key -> all ((/= key) . fst) instrumentation) . fst) inherited
+                    invoke verb environment =
+                        readCreateProcessWithExitCode
+                            (proc executable ["--hostbootstrap-production-migration-probe", verb])
+                                {Process.cwd = Just root, env = Just environment} ""
+                (killed, _, diagnostic) <- invoke "up" (instrumentation <> clean)
+                assertBool diagnostic (killed == ExitFailure (-9))
+                edited <- if editConfig
+                    then Schema.writeProjectConfigFile Fixture.projectConfigCodec configPath different >> (Just <$> ByteString.readFile configPath)
+                    else removeFile configPath >> pure Nothing
+                let reverseBoundary = if reverseVerb == "down" then "reverse-pending" else "reverse-terminal"
+                (interrupted, _, reverseDiagnostic) <- invoke reverseVerb
+                    ([("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_MIGRATION_BOUNDARY", reverseBoundary)] <> clean)
+                assertBool ("the native reverse boundary was not reached: " <> reverseDiagnostic) (interrupted == ExitFailure (-9))
+                (finished, _, reason) <- invoke reverseVerb clean
+                assertBool ("public reverse recovery refused: " <> reason) (finished == ExitSuccess)
+                terminal <- image
+                (_, _, lease) <- expectSingleRecord "lease." terminal
+                assertBool "the selected lease reached its terminal state" $
+                    ByteString.isPrefixOf (if reverseVerb == "down" then "bound\t" else "closed\t") lease
+                assertRecordCount "mode." (if reverseVerb == "down" then 1 else 0) terminal
+                (retried, _, retryReason) <- invoke reverseVerb clean
+                assertBool ("terminal reverse retry refused: " <> retryReason) (retried == ExitSuccess)
+                image >>= (@?= terminal)
+                when (reverseVerb == "down") $ do
+                    (destroyed, _, destroyReason) <- invoke "destroy" clean
+                    assertBool ("Destroy after configless Down refused: " <> destroyReason) (destroyed == ExitSuccess)
+                    destroyedImage <- image
+                    assertRecordCount "mode." 0 destroyedImage
+                    (_, _, finalLease) <- expectSingleRecord "lease." destroyedImage
+                    assertBool "following Destroy closed the restored lease" (ByteString.isPrefixOf "closed\t" finalLease)
+                case edited of
+                    Nothing -> doesFileExist configPath >>= (@?= False)
+                    Just exact -> ByteString.readFile configPath >>= (@?= exact)
+
+compileMigrationWriteInterceptor :: FilePath -> IO FilePath
+compileMigrationWriteInterceptor root = do
+    let source = root </> "migration-write-interceptor.c"
+        library = root </> "migration-write-interceptor.so"
+    writeFile source $ unlines
+        [ "#define _GNU_SOURCE"
+        , "#include <dlfcn.h>"
+        , "#include <fcntl.h>"
+        , "#include <signal.h>"
+        , "#include <stdlib.h>"
+        , "#include <string.h>"
+        , "#include <unistd.h>"
+        , "int rename(const char *source, const char *target) {"
+        , "  static int (*publish)(const char *, const char *);"
+        , "  if (!publish) publish = dlsym(RTLD_NEXT, \"rename\");"
+        , "  const char *stage = getenv(\"HOSTBOOTSTRAP_FIXTURE_MIGRATION_BOUNDARY\");"
+        , "  int crash = 0;"
+        , "  if (stage && strstr(target, \"/.hostbootstrap/authority/\")) {"
+        , "    int frozen = !strcmp(stage, \"frozen\");"
+        , "    int prefix = !strcmp(stage, \"prefix\");"
+        , "    int reverse_pending = !strcmp(stage, \"reverse-pending\");"
+        , "    int reverse_terminal = !strcmp(stage, \"reverse-terminal\");"
+        , "    const char *key = prefix ? \"/migration.\" : frozen || reverse_terminal ? \"/lease.\""
+        , "                     : reverse_pending ? \"/reverse-root.\" : \"/acquisition-migration.\";"
+        , "    const char *marker = prefix ? \"incomplete\\t\" : frozen ? \"frozen\\t\""
+        , "                        : reverse_pending ? \"production-migration-reverse-v1\\tpending\\t\""
+        , "                        : reverse_terminal ? \"closed\\t\" : \"acquisition-journal-v1\";"
+        , "    if (strstr(target, key)) {"
+        , "      char bytes[16384];"
+        , "      int fd = open(source, O_RDONLY);"
+        , "      if (fd >= 0) {"
+        , "        ssize_t size = read(fd, bytes, sizeof(bytes)); close(fd);"
+        , "        crash = size > 0 && memmem(bytes, size, marker, strlen(marker));"
+        , "      }"
+        , "    }"
+        , "  }"
+        , "  int result = publish(source, target);"
+        , "  if (crash && result == 0) { kill(getpid(), SIGKILL); _exit(99); }"
+        , "  return result;"
+        , "}"
+        ]
+    compiler <- findExecutable "gcc" >>= maybe (assertFailure "the C compiler is unavailable") pure
+    (status, _, diagnostic) <- readProcessWithExitCode compiler ["-shared", "-fPIC", "-O2", "-o", library, source, "-ldl"] ""
+    assertBool diagnostic (status == ExitSuccess)
+    pure library
+
+runProductionMigrationProbe :: String -> IO ()
+runProductionMigrationProbe verb =
+    withArgs ["project", verb] (runHostBootstrapCLI productionRevisionSpec)
+
+productionRevisionSpec :: ProjectSpec Fixture.ProjectConfig Fixture.TestConfig
+productionRevisionSpec =
+    finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+  where
+    chain :: FixtureFragment
+    chain _ _ =
+        [projectStep (fixtureProjectStepId "migrated-revision") PreserveOnReverse
+            "activate revision" (StepFrame "host-orchestrator-0" "Host") (const (pure StepChanged))]
+
+withProductionRevisionFixture :: (IsolatedProductionPaths -> IO () -> IO ()) -> IO ()
+withProductionRevisionFixture use =
+    withIsolatedProjectConfig $ \paths -> do
+        let up = do
+                (result, diagnostic) <- captureCLIExitStderr (runProductionMigrationProbe "up")
+                assertBool ("public Up refused: " <> T.unpack diagnostic) (result == Right ())
+        use paths up
 
 withIsolatedProjectConfig :: (IsolatedProductionPaths -> IO result) -> IO result
 withIsolatedProjectConfig use =

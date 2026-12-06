@@ -52,6 +52,8 @@ module HostBootstrap.Handoff (
     HandoffScope,
     productionHandoffScope,
     harnessHandoffScope,
+    withAbandonedHarnessDestroyBrokerKernel,
+    withProductionMigrationReverseBrokerKernel,
     handoffScopeProject,
     handoffScopeTag,
     productionScopeTag,
@@ -214,6 +216,7 @@ module HostBootstrap.Handoff (
     renderForwardFailedLifecycleReport,
     renderForwardFailedLifecycleReportWithObservations,
     renderReverseCompletedLifecycleReport,
+    renderRecoveredFrameCompletedReportKernel,
     renderReverseRefusedLifecycleReport,
     renderReverseFailedLifecycleReport,
     eliminateLifecycleReport,
@@ -248,6 +251,7 @@ import HostBootstrap.Authority (
     InstalledProjectIdentity,
     ProjectVerb,
     RootInvocationAuthority,
+    VerbDestroy,
     VerbUp,
     brokerEpochWord,
     installedProjectName,
@@ -265,6 +269,8 @@ import HostBootstrap.Config.Vocab (
  )
 import HostBootstrap.Digest (frameWire, sha256Hex)
 import HostBootstrap.Handoff.Internal (
+    AbandonedHarnessHandoffScope (AbandonedHarnessHandoffScope),
+    ProductionMigrationHandoffScope (ProductionMigrationHandoffScope),
     RecoveryExactReadback (..),
     RecoverySigningKernel,
     RecoveryTokenReadback (..),
@@ -433,6 +439,18 @@ renderReverseCompletedLifecycleReport origin observations = do
     (binding, _) <- completedOrigin "reverse" origin
     renderLifecycleReport "reverse" "completed" binding origin "none" observations
 
+-- | Report the completed batch for its exact authorized offer and attachment.
+renderRecoveredFrameCompletedReportKernel ::
+    HandoffOffer scope brokerGeneration ->
+    Text -> [Text] -> Either HandoffError ByteString
+renderRecoveredFrameCompletedReportKernel offer attached operations = do
+    let origin = ByteString.concat (map frameWire [recoveredFrameReportDomain, "1", renderHandoffBinding (handoffOfferBinding offer), TextEncoding.encodeUtf8 attached])
+    observations <- renderLifecycleObservations [(operation, "released", "none") | operation <- operations]
+    renderReverseCompletedLifecycleReport origin observations
+
+recoveredFrameReportDomain :: ByteString
+recoveredFrameReportDomain = "hostbootstrap/recovered-frame-terminal-origin"
+
 renderReverseRefusedLifecycleReport :: ByteString -> ByteString -> Text -> Either HandoffError ByteString
 renderReverseRefusedLifecycleReport binding observations detail =
     renderLifecycleReport "reverse" "refused" binding (nonterminalOrigin "reverse" "refused" binding) detail observations
@@ -498,6 +516,7 @@ validateLifecycleBranch branch status binding origin rows detail = do
 completedOrigin :: Text -> ByteString -> Either HandoffError (ByteString, Text)
 completedOrigin branch raw
     | branch == "forward" = forwardOrigin raw
+    | branch == "reverse", frameWire recoveredFrameReportDomain `ByteString.isPrefixOf` raw = recoveredFrameOrigin raw
     | branch == "reverse" = reverseOrigin raw
     | otherwise = Left (HandoffBindingMismatch "a terminal lifecycle origin has an unknown branch")
 
@@ -575,6 +594,31 @@ reverseOrigin raw = do
   where
     lowerHex character = ('0' <= character && character <= '9') || ('a' <= character && character <= 'f')
 
+recoveredFrameOrigin :: ByteString -> Either HandoffError (ByteString, Text)
+recoveredFrameOrigin raw = do
+    bounded "recovered frame terminal origin" raw
+    fields <- takeExactFrames 4 raw
+    case fields of
+        [domain, "1", binding, encodedAttachment] | domain == recoveredFrameReportDomain -> do
+            opened <- validatedLifecycleBinding "reverse" binding
+            attachment <- lifecycleTextFromWire "recovered frame terminal attachment" encodedAttachment
+            let validPart part = Text.length part == 64 && Text.all (\c -> ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')) part
+            case handoffPayloadKind opened of
+                RecoveredFrameAdapterWire -> do
+                    requireLifecycle (handoffVerb opened == "destroy") "the recovered frame report does not bind Harness Destroy"
+                    run <- maybe (Left (HandoffBindingMismatch "the recovered frame report does not name a Harness run")) Right $
+                        Text.stripPrefix (harnessScopeTagFor "") (handoffScope opened)
+                    validateAuthenticatedRootScopeKindRun "harness" run
+                ProductionMigrationFrameWire ->
+                    requireLifecycle
+                        (handoffScope opened == productionScopeTag && handoffVerb opened `elem` ["down", "destroy"])
+                        "the recovered frame report does not bind Production Down or Destroy"
+                _ -> Left (HandoffBindingMismatch "the recovered frame report requires a recovered frame binding")
+            case Text.splitOn "-" attachment of
+                [token, nonceDigest] | validPart token && validPart nonceDigest -> Right (binding, handoffVerb opened)
+                _ -> Left (HandoffBindingMismatch "the recovered frame report attachment is not canonical")
+        _ -> Left (HandoffBindingMismatch "the recovered frame terminal origin is not canonical")
+
 bindingVerb :: Text -> ByteString -> Either HandoffError Text
 bindingVerb branch raw = handoffVerb <$> validatedLifecycleBinding branch raw
 
@@ -590,7 +634,7 @@ validatedLifecycleBinding branch raw = do
                 (handoffVerb binding == "up" && handoffPhase binding == "execute")
                 "a forward lifecycle binding has the wrong verb or phase"
         "reverse" -> do
-            requireLifecycle (handoffPayloadKind binding == RecoveryAdapterWire) "a reverse lifecycle binding has the wrong kind"
+            requireLifecycle (isRecoveryPayloadKind (handoffPayloadKind binding)) "a reverse lifecycle binding has the wrong kind"
             requireLifecycle
                 (handoffVerb binding `elem` ["up", "down", "destroy"] && handoffPhase binding == "teardown")
                 "a reverse lifecycle binding has the wrong verb or phase"
@@ -1525,11 +1569,21 @@ cannot present a grant minted for its peer.
 data HandoffPayloadKind
     = NarrowedProjectConfig
     | RecoveryAdapterWire
+    | RecoveredFrameAdapterWire
+    | ProductionMigrationFrameWire
     deriving (Eq, Ord, Show)
 
 handoffPayloadKindName :: HandoffPayloadKind -> Text
 handoffPayloadKindName NarrowedProjectConfig = "narrowed-project-config"
 handoffPayloadKindName RecoveryAdapterWire = "recovery-adapter-wire"
+handoffPayloadKindName RecoveredFrameAdapterWire = "recovered-frame-adapter-wire"
+handoffPayloadKindName ProductionMigrationFrameWire = "production-migration-frame-wire"
+
+isRecoveryPayloadKind :: HandoffPayloadKind -> Bool
+isRecoveryPayloadKind NarrowedProjectConfig = False
+isRecoveryPayloadKind RecoveryAdapterWire = True
+isRecoveryPayloadKind RecoveredFrameAdapterWire = True
+isRecoveryPayloadKind ProductionMigrationFrameWire = True
 
 {- | Public, non-authorizing inputs for a handoff binding.
 
@@ -1831,6 +1885,8 @@ payloadKindFromName :: Text -> Either HandoffError HandoffPayloadKind
 payloadKindFromName name
     | name == handoffPayloadKindName NarrowedProjectConfig = Right NarrowedProjectConfig
     | name == handoffPayloadKindName RecoveryAdapterWire = Right RecoveryAdapterWire
+    | name == handoffPayloadKindName RecoveredFrameAdapterWire = Right RecoveredFrameAdapterWire
+    | name == handoffPayloadKindName ProductionMigrationFrameWire = Right ProductionMigrationFrameWire
     | otherwise = Left (HandoffBindingMismatch ("unknown handoff payload kind " <> name))
 
 -- ---------------------------------------------------------------------------
@@ -2445,6 +2501,7 @@ data RootBroker scope brokerGeneration verb = RootBroker
     , brokerVerbName :: Text
     , brokerProjectName :: Text
     , brokerScopeTag :: Text
+    , brokerRecoveryBatchKind :: Maybe HandoffPayloadKind
     , brokerStoreIdentity :: Text
     , brokerProtectedStore :: ProtectedStore
     , brokerLifetime :: MVar BrokerLifetime
@@ -2537,6 +2594,7 @@ withRootBroker scope store (ProjectSigningKey secret) root use
                     , brokerVerbName = projectVerbName (rootAuthorityVerb root)
                     , brokerProjectName = rootAuthorityProjectName root
                     , brokerScopeTag = handoffScopeTag scope
+                    , brokerRecoveryBatchKind = Nothing
                     , brokerStoreIdentity = storeIdentity
                     , brokerProtectedStore = store
                     , brokerLifetime = lifetime
@@ -2545,6 +2603,40 @@ withRootBroker scope store (ProjectSigningKey secret) root use
         pure (Right result)
   where
     storeIdentity = protectedStoreIdentityText (protectedStoreIdentity store)
+
+-- | Use the run's exact reopened Destroy authority for its recovery handoff.
+withAbandonedHarnessDestroyBrokerKernel ::
+    AbandonedHarnessHandoffScope projectId runId brokerGeneration ->
+    ProtectedStore ->
+    ProjectSigningKey ->
+    ( HandoffScope (Harness projectId runId) ->
+      RootBroker (Harness projectId runId) brokerGeneration VerbDestroy ->
+      IO result
+    ) ->
+    IO (Either HandoffError result)
+withAbandonedHarnessDestroyBrokerKernel (AbandonedHarnessHandoffScope project run root) store key use =
+    case validateAuthenticatedRootScopeKindRun "harness" run of
+        Left failure -> pure (Left failure)
+        Right () -> withRootBroker scope store key root $ \broker ->
+            use scope broker{brokerRecoveryBatchKind = Just RecoveredFrameAdapterWire}
+  where
+    scope = ReceivedHarnessHandoffScope project run
+
+-- | Sign only the configless batch for an admitted Production migration reverse.
+withProductionMigrationReverseBrokerKernel ::
+    ProductionMigrationHandoffScope projectId brokerGeneration verb ->
+    ProtectedStore ->
+    ProjectSigningKey ->
+    (HandoffScope (Production projectId) -> RootBroker (Production projectId) brokerGeneration verb -> IO result) ->
+    IO (Either HandoffError result)
+withProductionMigrationReverseBrokerKernel (ProductionMigrationHandoffScope project root) store key use
+    | projectVerbName (rootAuthorityVerb root) `notElem` ["down", "destroy"] =
+        pure (Left (HandoffBindingMismatch "a Production migration batch requires Down or Destroy"))
+    | otherwise =
+        withRootBroker scope store key root $ \broker ->
+            use scope broker{brokerRecoveryBatchKind = Just ProductionMigrationFrameWire}
+  where
+    scope = productionHandoffScope project
 
 withActiveRootBroker ::
     RootBroker scope brokerGeneration verb ->
@@ -2684,15 +2776,15 @@ withVerifiedRootedPayloadBinding verified raw use = do
     requireRooted
         (not (ByteString.null (verifiedHandoffPayload verified)))
         "the complete payload is empty"
-    case handoffPayloadKind binding of
-        NarrowedProjectConfig ->
-            requireRooted
-                (claimedConfigDigest == claimedPayloadDigest)
-                "a config payload has different payload and child-config digests"
-        RecoveryAdapterWire ->
+    if isRecoveryPayloadKind (handoffPayloadKind binding)
+        then
             requireRooted
                 (claimedConfigDigest /= claimedPayloadDigest)
                 "a recovery payload has conflated payload and child-config digests"
+        else
+            requireRooted
+                (claimedConfigDigest == claimedPayloadDigest)
+                "a config payload has different payload and child-config digests"
     verifyRootedPayloadSignature (verifiedProjectKey verified) rooted
     pure (use rooted)
 
@@ -2784,21 +2876,34 @@ signRecoveryChildPackageBindingKernel kernel =
                                     )
                                 )
 
+requireRecoveryBatchBroker :: RootBroker scope brokerGeneration verb -> HandoffPayloadKind -> Either HandoffError ()
+requireRecoveryBatchBroker broker kind
+    | brokerRecoveryBatchKind broker == Just kind = Right ()
+    | kind == ProductionMigrationFrameWire =
+        Left (HandoffBindingMismatch "a Production resource batch requires the admitted migration reverse signer")
+    | otherwise =
+        Left (HandoffBindingMismatch "a recovered resource batch requires the abandoned Harness Destroy signer")
+
 validateRecoveryChildPackageSigning ::
     RootBroker scope brokerGeneration verb ->
     HandoffOffer scope brokerGeneration ->
     RecoveryChildPackage ->
     Either HandoffError (ByteString, Rooted.PayloadDigest, Rooted.ChildConfigDigest)
 validateRecoveryChildPackageSigning broker offer package =
-    Recovery.withRecoveryChildPackageKernel package $ \childConfig _adapter -> do
+    Recovery.withRecoveryChildPackageKernel package $ \childConfig adapter -> do
         let binding = handoffOfferBinding offer
             packageBytes = renderRecoveryChildPackage package
             payloadDigest = childConfigDigest packageBytes
             configDigest = childConfigDigest childConfig
         _ <- brokerRelay broker binding
         requireRooted
-            (handoffPayloadKind binding == RecoveryAdapterWire)
+            (isRecoveryPayloadKind (handoffPayloadKind binding))
             "a recovery child package requires a recovery-adapter-wire edge"
+        if Recovery.isRecoveredFrameBatchWireKernel adapter
+            then requireRecoveryBatchBroker broker (handoffPayloadKind binding)
+            else requireRooted
+                (handoffPayloadKind binding /= ProductionMigrationFrameWire)
+                "a Production migration frame binding requires an exact resource batch"
         requireRooted
             (offerPayload offer == packageBytes)
             "the recovery offer does not carry the exact canonical package"
@@ -2832,7 +2937,7 @@ withVerifiedRecoveryChildPackage verified suppliedRooted use = do
     let binding = verifiedHandoffBinding verified
         packageBytes = verifiedHandoffPayload verified
     requireRooted
-        (handoffPayloadKind binding == RecoveryAdapterWire)
+        (isRecoveryPayloadKind (handoffPayloadKind binding))
         "the authenticated payload is not a recovery child package"
     package <-
         recoveryPackageFailure
@@ -3539,19 +3644,24 @@ registerRecoverableHandoffEdgeWithAdmission allowFailedUp kernel =
                                 fmap (edge <$) (verify session mapKey identity mapVersion relay token)
 
     recoveryOpenIdentity broker input adapter
+        | requestedPayloadKind input `elem` [RecoveredFrameAdapterWire, ProductionMigrationFrameWire] = do
+            requireRecoveredFrameOpen broker input adapter
+            makeIdentity
         | requestedPayloadKind input /= RecoveryAdapterWire = mismatch "recoverable open requires recovery-adapter-wire"
         | brokerVerbName broker /= "down" && brokerVerbName broker /= "destroy" && not (allowFailedUp && brokerVerbName broker == "up") =
             Left (HandoffRecoveryVerbInvalid (brokerVerbName broker))
-        | any Text.null [requestedSpecDigest input, requestedPlanRevision input, requestedParentFrame input, requestedChildFrame input] =
-            mismatch "the recoverable-open binding input contains an empty coordinate"
-        | requestedPhase input /= "teardown" = mismatch "recoverable open requires teardown"
-        | ByteString.null adapter = mismatch "the recovery adapter wire is empty"
-        | requestedChildConfigDigest input /= childConfigDigest adapter =
-            mismatch "the recovery adapter digest differs from the binding input"
-        | fromIntegral (ByteString.length identity) > maxWireBytes =
-            Left (HandoffWireTooLarge (fromIntegral (ByteString.length identity)) maxWireBytes)
-        | otherwise = Right identity
+        | otherwise = makeIdentity
       where
+        makeIdentity
+            | any Text.null [requestedSpecDigest input, requestedPlanRevision input, requestedParentFrame input, requestedChildFrame input] =
+                mismatch "the recoverable-open binding input contains an empty coordinate"
+            | requestedPhase input /= "teardown" = mismatch "recoverable open requires teardown"
+            | ByteString.null adapter = mismatch "the recovery adapter wire is empty"
+            | requestedChildConfigDigest input /= childConfigDigest adapter =
+                mismatch "the recovery adapter digest differs from the binding input"
+            | fromIntegral (ByteString.length identity) > maxWireBytes =
+                Left (HandoffWireTooLarge (fromIntegral (ByteString.length identity)) maxWireBytes)
+            | otherwise = Right identity
         identity =
             ByteString.concat
                 [ frameWire "hostbootstrap/recovery-open-map"
@@ -3566,6 +3676,18 @@ registerRecoverableHandoffEdgeWithAdmission allowFailedUp kernel =
                 , frameWire adapter
                 ]
         mismatch = Left . HandoffBindingMismatch
+
+    requireRecoveredFrameOpen broker input raw = do
+        requireRecoveryBatchBroker broker (requestedPayloadKind input)
+        either (Left . HandoffBindingMismatch) Right $ do
+            package <- Recovery.recoveryChildPackageFromWireKernel raw
+            Recovery.withRecoveryChildPackageKernel package $ \startup descriptor -> do
+                Recovery.RecoveredFrameAdapters set frame _ <- Recovery.readRecoveredFrameAdaptersKernel descriptor
+                work <- Recovery.readRecoveredFrameWorkKernel startup
+                if (frame, Recovery.recoveredWorkFrame work, Recovery.recoveredWorkSetDigest work, Recovery.recoveredWorkSpec work)
+                    == (requestedChildFrame input, frame, set, requestedSpecDigest input)
+                    then Right ()
+                    else Left "the recovered resource batch does not match its opening coordinates"
 
     select session key broker input identity = do
         observed <- readProtectedRecord session key
@@ -3641,13 +3763,22 @@ registerRecoverableHandoffEdgeWithAdmission allowFailedUp kernel =
                         | protectedRecordBytes record == plannedEdgeRecord binding
                         , recordVersionWord (protectedRecordVersion record) == 1 ->
                             pure (Right selected)
-                        | "granted:" `ByteString.isPrefixOf` protectedRecordBytes record ->
+                        | "granted:" `ByteString.isPrefixOf` protectedRecordBytes record
+                        , requestedPayloadKind input == RecoveryAdapterWire ->
+                            rotate session mapKey broker input identity mapVersion
+                        | requestedPayloadKind input == ProductionMigrationFrameWire
+                        , recordVersionWord (protectedRecordVersion record) == 2
+                        , Just digest <- ByteString.stripPrefix "granted:" (protectedRecordBytes record)
+                        , ByteString.length digest == 64
+                        , ByteString.all isLowerHexByte digest ->
                             rotate session mapKey broker input identity mapVersion
                         | otherwise -> pure tokenConflict
                     Right Nothing ->
                         fmap (selected <$) (writeExact session key (plannedEdgeRecord binding) tokenConflict)
       where
         binding = relayBinding relay
+
+    isLowerHexByte byte = (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102)
 
     rotate session mapKey broker input identity mapVersion = do
         token <- freshHandoffToken
@@ -4256,7 +4387,7 @@ withVerifiedRecoveryHandoff ::
     ) ->
     Either HandoffError result
 withVerifiedRecoveryHandoff verb projection grant handoff use
-    | handoffPayloadKind binding /= RecoveryAdapterWire =
+    | not (isRecoveryPayloadKind (handoffPayloadKind binding)) =
         Left (HandoffBindingMismatch "the authenticated payload is not a recovery adapter wire")
     | handoffVerb binding /= projectVerbName verb =
         Left (HandoffBindingMismatch "the recovery handoff does not authorize the requested verb")

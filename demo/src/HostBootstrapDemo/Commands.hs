@@ -348,12 +348,12 @@ import HostBootstrap.Lima (LimaVM (..))
 import HostBootstrap.Network (
     Exposure,
     NetworkError,
-    NetworkScope (ClusterOnly, HostLocal),
+    NetworkScope (ClusterOnly),
     clusterOnlyEndpoint,
     endpointAuthority,
     exposureEndpoint,
-    hostLocalClient,
-    resolvedHostExposure,
+    networkClientForEndpoint,
+    resolvedLocalExposure,
  )
 import HostBootstrap.Ownership.Shipped (
     ShippedAct (ShipGiveBackSymbolicLink),
@@ -428,7 +428,12 @@ import HostBootstrap.Reconcile (
     withNodeObservedResource,
     withNodeResourceOfKind,
  )
-import HostBootstrap.Registry (RegistryAuth, discoverHostRegistryAuth, dockerAuthStdinWrapper, registryConfigPayload)
+import HostBootstrap.Registry (
+    RegistryAuth,
+    RegistryDockerOperation (RegistryDockerBuild, RegistryDockerPull),
+    discoverHostRegistryAuth,
+    registryDockerInVM,
+ )
 import HostBootstrap.RegistryPlan (
     BlobProbe (BlobHeadProbe),
     ReadyBlobRoute,
@@ -1728,18 +1733,17 @@ host-local client genuinely cannot resolve @object-store.default.svc@. So
 'hostServedRegistryPlan' can only produce 'ProxyBlobs' — proxying is selected by
 construction, not by remembering to set a flag.
 
-The rendered @storage@ stanza therefore disables redirects: a blob response
-cannot send the host-local client to @object-store.default.svc:9000@, which exists only
-in the cluster domain.
+The rendered @storage@ stanza disables redirects. The registry proxies requests
+from the inspecting frame to @object-store.default.svc:9000@ inside the cluster.
 -}
-demoRegistryPlan :: ResolvedExposure lifecycleScope planId clusterId service -> RegistryPlan 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service
-demoRegistryPlan = registryPlanFromExposure . resolvedHostExposure
+demoRegistryPlan :: ResolvedExposure network lifecycleScope planId clusterId service -> RegistryPlan network 'ClusterOnly lifecycleScope planId clusterId service
+demoRegistryPlan = registryPlanFromExposure . resolvedLocalExposure
 
-registryPlanFromExposure :: Exposure 'HostLocal lifecycleScope planId clusterId service -> RegistryPlan 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service
+registryPlanFromExposure :: Exposure network lifecycleScope planId clusterId service -> RegistryPlan network 'ClusterOnly lifecycleScope planId clusterId service
 registryPlanFromExposure exposure =
     builtInPlan "demo registry plan" $ do
         store <- first RegistryNetworkError (clusterOnlyEndpoint "object-store.default.svc:9000")
-        first RegistryPlanFailure (hostServedRegistryPlan hostLocalClient exposure store 1)
+        first RegistryPlanFailure (hostServedRegistryPlan (networkClientForEndpoint (exposureEndpoint exposure)) exposure store 1)
 
 -- | Construction failures for the demo's own plan assembly.
 data DemoRegistryPlanError
@@ -1786,7 +1790,7 @@ ConfigMap-mounted file declaring only @s3@; the two secret keys are merged in
 separately by env @secretKeyRef@ (env-over-config into this same @storage.s3@ map),
 which adds credentials without introducing a second driver.
 -}
-registryConfigYaml :: RegistryPlan 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service -> [String]
+registryConfigYaml :: RegistryPlan network 'ClusterOnly lifecycleScope planId clusterId service -> [String]
 registryConfigYaml plan =
     [ "version: 0.1"
     , "storage:"
@@ -1814,7 +1818,7 @@ loopback exposure is insecure-by-default in Docker, so @push-image@ needs no
 ('registryConfigYaml') mounted over the image's default @config.yml@; only the two
 S3 secrets come from the @object-store-credentials@ Secret via env.
 -}
-registryManifest :: RegistryPlan 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service -> String
+registryManifest :: RegistryPlan network 'ClusterOnly lifecycleScope planId clusterId service -> String
 registryManifest plan =
     unlines $
         [ "apiVersion: v1"
@@ -2265,10 +2269,10 @@ process is not a working delivery path.
 awaitBlobRoute ::
     ProjectConfig configScope ->
     StepExecution scope planId ->
-    RegistryPlan 'HostLocal 'ClusterOnly lifecycleScope routePlanId clusterId service ->
+    RegistryPlan network 'ClusterOnly lifecycleScope routePlanId clusterId service ->
     ObservedReady RegistryServing ->
     HostConfig ->
-    IO (ReadyBlobRoute 'HostLocal 'ClusterOnly lifecycleScope routePlanId clusterId service)
+    IO (ReadyBlobRoute network 'ClusterOnly lifecycleScope routePlanId clusterId service)
 awaitBlobRoute stepCfg execution plan _serving cfg = do
     let endpoint = registryEndpoint plan
         base = "http://" ++ endpoint ++ "/v2/" ++ canaryBlobRepository ++ "/blobs/"
@@ -2420,8 +2424,8 @@ push cannot be attempted for a registry whose blob delivery has not been proved 
 from this client, or for a replacement plan the route was not settled for.
 -}
 pushImageBlob ::
-    RegistryPlan 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service ->
-    ReadyBlobRoute 'HostLocal 'ClusterOnly lifecycleScope planId clusterId service ->
+    RegistryPlan network 'ClusterOnly lifecycleScope planId clusterId service ->
+    ReadyBlobRoute network 'ClusterOnly lifecycleScope planId clusterId service ->
     HostConfig ->
     FilePath ->
     String ->
@@ -2747,10 +2751,10 @@ withDemoServiceExposure ::
     StepExecution scope planId ->
     T.Text ->
     T.Text ->
-    (forall clusterId service. Exposure 'HostLocal scope planId clusterId service -> IO result) ->
+    (forall network clusterId service. Exposure network scope planId clusterId service -> IO result) ->
     IO result
 withDemoServiceExposure projectCfg execution noncePrefix service consume =
-    withDemoResolvedExposure projectCfg execution noncePrefix service (consume . resolvedHostExposure)
+    withDemoResolvedExposure projectCfg execution noncePrefix service (consume . resolvedLocalExposure)
 
 {- | Run the backend's relay inspection and hand the exact 'ResolvedExposure' to the
 consumer. Every call inspects afresh, so a probe can be observed against the relay
@@ -2761,7 +2765,7 @@ withDemoResolvedExposure ::
     StepExecution scope planId ->
     T.Text ->
     T.Text ->
-    (forall clusterId service. ResolvedExposure scope planId clusterId service -> IO result) ->
+    (forall network clusterId service. ResolvedExposure network scope planId clusterId service -> IO result) ->
     IO result
 withDemoResolvedExposure projectCfg execution noncePrefix service consume = do
     gate <- stepExecutionPreparedGate execution >>= maybe (die (T.unpack noncePrefix ++ ": the exact cluster dependency gate is absent")) pure
@@ -4790,16 +4794,24 @@ observation so it is sequenced after 'waitDockerReady' observed the in-VM daemon
 (a non-authorizing observation, not a plan-indexed proof). An authenticated host Docker Hub
 login is forwarded on @stdin@; otherwise the base pulls anonymously.
 -}
-buildProjectImage :: ObservedReady DockerDaemon -> HostConfig -> SubstrateProvider -> Maybe RegistryAuth -> String -> IO ()
-buildProjectImage _dockerReady cfg provider mAuth buildImageScript =
-    case mAuth of
-        Just auth -> do
-            putStrLn "pristine-bootstrap: build #3 — the project container FROM the base (authenticating the pull with the forwarded Docker Hub credential)"
-            runBuildImageReporting cfg provider (dockerAuthStdinWrapper buildImageScript) (T.unpack (registryConfigPayload auth))
-        Nothing -> do
-            putStrLn "pristine-bootstrap: no host Docker Hub login found — build #3 pulls the base anonymously (Docker Hub rate limits may apply). Run `docker login` on the host (the standalone Docker CLI writes an inline token) for an authenticated, forwarded pull."
-            putStrLn "pristine-bootstrap: build #3 — the project container FROM the pulled base (repo-root context, L0-direct; anonymous pull)"
-            runBuildImageReporting cfg provider buildImageScript ""
+buildProjectImage :: ObservedReady DockerDaemon -> HostConfig -> SubstrateProvider -> Maybe RegistryAuth -> [String] -> IO ()
+buildProjectImage _dockerReady cfg provider auth arguments = do
+    case auth of
+        Just _ ->
+            putStrLn "pristine-bootstrap: build #3 — the project container FROM the base (authenticating with the forwarded Docker Hub credential)"
+        Nothing ->
+            putStrLn "pristine-bootstrap: build #3 — the project container FROM the base (anonymous pull)"
+    self <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
+    result <- registryDockerInVM cfg auth self (providerLiftContext provider) (RegistryDockerBuild arguments)
+    case result of
+        Right (ExitSuccess, out, _) -> unless (null out) (putStr out)
+        Right (ExitFailure code, out, diagnostic) -> do
+            putStrLn ("pristine-bootstrap: build #3 FAILED (exit " ++ show code ++ "). Captured build output follows.")
+            unless (null out) (putStr out)
+            unless (null diagnostic) (putStr diagnostic)
+            hFlush stdout
+            die ("pristine-bootstrap: build #3 (project container) failed (exit " ++ show code ++ ")")
+        Left refusal -> die ("pristine-bootstrap: build #3 could not run: " ++ refusal)
 
 exportedProjectImageProbe :: String
 exportedProjectImageProbe =
@@ -4856,32 +4868,6 @@ verifyDirectProjectImage :: HostConfig -> IO ()
 verifyDirectProjectImage cfg = do
     runOrDie cfg Docker ["run", "--rm", "--entrypoint", "/bin/sh", demoProjectImage, "-ec", exportedProjectImageProbe]
     runOrDie cfg Docker ["run", "--rm", demoProjectImage, "--help"]
-
-{- | Run the in-VM build #3 (project container) and, on failure, STREAM the captured
-build output to the metal binary's line-buffered stdout before dying. Build #3's
-@docker build@ output would otherwise be swallowed: 'runOrDieStdin' surfaces it via a
-@die@ to stderr, but the recursive @project up@ handoff + 'applyChain'\'s
-best-effort-teardown exception handler + the harness's per-variant failure handling
-unwind that stderr before it reaches the run log, leaving a bare "chain failed" with no
-cause. Printing the captured output on stdout (line-buffered, flushed) makes a build #3
-failure (base pull, the in-Dockerfile @check-code@ gate, or the web build) diagnosable
-in the run log (§ C).
--}
-runBuildImageReporting :: HostConfig -> SubstrateProvider -> String -> String -> IO ()
-runBuildImageReporting cfg provider script input =
-    case demoGuestShellArgs provider ["bash", "-lc", script] of
-        Left refusal -> die ("runInDemoVM: guest build route is unsupported: " ++ show refusal)
-        Right (tool, args) -> do
-            result <- runToolWithStdin cfg tool args input
-            case result of
-                Right (ExitSuccess, out, _) -> unless (null out) (putStr out)
-                Right (ExitFailure n, out, err) -> do
-                    putStrLn ("pristine-bootstrap: build #3 FAILED (exit " ++ show n ++ "); captured build output follows:")
-                    unless (null out) (putStr out)
-                    unless (null err) (putStr err)
-                    hFlush stdout
-                    die ("pristine-bootstrap: build #3 (project container) failed (exit " ++ show n ++ ")")
-                Left e -> die ("pristine-bootstrap: build #3 could not run: " ++ e)
 
 vmRepoRoot :: FilePath
 vmRepoRoot = "/root/hostbootstrap"
@@ -5707,14 +5693,9 @@ resolvePublishedBaseInVM ::
     String ->
     IO String
 resolvePublishedBaseInVM cfg provider mAuth tag = do
-    let pull = dockerCommand ["pull", tag]
-        (script, input) = case mAuth of
-            Nothing -> (pull, "")
-            Just auth -> (dockerAuthStdinWrapper pull, T.unpack (registryConfigPayload auth))
-        attempts = if providerKind provider == ProviderWsl2 then (3 :: Int) else 1
-    case demoGuestShellArgs provider ["bash", "-lc", script] of
-        Left refusal -> die ("published-base pull: guest route is unsupported: " ++ show refusal)
-        Right (tool, args) -> pullWithRetry attempts tool args input
+    self <- currentSelfRef (InVMSelfPath "/usr/local/bin/hostbootstrap-demo")
+    let attempts = if providerKind provider == ProviderWsl2 then (3 :: Int) else 1
+    pullWithRetry attempts (registryDockerInVM cfg mAuth self (providerLiftContext provider) (RegistryDockerPull tag))
     observed <-
         captureInVMStdout
             cfg
@@ -5726,8 +5707,8 @@ resolvePublishedBaseInVM cfg provider mAuth tag = do
     let digest = drop 1 (dropWhile (/= '@') repositoryDigest)
     either die pure (pinnedBaseReference tag digest)
   where
-    pullWithRetry remaining tool args input = do
-        result <- runToolWithStdin cfg tool args input
+    pullWithRetry remaining pull = do
+        result <- pull
         case result of
             Right (ExitSuccess, out, _) -> unless (null out) (putStr out)
             Right (ExitFailure n, out, err) -> do
@@ -5736,7 +5717,7 @@ resolvePublishedBaseInVM cfg provider mAuth tag = do
                 unless (null err) (putStr err)
                 hFlush stdout
                 if remaining > 1
-                    then pullWithRetry (remaining - 1) tool args input
+                    then pullWithRetry (remaining - 1) pull
                     else die ("published-base pull failed (exit " ++ show n ++ ")")
             Left e -> die ("published-base pull could not run: " ++ e)
 
@@ -5913,13 +5894,11 @@ runVmBootstrap stepCfg _execution = demoConfigContext stepCfg Context.HostOrches
     cwd <- getCurrentDirectory
     withAuthenticatedVmBuildSecrets parentCfg cfg provider (repoRootOfProjectRoot cwd) $ \guestBuildContext secretArgs -> do
         let buildAndCheck remaining base = do
-                let baseArgs = dockerBuildArgsWithVerificationKey repoRootCfg base verificationKeyHex activationVerificationKeyHex
-                    buildImageScript =
-                        "cd "
-                            ++ shellQuoteArg guestBuildContext
-                            ++ " && "
-                            ++ dockerCommand (init baseArgs <> ["--no-cache"] <> secretArgs <> [last baseArgs])
-                buildProjectImage dockerReady cfg provider mAuth buildImageScript
+                let remoteConfig =
+                        repoRootCfg{dockerfile = T.pack (guestBuildContext Posix.</> T.unpack (dockerfile repoRootCfg))}
+                    baseArgs = dockerBuildArgsWithVerificationKey remoteConfig base verificationKeyHex activationVerificationKeyHex
+                    buildArguments = drop 1 (init baseArgs) <> ["--no-cache"] <> secretArgs <> [guestBuildContext]
+                buildProjectImage dockerReady cfg provider mAuth buildArguments
                 when (providerKind provider == ProviderWsl2) $ do
                     archive <- probeVmProjectImageArchive cfg provider
                     case archive of

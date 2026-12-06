@@ -1,14 +1,14 @@
 # Phase 21 — Composition and network algebra
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 16 (cluster lifecycle, budgets, and cordoning), Phase 17 (the recursive lifecycle
 command)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
 **Gate kind**: self-verifying
-**Gate evidence**: 2026-09-13 ; x86_64 Ubuntu 24.04.4 LTS, Linux 7.0.0-28-generic, GHC 9.12.4,
-Cabal 3.16.1.0 ; `cabal test all --ghc-options=-Werror --test-show-details=direct
---test-options=--hide-successes` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-06 ; x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4,
+Cabal 3.16.1.0 ; `cabal test all -j2 --test-show-details=direct --test-log=/dev/null
+--test-machine-log=/dev/null --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
 
 > **Purpose**: Supply the scope-indexed endpoint and reachability algebra, the proof-gated blob delivery it
 > enables, and the opaque role phase machine a long-running workload is driven by.
@@ -400,9 +400,9 @@ Routing the runtime dependency package through the shared producer needed the
 `Port` a test sees through that library identical to the one it sees through
 `HostBootstrap.Network`.
 
-### Sprint 21.6: One fenced admission path [Active]
+### Sprint 21.6: One fenced admission path [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`,
 `core/hostbootstrap-core/test/RoleLifecycleSpec.hs`
 **Substrates**: linux-cpu
@@ -448,99 +448,168 @@ asserts that a second run of a completed activation is refused rather than re-ru
 store entry, so the spec helpers run it after the admission entry closes. `RoleLifecycleSpec` 55/55 and
 `ActivationSpec` pass; the sprint's closing gate has not been run.
 
+On 2026-12-06 UTC, the staged role fixtures rendered the real narrowed wire and decoded it through
+the finalized service registry. The tests use the existing package-private specification reindex and
+stable registered service names. Punctuation outside the service grammar remains covered at the
+protected lease-key boundary. The focused admission and activation suites are checking the single
+request-indexed consume and reopen paths. The focused build passed all 146 role and activation cases,
+including ten request mismatches that leave the exact admission row unchanged.
+
+The landed fixture renders a genuine narrowed role wire, reindexes the finalized registry,
+and decodes the selected program with the same entry the service runtime uses. The
+focused run covers the five request coordinates against both entries, matching and
+conflicting persisted rows, a read failure, reservation recovery, competing cursors,
+and cross-store refusal. The two unindexed entries have been removed.
+
+The complete core suite passed all 5,964 tests on 2026-12-06.
+
 #### Remaining Work
 
+None.
 
-2026-12-02 finding: a `ValidatedServiceRequest` cannot be built in `RoleLifecycleSpec`. `HostBootstrap.Config.Fields.Internal`
-is a hidden module and `Fields` exports the type abstractly, so every request must come from the real decode path
-(`withDecodedServiceProgram` over a registry reindexed to the activation's specification digest through
-`withRecoverySpecReindexKernel`, as `runInstalledServiceProgram` does). The spec's activation fixtures
-(`baseManifestInput` and the three other manifest builders) must therefore carry the registry's real specification
-digest, selected service, and frame before any case can call the request-indexed entries. That fixture change is the
-first step of this sprint, ahead of deleting `withRuntimeRolePlan` and `resumeRuntimeRolePlanOpen`, and exceeds a
-session on its own; the twenty call sites and the ten guard cases follow from it.
-- `RoleLifecycle.hs`: delete `withRuntimeRolePlan` and `resumeRuntimeRolePlanOpen` and factor the shared
-  consume and reopen cores. Every `RoleLifecycleSpec` case that calls them calls the request-indexed entry
-  instead, with a `ValidatedServiceRequest` obtained through the activation decode path `ActivationSpec`
-  uses.
-- `RoleLifecycleSpec`: ten `RoleActivationRequestMismatch` cases, one per guard (config digest, spec digest,
-  selected service, frame, leaf context kind) on each of the two entries. Each request differs from the
-  activation in exactly one coordinate. Each case asserts the guard's own message and that the admission row
-  still reads `reserved <digest>` (consume entry) or `consumed <digest>` (reopen entry).
-- `RoleLifecycleSpec`: reserve once to learn the key, then compare-and-swap the row, at the version
-  `readProtectedRecord` reports, to `reserved <foreign digest>` and in a second case to
-  `consumed <foreign digest>`. Each asserts `RoleAdmissionRecoveryRequired key persisted` and unchanged record
-  bytes. A third case replaces the row's record file with a directory and asserts `RoleAdmissionUnknown`.
-- `RoleLifecycleSpec`: the lost-reservation case captures both keys, asserts that they are equal, and consumes
-  the rehydrated reservation to `Right`. The cross-store case asserts that `readProtectedRecord` on the
-  admission key in `other` returns `Right Nothing` after the refused attempt, before the legitimate admission
-  reserves afresh.
+### Sprint 21.7: Retain the inspecting frame in the execution package [Done]
 
-### Sprint 21.7: A local exposure's scope and identity come from its inspection [Planned]
-
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Network.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`,
-`core/hostbootstrap-core/hostbootstrap-core.cabal`,
-`core/hostbootstrap-core/test/RegistryPlanSpec.hs`, `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`, `demo/src/HostBootstrapDemo/Commands.hs`
-**Production modules**: one new leaf module owning `NetworkScope` and `ScopeName`; the changed modules are
-`HostBootstrap.Network`, `HostBootstrap.Cluster.Backend`, and `HostBootstrap.RegistryPlan` (3 changed; cap 3).
+**Status**: Done
+**Implementation**:
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Chain.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
-A local exposure's network index is the scope its relay listens in, and its runtime identity crosses the
-exposure boundary as typed coordinates. Today `resolvedHostExposure` and `resolvedVmExposure` stamp the same
-loopback `ResolvedExposure` with whichever scope the caller picks. The relay, generation, and operation also
-leave as an anonymous `(Text, Word64, Text)` whose two `Text` coordinates can be transposed silently.
+Give an executing node the context of the matching frame in its admitted configuration.
 
 #### Deliverables
 
-- `NetworkScope` and `ScopeName` live in a leaf private library below `Cluster.Backend`, re-exported by
-  `HostBootstrap.Network`, the way `HostBootstrap.Network.Port` is.
-- `ResolvedExposure` carries a `network` index fixed where the relay inspection mints it, from the
-  `ScopeName` of the frame the inspection runs in. One projection,
-  `resolvedLocalExposure :: ResolvedExposure network lifecycleScope planId clusterId service -> Exposure network
-  lifecycleScope planId clusterId service`, is the only way to build a local exposure.
-- The runtime identity is a record of the newtypes `RelayIdentity`, `ClusterGeneration`, and
-  `OwnershipOperation`. `Cluster.Backend`, `exposureRuntimeIdentity`, and `observedRuntimeIdentity` share
-  the record.
-- The `HostBootstrap.Network` module Haddock and the `Endpoint` Haddock state each producer's guarantee:
-  `clusterOnlyEndpoint` validates authority text, and a local endpoint is projected from an inspected
-  loopback exposure in the inspecting frame's scope.
+- Carry the frame context in the execution package. Use it only when the configuration and executing node
+  name the same frame.
+- Keep the reverse executor's descriptive node independent of forward inspection metadata.
 
 #### Validation
 
-Compile-fail fixtures reject a relabelled exposure and a transposed identity coordinate, and the exposure cases
-read the expected scope and identity from the inspection rather than from the exposure under test. The sprint
-closes when the cases below exist and pass under `cabal test all` from `core/` and from `demo/`.
-
-#### Progress
-
-On 2026-11-28 the anonymous `(Text, Word64, Text)` identity was replaced: `Cluster.Backend` defines
-`RelayIdentity`, `ClusterGeneration`, `OwnershipOperation`, and the record `RuntimeIdentity`, re-exported by
-`HostBootstrap.Network`. `Exposure` carries the record, `exposureRuntimeIdentity` and
-`observedRuntimeIdentity` return it, and `RegistryPlanSpec` compares it field by field and varies one field at
-a time. Compile-fail fixture `SwapExposureRelayOperation.hs` is registered and rejects the transposed
-coordinate. The scope-index, leaf-library, and Haddock items below are not started, and the sprint's closing
-gate has not been run.
+The core library compiled with the execution-package frame projection, and the complete
+core suite passed all 5,964 tests on 2026-12-06.
 
 #### Remaining Work
 
-- Add the leaf library `internal/network-scope/HostBootstrap/Network/Scope.hs` with its Cabal stanza, move
-  `NetworkScope`, `ScopeName`, and `scopeNameOf` into it, and re-export them from `HostBootstrap.Network`.
-- `Cluster/Backend.hs`: index `ResolvedExposure` by `network` and set it from the inspecting frame's
-  `ScopeName` where `resolvedExposureFromFields` mints it. `Network.hs`: replace `resolvedHostExposure` and
-  `resolvedVmExposure` with `resolvedLocalExposure`. The worked consumer's two call sites
-  (`demoRegistryPlan` and the `withResolvedExposure` consumer in `demo/src/HostBootstrapDemo/Commands.hs`)
-  call it. Test: compile-fail fixture `RelabelVmExposureAsHost.hs` passes a `ResolvedExposure 'VmLocal …`
-  where an `Exposure 'HostLocal …` is expected, and `CompileFailSpec` expects
-  `Couldn't match type 'VmLocal' with 'HostLocal'`. A `ClusterBackendSpec` case asserts that an inspection
-  run in the host frame yields exposures whose endpoint scope is `HostLocal`.
-- `Network.hs`: rewrite the module and `Endpoint` Haddocks to the guarantee each producer holds.
+None.
+
+### Sprint 21.7a: Carry the frame through cluster admission and the dependency route [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/network_reachability.md`
+
+#### Objective
+
+Carry the admitted inspection frame and the producer's exact runtime commitment into the exposure boundary.
+
+#### Deliverables
+
+- Make the root Up bridge preserve the project configuration dictionary needed by execution projection.
+- Expose the inspecting frame context held by the settled cluster's exact plan or execution package.
+- Give the cluster successor access to the committed backend origin after its dependency admission.
+
+#### Validation
+
+The focused core run exercised direct inspection and the authenticated routed successor.
+The complete 5,964-case core suite passed on 2026-12-06.
+
+#### Remaining Work
+
+None.
+
+### Sprint 21.7b: Index each resolved exposure by its inspection [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Network.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/network_reachability.md`
+
+#### Objective
+
+Give each loopback exposure the scope its relay inspection observed and carry runtime identity across the
+network boundary as typed coordinates.
+
+#### Deliverables
+
+- Derive the local scope from the inspected frame's placement and ancestry.
+- Retain one `ScopeName` for the inspected set. Commit that scope and the complete mapping set to the
+  routed dependency, and verify both before opening a routed exposure.
+- Project an inspected `ResolvedExposure network lifecycleScope planId clusterId service` through the
+  sole local projection, `resolvedLocalExposure`. Keep the earlier leaf `HostBootstrap.Network.Scope`
+  as the shared vocabulary.
+- Keep the relay, cluster generation, and ownership operation in the typed `RuntimeIdentity` record.
+  Blob-route observation checks that a fresh inspection comes from the plan's network scope.
+- Document the authority-text check for `clusterOnlyEndpoint` and the scope retained by an inspected
+  loopback endpoint.
+
+#### Validation
+
+The 232 focused cases passed on 2026-12-06, exercising scope recovery, typed runtime
+identity, and local projection. Sprint 16.111 records both passing cluster gate legs.
+
+#### Remaining Work
+
+None.
+
+### Sprint 21.7c: Consume the inspected network scope in the demo [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
+`core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
+`core/hostbootstrap-core/test/ChainSpec.hs`,
+`core/hostbootstrap-core/test/ClusterReconcileSpec.hs`,
+`core/hostbootstrap-core/test/HandoffSpec.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/ClusterWorkloadSpec.hs`,
+`core/hostbootstrap-core/test/SessionSpec.hs`,
+`core/hostbootstrap-core/test/RegistryPlanSpec.hs`,
+`core/hostbootstrap-core/test/CompileFailSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/compile-fail/CoerceResolvedExposureRoles.hs`,
+`core/hostbootstrap-core/test/compile-fail/RelabelVmExposureAsHost.hs`,
+`demo/test/CommandsSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/network_reachability.md`
+
+#### Objective
+
+Use the inspecting frame's local projection in the worked registry, port exposure, and blob-route cases.
+
+#### Deliverables
+
+- Carry the network index through the demo registry and exposure call sites.
+- Test a host-frame inspection and the independently inspected runtime identity. Reject both a
+  relabelled VM endpoint and a transposed runtime coordinate at compile time.
+
+#### Validation
+
+On 2026-12-06 the 232-case focused core run passed in 671.07 seconds. It exercised direct
+and routed relay inspection, registry-plan observations, role-coercion and VM-to-host
+relabel refusals, and the documentation validator. Four fixture placements all retained
+their expected host-local or VM-local scope. All 205 demo tests passed in 3.13 seconds in
+`cabal test hostbootstrap-demo-test`. The full core and demo workspace runs each reported 14 failures among 5,964 core tests. Three
+reported source contracts still pinned the previous chain constraint, the audited cluster
+plan imports, and the selected test-only decoder import. Eleven adversarial fixtures
+rebuilt execution packages without their new frame context. Those fixtures now retain
+the frame context while changing only their chosen adversarial input. The revised
+signature and narrow imports are pinned. A focused rerun passed all 14 corrected tests
+in 118.88 seconds. The complete `cabal test all` reruns on x86_64 Ubuntu 24.04.5 with GHC 9.12.4 and
+Cabal 3.16.1.0 passed all 5,964 core cases from `core/` in 1,797.10 seconds and
+all 5,964 core cases from `demo/` in 1,802.29 seconds. All 205 demo cases passed
+in 3.73 seconds in the demo workspace rerun.
+
+#### Remaining Work
+
+None.
 
 ### Sprint 21.8: The blob-route observation is minted from an inspection and an answer [Done]
 
@@ -653,115 +722,180 @@ passed 5,780 of 5,780 on 2026-11-30, with `check_code` clean and `test_all` at 3
 
 None.
 
-### Sprint 21.10: Credential forwarding without interpreter text [Planned]
+### Sprint 21.10: Credential forwarding without interpreter text [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Registry.hs`,
+`core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Run.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/CLI.hs`,
 `core/hostbootstrap-core/test/RegistrySpec.hs`, `core/hostbootstrap-core/test/EffectSpec.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+`core/hostbootstrap-core/test/HandoffSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/registry_credentials.md`
 
 #### Objective
 
-§ KK keeps interpreter text inside the guest bootstrap module. `HostBootstrap.Registry` forwards the
-credential with two shell programs: `dockerAuthStdinWrapper`'s `mktemp`/`trap`/`cat` wrapper, and
-`registryAuthLiftPlan`'s `bash -lc "export HOSTBOOTSTRAP_REGISTRY_AUTH=\"$(cat)\"; exec docker …"`. The
-second reaches the container only when the caller's `clExtraArgs` happens to carry
-`-e HOSTBOOTSTRAP_REGISTRY_AUTH`, and it consumes the stdin a config-delivering container layer needs. This
-sprint makes forwarding a typed operation of the binary.
+Replace the two Registry shell wrappers with a typed Docker operation of the project's
+installed binary. Keep the shared runner responsible for launching and capturing Docker.
 
 #### Deliverables
 
-- `HostBootstrap.Registry` carries no shell text; `dockerAuthStdinWrapper` and the provider shell script do
-  not exist.
-- In a frame where the project binary is established, the provider-frame step of an authenticated lift is
-  the binary's own typed operation, lifted through `foldLeaf`. The binary reads the payload from stdin, makes
-  it visible as `HOSTBOOTSTRAP_REGISTRY_AUTH` to its Docker child only, and launches the container leaf
-  through the one runner.
-- A forwarding needed before the binary is established in a frame is a step of the guest bootstrap
-  vocabulary, not Registry text.
-- The authenticated plan adds `-e HOSTBOOTSTRAP_REGISTRY_AUTH` to the container invocation itself. A
-  container layer that takes its config over stdin (`clConfigDelivery = Just _`) has no authenticated plan.
-- An in-VM `docker build` or `docker pull` that needs the credential uses the same typed operation.
-- `Registry.hs` carries no interpreter token, and the `RegistrySpec` source guard fails if one returns to the
-  module.
+- Fold the container argv and the installed provider binary through the ordinary `foldLeaf`
+  boundary. The authenticated container invocation adds `-e HOSTBOOTSTRAP_REGISTRY_AUTH`.
+- Read the credential on standard input. Give the Docker child a temporary configuration
+  for builds and pulls or the forwarded variable for a container run.
+- Preserve the anonymous lift, and decline an authenticated plan for config-delivering layers.
+- Keep interpreter text out of `Registry.hs` with a source guard.
 
 #### Validation
 
-`RegistrySpec` pins the authenticated plan's exact argv per provider, with no interpreter token, and a source
-guard keeps shell text out of `Registry.hs`. The sprint closes when the cases below exist and pass under
-`cabal test all` from `core/` and from `demo/`.
+On 2026-12-06 the core library compiled and 227 focused Registry, Effect, and CLI cases
+passed in 55.96 seconds. They include exact provider dispatches, a real Docker fixture subprocess
+for the run and pull entries, and the child-only environment. The complete core and demo
+workspace runs recorded in Sprint 21.11b passed.
 
 #### Remaining Work
 
-- `Registry.hs`: delete `dockerAuthStdinWrapper` and the `bash -lc` script in `registryAuthLiftPlan`, and
-  the module header names the typed operation as the `stdin` forwarding channel. `registryAuthLiftPlan` lifts the self binary's credential-forwarding entry with the container's
-  `foldLeaf`-rendered Docker argv plus `-e HOSTBOOTSTRAP_REGISTRY_AUTH`, and returns `Nothing` for a
-  container layer with `clConfigDelivery = Just _`. Test: `RegistrySpec` exact-argv cases for Incus, Lima,
-  and WSL2 name the self binary and contain none of `bash`, `sh`, `-c`, or `-lc`. A container layer with
-  `clExtraArgs = []` still yields `-e HOSTBOOTSTRAP_REGISTRY_AUTH` in the Docker argv. A config-delivering
-  container layer yields `Nothing`.
-- `demo/src/HostBootstrapDemo/Commands.hs`: `buildProjectImage` and `resolvePublishedBaseInVM` forward the
-  credential through the typed operation instead of `dockerAuthStdinWrapper`.
-- `RegistrySpec`: the anonymous-lift case compares `liftSubcommandWithAuth cfg Nothing` with
-  `liftSubcommand` on `inContainer authContainer (inVM (IncusVM "incus-vm" "image") emptyVMStack)`, a
-  context that has an authenticated plan. The comparison is of described dispatches, not two tool-resolution
-  failures. The no-secret substring checks on functions that never receive the credential are removed; the
-  remaining checks are exact golden comparisons.
-- `RegistrySpec` source guard: `Registry.hs` contains none of `"bash"`, `"-lc"`, `mktemp`, or `trap`.
+None.
 
-### Sprint 21.11: The project container receives the forwarded credential [Planned]
+### Sprint 21.10a: Build and pull through the installed provider binary [Done]
 
-**Status**: Planned
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Ensure.hs`, `demo/test/CommandsSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/registry_credentials.md`
+
+#### Objective
+
+Use the typed Registry operation for the demo's VM build and published-base pull.
+
+#### Deliverables
+
+- Call the installed provider binary for authenticated builds and pulls. These operations run
+  after the guest bootstrap has established the binary.
+- Supply the build directory and Dockerfile as explicit guest paths. Keep the pinned base
+  identity, build arguments, and WSL2 retry policy.
+- Describe any future forwarding before the binary is established with the guest bootstrap vocabulary.
+
+#### Validation
+
+On 2026-12-06 all 205 demo cases passed in 3.31 seconds. The VM build case pins the typed
+Docker operation, the guest Dockerfile, and the transferred context. The complete demo workspace
+run recorded in Sprint 21.11b passed with the core credential cases.
+
+#### Remaining Work
+
+None.
+
+### Sprint 21.11: Admit the credential channel in the lifecycle route [Done]
+
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Registry.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process/Route.hs`,
-`core/hostbootstrap-core/test/RegistrySpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
-`demo/app/Main.hs`
+`core/hostbootstrap-core/src/HostBootstrap/CLI.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/registry_credentials.md`
 
 #### Objective
 
-The project container's nested pulls authenticate whenever the outer host holds a Docker Hub login. The
-admitted container route, `admittedContainer` in `HostBootstrap.Handoff.Process.Route` (built by the
-recursive-lifecycle phase), adds `-e HOSTBOOTSTRAP_REGISTRY_AUTH` with the name only. Docker fills a
-name-only `-e` from the launching client's own environment, and no production frame sets the variable:
-`liftSubcommandWithAuth`, the only code that exports a value, is called only by `RegistrySpec`. The
-in-container `deploy-kind` node-image pull and the in-container `docker run` probes therefore pull
-anonymously, and the route names a variable that never carries anything. This sprint owns the credential
-policy across that route; the route's other arguments stay the recursive-lifecycle phase's.
+Carry the host's forwarded Docker Hub credential across the admitted forward route to
+the project container.
 
 #### Deliverables
 
-- The credential the outer host discovers crosses each lifecycle edge down to the project container on a
-  channel the edge owns, never in argv and never in Dhall.
-- The admitted container launch names `HOSTBOOTSTRAP_REGISTRY_AUTH` only when its frame holds a forwarded
-  credential, and then hands the value to the Docker child alone through Sprint 21.10's typed forwarding
-  operation. With no credential the launch carries no registry-auth argument.
-- The container-frame binary consumes the value once through `withForwardedRegistryAuth`, as every
-  ordinary demo command already does on entry.
+- Select a bounded credential prelude on the private provider pipe or the child-only
+  Docker environment on the immediate container launch.
+- Add the registry variable name to Docker argv only when the launch carries a credential.
+  Keep payload bytes out of argv, project configuration, and the lifecycle journal.
+- Consume the provider prelude before the normal exchange. The container entry consumes
+  its forwarded variable once through `withForwardedRegistryAuth`.
 
 #### Validation
 
-Route cases pin the admitted container argv with and without a credential, and an end-to-end case reads the
-payload back in the container frame's launch environment. The sprint closes when the cases below exist and
-pass under `cabal test all` from `core/` and from `demo/`.
+The integrated core library compiled with both credential channels. The focused run
+on 2026-12-06 passed all 309 cases, including the exact authenticated and anonymous
+route vectors. The complete core and demo workspace runs recorded in Sprint 21.11b passed.
 
 #### Remaining Work
 
-- `Handoff/Process/Route.hs`: `admittedContainer` adds `-e HOSTBOOTSTRAP_REGISTRY_AUTH` only for a launch that
-  carries a forwarded credential, and that launch supplies the payload to the Docker child through the
-  typed forwarding operation. Test: `ProjectPlanSpec` exact-argv cases for the admitted container route. With
-  no credential the argv contains no `HOSTBOOTSTRAP_REGISTRY_AUTH`; with one it contains
-  `-e HOSTBOOTSTRAP_REGISTRY_AUTH`, the Docker child's environment holds the payload bytes, and no argv element
-  contains them. The source-fragment case that lists `"HOSTBOOTSTRAP_REGISTRY_AUTH"` in the route's fixed
-  argument list asserts the conditional form instead.
-- `Registry.hs` and the lifecycle edge: the host's discovered credential travels with each lifecycle
-  crossing to the frame that launches the project container. Test: a `RegistrySpec` case drives a
-  `[provider, container]` route from a fixture `DOCKER_CONFIG` and asserts that the container launch's
-  Docker child environment holds the payload, and a second case with no host login asserts the launch is
-  byte-identical to the anonymous route.
+None.
+
+### Sprint 21.11a: Forward the outer host login on each admitted edge [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/registry_credentials.md`
+
+#### Objective
+
+Discover the credential at the outer launch and pass that exact typed value through
+the storeless provider frame to its next forward descent.
+
+#### Deliverables
+
+- Use the existing lifecycle process owner for both transports. A VM receives its
+  credential over its private child pipe. A container receives it from its Docker child.
+- Preserve anonymous launches and the existing reverse protocol.
+
+#### Validation
+
+The integrated 309-case run passed in 162.14 seconds on 2026-12-06. Its forward process
+and recursive lifecycle cases verified admission, the child environment, and teardown.
+The complete runs in Sprint 21.11b also passed the forward and reverse process suites.
+
+#### Remaining Work
+
+None.
+
+### Sprint 21.11b: Verify both credential routes through the project container [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/RegistrySpec.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
+`core/hostbootstrap-core/test/HandoffSpec.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/Spec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/registry_credentials.md`
+
+#### Objective
+
+Exercise the installed root, provider, and project container binaries over the actual
+private handoff pipes with a fixture login and without one.
+
+#### Deliverables
+
+- Compare exact argv at both crossings. Read the projected fixture credential from the
+  container's launch environment and verify the anonymous launch has no credential.
+- Use a private fixture Docker config for both cases. Keep existing process guards
+  pinned to the admitted route and its one process owner.
+
+#### Validation
+
+On 2026-12-06 both end-to-end cases passed in 1.59 seconds with the installed fixture
+binaries. A buffered prelude reader previously left offer bytes in the Handle's buffer
+before the private receiver duplicated standard input. The provider now reads exactly
+the prelude from the descriptor. The authenticated case proves that the fixture credential
+crosses both edges, and the anonymous case pins the launch without a credential. The
+first complete core run found one failure among 5,965 cases. The Registry Docker fixture
+now uses the shared fixture environment helper. The focused Registry and portability
+rerun passed all 61 tests in 14.73 seconds. On 2026-12-06 the corrected
+`cabal test all` run from `core/` passed all 5,965 tests in 1,956.75 seconds.
+`cabal test all` from `demo/` passed the same 5,965 core tests in 1,974.98 seconds,
+all 205 demo tests, and the provider fixture driver. `poetry run python -m
+hostbootstrap.check_code` passed, and `poetry run python -m hostbootstrap.test_all`
+passed all 384 cases at 100% coverage.
+
+#### Remaining Work
+
+None.
+
 
 ### Sprint 21.12: A route witness names the plan it was settled for [Done]
 
@@ -884,14 +1018,7 @@ None.
 
 ## Remaining Work
 
-- Sprint 21.6: route every consume and reopen through the request-indexed entries (the `opened` fence is
-  done).
-- Sprint 21.7: index `ResolvedExposure` by the inspecting frame's scope and type the runtime identity
-  coordinates.
-- Sprint 21.10: replace Registry's `bash -lc` and `mktemp`/`trap` forwarding with a typed binary operation
-  held by a `RegistrySpec` source guard.
-- Sprint 21.11: deliver the host's credential to the project container's Docker child, and name
-  `HOSTBOOTSTRAP_REGISTRY_AUTH` on the admitted container route only when a value is forwarded.
+None.
 
 ## Documentation Requirements
 

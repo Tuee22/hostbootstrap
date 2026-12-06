@@ -34,13 +34,14 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified Dhall
+import HostBootstrap.Registry (RegistryAuth)
 import HostBootstrap.Activation (activationErrorMessage, activationGrantSignature, activationManifestFromWire)
 import HostBootstrap.Authority (
     InstalledProjectIdentity,
-    ProjectVerb (ProjectUp),
+    ProjectVerb (ProjectDestroy, ProjectUp),
     VerbUp,
  )
-import HostBootstrap.Command.Child.Reverse (recoveryProfileName, reverseDescentBody, reverseObservation, runCoreManagedReverse)
+import HostBootstrap.Command.Child.Reverse (openProductionMigrationBatch, openRecoveredBatch, recoveryProfileName, reverseDescentBody, reverseObservation, runCoreManagedReverse)
 import HostBootstrap.Config.Authority.Internal (mintAuthenticatedHarnessConfigAuthority)
 import HostBootstrap.Config.Class (
     ProjectCfg (cfgContext),
@@ -99,6 +100,7 @@ import HostBootstrap.Handoff.Receiver.Internal (
     withReceivedRecoveryDescent,
  )
 import HostBootstrap.Handoff.Recovery (
+    isRecoveredFrameBatchWireKernel,
     recoveryChildPackageFromWireKernel,
     withRecoveryChildPackageKernel,
  )
@@ -184,7 +186,7 @@ import HostBootstrap.ProjectPlan (
     renderSnapshot,
     stablePlanSnapshotDigest,
     topology,
-    topologyDescentFrom,
+    topologyDescentEdges,
  )
 import HostBootstrap.ProjectPlan.Construct (
     FinalizedProjectSpec,
@@ -194,7 +196,8 @@ import HostBootstrap.ProjectPlan.Construct (
     withHarnessFinalizedProjectSpec,
  )
 import HostBootstrap.ProjectPlan.Frame (CurrentFrame, withCurrentFrame)
-import HostBootstrap.ProjectPlan.Projection.Internal (withImmediateTargetKernel)
+import HostBootstrap.Lifecycle.FrameRole (ChildFrameId (ChildFrameId))
+import HostBootstrap.ProjectPlan.Projection.Internal (withImmediateTargetAtKernel)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot, withCanonicalProjectRoot)
 import HostBootstrap.Reconcile (stepExecutionFor)
 import HostBootstrap.Step (
@@ -239,10 +242,11 @@ lifecycleChildArguments = ["--hostbootstrap-lifecycle-child"]
 -- | Run the Production forward receiver selected by the fixed entry marker.
 runForwardLifecycleChild ::
     (ProjectCfg cfg) =>
+    Maybe RegistryAuth ->
     InstalledProjectIdentity projectId ->
     FinalizedProjectSpec (Production projectId) specDigest cfg ->
     IO ()
-runForwardLifecycleChild project finalized = withTerminationCleanup $ do
+runForwardLifecycleChild credential project finalized = withTerminationCleanup $ do
     executable <- getExecutablePath
     loadedKey <- installedVerificationKey (executable <> ".handoff.pub")
     key <- either (die . handoffErrorMessage) pure loadedKey
@@ -250,9 +254,9 @@ runForwardLifecycleChild project finalized = withTerminationCleanup $ do
         withIsolatedReceivedHandoffEdge
             project
             key
-            (runProduction key finalized)
+            (runProduction credential key finalized)
             (runProductionRecovery key finalized)
-            (runHarness key finalized)
+            (runHarness credential key finalized)
             (runHarnessRecovery key finalized)
     either (die . receiverErrorMessage) pure received
 
@@ -273,18 +277,19 @@ withTerminationCleanup action = do
 
 runHarness ::
     (ProjectCfg cfg) =>
+    Maybe RegistryAuth ->
     ProjectVerificationKey ->
     FinalizedProjectSpec (Production projectId) productionSpecDigest cfg ->
     ReceivedEdge (Harness projectId runId) brokerGeneration ->
     AuthenticatedConfigPayload (Harness projectId runId) brokerGeneration ->
     (ByteString -> IO (Either ReceiverError ())) ->
     IO (Either Text ())
-runHarness key production edge authenticated sendReport =
+runHarness credential key production edge authenticated sendReport =
     case harnessConfigAuthorityFromEdge edge of
         Left failure -> pure (Left failure)
         Right authority ->
             withHarnessFinalizedProjectSpec authority production $ \finalized ->
-                runScoped key finalized edge authenticated sendReport
+                runScoped credential key finalized edge authenticated sendReport
 
 runHarnessRecovery ::
     (ProjectCfg cfg) =>
@@ -302,12 +307,16 @@ runHarnessRecovery ::
     (ByteString -> IO (Either ReceiverError ())) ->
     IO (Either Text ())
 runHarnessRecovery key production descent sendReport =
-    withReceivedRecoveryDescent descent $ \edge _binding _package _verb _projection _grant ->
-        case harnessConfigAuthorityFromEdge edge of
-            Left failure -> pure (Left failure)
-            Right authority ->
-                withHarnessFinalizedProjectSpec authority production $ \finalized ->
-                    runScopedRecovery key finalized descent sendReport
+    withReceivedRecoveryDescent descent $ \edge package verb adapter _projection _grant ->
+        if isRecoveredFrameBatchWireKernel adapter
+            then case verb of
+                ProjectDestroy -> openRecoveredBatch key edge package adapter hostConfig freshNonce (carryRaw key) (responseView key) sendReport
+                _ -> pure (Left "the recovered resource batch requires Destroy")
+            else case harnessConfigAuthorityFromEdge edge of
+                Left failure -> pure (Left failure)
+                Right authority ->
+                    withHarnessFinalizedProjectSpec authority production $ \finalized ->
+                        runScopedRecovery key finalized descent sendReport
 
 harnessConfigAuthorityFromEdge ::
     ReceivedEdge (Harness projectId runId) brokerGeneration ->
@@ -332,7 +341,10 @@ runProductionRecovery ::
     (ByteString -> IO (Either ReceiverError ())) ->
     IO (Either Text ())
 runProductionRecovery key finalized descent sendReport =
-    runScopedRecovery key finalized descent sendReport
+    withReceivedRecoveryDescent descent $ \edge package verb adapter _projection _grant ->
+        if isRecoveredFrameBatchWireKernel adapter
+            then openProductionMigrationBatch verb key edge package adapter hostConfig freshNonce (carryRaw key) (responseView key) sendReport
+            else runScopedRecovery key finalized descent sendReport
 
 runScopedRecovery ::
     (ProjectCfg cfg) =>
@@ -649,33 +661,36 @@ driveReverse key link host runCoreManaged forest sendReport executor =
 
 runProduction ::
     (ProjectCfg cfg) =>
+    Maybe RegistryAuth ->
     ProjectVerificationKey ->
     FinalizedProjectSpec (Production projectId) specDigest cfg ->
     ReceivedEdge (Production projectId) brokerGeneration ->
     AuthenticatedConfigPayload (Production projectId) brokerGeneration ->
     (ByteString -> IO (Either ReceiverError ())) ->
     IO (Either Text ())
-runProduction key finalized edge authenticated sendReport = do
-    runScoped key finalized edge authenticated sendReport
+runProduction credential key finalized edge authenticated sendReport = do
+    runScoped credential key finalized edge authenticated sendReport
 
 runScoped ::
     (ProjectCfg cfg) =>
+    Maybe RegistryAuth ->
     ProjectVerificationKey ->
     FinalizedProjectSpec scope specDigest cfg ->
     ReceivedEdge scope brokerGeneration ->
     AuthenticatedConfigPayload scope brokerGeneration ->
     (ByteString -> IO (Either ReceiverError ())) ->
     IO (Either Text ())
-runScoped key finalized edge authenticated sendReport = do
+runScoped credential key finalized edge authenticated sendReport = do
     admitted <-
         withAuthenticatedConfigWire
             (finalizedProjectCodec finalized)
             authenticated
-            (runConfig key finalized edge authenticated sendReport)
+            (runConfig credential key finalized edge authenticated sendReport)
     pure $ either (Left . configWireAdmissionErrorMessage) id admitted
 
 runConfig ::
     (ProjectCfg cfg) =>
+    Maybe RegistryAuth ->
     ProjectVerificationKey ->
     FinalizedProjectSpec scope specDigest cfg ->
     ReceivedEdge scope brokerGeneration ->
@@ -684,7 +699,7 @@ runConfig ::
     VerifiedConfigWire scope configDigest configId ->
     ValidatedConfig scope specDigest configId (cfg scope) ->
     IO (Either Text ())
-runConfig key finalized edge _authenticated sendReport wire config = do
+runConfig credential key finalized edge _authenticated sendReport wire config = do
     configPath <- siblingProjectConfigPath (Context.project context)
     rooted <-
         withCanonicalProjectRoot
@@ -707,7 +722,7 @@ runConfig key finalized edge _authenticated sendReport wire config = do
                                         configured <- hostConfig
                                         case configured of
                                             Left failure -> pure (Left failure)
-                                            Right host -> openFrame key finalized edge host config plan current sendReport
+                                            Right host -> openFrame credential key finalized edge host config plan current sendReport
                                     ) of
                                     Left failure -> pure (Left (Text.pack (show failure)))
                                     Right action -> action
@@ -722,6 +737,7 @@ runConfig key finalized edge _authenticated sendReport wire config = do
 
 openFrame ::
     (ProjectCfg cfg) =>
+    Maybe RegistryAuth ->
     ProjectVerificationKey ->
     FinalizedProjectSpec scope specDigest cfg ->
     ReceivedEdge scope brokerGeneration ->
@@ -731,7 +747,7 @@ openFrame ::
     CurrentFrame scope planId frame ->
     (ByteString -> IO (Either ReceiverError ())) ->
     IO (Either Text ())
-openFrame key finalized edge host config plan current sendReport =
+openFrame credential key finalized edge host config plan current sendReport =
     withNestedRecursiveHandoffRuntimeKernel edge ProjectUp $ \runtime link -> do
         nonce <- freshNonce
         carrier <- newResourceCarrier
@@ -780,10 +796,11 @@ openFrame key finalized edge host config plan current sendReport =
                 carrier
                 request
                 signedOpened
-                (\executor -> drive key runtime link host finalized config plan current carrier planDigest local [] False Nothing executor sendReport)
+                (\executor -> drive credential key runtime link host finalized config plan current carrier planDigest local [] 0 Nothing executor sendReport)
 
 drive ::
     (ProjectCfg cfg) =>
+    Maybe RegistryAuth ->
     ProjectVerificationKey ->
     RecursiveHandoffRuntime scope linkGeneration VerbUp ->
     BrokerLink scope linkGeneration ->
@@ -796,20 +813,18 @@ drive ::
     Text ->
     [(ExecutionNode, Step, PlannedStep scope planId configId (cfg scope))] ->
     [Text] ->
-    Bool ->
+    Int ->
     Maybe Text ->
     FrameExecutor scope planId executorGeneration catalogId frame sessionId VerbUp ->
     (ByteString -> IO (Either ReceiverError ())) ->
     IO (Either Text ())
-drive key runtime link host finalized config plan current carrier planDigest local completed descended failed executor sendReport
+drive credential key runtime link host finalized config plan current carrier planDigest local completed descended failed executor sendReport
     | failed /= Nothing = requestClose
     -- A genuinely empty frame closes at once: the root opened it already settled.
-    | length completed == length local && (descended || noDescent) = requestClose
+    | length completed == length local && descended == length childFrames = requestClose
     | otherwise = requestNext
   where
-    noDescent = case topologyDescentFrom (topology plan) frameName of
-        Nothing -> True
-        Just _ -> False
+    childFrames = [child | (parent, child, _) <- topologyDescentEdges (topology plan), parent == frameName]
     frameName = Context.currentFrame (cfgContext (validatedConfigValue config))
     requestNext = case nextRequestFamily of
         Left failure -> pure (Left failure)
@@ -845,8 +860,8 @@ drive key runtime link host finalized config plan current carrier planDigest loc
                             Right ("settled", _) ->
                                 withAdvancedFrameExecutorKernel descending key resultRequest settled $ \advanced ->
                                     case nested of
-                                        Left failure -> drive key runtime link host finalized config plan current carrier planDigest local completed True (Just failure) advanced sendReport
-                                        Right () -> drive key runtime link host finalized config plan current carrier planDigest local completed True Nothing advanced sendReport
+                                        Left failure -> drive credential key runtime link host finalized config plan current carrier planDigest local completed (descended + 1) (Just failure) advanced sendReport
+                                        Right () -> drive credential key runtime link host finalized config plan current carrier planDigest local completed (descended + 1) Nothing advanced sendReport
                             Right (family, _) -> unexpected "descend-result" family
                             Left failure -> pure (Left failure)
             Right ("refused", detail) -> pure (Left ("forward child: root refused NextNode: " <> decode detail))
@@ -876,7 +891,7 @@ drive key runtime link host finalized config plan current carrier planDigest loc
                         case nodeObservationFailure observation of
                             Left failure -> pure (Left failure)
                             Right observedFailure ->
-                                drive key runtime link host finalized config plan current carrier planDigest local (operation : completed) descended observedFailure advanced sendReport
+                                drive credential key runtime link host finalized config plan current carrier planDigest local (operation : completed) descended observedFailure advanced sendReport
                 Right (family, _) -> unexpected "settle-node" family
                 Left failure -> pure (Left failure)
 
@@ -974,21 +989,22 @@ drive key runtime link host finalized config plan current carrier planDigest loc
     decode = TextEncoding.decodeUtf8Lenient
 
     runNested body =
-        withImmediateTargetKernel
-            finalized
-            plan
-            current
-            (cfgContext (validatedConfigValue config))
-            ( \_targetPlan _binding _targetCurrent _childContext _parent child _raw route payload _configDigest _payloadDigest input ->
-                if TextEncoding.decodeUtf8Lenient body /= child
-                    then pure (Left "forward child: Descend names another admitted child frame")
-                    else
+        case drop descended childFrames of
+            nextChild : _ | TextEncoding.decodeUtf8' body == Right nextChild ->
+                withImmediateTargetAtKernel
+                    (Just (ChildFrameId nextChild))
+                    finalized
+                    plan
+                    current
+                    (cfgContext (validatedConfigValue config))
+                    ( \_targetPlan _binding _targetCurrent _childContext _parent _child _raw route payload _configDigest _payloadDigest input ->
                         withNestedForwardLifecycleProcessRouteKernel
                             runtime
                             route
                             input
                             ProjectUp
                             (targetBinary route)
+                            credential
                             ( \processRoute ->
                                 withCarriedProviderDependencyFromCarrierKernel
                                     host
@@ -999,7 +1015,8 @@ drive key runtime link host finalized config plan current carrier planDigest loc
                                     payload
                                     carrier
                             )
-            )
+                    )
+            _ -> pure (Left "forward child: Descend names another admitted child frame")
 
     targetBinary :: LiftContext -> Text
     targetBinary route = case liftLayers route of

@@ -23,7 +23,7 @@ module HostBootstrap.ProjectPlan.Frame (
 )
 where
 
-import Data.List (find, isPrefixOf)
+import Data.List (find)
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -109,13 +109,14 @@ withCurrentFrame plan supplied use
                     (Context.topologyKind currentTopology)
                 )
             )
-    | not (contextIds `isPrefixOf` planIds) =
+    | contextIds /= filter (`elem` contextIds) planIds =
         Left
             ( FrameTopologyIdsMismatch
                 (take (length contextIds) planIds)
                 contextIds
             )
-    | not (contextEdges `isPrefixOf` planEdges) =
+    | contextEdges /= filter ((`elem` contextIds) . snd) planEdges
+        || contextEdges /= zip contextIds (drop 1 contextIds) =
         Left
             ( FrameTopologyParentEdgesMismatch
                 (take (length contextEdges) planEdges)

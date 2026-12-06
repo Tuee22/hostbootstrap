@@ -93,6 +93,8 @@ module HostBootstrap.Substrate.Provider.Backend (
     runRetainedProviderStop,
     runRetainedProviderReady,
     runRetainedProviderDelete,
+    runRecoveredProviderDelete,
+    runRecoveredProviderStop,
 
     -- * Provider-bound discovery and guest execution
     withProviderBoundExec,
@@ -138,13 +140,17 @@ import HostBootstrap.Lifecycle.Execution.Internal (
     stepExecutionPlanDigest,
     stepExecutionRuntime,
  )
-import HostBootstrap.Lifecycle.Plan (ProjectPlan, RootProbeFamily (RootDockerProbe, RootDurableShareProbe), RootProbeIdentity, plannedRootProbeIdentitiesKernel, rootAliasShareProbeIdentityKernel, rootProbeIdentityCoordinatesKernel, rootProbeIdentityFamilyKernel, rootShareProviderProbeIdentityKernel, withRootAliasProbeDescriptionKernel, withRootProviderProbeDescriptionKernel, withRootShareProbeDescriptionKernel)
+import HostBootstrap.Lifecycle.Plan (CanonicalPlanSnapshot, ProjectPlan, RootProbeFamily (RootDockerProbe, RootDurableShareProbe), RootProbeIdentity, canonicalPlanRecoveryProviderKernel, canonicalPlanSnapshotDigest, plannedRootProbeIdentitiesKernel, rootAliasShareProbeIdentityKernel, rootProbeIdentityCoordinatesKernel, rootProbeIdentityFamilyKernel, rootShareProviderProbeIdentityKernel, withRootAliasProbeDescriptionKernel, withRootProviderProbeDescriptionKernel, withRootShareProbeDescriptionKernel)
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,
     preparedGateCommitment,
+    preparedGateFence,
     preparedGateOperation,
     preparedGatePlan,
+    preparedGateSession,
  )
+import HostBootstrap.Lifecycle.Prepared.Internal (preparedGateSupersessionGeneration)
+import HostBootstrap.Lifecycle.ResourceRecord (verifyExactResourceRecordBundleKernel, withVerifiedResourceRecordBundleKernel)
 import HostBootstrap.Lifecycle.Rooted (RootedResourceObservation, observeRootedProviderGenerationInEntryKernel, observeRootedResourceInEntryKernel, observeRootedShareGenerationInEntryKernel, selectRootedProbeObservationsKernel, validateRootedProbePrerequisiteInEntryKernel)
 import HostBootstrap.Lift.Context (IncusVM (IncusVM), LiftContext, LimaVM (LimaVM), Wsl2VM (Wsl2VM))
 import HostBootstrap.Ownership.Object (
@@ -250,6 +256,7 @@ import HostBootstrap.Substrate.Provider.Ownership (
     ProviderStopOutcome (StopAlreadyStopped, StopStillRunning, StopStopped),
     attachOwnedShare,
     deleteOwnedInstance,
+    deleteRecoveredOwnedInstance,
     deleteRetainedOwnedInstance,
     execInOwnedInstance,
     observeOwnedShare,
@@ -2360,6 +2367,68 @@ runRetainedProviderDelete backend = case backend of
         pure (Left (Failure (failed "delete retained provider" "invalid Incus backend state")))
     StrongLimaBackend _ _ _ ->
         pure (Left (Unsupported (UnsupportedDetail "delete retained Lima provider" "Lima reverse is owned by the plan's retained step-declared adapter")))
+
+-- | Release only the provider generation named by the admitted recovery
+-- gate, retained plan and owned predecessor. The origin claim is checked
+-- under the backend lock that also holds its conditional stop and removal.
+runRecoveredProviderDelete ::
+    HostConfig -> CanonicalPlanSnapshot -> Text -> PreparedGate -> ByteString.ByteString ->
+    IO (Either ReconcileError ())
+runRecoveredProviderDelete cfg snapshot frame gate predecessor =
+    runRecoveredProvider "delete recovered provider" cfg snapshot frame gate predecessor $
+        \session key owned ->
+            fmap (fmap classify) (deleteRecoveredOwnedInstance cfg session key owned)
+  where
+    classify DeleteRemoved = Right ()
+    classify DeleteAlreadyRemoved = Right ()
+    classify DeleteStillPresent =
+        Left (Failure (failed "delete recovered provider" "the exact provider remains present"))
+
+-- | Stop the exact retained provider without relinquishing its ownership.
+runRecoveredProviderStop ::
+    HostConfig -> CanonicalPlanSnapshot -> Text -> PreparedGate -> ByteString.ByteString ->
+    IO (Either ReconcileError ())
+runRecoveredProviderStop cfg snapshot frame gate predecessor =
+    runRecoveredProvider "stop recovered provider" cfg snapshot frame gate predecessor $
+        \session key owned ->
+            fmap (fmap classify) (stopOwnedInstance cfg session key owned)
+  where
+    classify (StopStopped _) = Right ()
+    classify (StopAlreadyStopped _) = Right ()
+    classify (StopStillRunning reason) = Left (Failure (failed "stop recovered provider" reason))
+
+runRecoveredProvider ::
+    Text -> HostConfig -> CanonicalPlanSnapshot -> Text -> PreparedGate -> ByteString.ByteString ->
+    (forall session. ProtectedSession session -> RecordKey -> OwnedProviderInstance -> IO (Either ProviderOwnershipFault (Either ReconcileError ()))) ->
+    IO (Either ReconcileError ())
+runRecoveredProvider action cfg snapshot frame gate predecessor run = runExceptT $ do
+    unless
+        ( preparedGatePlan gate == plan
+            && operation == "core:deploy-vm"
+            && preparedGateFence gate > 0
+            && maybe False (> 0) (preparedGateSupersessionGeneration gate)
+            && not (Text.null (preparedGateSession gate))
+        )
+        (throwE (refuse "the protected recovery gate names another provider operation"))
+    record <- either (throwE . refuse) pure (verifyExactResourceRecordBundleKernel plan frame operation predecessor)
+    generation <- withVerifiedResourceRecordBundleKernel record
+        (\_ owned _ -> pure owned)
+        (\_ _ _ _ _ _ _ -> throwE (refuse "the recovered provider predecessor is already released"))
+    description <- either (throwE . refuse) pure (canonicalPlanRecoveryProviderKernel snapshot frame operation)
+    spec <- either throwE pure (rootedProviderBackendSpec cfg description)
+    resolved <- lift $ discoverStrongProviderBackend cfg spec $ \backend -> case backend of
+        StrongIncusBackend binding _ incus@(IncusBackendSpec name _ _ _ _ _ _ _) -> do
+            let owner = providerOriginOwner (ProviderOriginBinding binding plan operation generation)
+            outcome <- withExistingOwnedProviderTransaction cfg incus owner run
+            pure $ case outcome of
+                Right converged -> converged
+                Left fault -> Left (retainedProviderFault action (Text.pack name) fault)
+        _ -> pure (Left (Unsupported (UnsupportedDetail action "the backend has no recovered provider reverse adapter")))
+    ExceptT (pure (resolved >>= id))
+  where
+    plan = canonicalPlanSnapshotDigest snapshot
+    operation = preparedGateOperation gate
+    refuse = Failure . failed action
 
 retainedProviderFault :: Text -> Text -> ProviderOwnershipFault -> ReconcileError
 retainedProviderFault operation key fault = case ownedRefusal operation key fault of

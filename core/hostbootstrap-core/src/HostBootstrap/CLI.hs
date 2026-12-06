@@ -11,12 +11,14 @@ The command surface is **fixed and closed** (development_plan_standards § P):
 every project binary — and the bare @hostbootstrap@ binary — surfaces the same
 tree: @project@, @test@, @service@, @context@, and @check-code@.
 
-Before that parser, 'runCLI' recognizes six private entries in this order:
+Before that parser, 'runCLI' recognizes seven private entries in this order:
 
 * Installed-identity provisioning creates or validates the executable's
   @.handoff.key@, @.handoff.pub@, @.build.key@, @.activation.key@ and
   @.activation.pub@ sidecars, then returns success.
 * The exposure relay validates its target arguments and serves their listeners.
+* The registry operation reads a Docker Hub credential from standard input and
+  supplies the Docker child with its scoped configuration.
 * The working-directory wrapper consumes a directory, executable and argv,
   then changes directory and executes it; native Windows refuses this entry.
 * The shipped-command entry consumes its stdin command protocol and runs the
@@ -128,6 +130,12 @@ import HostBootstrap.ProjectPlan.Construct (
  )
 import HostBootstrap.ProjectPlan.Construct.Internal (refuseForwardChildPlan)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot)
+import HostBootstrap.Registry (
+    registryHandoffArgument,
+    runRegistryDockerEntry,
+    withForwardedRegistryAuth,
+    withRegistryHandoffAuth,
+ )
 import HostBootstrap.Service (
     ServiceRegistry,
     ServiceRegistryError,
@@ -519,7 +527,7 @@ runCLI project finalizedSpec testCodec progName projectArtifacts testSuite check
     argv <- getArgs
     if argv == installedIdentityEntryArguments
         then installIdentityForInvokedExecutable
-        else case runExposureRelayEntry argv of
+        else case runExposureRelayEntry argv <|> runRegistryDockerEntry argv of
             Just relay -> relay
             Nothing ->
                 if take 1 argv == workingDirectoryEntryArguments
@@ -529,10 +537,14 @@ runCLI project finalizedSpec testCodec progName projectArtifacts testSuite check
                             then runShippedCommandEntry
                             else
                                 if argv == lifecycleChildArguments
-                                    then runForwardLifecycleChild project finalizedSpec
-                                    else case classifyFrameChild argv of
-                                        Just entry -> runFrameChildEntry (frameInterpreter (interpretProjectFrameTransaction finalizedSpec)) entry
-                                        Nothing -> join (customExecParser (prefs showHelpOnEmpty) opts)
+                                    then withForwardedRegistryAuth (runForwardLifecycleChild Nothing project finalizedSpec)
+                                    else
+                                        if argv == lifecycleChildArguments <> [registryHandoffArgument]
+                                            then withRegistryHandoffAuth $ \credential ->
+                                                runForwardLifecycleChild (Just credential) project finalizedSpec
+                                            else case classifyFrameChild argv of
+                                                Just entry -> runFrameChildEntry (frameInterpreter (interpretProjectFrameTransaction finalizedSpec)) entry
+                                                Nothing -> join (customExecParser (prefs showHelpOnEmpty) opts)
   where
     allCommands =
         coreCommands

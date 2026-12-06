@@ -237,10 +237,10 @@ withReverseDescentLiftContextKernel reverseDescent use = case reverseDescent of
         let parent = descentWorkParentFrame descent
             expectedChild = descentWorkChildFrame descent
          in withDescentWorkSubtree descent $ \subtree ->
-                case topologyDescentFrom (topology plan) parent of
-                    Nothing -> pure (Left "the retained descent parent has no plan-owned lift context")
-                    Just (child, _immediateContext)
-                        | child /= expectedChild ->
+                case [child | (owner, child, _) <- topologyDescentEdges (topology plan), owner == parent] of
+                    [] -> pure (Left "the retained descent parent has no plan-owned lift context")
+                    children
+                        | expectedChild `notElem` children ->
                             pure (Left "the plan-owned lift context enters a different child")
                         | teardownPlanFrameId subtree /= expectedChild ->
                             pure (Left "the retained descent subtree opens at a different child")

@@ -29,7 +29,7 @@ What a runtime role must now pass through, in order:
 3. 'withRoleLifecycleAdmission', which atomically reserves the instance's
    **one-use** durable admission, or reports that a predecessor invocation left
    recovery owed;
-4. 'withRuntimeRolePlan', which linearly compare-and-swap-consumes that exact
+4. 'withRuntimeRolePlanForRequest', which compare-and-swap-consumes the exact
    reservation and yields the opaque 'RolePlan', its 'RolePlanDigestBinding'
    back to the parent plan digest, the 'VerifiedServicePlacement' carrying the
    signed effect ceiling, and the sole initial cursor — @Prereq@.
@@ -115,9 +115,7 @@ module HostBootstrap.RoleLifecycle (
     placementService,
     placementPermittedEffects,
     placementLeaseRequirement,
-    withRuntimeRolePlan,
     withRuntimeRolePlanForRequest,
-    resumeRuntimeRolePlanOpen,
     resumeRuntimeRolePlanOpenForRequest,
 
     -- * What a project supplies to the engine
@@ -531,7 +529,7 @@ reservedRoleAdmissionKey (ReservedRoleAdmission key _) = key
 
 A predecessor record is never overwritten.  A matching Reserved row rehydrates
 the same CAS-bound reservation, a matching Consumed row reports
-'RoleAdmissionOpenUnknown' for 'resumeRuntimeRolePlanOpen', and any contradictory
+'RoleAdmissionOpenUnknown' for 'resumeRuntimeRolePlanOpenForRequest', and any contradictory
 row is recovery-required state.  'RoleAdmissionUnknown' means the store did not
 provide enough evidence to classify the reservation.  A session from a different protected store is
 deterministically 'RoleAdmissionRefused' before any durable operation is
@@ -727,89 +725,9 @@ placementLeaseRequirement ::
     LeaseRequirement
 placementLeaseRequirement (VerifiedServicePlacement _ _ requirement) = requirement
 
-{- | Linearly consume the exact reservation and open the role plan.
-
-The compare-and-swap is against the version the reservation was observed at, so
-two holders of the same reservation value have exactly one winner and the loser
-sees 'RoleAdmissionAlreadyConsumed'.  The plan, binding, placement, and the sole
-@Prereq@ cursor are minted together inside a rank-2 continuation, so a caller
-cannot choose the plan identity, keep the cursor, or reserve a second one.  The
-activation's retained protected-store origin is checked before the
-compare-and-swap, so a valid reservation from one store cannot consume a
-same-shaped row in another.  If cursor delivery is lost after the durable
-consume, 'resumeRuntimeRolePlanOpen' reconstructs only this same lineage.
--}
-withRuntimeRolePlan ::
-    ProtectedSession session ->
-    VerifiedRuntimeRoleActivation scope planDigest specDigest binaryDigest frame revision instanceId ->
-    VerifiedRolePlanDraft scope planDigest frame revision instanceId rolePlanDigest ->
-    ReservedRoleAdmission scope planDigest frame revision instanceId ->
-    ( forall planId configId secretDigest service permittedEffects.
-      RolePlan scope specDigest planId configId secretDigest frame revision instanceId ->
-      RolePlanDigestBinding scope specDigest planDigest rolePlanDigest planId ->
-      VerifiedServicePlacement scope specDigest planId frame revision instanceId service permittedEffects ->
-      RoleCursor scope planId frame instanceId PrereqPhase ->
-      IO result
-    ) ->
-    IO (Either RoleLifecycleError result)
-withRuntimeRolePlan
-    session
-    activation
-    (VerifiedRolePlanDraft requests digest)
-    (ReservedRoleAdmission rawKey expectation)
-    use =
-        case validateActivationStoreOrigin session activation of
-            Left failure ->
-                pure
-                    ( Left
-                        (RoleAdmissionStoreOriginMismatch (Text.pack (activationErrorMessage failure)))
-                    )
-            Right () ->
-                case parsePermittedEffects (activationPermittedEffects activation) of
-                    Left failure -> pure (Left failure)
-                    Right effects -> case mkRecordKey rawKey of
-                        Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-                        Right key -> do
-                            consumed <-
-                                compareAndSwapProtectedRecord
-                                    session
-                                    key
-                                    expectation
-                                    (TextEncoding.encodeUtf8 ("consumed " <> digest))
-                            case consumed of
-                                Left ProtectedVersionMismatch{} ->
-                                    pure (Left (RoleAdmissionAlreadyConsumed rawKey))
-                                Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-                                Right consumedVersion -> do
-                                    cursorUse <- newIORef False
-                                    Right
-                                        <$> use
-                                            ( RolePlan
-                                                (activationFrame activation)
-                                                (activationRevision activation)
-                                                (instanceIdentityText (activationInstance activation))
-                                                requests
-                                                (sessionStoreIdentity session)
-                                                (RoleFence rawKey consumedVersion digest)
-                                            )
-                                            (RolePlanDigestBinding (activationPlanDigest activation) digest)
-                                            ( VerifiedServicePlacement
-                                                (activationService activation)
-                                                effects
-                                                (leaseRequirementOf effects)
-                                            )
-                                            (RoleCursor Prereq cursorUse)
-
-{- | Consume a reservation while retaining the exact config, secret, and
-service indices carried by the decoded activation-bound request.
-
-The older 'withRuntimeRolePlan' remains the low-level lifecycle primitive used
-by phase-machine tests.  The service runtime uses this stricter adopter: it
-first compares the request's measured config digest, sealed specification
-digest, and selected service with the signed activation, then mints the plan
-and placement at the request's own indices.  Consequently the effect
-authorization produced from that placement can interpret only the program
-built from this same request.
+{- | Consume the reservation after verifying the decoded request and activation
+agree. The exact record version admits one consumer. The resulting role plan,
+placement, and cursor keep the decoded request's indices.
 -}
 withRuntimeRolePlanForRequest ::
     ProtectedSession session ->
@@ -826,105 +744,24 @@ withRuntimeRolePlanForRequest ::
       IO result
     ) ->
     IO (Either RoleLifecycleError result)
-withRuntimeRolePlanForRequest
-    session
-    activation
-    (VerifiedRolePlanDraft requests digest)
-    (ReservedRoleAdmission rawKey expectation)
-    selectedService
-    (ValidatedServiceRequest validation configDigest _params)
-    use
-        | configDigest /= activationConfigDigest activation =
-            pure (Left (RoleActivationRequestMismatch "the decoded role wire does not have the activation's config digest"))
-        | frameworkSpecDigest validation /= activationSpecDigest activation =
-            pure (Left (RoleActivationRequestMismatch "the decoded role wire does not have the activation's specification digest"))
-        | selectedService /= activationService activation =
-            pure (Left (RoleActivationRequestMismatch "the decoded role definition is not the service selected by the activation"))
-        | localCurrentFrame (frameworkLocalContext validation) /= activationFrame activation =
-            pure (Left (RoleActivationRequestMismatch "the decoded role wire does not name the activation's frame"))
-        | localContextKind (frameworkLocalContext validation) `notElem` [Context.ClusterService, Context.Daemon] =
-            pure (Left (RoleActivationRequestMismatch "the decoded role wire is not a service-leaf context"))
-        | otherwise =
-            case validateActivationStoreOrigin session activation of
-                Left failure ->
-                    pure (Left (RoleAdmissionStoreOriginMismatch (Text.pack (activationErrorMessage failure))))
-                Right () ->
-                    case parsePermittedEffects (activationPermittedEffects activation) of
-                        Left failure -> pure (Left failure)
-                        Right effects -> case mkRecordKey rawKey of
-                            Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-                            Right key -> do
-                                consumed <-
-                                    compareAndSwapProtectedRecord
-                                        session
-                                        key
-                                        expectation
-                                        (TextEncoding.encodeUtf8 ("consumed " <> digest))
-                                case consumed of
-                                    Left ProtectedVersionMismatch{} ->
-                                        pure (Left (RoleAdmissionAlreadyConsumed rawKey))
-                                    Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-                                    Right consumedVersion -> do
-                                        cursorUse <- newIORef False
-                                        Right
-                                            <$> use
-                                                ( RolePlan
-                                                    (activationFrame activation)
-                                                    (activationRevision activation)
-                                                    (instanceIdentityText (activationInstance activation))
-                                                    requests
-                                                    (sessionStoreIdentity session)
-                                                    (RoleFence rawKey consumedVersion digest)
-                                                )
-                                                (RolePlanDigestBinding (activationPlanDigest activation) digest)
-                                                ( VerifiedServicePlacement
-                                                    selectedService
-                                                    effects
-                                                    (leaseRequirementOf effects)
-                                                )
-                                                (RoleCursor Prereq cursorUse)
-
-{- | Reopen only the exact plan whose durable Reserved→Consumed transition is
-already visible.  This is the lost-acknowledgement edge: it allocates no new
-admission key and reuses the activation/draft identities that name the row.
--}
-resumeRuntimeRolePlanOpen ::
-    ProtectedSession session ->
-    VerifiedRuntimeRoleActivation scope planDigest specDigest binaryDigest frame revision instanceId ->
-    VerifiedRolePlanDraft scope planDigest frame revision instanceId rolePlanDigest ->
-    ( forall planId configId secretDigest service permittedEffects.
-      RolePlan scope specDigest planId configId secretDigest frame revision instanceId ->
-      RolePlanDigestBinding scope specDigest planDigest rolePlanDigest planId ->
-      VerifiedServicePlacement scope specDigest planId frame revision instanceId service permittedEffects ->
-      RoleCursor scope planId frame instanceId PrereqPhase ->
-      IO result
-    ) ->
-    IO (Either RoleLifecycleError result)
-resumeRuntimeRolePlanOpen session activation (VerifiedRolePlanDraft requests digest) use =
-    case validateActivationStoreOrigin session activation of
-        Left failure -> pure (Left (RoleAdmissionStoreOriginMismatch (Text.pack (activationErrorMessage failure))))
-        Right () -> case parsePermittedEffects (activationPermittedEffects activation) of
+withRuntimeRolePlanForRequest session activation (VerifiedRolePlanDraft requests digest)
+    (ReservedRoleAdmission rawKey expectation) selectedService request use =
+        case roleAdmissionEffects session activation selectedService request of
             Left failure -> pure (Left failure)
-            Right effects -> case mkRecordKey (roleAdmissionKey activation) of
-                Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-                Right key -> do
-                    observed <- readProtectedRecord session key
-                    case observed of
-                        Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-                        Right (Just record)
-                            | TextEncoding.decodeUtf8Lenient (protectedRecordBytes record) == "consumed " <> digest -> do
-                                cursorUse <- newIORef False
-                                Right
-                                    <$> use
-                                        (RolePlan (activationFrame activation) (activationRevision activation) (instanceIdentityText (activationInstance activation)) requests (sessionStoreIdentity session) (RoleFence (roleAdmissionKey activation) (protectedRecordVersion record) digest))
-                                        (RolePlanDigestBinding (activationPlanDigest activation) digest)
-                                        (VerifiedServicePlacement (activationService activation) effects (leaseRequirementOf effects))
-                                        (RoleCursor Prereq cursorUse)
-                        _ -> pure (Left (RoleAdmissionAlreadyConsumed (roleAdmissionKey activation)))
+            Right effects -> consume effects
+  where
+    consume effects =
+        case mkRecordKey rawKey of
+            Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
+            Right key -> do
+                consumed <- compareAndSwapProtectedRecord session key expectation (TextEncoding.encodeUtf8 ("consumed " <> digest))
+                case consumed of
+                    Left ProtectedVersionMismatch{} -> pure (Left (RoleAdmissionAlreadyConsumed rawKey))
+                    Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
+                    Right version -> Right <$> openConsumedRolePlan session activation requests effects (RoleFence rawKey version digest) use
 
-{- | Request-indexed counterpart of 'resumeRuntimeRolePlanOpen'.  It reopens
-only the matching Consumed row and retains the already-decoded request's
-config, secret, specification, and service indices.
+{- | Reopen only the exact Consumed row after lost cursor delivery. The plan
+still has to claim that row's version before executing Prereq.
 -}
 resumeRuntimeRolePlanOpenForRequest ::
     ProtectedSession session ->
@@ -940,44 +777,78 @@ resumeRuntimeRolePlanOpenForRequest ::
       IO result
     ) ->
     IO (Either RoleLifecycleError result)
-resumeRuntimeRolePlanOpenForRequest
-    session
-    activation
-    (VerifiedRolePlanDraft requests digest)
-    selectedService
-    (ValidatedServiceRequest validation configDigest _params)
+resumeRuntimeRolePlanOpenForRequest session activation (VerifiedRolePlanDraft requests digest)
+    selectedService request use =
+        case roleAdmissionEffects session activation selectedService request of
+            Left failure -> pure (Left failure)
+            Right effects -> reopen effects
+  where
+    rawKey = roleAdmissionKey activation
+    reopen effects =
+        case mkRecordKey rawKey of
+            Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
+            Right key -> do
+                observed <- readProtectedRecord session key
+                case observed of
+                    Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
+                    Right (Just record)
+                        | protectedRecordBytes record == TextEncoding.encodeUtf8 ("consumed " <> digest) ->
+                            Right <$> openConsumedRolePlan session activation requests effects
+                                (RoleFence rawKey (protectedRecordVersion record) digest) use
+                    _ -> pure (Left (RoleAdmissionAlreadyConsumed rawKey))
+
+roleAdmissionEffects ::
+    ProtectedSession session ->
+    VerifiedRuntimeRoleActivation scope planDigest specDigest binaryDigest frame revision instanceId ->
+    Text ->
+    ValidatedServiceRequest specDigest configId secretDigest fields service ->
+    Either RoleLifecycleError [RoleEffect]
+roleAdmissionEffects session activation selectedService (ValidatedServiceRequest validation configDigest _params)
+    | configDigest /= activationConfigDigest activation =
+        Left (RoleActivationRequestMismatch "the decoded role wire does not have the activation's config digest")
+    | frameworkSpecDigest validation /= activationSpecDigest activation =
+        Left (RoleActivationRequestMismatch "the decoded role wire does not have the activation's specification digest")
+    | selectedService /= activationService activation =
+        Left (RoleActivationRequestMismatch "the decoded role definition is not the service selected by the activation")
+    | localCurrentFrame context /= activationFrame activation =
+        Left (RoleActivationRequestMismatch "the decoded role wire does not name the activation's frame")
+    | localContextKind context `notElem` [Context.ClusterService, Context.Daemon] =
+        Left (RoleActivationRequestMismatch "the decoded role wire is not a service-leaf context")
+    | otherwise =
+        case validateActivationStoreOrigin session activation of
+            Left failure -> Left (RoleAdmissionStoreOriginMismatch (Text.pack (activationErrorMessage failure)))
+            Right () -> parsePermittedEffects (activationPermittedEffects activation)
+  where
+    context = frameworkLocalContext validation
+
+openConsumedRolePlan ::
+    ProtectedSession session ->
+    VerifiedRuntimeRoleActivation scope planDigest specDigest binaryDigest frame revision instanceId ->
+    [RoleResourceRequest] ->
+    [RoleEffect] ->
+    RoleFence ->
+    ( forall planId permittedEffects.
+      RolePlan scope specDigest planId configId secretDigest frame revision instanceId ->
+      RolePlanDigestBinding scope specDigest planDigest rolePlanDigest planId ->
+      VerifiedServicePlacement scope specDigest planId frame revision instanceId service permittedEffects ->
+      RoleCursor scope planId frame instanceId PrereqPhase ->
+      IO result
+    ) ->
+    IO result
+openConsumedRolePlan session activation requests effects fence@(RoleFence _ _ digest) use = do
+    cursorUse <- newIORef False
     use
-        | configDigest /= activationConfigDigest activation =
-            pure (Left (RoleActivationRequestMismatch "the decoded role wire does not have the activation's config digest"))
-        | frameworkSpecDigest validation /= activationSpecDigest activation =
-            pure (Left (RoleActivationRequestMismatch "the decoded role wire does not have the activation's specification digest"))
-        | selectedService /= activationService activation =
-            pure (Left (RoleActivationRequestMismatch "the decoded role definition is not the service selected by the activation"))
-        | localCurrentFrame (frameworkLocalContext validation) /= activationFrame activation =
-            pure (Left (RoleActivationRequestMismatch "the decoded role wire does not name the activation's frame"))
-        | localContextKind (frameworkLocalContext validation) `notElem` [Context.ClusterService, Context.Daemon] =
-            pure (Left (RoleActivationRequestMismatch "the decoded role wire is not a service-leaf context"))
-        | otherwise =
-            case validateActivationStoreOrigin session activation of
-                Left failure -> pure (Left (RoleAdmissionStoreOriginMismatch (Text.pack (activationErrorMessage failure))))
-                Right () -> case parsePermittedEffects (activationPermittedEffects activation) of
-                    Left failure -> pure (Left failure)
-                    Right effects -> case mkRecordKey (roleAdmissionKey activation) of
-                        Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-                        Right key -> do
-                            observed <- readProtectedRecord session key
-                            case observed of
-                                Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-                                Right (Just record)
-                                    | TextEncoding.decodeUtf8Lenient (protectedRecordBytes record) == "consumed " <> digest -> do
-                                        cursorUse <- newIORef False
-                                        Right
-                                            <$> use
-                                                (RolePlan (activationFrame activation) (activationRevision activation) (instanceIdentityText (activationInstance activation)) requests (sessionStoreIdentity session) (RoleFence (roleAdmissionKey activation) (protectedRecordVersion record) digest))
-                                                (RolePlanDigestBinding (activationPlanDigest activation) digest)
-                                                (VerifiedServicePlacement selectedService effects (leaseRequirementOf effects))
-                                                (RoleCursor Prereq cursorUse)
-                                _ -> pure (Left (RoleAdmissionAlreadyConsumed (roleAdmissionKey activation)))
+        ( RolePlan
+            (activationFrame activation)
+            (activationRevision activation)
+            (instanceIdentityText (activationInstance activation))
+            requests
+            (sessionStoreIdentity session)
+            fence
+        )
+        (RolePlanDigestBinding (activationPlanDigest activation) digest)
+        (VerifiedServicePlacement (activationService activation) effects (leaseRequirementOf effects))
+        (RoleCursor Prereq cursorUse)
 
 -- ---------------------------------------------------------------------------
 -- Retained resources

@@ -351,7 +351,7 @@ withClusterRuntimeDependencySuccessor ::
     RuntimeDependencyPackage scope planId ->
     (Text -> result) ->
     Either Text result
-withClusterRuntimeDependencySuccessor plan scope resource frame generation route now package =
+withClusterRuntimeDependencySuccessor plan scope resource frame generation route now package use =
     withClusterRuntimeDependencyCoordinates
         plan
         scope
@@ -362,6 +362,7 @@ withClusterRuntimeDependencySuccessor plan scope resource frame generation route
         route
         now
         package
+        (\_ -> use (originOf package))
 
 {- | The successor-visible coordinates of one domain's package.
 

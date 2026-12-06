@@ -172,7 +172,8 @@ any close effect.
 -}
 consumeOwnedHarnessClose ::
     OwnedHarnessCloseControl projectId runId brokerGeneration ->
-    IO (Either String ()) ->
+    (String -> failure) ->
+    IO (Either failure ()) ->
     ( forall fallbackBrokerGeneration specDigest planDigest.
       HarnessCloseRoot projectId runId fallbackBrokerGeneration ->
       ProjectModeLease projectId (HarnessMode runId) fallbackBrokerGeneration ->
@@ -181,14 +182,14 @@ consumeOwnedHarnessClose ::
         specDigest
         planDigest
         fallbackBrokerGeneration ->
-      IO (Either String ())
+      IO (Either failure ())
     ) ->
-    (HarnessCloseAuthorization projectId runId -> IO (Either String ())) ->
-    IO (Either String ())
-consumeOwnedHarnessClose (OwnedHarnessCloseControl stateRef) closeUnbound closeBound closeSettled = do
+    (HarnessCloseAuthorization projectId runId -> IO (Either failure ())) ->
+    IO (Either failure ())
+consumeOwnedHarnessClose (OwnedHarnessCloseControl stateRef) invalid closeUnbound closeBound closeSettled = do
     dispatch <- atomicModifyIORef' stateRef consumeState
     case dispatch of
-        Left failure -> pure (Left failure)
+        Left reason -> pure (Left (invalid reason))
         Right OwnedHarnessCloseDispatchUnbound -> closeUnbound
         Right (OwnedHarnessCloseDispatchBound closeRoot modeLease bound) -> closeBound closeRoot modeLease bound
         Right (OwnedHarnessCloseDispatchSettled authorization) ->

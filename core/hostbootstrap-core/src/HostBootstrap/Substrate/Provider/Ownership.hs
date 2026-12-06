@@ -70,6 +70,7 @@ module HostBootstrap.Substrate.Provider.Ownership (
     stopOwnedInstance,
     deleteOwnedInstance,
     deleteRetainedOwnedInstance,
+    deleteRecoveredOwnedInstance,
     attachOwnedShare,
     execInOwnedInstance,
 
@@ -826,6 +827,26 @@ deleteRetainedOwnedInstance cfg session key owned = do
                         claim
                         identity
                         (removeInstance cfg session key owned identity)
+
+-- | Recovery names the origin claim of one exact abandoned generation. Read
+-- it under the entry that will hold the conditional stop and removal.
+deleteRecoveredOwnedInstance ::
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedProviderInstance ->
+    IO (Either ProviderOwnershipFault ProviderDeleteOutcome)
+deleteRecoveredOwnedInstance cfg session key owned = do
+    stored <- readRecordUnder (providerTape session) key
+    case stored of
+        Left fault -> pure (Left fault)
+        Right Nothing -> deleteRetainedOwnedInstance cfg session key owned
+        Right (Just record) -> case originRecordKind record of
+            ReportedObject claim
+                | claim == ownedInstanceClaim owned -> deleteRetainedOwnedInstance cfg session key owned
+                | otherwise -> pure $ Left $ ProviderOwnershipStanding $
+                    InstanceUnderAnotherClaim (ownerClaimText (ownedInstanceClaim owned)) (ownerClaimText claim)
+            _ -> pure (Left (ProviderOwnershipClause (OwnershipMalformed "the recovered provider record describes a kernel object")))
 
 -- | Bind the interrupted launch before the retained release stops and removes it.
 bindCreatedThenDelete ::

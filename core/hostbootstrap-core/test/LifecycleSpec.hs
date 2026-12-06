@@ -8,6 +8,7 @@
 
 module LifecycleSpec (tests, solePrepareRecord, changePrepareModeEpoch, replaceRawRecord, deleteRecord, advanceRecordVersion) where
 
+import qualified CLISpec
 import Control.Exception (SomeException, bracket_, displayException, evaluate, try)
 import Data.Bits ((.&.), shiftR)
 import qualified Crypto.Hash as Hash
@@ -237,6 +238,8 @@ tests =
         , testGroup "reverse-terminalization-evidence" reverseTerminalizationEvidenceCases
         , testGroup "existing bound Production snapshots" existingBoundSnapshotCases
         , testGroup "recovered Production lifecycle profile" recoveredProductionProfileCases
+        , testCase "public Production Up activates an exactly retained compatible candidate" CLISpec.productionUpMigrationCase
+        , testCase "public Production Up on the same revision writes no prospective record" CLISpec.productionUpSameRevisionCase
         , testGroup "recovery journal bookkeeping" recoveryJournalBookkeepingCases
         , testGroup "live lifecycle prepare" livePrepareCases
         ]

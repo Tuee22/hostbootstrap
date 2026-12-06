@@ -16,6 +16,7 @@ module ClusterBackendSpec (tests, withRuntimeExposure) where
 import ClusterReconcileSpec (
     withAppliedFixtureCordon,
     withChartWorkloadFixture,
+    withClusterFixtureContextM,
     withClusterFixtureM,
     withClusterPlanFixtureM,
     withHarnessClusterFixtureM,
@@ -31,6 +32,8 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified FakeCluster
+import qualified Fixture
+import qualified HostBootstrap.Context as Context
 import HostBootstrap.CLI.Bare.Runtime (runtimeExposureAssertionWith)
 import HostBootstrap.Cluster.Backend
 import HostBootstrap.Cluster.Lifecycle (
@@ -54,6 +57,7 @@ import HostBootstrap.Effect.Run (CapturedRun (..), capturedTriple)
 import HostBootstrap.Effect.Vocabulary (hostCommand)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (AbsExe, HostTool (Docker, Helm, Kind, Kubectl, Nvkind), mkAbsExe)
+import qualified HostBootstrap.Network as Network
 import HostBootstrap.Network.Port (portNumber)
 import qualified HostBootstrap.Ownership.Object as Object
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
@@ -71,6 +75,7 @@ import HostBootstrap.Protected (
     withProtectedEntry,
  )
 import HostBootstrap.Reconcile
+import ResourceRecordSpec (replaceFrame, resourceRecords)
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
 import SealedExportInventory (pinnedPrivateExportLists)
 import qualified SourceGuard
@@ -115,6 +120,7 @@ tests =
                     _ -> assertFailure "the interrupted relay assertion did not propagate UserInterrupt"
                 FakeCluster.readRelays root >>= (@?= [])
         , testGroup "retained release preflights" retainedReleasePreflightCases
+        , testCase "a recovered cluster releases only its exact bound node identities" recoveredClusterNodeReleaseCase
         , testGroup "what the driver's listing means" statusCases
         , testGroup "admitting the declared backend" admissionCases
         , testGroup "the join, driven for real" (joinCases <> stagedConfigCases <> cordonFailureCases)
@@ -122,6 +128,51 @@ tests =
         , testGroup "loopback-bound exposure" exposureCases
         , testGroup "recovered readiness" recoveredReadinessCases
         ]
+
+recoveredClusterNodeReleaseCase :: IO ()
+recoveredClusterNodeReleaseCase = do
+    outcome <- withBackend $ \cfg root ->
+        withClusterPlanFixtureM $ \plan prepared -> do
+            backend <- requireBackend cfg prepared
+            declare root prepared
+            created <- runClusterReconcileCall backend prepared
+            clusterReconcileResultView created @?= ClusterResultCreated
+                (Text.pack (FakeCluster.fixtureNodeIdentity (preparedClusterName prepared <> "-control-plane")))
+            records <- resourceRecords plan
+            predecessor <- case [bytes | (_, bytes) <- records, "core:deploy-kind" `ByteString.isInfixOf` bytes] of
+                [bytes] -> pure bytes
+                _ -> assertFailure "exactly one retained Kind resource is required"
+            let snapshot = Fixture.canonicalSnapshotFromProjectPlan plan
+                gate =
+                    TestPreparedGate.mintRoutedPreparedGate
+                        (TestPreparedGate.GatePlanDigest (ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)))
+                        (TestPreparedGate.GateOperationKey "core:deploy-kind")
+                        (TestPreparedGate.GateSession "recovered-kind-session")
+                        (TestPreparedGate.GateSupersessionGeneration 5)
+                        (TestPreparedGate.GateFence 1)
+                        (TestPreparedGate.GateAttempt 1)
+                        (TestPreparedGate.GateJournalVersion 1)
+                release = runRecoveredKindDelete cfg (ProjectPlan.projectPlanProjectName plan) (ProjectPlan.projectPlanProfileName plan) snapshot "provider" gate
+            retained <- FakeCluster.readNodes root
+            protectedBefore <- recordsUnder (preparedClusterStateDirectory prepared)
+            let foreignName = preparedClusterName prepared <> "-foreign"
+                unexpected = (foreignName, FakeCluster.ClusterNode (FakeCluster.fixtureNodeIdentity foreignName) True [])
+                refuseWithoutMutation bytes = do
+                    result <- release bytes
+                    assertBool "foreign recovery evidence was accepted" (either (const True) (const False) result)
+                    recordsUnder (preparedClusterStateDirectory prepared) >>= (@?= protectedBefore)
+                    FakeCluster.recordedClusterMutations root >>= (@?= ["create"])
+            refuseWithoutMutation (replaceFrame 3 "foreign-frame" predecessor)
+            FakeCluster.writeNodes root (unexpected : retained)
+            refuseWithoutMutation predecessor
+            FakeCluster.readNodes root >>= (@?= (unexpected : retained))
+            FakeCluster.writeNodes root retained
+            release predecessor >>= (@?= Right ())
+            release predecessor >>= (@?= Right ())
+            FakeCluster.readNodes root >>= (@?= [])
+            FakeCluster.recordedClusterMutations root >>= (@?= ("create" : map (("delete-node " <>) . fst) retained))
+            pure (Right ())
+    outcome @?= Right ()
 
 recoveredReadinessCases :: [TestTree]
 recoveredReadinessCases =
@@ -882,12 +933,12 @@ sourceCases =
             @?= 1
     , testCase "retained release checks actual record presence and shares node completion classification" $ do
         source <- backendSource
-        preflight <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "releaseClusterAfterExposure" source)
+        preflight <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "releaseClusterAfterExposureUsing" source)
         SourceGuard.countHaskellTokenSequence
             (SourceGuard.haskellTokens "record <- readProtectedRecord session key")
             (unwords preflight)
             @?= 1
-        forM_ ["\"the cluster ownership record is absent\"", "Owned.releaseRetainedOwnedCluster cfg session key owned"] $ \sequenceText ->
+        forM_ ["\"the cluster ownership record is absent\"", "Owned.releaseRetainedOwnedCluster cfg session key owned", "Owned.releaseRecoveredOwnedCluster cfg session key owned"] $ \sequenceText ->
             SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens sequenceText) (unwords preflight) @?= 1
         root <- repositoryRoot
         raw <- ByteString.readFile (root </> "core" </> "hostbootstrap-core" </> "internal" </> "cluster-ownership" </> "HostBootstrap" </> "Cluster" </> "Ownership.hs")
@@ -1094,13 +1145,13 @@ sourceCases =
                 (not (name `isInfixOf` source))
     , testCase "retained release reads only one projection without a durable root" $ do
         source <- backendSource
-        let body =
-                takeWhile
-                    (not . isPrefixOf "releaseClusterAfterExposure ::")
-                    (dropWhile (not . isPrefixOf "releaseRetainedCluster cfg retained =") (lines source))
-            release = unlines body
-        assertBool "the production retained release body is absent" (not (null body))
-        length (filter (isInfixOf "retainedClusterProjection cluster") body) @?= 1
+        ordinary <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "releaseRetainedClusterWithFence" source)
+        fenced <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "releaseRetainedClusterFenced" source)
+        let release = unwords ordinary
+        SourceGuard.countHaskellTokenSequence
+            (SourceGuard.haskellTokens "retainedClusterProjection cluster")
+            (unwords fenced)
+            @?= 1
         assertBool "the exported release signature names a ClusterPlan" (not ("releaseRetainedCluster :: HostConfig -> ClusterPlan" `isInfixOf` source))
         assertBool "the exported release does not take the retained-cluster projection" ("releaseRetainedCluster :: HostConfig -> RetainedClusterProjection" `isInfixOf` source)
         forM_ ["retainedClusterName retained", "retainedClusterNodeNames retained", "retainedClusterStateDirectory retained", "retainedClusterKubeconfigPath retained"] $ \coordinate ->
@@ -1258,6 +1309,23 @@ exposureCases =
                 assertBool "the services target different cluster nodes" (webTarget == registryTarget && "-control-plane" `Text.isSuffixOf` webTarget)
                 mutations @?= ["create", "update", "relay-create"]
             other -> assertFailure ("expected runtime-resolved mappings, got " <> show other)
+    , testGroup
+        "an inspected endpoint retains its placement scope"
+        [ testCase label $ do
+            inspected <- withRuntimeExposureIn transform $ \_ _ _ _ resolved ->
+                pure $
+                    withResolvedExposure "web" resolved $ \web ->
+                        ( Network.scopeNameOf (resolvedExposureScope web)
+                        , Network.endpointScope (Network.exposureEndpoint (Network.resolvedLocalExposure web))
+                        )
+            inspected @?= Right (Right (scope, scope))
+        | (label, transform, scope) <-
+            [ ("host", id, Network.HostLocal)
+            , ("direct Linux GPU container", \ctx -> Context.deriveLinuxGpuContainerContext ctx (Context.sourceRoot ctx), Network.HostLocal)
+            , ("provider guest", \ctx -> Context.deriveVMContext ctx (Context.sourceRoot ctx), Network.VmLocal)
+            , ("VM-backed project container", \ctx -> let root = Context.sourceRoot ctx in Context.deriveContainerContext (Context.deriveVMContext ctx root) root, Network.VmLocal)
+            ]
+        ]
     , testCase "exact recovery re-inspects the same relay without creating another" $ do
         outcome <- withRuntimeExposure $ \backend root _ prepared first -> do
             second <- runClusterExposureCall backend prepared >>= either (assertFailure . show) pure
@@ -1456,7 +1524,7 @@ exposureLifecycleCases =
                     FakeCluster.armRelayPullProgress root
                     exposed <- runClusterExposureCall backend prepared
                     exact <- either (assertFailure . show) pure exposed
-                    length exact @?= 2
+                    withResolvedExposures exact length @?= 2
                     pure (Right ())
                 outcome @?= Right ()
            , testCase "each resolved service maps to its declared listener and cluster target" $ do
@@ -1678,12 +1746,25 @@ withRuntimeExposure ::
       FilePath ->
       FilePath ->
       PreparedClusterExposure scope planId clusterId clusterFrame ->
-      [ResolvedExposure scope planId clusterId ()] ->
+      ResolvedExposureSet scope planId clusterId ->
       IO result
     ) ->
     IO (Either ReconcileError result)
-withRuntimeExposure consume =
-    withPreparedExposureFixture $ \backend root stateRoot prepared -> do
+withRuntimeExposure = withRuntimeExposureIn id
+
+withRuntimeExposureIn ::
+    (Context.BinaryContext -> Context.BinaryContext) ->
+    ( forall scope planId clusterId clusterFrame.
+      StrongClusterBackend ->
+      FilePath ->
+      FilePath ->
+      PreparedClusterExposure scope planId clusterId clusterFrame ->
+      ResolvedExposureSet scope planId clusterId ->
+      IO result
+    ) ->
+    IO (Either ReconcileError result)
+withRuntimeExposureIn transform consume =
+    withPreparedExposureFixtureIn transform $ \backend root stateRoot prepared -> do
         resolved <- runClusterExposureCall backend prepared
         case resolved of
             Left refusal -> pure (Left refusal)
@@ -1698,9 +1779,21 @@ withPreparedExposureFixture ::
       IO (Either ReconcileError result)
     ) ->
     IO (Either ReconcileError result)
-withPreparedExposureFixture consume =
+withPreparedExposureFixture = withPreparedExposureFixtureIn id
+
+withPreparedExposureFixtureIn ::
+    (Context.BinaryContext -> Context.BinaryContext) ->
+    ( forall scope planId clusterId clusterFrame.
+      StrongClusterBackend ->
+      FilePath ->
+      FilePath ->
+      PreparedClusterExposure scope planId clusterId clusterFrame ->
+      IO (Either ReconcileError result)
+    ) ->
+    IO (Either ReconcileError result)
+withPreparedExposureFixtureIn transform consume =
     withBackend $ \cfg root ->
-        withClusterFixtureM $ \cluster -> do
+        withClusterFixtureContextM transform $ \cluster -> do
             backend <- requireBackend cfg cluster
             declare root cluster
             withAppliedFixtureCordon backend cluster $ \applied -> do
@@ -1715,7 +1808,7 @@ withPreparedExposureFixture consume =
                     (Left refusal, _) -> pure (Left refusal)
                     (_, Left refusal) -> pure (Left refusal)
 
-recordedPlan :: FilePath -> [ResolvedExposure scope planId clusterId seed] -> IO ClusterPlan
+recordedPlan :: FilePath -> ResolvedExposureSet scope planId clusterId -> IO ClusterPlan
 recordedPlan stateRoot resolved = do
     (_, _, target, _) <- resolvedTuple "web" resolved
     name <- maybe (assertFailure "the fixture target lacks its control-plane suffix") (pure . Text.unpack) (Text.stripSuffix "-control-plane" target)
@@ -1726,7 +1819,7 @@ recordedPlan stateRoot resolved = do
 immutableTestImage :: Text.Text
 immutableTestImage = "example.invalid/hostbootstrap-test@sha256:" <> Text.replicate 64 "a"
 
-resolvedTuple :: Text.Text -> [ResolvedExposure scope planId clusterId seed] -> IO (Text.Text, Int, Text.Text, Int)
+resolvedTuple :: Text.Text -> ResolvedExposureSet scope planId clusterId -> IO (Text.Text, Int, Text.Text, Int)
 resolvedTuple service resolved =
     case withResolvedExposure service resolved $ \exact ->
         ( resolvedExposureListenAddress exact

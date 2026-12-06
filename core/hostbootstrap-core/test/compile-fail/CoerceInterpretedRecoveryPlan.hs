@@ -13,5 +13,5 @@ data Broker
 
 newtype PlanAlias = PlanAlias Plan
 
-change :: InterpretedRecovery Scope Plan -> InterpretedRecovery Scope PlanAlias
+change :: InterpretedRecovery session Scope Plan -> InterpretedRecovery session Scope PlanAlias
 change = coerce

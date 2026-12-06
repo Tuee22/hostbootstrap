@@ -124,8 +124,11 @@ module HostBootstrap.Step (
 
     -- * Plan-owned descent
     descendsVia,
+    descendsTo,
     stepDescents,
+    stepPlanDescentTargets,
     frameDescent,
+    frameDescents,
 
     -- * Plan-owned reverse
     TeardownAction (..),
@@ -451,7 +454,7 @@ data Step = Step
     , internalStepImplementationRevision :: StepImplementationRevision
     , internalStepReverseAdapterRevision :: StepReverseAdapterRevision
     , internalStepRun :: StepAction
-    , internalStepDescent :: [LiftContext]
+    , internalStepDescent :: [(Maybe String, LiftContext)]
     {- ^ The descent this step declares out of its own frame. A list rather than
     a 'Maybe' so a second declaration is /retained/ as a construction
     conflict and rejected by 'mkStepPlan', instead of silently replacing the
@@ -825,11 +828,16 @@ resolver. A second declaration — on this step or on a sibling in the same fram
 -}
 descendsVia :: LiftContext -> Step -> Step
 descendsVia context step =
-    step{internalStepDescent = internalStepDescent step ++ [context]}
+    step{internalStepDescent = internalStepDescent step ++ [(Nothing, context)]}
+
+-- | Declare a descent to one named child frame in the same plan.
+descendsTo :: String -> LiftContext -> Step -> Step
+descendsTo child context step =
+    step{internalStepDescent = internalStepDescent step ++ [(Just child, context)]}
 
 -- | The descents this step declares. More than one is a construction conflict.
 stepDescents :: Step -> [LiftContext]
-stepDescents = internalStepDescent
+stepDescents = map snd . internalStepDescent
 
 {- | Declare the effect that releases what this step acquired.
 
@@ -934,7 +942,7 @@ Non-empty in the type, not only in the constructor: an accessor that answered
 with a plain list threw the fact away, and three call sites rebuilt it and
 crashed on the branch 'mkStepPlan' had already excluded.
 -}
-newtype StepPlan = StepPlan (NonEmpty Step)
+data StepPlan = StepPlan (NonEmpty Step) [(StepIdentity, String, String, LiftContext)]
 
 data StepPlanError
     = EmptyStepPlan
@@ -951,8 +959,12 @@ data StepPlanError
       MissingFrameDescent String
     | -- | more than one 'descendsVia' was declared for the same frame
       DuplicateFrameDescent String Int
-    | -- | the innermost frame has nowhere to descend to
+    | -- | an inferred descent has no following frame
       DescentFromInnermostFrame String
+    | -- | a named child must be a declared frame ordered after its parent
+      InvalidFrameDescentTarget String String
+    | -- | a child has only one incoming descent
+      DuplicateFrameParents String [String]
     | -- | an empty child frame is declared other than once on the innermost frame's descending step
       MisplacedEmptyChildFrame Int
     | -- | the declared empty child frame reuses a frame identity or has an empty one
@@ -967,6 +979,7 @@ data StepPlanError
       ProjectionOutsideStep StepIdentity String
     | -- | a projected operation claimed twice, or already a node's own
       DuplicateProjectedOperation String
+    | AmbiguousProjectedDescent StepIdentity
     | DuplicateProviderResourceDeclaration StepIdentity Int
     | ProviderResourceChildWithoutUniqueDescent StepIdentity
     | DuplicateProviderProbeDescription StepIdentity Int
@@ -986,10 +999,9 @@ data StepPlanError
 {- | Validate the exact declared sequence. Normal steps must form contiguous
 frame segments. Post-handoff hooks may appear only as a final suffix, may refer
 only to a frame already present in the descent sequence, and are ordered from
-the deepest participating frame back toward the root. Every frame but the
-innermost declares exactly one descent, and the innermost declares none, so the
-interpreter's handoff context is a projection of this plan rather than a
-separate resolver.
+the deepest participating frame back toward the root. Every frame after the
+root has one incoming descent from an earlier frame. A declaration can name
+its child explicitly or select the next frame in declaration order.
 -}
 mkStepPlan :: [Step] -> Either StepPlanError StepPlan
 mkStepPlan [] = Left EmptyStepPlan
@@ -1016,7 +1028,7 @@ mkStepPlan steps@(firstStep : remainingSteps)
         Left (DescentOnPostHandoffStep index)
     | Just failure <- emptyChildFailure =
         Left failure
-    | Just failure <- descentFailure =
+    | Left failure <- resolvedDescents =
         Left failure
     | Just failure <- reverseFailure =
         Left failure
@@ -1032,7 +1044,7 @@ mkStepPlan steps@(firstStep : remainingSteps)
         Left failure
     | Just failure <- clusterObjectProbeFailure =
         Left failure
-    | otherwise = Right (StepPlan (firstStep :| remainingSteps))
+    | otherwise = StepPlan (firstStep :| remainingSteps) <$> resolvedDescents
   where
     invalidCoreStepName step = case stepIdentity step of
         CoreStepIdentity (EnsureToolId name) -> invalidToken name
@@ -1082,8 +1094,6 @@ mkStepPlan steps@(firstStep : remainingSteps)
         fmap
             (\(offset, _) -> length normalSteps + offset)
             (firstIndexed (not . null . stepDescents) postSteps)
-    {- Every frame that has a successor declares exactly one descent; the
-    innermost declares none, because there is nothing below it to name. -}
     {- A declared reverse effect must be able to run, and there must be at most
     one of it. A preserved step is never projected, so an effect declared there
     could never fire. -}
@@ -1242,24 +1252,53 @@ mkStepPlan steps@(firstStep : remainingSteps)
                 Just (InvalidEmptyChildFrame (frameId frame))
             | otherwise -> Nothing
         (_ : (index, _, _) : _) -> Just (MisplacedEmptyChildFrame index)
-    descentFailure = firstJust (map descentFailureFor (zip [1 :: Int ..] descentFrameIds))
-    descentFailureFor (position, fid)
-        | position == length descentFrameIds =
-            if declared > 0 && (declared > 1 || null emptyChildDeclarations) then Just (DescentFromInnermostFrame fid) else Nothing
-        | declared == 0 = Just (MissingFrameDescent fid)
-        | declared > 1 = Just (DuplicateFrameDescent fid declared)
-        | otherwise = Nothing
-      where
-        declared =
-            length
-                [ context
-                | step <- normalSteps
-                , frameId (stepFrame step) == fid
-                , context <- stepDescents step
-                ]
+    frameOrder = descentFrameIds ++ [frameId frame | (_, _, frame) <- emptyChildDeclarations]
+    followingFrames = zip frameOrder (drop 1 frameOrder)
+    implicitDescentFailure = firstJust
+        [ Just (DuplicateFrameDescent (frameId (stepFrame step)) count)
+        | step <- normalSteps
+        , let count = length [() | candidate <- normalSteps, stepFrame candidate == stepFrame step, (Nothing, _) <- internalStepDescent candidate]
+        , frameId (stepFrame step) `elem` map fst followingFrames
+        , count > 1
+        ]
+    resolvedDescents = do
+        maybe (Right ()) Left implicitDescentFailure
+        edges <- traverse resolveDescent
+            [ (stepIdentity step, frameId (stepFrame step), child, lift)
+            | step <- normalSteps
+            , (child, lift) <- internalStepDescent step
+            ]
+        mapM_ (requireIncoming edges) followingFrames
+        mapM_ (requireProjectionEdge edges) steps
+        Right edges
+    resolveDescent (identity, parent, requested, lift) = do
+        child <- case requested of
+            Nothing -> maybe (Left (DescentFromInnermostFrame parent)) Right (lookup parent followingFrames)
+            Just named -> Right named
+        case drop 1 (dropWhile (/= parent) frameOrder) of
+            children | child `elem` children -> Right (identity, parent, child, lift)
+            _ -> Left (InvalidFrameDescentTarget parent child)
+    requireIncoming edges (preceding, child) =
+        case [parent | (_, parent, target, _) <- edges, target == child] of
+            [] -> Left (MissingFrameDescent preceding)
+            [_] -> Right ()
+            parents -> Left (DuplicateFrameParents child parents)
+
+    requireProjectionEdge edges step =
+        case [identity | (identity, frame, _, _) <- edges, frame == frameId (stepFrame step)] of
+            identities@(_ : _ : _)
+                | not (null (stepProjectedOperations step))
+                , length (filter (== stepIdentity step) identities) /= 1 ->
+                    Left (AmbiguousProjectedDescent (stepIdentity step))
+            _ -> Right ()
 
 stepPlanSteps :: StepPlan -> NonEmpty Step
-stepPlanSteps (StepPlan steps) = steps
+stepPlanSteps (StepPlan steps _) = steps
+
+-- | The destinations retained by the exact admitted step declaration.
+stepPlanDescentTargets :: StepPlan -> Step -> [(String, LiftContext)]
+stepPlanDescentTargets (StepPlan _ edges) step =
+    [(child, route) | (identity, _, child, route) <- edges, identity == stepIdentity step]
 
 renderChainPlan :: StepPlan -> String
 renderChainPlan plan = unlines (zipWith line [1 :: Int ..] (NonEmpty.toList (stepPlanSteps plan)))
@@ -1275,15 +1314,16 @@ preHandoffStepsForFrame fid = filter (not . isPostHandoffStep) . stepsForFrame f
 postHandoffStepsForFrame :: String -> StepPlan -> [Step]
 postHandoffStepsForFrame fid = filter isPostHandoffStep . stepsForFrame fid
 
-{- | The descent context frame @fid@ declared, or 'Nothing' for the innermost
-frame (and for a frame the chain never enters). Validation guarantees at most
-one, so this is total rather than a first-wins choice.
--}
+-- | The lift of a frame with one child.
 frameDescent :: String -> StepPlan -> Maybe LiftContext
-frameDescent fid plan =
-    case concatMap stepDescents (preHandoffStepsForFrame fid plan) of
-        (context : _) -> Just context
-        [] -> Nothing
+frameDescent frame plan = case frameDescents frame plan of
+    [(_, route)] -> Just route
+    _ -> Nothing
+
+-- | Every declared child of this frame in descent order.
+frameDescents :: String -> StepPlan -> [(String, LiftContext)]
+frameDescents frame (StepPlan _ edges) =
+    [(child, route) | (_, parent, child, route) <- edges, parent == frame]
 
 {- | The frames the plan traverses, outermost first.
 

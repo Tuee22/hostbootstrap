@@ -1,3 +1,4 @@
+{-# LANGUAGE ExistentialQuantification #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RoleAnnotations #-}
@@ -5,12 +6,42 @@
 -- | Snapshot-only frame reconstruction for configless teardown recovery.
 module HostBootstrap.Lifecycle.Recovery (
     RecoveredProjectFrame,
+    RecoveredFrameTarget,
+    recoveredFrameTargetName,
+    RecoveredForestDriveKernel (RecoveredForestDriveKernel),
+    RecoveredRunContext (..),
+    RecoveredResourceExecutor (..),
+    RecoveredResourceRequest,
+    recoveredRequestTarget,
+    recoveredRequestAdapter,
+    recoveredRequestRevision,
+    recoveredRequestRecordKey,
+    recoveredRequestOperation,
+    recoveredRequestPredecessor,
+    recoveredRequestSuccessor,
+    RecoveredResourceRelease,
+    recoveredReleaseCoordinates,
+    verifyRecoveredForestReleaseKernel,
+    runRecoveredFrameExecutor,
+    withVerifiedRecoveredFrameRequestsKernel,
+    driveRecoveredForestByFrameKernel,
+    driveMigratedRecoveredForestByFrameKernel,
+    withRecoveredFrameTarget,
+    RecoveredChildMaterial,
+    withRecoveredChildMaterialKernel,
+    withRecoveredProductionChildMaterialKernel,
+    verifyRecoveredProductionChildRoutesInEntryKernel,
+    recoveredChildMaterialParts,
     recoveredFrameName,
     recoveredFrameParent,
     recoveredFrameAdapter,
     withRecoveredProjectFramesKernel,
     withMigratedRecoveredProjectFramesKernel,
     withRecoveredChildProjectionBinding,
+    withRecoveredFrameBatchBindingKernel,
+    withRecoveredProductionFrameBatchBindingKernel,
+    withVerifiedRecoveredFrameWorkKernel,
+    isRecoveredFrameBatchWireKernel,
     decodeRecoveryAdapterWire,
     isRecoveryAdapterWire,
     foldRecoveredFrameResources,
@@ -23,28 +54,47 @@ module HostBootstrap.Lifecycle.Recovery (
 )
 where
 
+import Control.Concurrent.MVar (modifyMVar, newMVar, readMVar)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.List (nub)
+import Data.List.NonEmpty (NonEmpty)
+import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
+import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
+import HostBootstrap.Authority (BrokerEpoch, RootInvocationAuthority, VerbDestroy, brokerEpochWord, rootAuthorityEpoch, rootAuthorityProjectName)
+import HostBootstrap.Authority.Kernel (rootAuthorityStoreIdentity, validateAllocatedBrokerEpochKernel)
 import HostBootstrap.Handoff (
+    HandoffBindingInput (..),
     HandoffError (HandoffBindingMismatch),
+    HandoffPayloadKind (ProductionMigrationFrameWire, RecoveredFrameAdapterWire),
+    HandoffScope,
+    ProjectSigningKey,
     RecoveryProjectionBinding,
     RootBroker,
+    childConfigDigest,
     mkRecoveryProjectionBinding,
     withRecoveryProjectionBindingInput,
  )
+import HostBootstrap.Handoff.Recovery (isRecoveredFrameBatchWireKernel)
+import qualified HostBootstrap.Handoff.Recovery as Wire
 import HostBootstrap.Lifecycle.Plan (
     CanonicalPlanSnapshot,
+    admitPersistedCanonicalPlanSnapshotKernel,
     canonicalPlanRecoveryEdgesKernel,
     canonicalPlanRecoveryFramesKernel,
+    canonicalPlanRecoveryLiftRoutesKernel,
     canonicalPlanResourceMembersKernel,
+    canonicalPlanSnapshotBytes,
+    canonicalPlanSnapshotConfigDigest,
     canonicalPlanSnapshotDigest,
+    canonicalPlanSnapshotSpecDigest,
+    decodeCanonicalRecoveryLiftKernel,
  )
 import HostBootstrap.Lifecycle.ResourceRecord (
     RehydratedOwnershipReceipt,
@@ -52,11 +102,32 @@ import HostBootstrap.Lifecycle.ResourceRecord (
     RehydratedResourceHandle,
     RehydratedResourceSet,
     foldRehydratedResourceSetKernel,
+    recoveredOwnedReleaseTransitionKernel,
     rehydratedHandleFrameKernel,
     rehydratedHandleOperationKernel,
     rehydratedResourceSetDigestKernel,
     rehydratedResourceSetPlanKernel,
     rehydratedTombstoneFrameKernel,
+    renderRecoveredResourceReleaseKernel,
+ )
+
+import qualified HostBootstrap.Lifecycle.RootedPlan.Internal as Catalog
+import HostBootstrap.Lift.Context (LiftContext, liftContextFromLayers, liftLayers)
+import HostBootstrap.ProjectScope (Harness, Production)
+import HostBootstrap.Protected (
+    ProtectedStore,
+    ProtectedSession,
+    mkRecordKey,
+    mkRecordName,
+    protectedErrorMessage,
+    protectedRecordBytes,
+    protectedRecordVersion,
+    protectedStoreIdentity,
+    protectedStoreIdentityText,
+    readProtectedRecord,
+    recordVersionWord,
+    sessionStoreIdentity,
+    withProtectedEntry,
  )
 
 data RecoveredProjectFrame scope planId brokerGeneration frame
@@ -67,6 +138,330 @@ data RecoveredProjectFrame scope planId brokerGeneration frame
         (RehydratedResourceSet scope planId brokerGeneration)
 
 type role RecoveredProjectFrame nominal nominal nominal nominal
+
+-- | Where a released member must be addressed in the admitted forest.
+type role RecoveredFrameTarget nominal nominal nominal
+
+data RecoveredFrameTarget scope planId brokerGeneration
+    = forall frame. RecoveredRootTarget (RecoveredProjectFrame scope planId brokerGeneration frame)
+    | forall parent child.
+      RecoveredChildTarget
+        (RecoveredProjectFrame scope planId brokerGeneration parent)
+        (RecoveredProjectFrame scope planId brokerGeneration child)
+
+withRecoveredFrameTarget ::
+    RecoveredFrameTarget scope planId brokerGeneration ->
+    (forall frame. RecoveredProjectFrame scope planId brokerGeneration frame -> result) ->
+    ( forall parent child.
+      RecoveredProjectFrame scope planId brokerGeneration parent ->
+      RecoveredProjectFrame scope planId brokerGeneration child -> result
+    ) ->
+    result
+withRecoveredFrameTarget target forRoot forChild = case target of
+    RecoveredRootTarget frame -> forRoot frame
+    RecoveredChildTarget parent child -> forChild parent child
+
+recoveredFrameTargetName :: RecoveredFrameTarget scope planId brokerGeneration -> Text
+recoveredFrameTargetName target = withRecoveredFrameTarget target recoveredFrameName (const recoveredFrameName)
+
+-- | The non-secret plan and process route of one exact archived child edge.
+type role RecoveredChildMaterial nominal nominal nominal
+
+data RecoveredChildMaterial scope rootPlanId brokerGeneration =
+    RecoveredChildMaterial Text Text Text CanonicalPlanSnapshot LiftContext
+
+recoveredChildMaterialParts ::
+    RecoveredChildMaterial scope rootPlanId brokerGeneration ->
+    (Text -> Text -> Text -> CanonicalPlanSnapshot -> LiftContext -> result) -> result
+recoveredChildMaterialParts (RecoveredChildMaterial parent frame lineage plan route) use = use parent frame lineage plan route
+
+withRecoveredChildMaterialKernel ::
+    ProtectedStore -> RecoveredRunContext projectId runId brokerGeneration ->
+    RecoveredFrameTarget (Harness projectId runId) rootPlanId brokerGeneration ->
+    (RecoveredChildMaterial (Harness projectId runId) rootPlanId brokerGeneration -> IO (Either Text result)) ->
+    IO (Either Text result)
+withRecoveredChildMaterialKernel store context =
+    withRecoveredChildMaterialAtRoot store (recoveredRunDestroyRoot context)
+        ("harness:" <> recoveredRunId context) (recoveredRunSnapshot context)
+
+withRecoveredProductionChildMaterialKernel ::
+    ProtectedStore ->
+    RootInvocationAuthority (Production projectId) brokerGeneration verb ->
+    CanonicalPlanSnapshot ->
+    RecoveredFrameTarget (Production projectId) rootPlanId brokerGeneration ->
+    (RecoveredChildMaterial (Production projectId) rootPlanId brokerGeneration -> IO (Either Text result)) ->
+    IO (Either Text result)
+withRecoveredProductionChildMaterialKernel store root = withRecoveredChildMaterialAtRoot store root "production"
+
+withRecoveredChildMaterialAtRoot ::
+    ProtectedStore ->
+    RootInvocationAuthority scope brokerGeneration verb ->
+    Text -> CanonicalPlanSnapshot ->
+    RecoveredFrameTarget scope rootPlanId brokerGeneration ->
+    (RecoveredChildMaterial scope rootPlanId brokerGeneration -> IO (Either Text result)) ->
+    IO (Either Text result)
+withRecoveredChildMaterialAtRoot store root profile snapshot target use
+    | protectedStoreIdentityText (protectedStoreIdentity store) /= rootAuthorityStoreIdentity root =
+        pure (Left "the child material belongs to another protected store")
+    | otherwise =
+        withRecoveredFrameTarget target (const (pure (Left "a recovered root has no child material"))) $ \parent child -> do
+            material <- withProtectedEntry store $ \session -> Right <$> do
+                live <- validateAllocatedBrokerEpochKernel session epoch
+                case live of
+                    Left failure -> pure (Left (Text.pack (show failure)))
+                    Right () ->
+                        readRecoveredChildMaterialAtEntry session (rootAuthorityProjectName root) profile (brokerEpochWord epoch) snapshot
+                            (recoveredFrameName parent) (recoveredFrameName child)
+            case material of
+                Left failure -> pure (Left (protectedErrorMessage failure))
+                Right (Left failure) -> pure (Left failure)
+                Right (Right proved) -> use proved
+  where
+    epoch = rootAuthorityEpoch root
+
+-- | Verify the original physical snapshots and lift routes without creating
+-- a broker, journal, or handoff record.
+verifyRecoveredProductionChildRoutesInEntryKernel ::
+    ProtectedSession session -> Text -> Word64 -> CanonicalPlanSnapshot -> Map.Map Text Text ->
+    IO (Either Text ())
+verifyRecoveredProductionChildRoutesInEntryKernel protected project generation snapshot required =
+    case canonicalPlanRecoveryEdgesKernel snapshot of
+        Left failure -> pure (Left failure)
+        Right edges ->
+            let selected = [(frame, parent) | (parent, frame) <- edges, Map.member frame required]
+             in if Map.keysSet required /= Map.keysSet (Map.fromList selected)
+                    then pure (Left "the recorded Production resource plans do not have exact lift routes")
+                    else fmap (fmap (const ()) . sequence) (traverse check selected)
+  where
+    check (frame, parent) = do
+        retained <- readRecoveredChildMaterialAtEntry protected project "production" generation snapshot parent frame
+        pure $ do
+            material <- retained
+            recoveredChildMaterialParts material $ \_ _ _ physical _ ->
+                if Map.lookup frame required == Just (canonicalPlanSnapshotDigest physical)
+                    then Right ()
+                    else Left "the recovered route does not select the physical Production child plan"
+
+readRecoveredChildMaterialAtEntry ::
+    ProtectedSession session -> Text -> Text -> Word64 -> CanonicalPlanSnapshot -> Text -> Text ->
+    IO (Either Text (RecoveredChildMaterial scope rootPlanId brokerGeneration))
+readRecoveredChildMaterialAtEntry protectedEntry project profile generation snapshot parentName frameName =
+    case coordinates parentName frameName of
+        Left failure -> pure (Left failure)
+        Right (key, rootFrame, path) -> do
+            observed <- readProtectedRecord protectedEntry key
+            case catalogEntries rootFrame observed of
+                Left failure -> pure (Left failure)
+                Right retained -> readMaterial protectedEntry parentName frameName retained path
+  where
+    storeIdentity = protectedStoreIdentityText (sessionStoreIdentity protectedEntry)
+    lineage = canonicalPlanSnapshotDigest snapshot
+    spec = canonicalPlanSnapshotSpecDigest snapshot
+
+    coordinates parent child = do
+        frames <- canonicalPlanRecoveryFramesKernel snapshot
+        rootFrame <- case frames of
+            (frame, _, _, _) : _ -> Right frame
+            _ -> Left "the retained child material has no root frame"
+        routes <- canonicalPlanRecoveryLiftRoutesKernel snapshot
+        let routeMap = Map.fromList [(to, (from, wire)) | (from, to, wire) <- routes]
+        case Map.lookup child routeMap of
+            Just (observedParent, _) | observedParent == parent -> do
+                path <- ascend routeMap rootFrame child []
+                key <- either (Left . protectedErrorMessage) Right $
+                    mkRecordName ("catalog/" <> project <> "/" <> profile <> "/" <> Text.pack (show generation)) >>= mkRecordKey
+                Right (key, rootFrame, path)
+            _ -> Left "the retained child route names another parent"
+
+    ascend routes rootFrame frame path
+        | frame == rootFrame = Right path
+        | otherwise = case Map.lookup frame routes of
+            Nothing -> Left "the recovered route does not reach the root frame"
+            Just (parent, liftWire) -> ascend routes rootFrame parent ((frame, liftWire) : path)
+
+    catalogChild frame entries = case filter ((== frame) . Catalog.recordedRootedChildSnapshotFrameKernel) entries of
+        [entry] -> Right entry
+        _ -> Left "the recovery catalog does not select exactly one child snapshot"
+
+    catalogEntries rootFrame observed = do
+        retained <- requiredRecord "the recovery catalog is absent" observed
+        if recordVersionWord (protectedRecordVersion retained) == 1
+            then Catalog.recordedRootedChildSnapshotsKernel project profile generation storeIdentity spec lineage rootFrame (protectedRecordBytes retained)
+            else Left "the recovery catalog is not at its initial version"
+
+    readMaterial :: ProtectedSession session -> Text -> Text -> [Catalog.RecordedRootedChildSnapshot] -> [(Text, ByteString)] ->
+        IO (Either Text (RecoveredChildMaterial scope rootPlanId brokerGeneration))
+    readMaterial session parent frame entries path =
+        case catalogChild frame entries of
+            Left failure -> pure (Left failure)
+            Right selected -> do
+                planRecord <- readNamed session (Catalog.recordedRootedChildSnapshotKeyKernel selected)
+                choices <- traverse (decodeEdge session entries) path
+                pure $ do
+                    row <- requiredRecord "the retained child snapshot is absent" planRecord
+                    plan <- Catalog.verifyRecordedRootedChildSnapshotKernel selected (recordVersionWord (protectedRecordVersion row)) (protectedRecordBytes row)
+                    layers <- concatMap liftLayers <$> sequence choices
+                    route <- either (Left . Text.pack) Right (liftContextFromLayers layers)
+                    Right (RecoveredChildMaterial parent frame lineage plan route)
+
+    decodeEdge session entries (frame, wire) = case catalogChild frame entries of
+        Left failure -> pure (Left failure)
+        Right entry -> do
+            observed <- readNamed session (Catalog.recordedRootedChildPlacementKeyKernel entry)
+            pure $ do
+                row <- either (Left . protectedErrorMessage) Right observed
+                placement <- traverse (\retained -> Catalog.verifyRecordedRootedChildPlacementKernel (recordVersionWord (protectedRecordVersion retained)) (protectedRecordBytes retained)) row
+                decodeCanonicalRecoveryLiftKernel placement wire
+
+    readNamed session address = case mkRecordKey address of
+        Left failure -> pure (Left failure)
+        Right key -> readProtectedRecord session key
+
+    requiredRecord diagnostic = either (Left . protectedErrorMessage) (maybe (Left diagnostic) Right)
+
+-- | A private entry token for low-level forest tests and the checked sweep.
+-- The package facade cannot supply a driver that skips resource settlement.
+data RecoveredForestDriveKernel = RecoveredForestDriveKernel
+
+-- | The actual reopened run, with Destroy as its only root authority.
+type role RecoveredRunContext nominal nominal nominal
+data RecoveredRunContext projectId runId brokerGeneration = RecoveredRunContext
+    { recoveredRunId :: Text
+    , recoveredRunSnapshot :: CanonicalPlanSnapshot
+    , recoveredRunDestroyRoot :: RootInvocationAuthority (Harness projectId runId) brokerGeneration VerbDestroy
+    , withRecoveredRunBroker :: forall result.
+        ProjectSigningKey ->
+        (HandoffScope (Harness projectId runId) -> RootBroker (Harness projectId runId) brokerGeneration VerbDestroy -> IO result) ->
+        IO (Either Text result)
+    }
+
+-- | A request projected from one verified member of the recovered forest.
+type role RecoveredResourceRequest nominal nominal nominal
+data RecoveredResourceRequest scope planId brokerGeneration = RecoveredResourceRequest
+    { recoveredRequestTarget :: RecoveredFrameTarget scope planId brokerGeneration
+    , recoveredRequestAdapter :: Text
+    , recoveredRequestRevision :: Word64
+    , recoveredRequestRecordKey :: Text
+    , recoveredRequestOperation :: Text
+    , recoveredRequestPredecessor :: ByteString
+    , recoveredRequestSuccessor :: ByteString
+    }
+
+-- | Enter one frame and acknowledge each authenticated reverse observation
+-- before requesting its next member. The constructor is package-private.
+newtype RecoveredResourceExecutor = RecoveredResourceExecutor
+    { executeRecoveredFrame ::
+        forall projectId runId planId brokerGeneration.
+        RecoveredRunContext projectId runId brokerGeneration ->
+        RecoveredFrameTarget (Harness projectId runId) planId brokerGeneration ->
+        NonEmpty (RecoveredResourceRequest (Harness projectId runId) planId brokerGeneration) ->
+        (Text -> ByteString -> IO (Either Text ())) ->
+        IO (Either Text ())
+    }
+
+-- | A checked outcome of the exact requested ownership transition. The
+-- writer also checks this broker against the store's current allocation.
+type role RecoveredResourceRelease nominal nominal nominal nominal
+data RecoveredResourceRelease scope planId id brokerGeneration
+    = RecoveredResourceRelease (BrokerEpoch brokerGeneration) Text ByteString ByteString
+
+recoveredReleaseCoordinates ::
+    RecoveredResourceRelease scope planId id brokerGeneration ->
+    (BrokerEpoch brokerGeneration, Text, ByteString, ByteString)
+recoveredReleaseCoordinates (RecoveredResourceRelease epoch key predecessor successor) =
+    (epoch, key, predecessor, successor)
+
+verifyRecoveredForestReleaseKernel ::
+    BrokerEpoch brokerGeneration ->
+    RehydratedResourceHandle scope planId id brokerGeneration ->
+    RehydratedOwnershipReceipt scope planId id brokerGeneration ->
+    ByteString ->
+    Either Text (RecoveredResourceRelease scope planId id brokerGeneration)
+verifyRecoveredForestReleaseKernel epoch handle receipt observed = do
+    (key, predecessor, expected) <- recoveredOwnedReleaseTransitionKernel handle receipt
+    if observed == expected
+        then Right (RecoveredResourceRelease epoch key predecessor observed)
+        else Left "the recovered backend did not observe the exact requested release"
+
+data RecoveredOwnedMember scope planId brokerGeneration
+    = forall id. RecoveredOwnedMember
+        (Text, Word64)
+        (RehydratedResourceHandle scope planId id brokerGeneration)
+        (RehydratedOwnershipReceipt scope planId id brokerGeneration)
+
+data RecoveredRequestedMember scope planId brokerGeneration
+    = forall id. RecoveredRequestedMember
+        (RecoveredResourceRequest scope planId brokerGeneration)
+        (RehydratedResourceHandle scope planId id brokerGeneration)
+        (RehydratedOwnershipReceipt scope planId id brokerGeneration)
+
+runRecoveredFrameExecutor ::
+    RecoveredResourceExecutor ->
+    RecoveredRunContext projectId runId brokerGeneration ->
+    RecoveredFrameTarget (Harness projectId runId) planId brokerGeneration ->
+    NonEmpty (RecoveredOwnedMember (Harness projectId runId) planId brokerGeneration) ->
+    (forall id. RecoveredResourceRelease (Harness projectId runId) planId id brokerGeneration -> IO (Either Text ())) ->
+    IO (Either Text ())
+runRecoveredFrameExecutor executor context =
+    withVerifiedRecoveredFrameRequestsKernel
+        (rootAuthorityEpoch (recoveredRunDestroyRoot context))
+        (canonicalPlanSnapshotDigest (recoveredRunSnapshot context))
+        (executeRecoveredFrame executor context)
+        Nothing
+
+-- | Retain the exact source addresses and acknowledge each verified settlement
+-- in request order while its frame executor is live.
+withVerifiedRecoveredFrameRequestsKernel ::
+    BrokerEpoch brokerGeneration ->
+    Text ->
+    (RecoveredFrameTarget scope planId brokerGeneration ->
+       NonEmpty (RecoveredResourceRequest scope planId brokerGeneration) ->
+       (Text -> ByteString -> IO (Either Text ())) -> IO (Either Text ())) ->
+    Maybe (RecoveredResourceRequest scope planId brokerGeneration -> IO (Either Text ())) ->
+    RecoveredFrameTarget scope planId brokerGeneration ->
+    NonEmpty (RecoveredOwnedMember scope planId brokerGeneration) ->
+    (forall id. RecoveredResourceRelease scope planId id brokerGeneration -> IO (Either Text ())) ->
+    IO (Either Text ())
+withVerifiedRecoveredFrameRequestsKernel epoch sourcePlan execute retain target owned publish =
+    case traverse request owned of
+        Left failure -> pure (Left failure)
+        Right requested -> do
+            remaining <- newMVar (Right (NonEmpty.toList requested))
+            executed <- execute target (fmap requestView requested) $ \key observed ->
+                modifyMVar remaining $ \pending -> do
+                    next <- settleOne key observed pending
+                    pure (next, () <$ next)
+            pending <- readMVar remaining
+            pure $ do
+                outstanding <- pending
+                executed
+                case outstanding of
+                    [] -> Right ()
+                    _ -> Left "the recovered frame completed with unsettled resources"
+  where
+    requestView (RecoveredRequestedMember requested _ _) = requested
+    request (RecoveredOwnedMember (adapter, revision) handle receipt) = do
+        let targetPlan = withRecoveredFrameTarget target framePlan (const framePlan)
+        if targetPlan == sourcePlan
+            then Right ()
+            else Left "the recovered release belongs to another run snapshot"
+        if recoveredFrameTargetName target == rehydratedHandleFrameKernel handle
+            then Right ()
+            else Left "the recovered release is addressed to another frame"
+        operation <- rehydratedHandleOperationKernel handle receipt
+        (key, predecessor, successor) <- recoveredOwnedReleaseTransitionKernel handle receipt
+        pure (RecoveredRequestedMember (RecoveredResourceRequest target adapter revision key operation predecessor successor) handle receipt)
+    framePlan = rehydratedResourceSetPlanKernel . recoveredFrameResources
+
+    settleOne _ _ (Left failure) = pure (Left failure)
+    settleOne _ _ (Right []) = pure (Left "the recovered frame reported another release after completion")
+    settleOne key observed (Right (RecoveredRequestedMember requested handle receipt : pending))
+        | key /= recoveredRequestRecordKey requested = pure (Left "the recovered frame reported another resource address")
+        | observed == recoveredRequestPredecessor requested
+        , Just verifyRetained <- retain = fmap (pending <$) (verifyRetained requested)
+        | otherwise = case verifyRecoveredForestReleaseKernel epoch handle receipt observed of
+            Left failure -> pure (Left failure)
+            Right proof -> fmap (pending <$) (publish proof)
 
 data RecoveredForestSettled scope planId brokerGeneration
     = RecoveredForestSettled Text [Text] Int Int
@@ -137,6 +532,122 @@ withRecoveredChildProjectionBinding broker parent child use = do
                         let wire = recoveryAdapterWire setDigest childName adapter
                          in mkRecoveryProjectionBinding broker input wire (use wire)
                     nested
+
+{- | Bind the complete batch for a catalog-selected child to its exact old
+physical plan and to the root forest's edge and resource-set digest.
+-}
+withRecoveredFrameBatchBindingKernel ::
+    RootBroker (Harness projectId runId) brokerGeneration VerbDestroy ->
+    RecoveredFrameTarget (Harness projectId runId) planId brokerGeneration ->
+    CanonicalPlanSnapshot ->
+    NonEmpty (RecoveredResourceRequest (Harness projectId runId) planId brokerGeneration) ->
+    ( forall planDigest recoveryParent recoveryChild recoveryWireDigest.
+      HandoffBindingInput ->
+      Wire.RecoveryChildPackage ->
+      RecoveryProjectionBinding (Harness projectId runId) brokerGeneration VerbDestroy planDigest recoveryParent recoveryChild recoveryWireDigest ->
+      result
+    ) ->
+    Either HandoffError result
+withRecoveredFrameBatchBindingKernel = withRecoveredResourceBatchBinding RecoveredFrameAdapterWire
+
+withRecoveredProductionFrameBatchBindingKernel ::
+    RootBroker (Production projectId) brokerGeneration verb ->
+    RecoveredFrameTarget (Production projectId) planId brokerGeneration ->
+    CanonicalPlanSnapshot ->
+    NonEmpty (RecoveredResourceRequest (Production projectId) planId brokerGeneration) ->
+    ( forall planDigest recoveryParent recoveryChild recoveryWireDigest.
+      HandoffBindingInput ->
+      Wire.RecoveryChildPackage ->
+      RecoveryProjectionBinding (Production projectId) brokerGeneration verb planDigest recoveryParent recoveryChild recoveryWireDigest ->
+      result
+    ) ->
+    Either HandoffError result
+withRecoveredProductionFrameBatchBindingKernel = withRecoveredResourceBatchBinding ProductionMigrationFrameWire
+
+withRecoveredResourceBatchBinding ::
+    HandoffPayloadKind ->
+    RootBroker scope brokerGeneration verb ->
+    RecoveredFrameTarget scope planId brokerGeneration ->
+    CanonicalPlanSnapshot ->
+    NonEmpty (RecoveredResourceRequest scope planId brokerGeneration) ->
+    ( forall planDigest recoveryParent recoveryChild recoveryWireDigest.
+      HandoffBindingInput ->
+      Wire.RecoveryChildPackage ->
+      RecoveryProjectionBinding scope brokerGeneration verb planDigest recoveryParent recoveryChild recoveryWireDigest ->
+      result
+    ) ->
+    Either HandoffError result
+withRecoveredResourceBatchBinding kind broker target retained requests use =
+    withRecoveredFrameTarget target (const (Left (HandoffBindingMismatch "a root recovery frame has no handoff edge"))) $ \parent child -> do
+        let parentSet = recoveredFrameResources parent
+            childSet = recoveredFrameResources child
+            parentName = recoveredFrameName parent
+            childName = recoveredFrameName child
+            lineage = rehydratedResourceSetPlanKernel parentSet
+            digest = rehydratedResourceSetDigestKernel parentSet
+        if recoveredFrameParent child == Just parentName && rehydratedResourceSetDigestKernel childSet == digest
+            then Right ()
+            else Left (HandoffBindingMismatch "the recovered frames do not share the same exact edge and resource set")
+        let members = NonEmpty.toList requests
+            adapters = map (\member -> Wire.RecoveredMemberAdapter (recoveredRequestOperation member) (recoveredRequestAdapter member) (recoveredRequestRevision member)) members
+            requested = map (\member -> Wire.RecoveredFrameMember (recoveredRequestOperation member) (recoveredRequestPredecessor member)) members
+            spec = canonicalPlanSnapshotSpecDigest retained
+            work = Wire.RecoveredFrameWork (canonicalPlanSnapshotDigest retained) spec (canonicalPlanSnapshotConfigDigest retained) childName digest (canonicalPlanSnapshotBytes retained) requested
+        (descriptor, package) <- either (Left . HandoffBindingMismatch) Right $ do
+            descriptor <- Wire.renderRecoveredFrameAdaptersKernel (Wire.RecoveredFrameAdapters digest childName adapters)
+            payload <- Wire.renderRecoveredFrameWorkKernel work
+            successors <- withVerifiedRecoveredFrameWorkKernel spec childName descriptor payload (\_ -> map snd)
+            if successors == map recoveredRequestSuccessor members
+                then Right ()
+                else Left "the recovered child plan produces a different resource release"
+            package <- Wire.recoveryChildPackageKernel payload descriptor
+            pure (descriptor, package)
+        let bindingInput = HandoffBindingInput
+                { requestedSpecDigest = spec
+                , requestedPlanRevision = lineage
+                , requestedParentFrame = parentName
+                , requestedChildFrame = childName
+                , requestedPayloadKind = kind
+                , requestedChildConfigDigest = childConfigDigest (Wire.renderRecoveryChildPackageKernel package)
+                , requestedPhase = "teardown"
+                }
+        nested <- withRecoveryProjectionBindingInput lineage parentName childName $ \input ->
+            mkRecoveryProjectionBinding broker input descriptor (use bindingInput package)
+        nested
+
+{- | Join the signed startup fields to the exact child plan. A release
+successor is descriptive here; executing the release still needs the live
+Destroy exchange and its prepared permissions.
+-}
+withVerifiedRecoveredFrameWorkKernel ::
+    Text -> Text -> ByteString -> ByteString ->
+    (CanonicalPlanSnapshot -> [(Wire.RecoveredFrameMember, ByteString)] -> result) ->
+    Either Text result
+withVerifiedRecoveredFrameWorkKernel expectedSpec expectedFrame descriptor payload use = do
+    Wire.RecoveredFrameAdapters digest frame adapters <- Wire.readRecoveredFrameAdaptersKernel descriptor
+    work <- Wire.readRecoveredFrameWorkKernel payload
+    if (frame, Wire.recoveredWorkFrame work, Wire.recoveredWorkSpec work, Wire.recoveredWorkSetDigest work) == (expectedFrame, expectedFrame, expectedSpec, digest)
+        then Right ()
+        else Left "the recovered startup work differs from the signed frame and set"
+    snapshot <- admitPersistedCanonicalPlanSnapshotKernel (Wire.recoveredWorkSpec work) (Wire.recoveredWorkPlan work)
+        (Just (Wire.recoveredWorkConfigDigest work)) (Just (Wire.recoveredWorkSnapshot work))
+    catalog <- canonicalPlanRecoveryFramesKernel snapshot
+    resources <- canonicalPlanResourceMembersKernel snapshot
+    pairs <- pairedMembers adapters (Wire.recoveredWorkMembers work)
+    admitted <- traverse (checkMember snapshot catalog resources) pairs
+    pure (use snapshot admitted)
+  where
+    pairedMembers [] [] = Right []
+    pairedMembers (adapter : adapters) (member : members) = ((adapter, member) :) <$> pairedMembers adapters members
+    pairedMembers _ _ = Left "the recovered work and adapter sizes differ"
+
+    checkMember snapshot catalog resources (Wire.RecoveredMemberAdapter operation kind revision, member@(Wire.RecoveredFrameMember requested predecessor)) = do
+        let declared = [(adapter, version) | (frame, operations, adapter, version) <- catalog, frame == expectedFrame, operation `elem` operations]
+        if operation == requested && (expectedFrame, operation) `elem` resources && declared == [(kind, revision)]
+            then Right ()
+            else Left "a recovered release operation differs from its admitted reverse adapter"
+        successor <- renderRecoveredResourceReleaseKernel (canonicalPlanSnapshotDigest snapshot) expectedFrame operation predecessor
+        pure (member, successor)
 
 recoveredFrameResources ::
     RecoveredProjectFrame scope planId brokerGeneration frame ->
@@ -226,13 +737,20 @@ withMigratedRecoveredProjectFramesKernel ::
     result ->
     Either Text result
 withMigratedRecoveredProjectFramesKernel candidate superseded resources consume initial = do
+    validateMigratedRecovery candidate superseded resources
+    recoverProjectFrames candidate resources consume initial
+
+validateMigratedRecovery ::
+    CanonicalPlanSnapshot -> CanonicalPlanSnapshot ->
+    RehydratedResourceSet scope planId brokerGeneration -> Either Text ()
+validateMigratedRecovery candidate superseded resources = do
     if rehydratedResourceSetPlanKernel resources == canonicalPlanSnapshotDigest superseded
         then Right ()
         else Left "the migrated recovery resource set belongs to another superseded plan"
     candidateMembers <- canonicalPlanResourceMembersKernel candidate
     supersededMembers <- canonicalPlanResourceMembersKernel superseded
     if candidateMembers == supersededMembers
-        then recoverProjectFrames candidate resources consume initial
+        then Right ()
         else Left "the migrated recovery snapshots have different resource membership"
 
 type RecoveryAdapter = (Text, Word64)
@@ -245,13 +763,20 @@ recoverProjectFrames ::
     Either Text result
 recoverProjectFrames snapshot resources consume initial = do
     (frames, adapters) <- recoveryFramesAndAdapters snapshot resources
-    let step value (frame, parent) =
-            let frameAdapters = nub [adapter | ((owner, _), adapter) <- Map.toList adapters, owner == frame]
-                projection = case frameAdapters of
-                    [adapter] -> Just adapter
-                    _ -> Nothing
-             in consume (RecoveredProjectFrame frame parent projection resources) value
+    let step value coordinate = consume (projectRecoveredFrame resources adapters coordinate) value
     pure (foldl step initial frames)
+
+projectRecoveredFrame ::
+    RehydratedResourceSet scope planId brokerGeneration ->
+    Map.Map (Text, Text) RecoveryAdapter ->
+    (Text, Maybe Text) ->
+    RecoveredProjectFrame scope planId brokerGeneration frame
+projectRecoveredFrame resources adapters (frame, parent) =
+    RecoveredProjectFrame frame parent projection resources
+  where
+    projection = case nub [adapter | ((owner, _), adapter) <- Map.toList adapters, owner == frame] of
+        [adapter] -> Just adapter
+        _ -> Nothing
 
 recoveryFramesAndAdapters ::
     CanonicalPlanSnapshot ->
@@ -315,7 +840,7 @@ driveRecoveredForestKernel ::
     CanonicalPlanSnapshot ->
     RehydratedResourceSet scope planId brokerGeneration ->
     ( forall id.
-      Text ->
+      RecoveredFrameTarget scope planId brokerGeneration ->
       Text ->
       Word64 ->
       RehydratedResourceHandle scope planId id brokerGeneration ->
@@ -324,19 +849,65 @@ driveRecoveredForestKernel ::
     ) ->
     IO (Either Text (RecoveredForestSettled scope planId brokerGeneration))
 driveRecoveredForestKernel snapshot resources runOwned =
+    driveRecoveredForestByFrameKernel snapshot resources $ \target -> runMembers target . NonEmpty.toList
+  where
+    runMembers _ [] = pure (Right ())
+    runMembers target (RecoveredOwnedMember (adapter, revision) handle receipt : pending) = do
+        observed <- runOwned target adapter revision handle receipt
+        case observed of
+            Left failure -> pure (Left failure)
+            Right () -> runMembers target pending
+
+driveRecoveredForestByFrameKernel ::
+    CanonicalPlanSnapshot ->
+    RehydratedResourceSet scope planId brokerGeneration ->
+    (RecoveredFrameTarget scope planId brokerGeneration -> NonEmpty (RecoveredOwnedMember scope planId brokerGeneration) -> IO (Either Text ())) ->
+    IO (Either Text (RecoveredForestSettled scope planId brokerGeneration))
+driveRecoveredForestByFrameKernel snapshot resources runFrame =
+    if rehydratedResourceSetPlanKernel resources == canonicalPlanSnapshotDigest snapshot
+        then driveAdmittedRecoveredFrames snapshot resources runFrame
+        else pure (Left "the recovered forest resource set belongs to another plan")
+
+-- | Drive the activated plan in its own frame order while retaining the
+-- physical resource addresses proved by the superseded revision.
+driveMigratedRecoveredForestByFrameKernel ::
+    CanonicalPlanSnapshot -> CanonicalPlanSnapshot ->
+    RehydratedResourceSet scope planId brokerGeneration ->
+    (RecoveredFrameTarget scope planId brokerGeneration -> NonEmpty (RecoveredOwnedMember scope planId brokerGeneration) -> IO (Either Text ())) ->
+    IO (Either Text (RecoveredForestSettled scope planId brokerGeneration))
+driveMigratedRecoveredForestByFrameKernel candidate source resources runFrame =
+    case validateMigratedRecovery candidate source resources of
+        Left failure -> pure (Left failure)
+        Right () -> driveAdmittedRecoveredFrames candidate resources runFrame
+
+driveAdmittedRecoveredFrames ::
+    CanonicalPlanSnapshot ->
+    RehydratedResourceSet scope planId brokerGeneration ->
+    (RecoveredFrameTarget scope planId brokerGeneration -> NonEmpty (RecoveredOwnedMember scope planId brokerGeneration) -> IO (Either Text ())) ->
+    IO (Either Text (RecoveredForestSettled scope planId brokerGeneration))
+driveAdmittedRecoveredFrames snapshot resources runFrame =
     case validate of
         Left failure -> pure (Left failure)
         Right (frames, adapters) -> go frames adapters 0 0
   where
     validate = do
-        if rehydratedResourceSetPlanKernel resources == canonicalPlanSnapshotDigest snapshot
-            then Right ()
-            else Left "the recovered forest resource set belongs to another plan"
         (frames, adapters) <- recoveryFramesAndAdapters snapshot resources
-        pure (reverse (map fst frames), adapters)
+        let children = Map.fromListWith (++) [(parent, [frame]) | (frame, parent) <- frames]
+            visit parent frame = concatMap (visit (Just frame)) (Map.findWithDefault [] (Just frame) children) <> [(frame, parent)]
+            ordered = concatMap (visit Nothing) (Map.findWithDefault [] Nothing children)
+        targets <- traverse (targetFor (Map.fromList frames) adapters) ordered
+        pure (targets, adapters)
+    targetFor parents adapters coordinate@(_, parent) =
+        let frame = projectRecoveredFrame resources adapters coordinate
+         in case parent of
+                Nothing -> Right (RecoveredRootTarget frame)
+                Just name -> case Map.lookup name parents of
+                    Nothing -> Left "the recovered child has no parent frame in the snapshot"
+                    Just grandparent -> Right (RecoveredChildTarget (projectRecoveredFrame resources adapters (name, grandparent)) frame)
     go [] _ owned released = pure (Right (RecoveredForestSettled (canonicalPlanSnapshotDigest snapshot) [] owned released))
-    go ordered@(frame : remaining) adapters owned released = do
-        let (actions, releasedHere) =
+    go (target : remaining) adapters owned released = do
+        let frame = recoveredFrameTargetName target
+            (members, releasedHere) =
                 snd $
                     foldRehydratedResourceSetKernel
                         resources
@@ -344,7 +915,7 @@ driveRecoveredForestKernel snapshot resources runOwned =
                         ( \(pending, count) handle receipt ->
                             if rehydratedHandleFrameKernel handle == frame
                                 then
-                                    (pending <> [runMember adapters frame handle receipt], count)
+                                    (selectMember adapters handle receipt : pending, count)
                                 else (pending, count)
                         )
                         ( \(pending, count) tombstone ->
@@ -352,22 +923,19 @@ driveRecoveredForestKernel snapshot resources runOwned =
                                 then (pending, count + 1)
                                 else (pending, count)
                         )
-        outcome <- runActions actions
+        outcome <- case traverse id (reverse members) of
+            Left failure -> pure (Left failure)
+            Right admitted -> case NonEmpty.nonEmpty admitted of
+                Nothing -> pure (Right 0)
+                Just selected -> fmap (length admitted <$) (runFrame target selected)
         case outcome of
             Left failure -> pure (Left failure)
             Right count -> do
                 settled <- go remaining adapters (owned + count) (released + releasedHere)
                 pure $ case settled of
                     Left failure -> Left failure
-                    Right (RecoveredForestSettled plan _ totalOwned totalReleased) ->
-                        Right (RecoveredForestSettled plan ordered totalOwned totalReleased)
-    runMember adapters frame handle receipt =
-        case ownedAdapter adapters handle receipt of
-            Left failure -> pure (Left failure)
-            Right (adapter, revision) -> runOwned frame adapter revision handle receipt
-    runActions [] = pure (Right 0)
-    runActions (action : remaining) = do
-        outcome <- action
-        case outcome of
-            Left failure -> pure (Left failure)
-            Right () -> fmap ((+ 1) <$>) (runActions remaining)
+                    Right (RecoveredForestSettled plan settledFrames totalOwned totalReleased) ->
+                        Right (RecoveredForestSettled plan (frame : settledFrames) totalOwned totalReleased)
+    selectMember adapters handle receipt = do
+        adapter <- ownedAdapter adapters handle receipt
+        pure (RecoveredOwnedMember adapter handle receipt)

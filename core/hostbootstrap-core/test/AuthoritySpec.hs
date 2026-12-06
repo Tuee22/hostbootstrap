@@ -17,7 +17,7 @@ module AuthoritySpec (tests, runEntryProbe, runLivenessProbe, runLivenessHoldPro
 
 import Control.Concurrent (forkFinally, forkIO, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Exception (AssertionFailed (AssertionFailed), IOException, SomeException, bracket_, displayException, finally, mask, throwIO, toException, try)
-import Control.Monad (forM_, replicateM)
+import Control.Monad (forM_, replicateM, when)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Char8 as ByteStringChar8
@@ -57,6 +57,7 @@ import HostBootstrap.Config.Vocab (Production, harnessConfigAuthority)
 import qualified HostBootstrap.Config.Vocab as V
 import qualified HostBootstrap.Context as Context
 import qualified HostBootstrap.Handoff as Handoff
+import qualified HostBootstrap.Handoff.Rooted as RootedWire
 import qualified HostBootstrap.Harness.Ownership.Internal as Close
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Digest (frameWire, sha256Hex)
@@ -120,6 +121,7 @@ import HostBootstrap.Reconcile (
     resourceRecordKey,
  )
 import qualified HostBootstrap.Teardown as Teardown
+import qualified TestRootedSession
 import HostBootstrap.Teardown.Preparation (PreparationFacts (..), classifyPreparedRecord, validatePreparation)
 import HostBootstrap.Step (
     StepFrame (..),
@@ -135,8 +137,9 @@ import HostBootstrap.Step (
     mkStepPlan,
     operationKeyText,
  )
+import TestRootedSession (RecoveredForestDriveKernel (RecoveredForestDriveKernel))
 import qualified TestLifecyclePlan
-import ResourceRecordSpec (writeRawOpenRevision)
+import ResourceRecordSpec (recordFixtureRecoveredResourceReleased, replaceFrame, withCanonicalResourceFixtureFor, writeRawOpenRevision)
 import qualified HostBootstrap.Lifecycle.Session as SessionKernel
 import qualified SessionSpec as TransactionFixture
 import qualified TeardownSpec as TeardownFixture
@@ -2603,8 +2606,10 @@ authorityCases =
                         , ("HostBootstrap.Chain.EntryPolicy", "internal/chain-entry/HostBootstrap/Chain/EntryPolicy.hs")
                         , ("HostBootstrap.Command.LifecycleEntry", "src/HostBootstrap/Command/LifecycleEntry.hs")
                         , ("HostBootstrap.Handoff", "internal/handoff-implementation/HostBootstrap/Handoff.hs")
+                        , ("HostBootstrap.Handoff.Internal", "internal/handoff-implementation/HostBootstrap/Handoff/Internal.hs")
                         , ("HostBootstrap.Handoff.Runtime", "internal/handoff-implementation/HostBootstrap/Handoff/Runtime.hs")
                         , ("HostBootstrap.Lifecycle.Mode", "internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs")
+                        , ("HostBootstrap.Lifecycle.Recovery", "internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs")
                         , ("HostBootstrap.Lifecycle.ReverseRootIntent", "internal/reverse-root-intent/HostBootstrap/Lifecycle/ReverseRootIntent.hs")
                         , ("HostBootstrap.Lifecycle.Rooted", "internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs")
                         , ("HostBootstrap.Lifecycle.Rooted.Node", "internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs")
@@ -4524,6 +4529,16 @@ recoveryCases =
                 case swept of
                     Left failure -> assertFailure (show failure)
                     Right proof -> closedAbandonedHarnessRunsCount proof @?= 1
+    , testGroup "the abandoned run recovers its recorded child catalog" $
+        map (\variant -> testCase variant (abandonedCatalogReplayCase variant))
+            [ "settles an interrupted child release"
+            , "settles a legacy child release with its independently retained successor"
+            , "refuses a legacy unscoped checkpoint before the resource successor"
+            , "refuses a catalog from another store"
+            , "refuses a catalog missing a child edge"
+            , "retains a child without a checkpoint"
+            ]
+    , testCase "catalog resource recovery retains the child journal's own durable resource address" catalogResourceAddressCase
     , -- The reopening the sweep's bound callback needs. Before it existed the
       -- bound branch classified the run and closed it through a bare 'RunId', so
       -- nothing said who was allowed to resolve it and no authority was minted
@@ -4694,34 +4709,18 @@ recoveryCases =
                 readIORef observed >>= \result -> case result of
                     Just (Left (ModeSnapshotMismatch _ _)) -> pure ()
                     other -> assertFailure ("expected a snapshot mismatch refusal, got " <> show other)
-    , testCase "a persisted Closing epoch is write-once and an identical rewrite is idempotent" $
-        withCanonicalSnapshotStore $ \canonical _planDigest store ->
-            Fixture.withFixtureInstalledProject $ \project -> do
-                _ <-
-                    abandonBoundHarnessRunWith canonical store project $ \run ->
-                        withProtectedEntry' store $ \session -> do
-                            expectRight =<< recordHarnessClosingEpoch session project run 5
-                            after <- protectedStoreImageIn session
-                            different <- recordHarnessClosingEpoch session project run 7
-                            case different of
-                                Left (ModeEvidenceMismatch _ _ _) -> pure ()
-                                other -> assertFailure ("a different Closing epoch must refuse, got " <> show other)
-                            protectedStoreImageIn session >>= (@?= after)
-                            again <- recordHarnessClosingEpoch session project run 5
-                            again @?= Right ()
-                            protectedStoreImageIn session >>= (@?= after)
-                            pure (Right ())
-                pure ()
     , -- The exhaustive first branch: a run that persisted its Closing epoch is a
       -- close to resume, never normal revision recovery, and reopening must say
       -- so with the exact epoch rather than leave the caller to guess.
       testCase "a persisted closing epoch is reopened as the closing branch" $
-        withCanonicalSnapshotStore $ \canonical _planDigest store ->
+        withCanonicalSnapshotStore $ \canonical planDigest store ->
             Fixture.withFixtureInstalledProject $ \project -> do
                 (run, _) <-
                     abandonBoundHarnessRunWith canonical store project $ \run ->
-                        withProtectedEntry' store $ \session ->
-                            recordHarnessClosingEpoch session project run 9
+                        withProtectedEntry' store $ \session -> do
+                            permit <- expectRight =<< openProjectJournal session planDigest
+                            _ <- expectRight =<< beginClosingProject session planDigest 9 permit
+                            retainLegacyHarnessClosingFixture session project run 9
                 calls <- newIORef (0 :: Int)
                 swept <-
                     recoverAbandonedHarnessRuns store project neverResolves $ \lease ->
@@ -4750,12 +4749,14 @@ recoveryCases =
       rather than reopening the run — and it can only finish the exact close the
       dead run persisted. -}
       testCase "a persisted closing epoch is resumed, and only at its own epoch" $
-        withCanonicalSnapshotStore $ \canonical _planDigest store ->
+        withCanonicalSnapshotStore $ \canonical planDigest store ->
             Fixture.withFixtureInstalledProject $ \project -> do
                 (run, _) <-
                     abandonBoundHarnessRunWith canonical store project $ \run ->
-                        withProtectedEntry' store $ \session ->
-                            recordHarnessClosingEpoch session project run 9
+                        withProtectedEntry' store $ \session -> do
+                            permit <- expectRight =<< openProjectJournal session planDigest
+                            _ <- expectRight =<< beginClosingProject session planDigest 9 permit
+                            retainLegacyHarnessClosingFixture session project run 9
                 swept <-
                     recoverAbandonedHarnessRuns store project neverResolves $ \lease ->
                         withAbandonedHarnessRun store project lease $ \reopened ->
@@ -5070,7 +5071,7 @@ closeCases =
                                                     sessions <- expectRight =<< verifyAllSessionsClosedHere digest session
                                                     prepared <- expectRight =<< withVerifiedResourceRecordSet session snapshot boundSnapshot (\records ->
                                                         withRehydratedResourceSet session (projectModeLeaseEpoch (harnessRootModeLease root)) records (\resources -> do
-                                                            recovered <- expectRight =<< driveRecoveredForest snapshot resources
+                                                            recovered <- expectRight =<< driveRecoveredForest RecoveredForestDriveKernel snapshot resources
                                                                 (\_ _ _ _ _ -> pure (Right ()))
                                                             otherSessions <- expectRight =<< verifyAllSessionsClosedHere "other-plan" session
                                                             case recoveredDestroySettledClosure bound otherSessions recovered of
@@ -5090,12 +5091,21 @@ closeCases =
                                                 refused @?= Left (ModeClosureMismatch "pre-effect refusal" "settled destroy")
                                                 protectedStoreImage store >>= (@?= before)
                                                 authorization <- expectRight =<< withProtectedEntry' store (\session -> do
+                                                    _ <- expectRight =<< openProjectJournal session digest
                                                     sessions <- expectRight =<< verifyAllSessionsClosedHere digest session
-                                                    authorizeHarnessClose session project (currentHarnessCloseRoot root)
-                                                        (harnessRootModeLease root) bound sessions evidence 7)
+                                                    let authorize = authorizeHarnessClose session project (currentHarnessCloseRoot root)
+                                                            (harnessRootModeLease root) bound sessions evidence
+                                                    authorized <- expectRight =<< authorize
+                                                    let epoch = harnessCloseEpoch authorized
+                                                    readProjectJournalState session digest >>= (@?= Right (ClosingProject epoch))
+                                                    after <- protectedStoreImageIn session
+                                                    repeated <- expectRight =<< authorize
+                                                    harnessCloseEpoch repeated @?= epoch
+                                                    protectedStoreImageIn session >>= (@?= after)
+                                                    pure (Right authorized))
                                                 let closeRoot = currentHarnessCloseRoot root
                                                     mode = harnessRootModeLease root
-                                                    dispatch control calls = Close.consumeOwnedHarnessClose control
+                                                    dispatch control calls = Close.consumeOwnedHarnessClose control id
                                                         (writeIORef calls ["unbound"] >> pure (Right ()))
                                                         (\_ _ _ -> writeIORef calls ["bound"] >> pure (Right ()))
                                                         (\_ -> writeIORef calls ["settled"] >> pure (Right ()))
@@ -5368,7 +5378,7 @@ closeCases =
                                                             protectedStoreImage store >>= (@?= before)
                                                             staleClose <- expectRight =<< withProtectedEntry' store (\session -> do
                                                                 closed <- expectRight =<< verifyAllSessionsClosedHere digest session
-                                                                Right <$> authorizeHarnessClose session project freshClose freshMode freshBound closed closure 1)
+                                                                Right <$> authorizeHarnessClose session project freshClose freshMode freshBound closed closure)
                                                             case staleClose of
                                                                 Left (ModeClosureMismatch _ _) -> pure ()
                                                                 other -> assertFailure ("expected stale terminal-close refusal, got " <> show other)
@@ -5911,7 +5921,6 @@ closeCases =
                                             bound
                                             otherPlan
                                             preEffect
-                                            11
                                     case refused of
                                         Left refusal -> refusal @?= ModeSnapshotMismatch planDigest "other-plan"
                                         Right _ -> assertFailure "a proof for another plan authorized the close"
@@ -5955,7 +5964,6 @@ closeCases =
                                             bound
                                             sessions
                                             preEffect
-                                            11
                                     imageAfter <- expectRight =<< protectedStoreImageIn session
                                     imageAfter @?= imageBefore
                                     case refused of
@@ -6244,6 +6252,19 @@ abandonBoundHarnessRun ::
 abandonBoundHarnessRun canonical store project =
     abandonBoundHarnessRunWith canonical store project (\_ -> pure (Right ()))
 
+-- Read-only compatibility cases present legacy wire bytes without an open
+-- journal. The production authorizer can no longer write this old shape.
+retainLegacyHarnessClosingFixture ::
+    ProtectedSession session -> InstalledProjectIdentity projectId -> RunId runId -> Word64 ->
+    IO (Either ModeError ())
+retainLegacyHarnessClosingFixture session project run epoch = do
+    encodedProject <- expectRight (mkRecordName (installedProjectName project))
+    encodedRun <- expectRight (mkRecordName (runIdText run))
+    key <- expectKey ("invocation." <> encodedProject <> recordTupleSeparator <> encodedRun)
+    _ <- expectRight =<< compareAndSwapProtectedRecord session key ExpectAbsent
+        (TextEncoding.encodeUtf8 ("closing\t" <> Text.pack (show epoch)))
+    pure (Right ())
+
 abandonBoundHarnessRunWith ::
     CanonicalPlanSnapshot ->
     ProtectedStore ->
@@ -6251,6 +6272,13 @@ abandonBoundHarnessRunWith ::
     (forall runId. RunId runId -> IO (Either ModeError ())) ->
     IO (Text, Word64)
 abandonBoundHarnessRunWith canonical store project afterBinding = do
+    abandonBoundHarnessRootWith canonical store project (afterBinding . harnessRootRunId)
+
+abandonBoundHarnessRootWith ::
+    CanonicalPlanSnapshot -> ProtectedStore -> InstalledProjectIdentity projectId ->
+    (forall runId brokerGeneration. HarnessRoot projectId runId brokerGeneration VerbUp -> IO (Either ModeError ())) ->
+    IO (Text, Word64)
+abandonBoundHarnessRootWith canonical store project afterBinding = do
     proof <- sweep store project
     outcome <-
         withHarnessRoot
@@ -6279,10 +6307,204 @@ abandonBoundHarnessRunWith canonical store project afterBinding = do
                                             )
                                     )
                             result <- expectRight bound
-                            continued <- afterBinding run
+                            continued <- afterBinding root
                             pure (fmap (const result) continued)
             )
     either (assertFailure . show) pure outcome
+
+abandonedCatalogReplayCase :: String -> IO ()
+abandonedCatalogReplayCase variant =
+    withCanonicalSnapshotStore $ \canonical lineage store ->
+        Fixture.withFixtureInstalledProject $ \project -> do
+            let journalPlan = "fixture:child-plan"
+                frame = "vm"
+                resource = "resource"
+                word = LazyByteString.toStrict . Builder.toLazyByteString . Builder.word64BE
+                text = frameWire . TextEncoding.encodeUtf8
+                framedWord = frameWire . word
+                member disposition = ByteString.concat $
+                    map text ["hostbootstrap/resource-record-bundle", "1", journalPlan, frame, resource, "7", resource, "3", "running", "fixture", disposition]
+                predecessor = member "owned"
+                successor = member "released"
+                storeName = protectedStoreIdentityText (protectedStoreIdentity store)
+            resourceKey <- expectRight (resourceRecordKey journalPlan frame resource) >>= expectKey
+            report <- expectRight (Teardown.renderTeardownObservations [(resource, Teardown.TeardownReleased)])
+            observation <- expectRight (RootedWire.renderRootedReverseObservationKernel (RootedWire.RootedReverseObservation resource report [RootedWire.RootedReverseResource frame resource predecessor successor]))
+            (run, originalGeneration) <- abandonBoundHarnessRootWith canonical store project $ \root -> do
+                let epoch = rootAuthorityEpoch (harnessRootAuthority root)
+                    generation = brokerEpochWord epoch
+                    projectName = installedProjectName project
+                    profile = "harness:" <> runIdText (harnessRootRunId root)
+                    catalog = "catalog/" <> projectName <> "/" <> profile <> "/" <> Text.pack (show generation)
+                    claim = if variant == "refuses a catalog from another store" then "another-store" else storeName
+                    missingEdge = variant == "refuses a catalog missing a child edge"
+                    wire = ByteString.concat
+                        ( [ text "hostbootstrap/rooted-plan-catalog", word 1, text projectName, text profile, word generation
+                          , text claim, text (canonicalPlanSnapshotSpecDigest canonical), text lineage, text "host"
+                          ] <> if missingEdge
+                              then [word 0]
+                              else [word 1, text "host", text frame, text journalPlan, text journalPlan, text (Text.replicate 64 "f"), text (Text.replicate 64 "f"), word 0]
+                        )
+                    token = Handoff.childConfigDigest (ByteString.concat [text "hostbootstrap/rooted-frame-session-token", framedWord 2, text "direct", text lineage, text catalog, text frame, text "destroy", framedWord 1, text frame])
+                    opening = ByteString.concat [text "hostbootstrap/rooted-frame-session", framedWord 1, text "opened", text lineage, text catalog, text frame, text "destroy", text token, text "open", framedWord 1, framedWord 1, text frame]
+                    nonce = ByteString.replicate 32 42
+                    attached = ByteString.concat [text "hostbootstrap/rooted-frame-session", framedWord 1, text "attached", frameWire opening, text lineage, text catalog, framedWord 1, text frame, frameWire nonce, text (Text.replicate 64 "e")]
+                    scoped = token <> "-" <> Handoff.childConfigDigest nonce
+                    checkpointToken = if "legacy" `Text.isInfixOf` Text.pack variant then token else scoped
+                catalogKey <- expectRight (mkRecordName catalog) >>= expectKey
+                frameKey <- expectRight (SessionKernel.rootedDirectFrameSessionKeyKernel lineage catalog frame)
+                checkpoint <- expectRight (SessionKernel.rootedSettlementKeyKernel lineage catalog frame checkpointToken resource 3)
+                withProtectedEntry' store $ \session -> do
+                    permit <- expectRight =<< openProjectJournal session journalPlan
+                    fence <- expectRight =<< establishInitialFence session permit 1
+                    (oldSession, opened) <- expectRight =<< openOperationSession session epoch journalPlan (token <> "-f1") permit
+                    intent <- expectRight =<< registerOperationIntent session oldSession resource NoHistory opened
+                    expectRight =<< withPreparedGate session oldSession epoch fence resource "EffectOutcomeUnknown" intent (\_ _ -> pure (Right ()))
+                    _ <- expectRight =<< compareAndSwapProtectedRecord session catalogKey ExpectAbsent wire
+                    openingVersion <- expectRight =<< compareAndSwapProtectedRecord session frameKey ExpectAbsent opening
+                    _ <- expectRight =<< compareAndSwapProtectedRecord session frameKey (ExpectVersion openingVersion) attached
+                    owned <- expectRight =<< compareAndSwapProtectedRecord session resourceKey ExpectAbsent predecessor
+                    when (variant == "settles a legacy child release with its independently retained successor") $ do
+                        _ <- expectRight =<< compareAndSwapProtectedRecord session resourceKey (ExpectVersion owned) successor
+                        pure ()
+                    when (variant /= "retains a child without a checkpoint") $ do
+                        let row = TestRootedSession.rootedSettlementHeaderKernel lineage catalog frame checkpointToken resource 3 <> frameWire observation
+                        _ <- expectRight =<< compareAndSwapProtectedRecord session checkpoint ExpectAbsent row
+                        pure ()
+                    pure (Right ())
+            before <- protectedStoreImage store
+            callbacks <- newIORef (0 :: Int)
+            recovered <- recoverAbandonedHarnessRuns store project neverResolves $ \lease ->
+                withAbandonedHarnessRun store project lease $ \reopened -> do
+                    modifyIORef' callbacks (+ 1)
+                    let generation = brokerEpochWord (abandonedHarnessBroker reopened)
+                        prefix = "catalog/" <> installedProjectName project <> "/harness:" <> run <> "/"
+                        key epoch = expectRight (mkRecordName (prefix <> Text.pack (show epoch))) >>= expectKey
+                        header epoch = ByteString.concat
+                            [ text "hostbootstrap/rooted-plan-catalog", word 1, text (installedProjectName project)
+                            , text ("harness:" <> run), word epoch
+                            ]
+                    originalKey <- key originalGeneration
+                    reboundKey <- key generation
+                    withProtectedEntry' store $ \session -> do
+                        Just original <- expectRight =<< readProtectedRecord session originalKey
+                        Just rebound <- expectRight =<< readProtectedRecord session reboundKey
+                        (recordVersionWord (protectedRecordVersion original), recordVersionWord (protectedRecordVersion rebound)) @?= (1, 1)
+                        assertBool "the reopened catalog advanced the original epoch" (generation > originalGeneration)
+                        ByteString.stripPrefix (header generation) (protectedRecordBytes rebound)
+                            @?= ByteString.stripPrefix (header originalGeneration) (protectedRecordBytes original)
+                        pure (Right ())
+            let settled =
+                    variant `elem`
+                        ["settles an interrupted child release", "settles a legacy child release with its independently retained successor"]
+            case (variant, (() <$ recovered)) of
+                (_, Left (ModeRecoveryRequired retained)) | settled -> retained @?= run
+                ("refuses a legacy unscoped checkpoint before the resource successor", Left (ModeSessionFailure (SessionKernel.SessionRecordCorrupt reason))) -> do
+                    reason @?= "the legacy rooted checkpoint has no independently verified resource successor"
+                    protectedStoreImage store >>= (@?= before)
+                ("refuses a catalog from another store", Left (ModeMalformedRecord reason)) ->
+                    assertBool (Text.unpack reason) ("the recorded manifest names another root" `Text.isInfixOf` reason)
+                ("refuses a catalog missing a child edge", Left (ModeMalformedRecord reason)) ->
+                    reason @?= "the recorded child catalog differs from the root snapshot topology"
+                ("retains a child without a checkpoint", Left (ModeSessionFailure (SessionKernel.SessionUnclassifiedPhase key phase))) ->
+                    (key, phase) @?= (resource, "EffectOutcomeUnknown")
+                other -> assertFailure ("unexpected abandoned child recovery: " <> show other)
+            readIORef callbacks >>= (@?= if settled then 1 else 0)
+            checked <- expectRight =<< withProtectedEntry store (\session -> do
+                manifest <- expectRight =<< verifySessionManifest session journalPlan
+                [child] <- pure (manifestSessions manifest)
+                manifestSessionIsOpen child @?= not settled
+                phase <- expectRight =<< SessionKernel.readManifestOperationPhase session journalPlan (manifestSessionId child) resource
+                phase @?= Just (if settled then "Released" else "EffectOutcomeUnknown")
+                observed <- expectRight =<< readProtectedRecord session resourceKey
+                fmap protectedRecordBytes observed @?= Just (if settled then successor else predecessor)
+                pure (Right ()))
+            pure checked
+
+catalogResourceAddressCase :: IO ()
+catalogResourceAddressCase =
+    withCanonicalResourceFixtureFor steps $ \canonical members ->
+        withStore $ \store ->
+            Fixture.withFixtureInstalledProject $ \project -> do
+                let childPlan = "fixture:child-plan"
+                    lineage = canonicalPlanSnapshotDigest canonical
+                    cluster = "core:deploy-kind"
+                    word = LazyByteString.toStrict . Builder.toLazyByteString . Builder.word64BE
+                    text = frameWire . TextEncoding.encodeUtf8
+                [provider, (rootChildAddress, rootChildBytes)] <- pure members
+                childAddress <- expectRight (resourceRecordKey childPlan "vm" cluster)
+                childKey <- expectKey childAddress
+                rootChildKey <- expectKey rootChildAddress
+                providerKey <- expectKey (fst provider)
+                let childBytes = replaceFrame 2 (TextEncoding.encodeUtf8 childPlan) rootChildBytes
+                _ <- abandonBoundHarnessRootWith canonical store project $ \root -> do
+                    let generation = brokerEpochWord (rootAuthorityEpoch (harnessRootAuthority root))
+                        projectName = installedProjectName project
+                        profile = "harness:" <> runIdText (harnessRootRunId root)
+                        catalog = "catalog/" <> projectName <> "/" <> profile <> "/" <> Text.pack (show generation)
+                        wire = ByteString.concat
+                            [ text "hostbootstrap/rooted-plan-catalog", word 1, text projectName, text profile, word generation
+                            , text (protectedStoreIdentityText (protectedStoreIdentity store)), text (canonicalPlanSnapshotSpecDigest canonical)
+                            , text lineage, text "host", word 1, text "host", text "vm", text childPlan, text childPlan
+                            , text (Text.replicate 64 "f"), text (Text.replicate 64 "f"), word 0
+                            ]
+                    catalogKey <- expectRight (mkRecordName catalog) >>= expectKey
+                    withProtectedEntry' store $ \session -> do
+                        _ <- expectRight =<< compareAndSwapProtectedRecord session catalogKey ExpectAbsent wire
+                        _ <- expectRight =<< compareAndSwapProtectedRecord session childKey ExpectAbsent childBytes
+                        pure (Right ())
+                swept <- recoverAbandonedHarnessRuns store project neverResolves $ \lease ->
+                    withAbandonedHarnessRun store project lease $ \reopened -> do
+                        refused <- verifyAbandonedHarnessRunHasNoResourcesAcquired reopened
+                        (() <$ refused) @?= Left (ModeEffectsRecorded childAddress)
+                        _ <- expectRight =<< withProtectedEntry store
+                            (\session -> compareAndSwapProtectedRecord session providerKey ExpectAbsent (snd provider))
+                        expectRight =<< withRehydratedAbandonedHarnessResourceSet store reopened (\set -> do
+                            let (_, callbacks) = foldRehydratedResourceSet set []
+                                    (\acc handle receipt -> recordFixtureRecoveredResourceReleased store (abandonedHarnessBroker reopened) handle receipt : acc)
+                                    (\acc _released -> acc)
+                            length callbacks @?= 2
+                            mapM_ (\release -> expectRight =<< release) callbacks
+                            pure (Right ()))
+                        releasedChild <- profileFixtureRecord store childKey
+                        predecessor <- expectRight =<< withProtectedEntry store (\session ->
+                            compareAndSwapProtectedRecord session childKey (ExpectVersion (protectedRecordVersion releasedChild)) childBytes)
+                        duplicate <- expectRight =<< withProtectedEntry store
+                            (\session -> compareAndSwapProtectedRecord session rootChildKey ExpectAbsent rootChildBytes)
+                        refusedDuplicate <- withRehydratedAbandonedHarnessResourceSet store reopened $ \_ ->
+                            assertFailure "a root copy granted a second child resource"
+                        case refusedDuplicate of
+                            Left (ModeMalformedRecord reason) ->
+                                assertBool "a record under the wrong plan address refuses" ("belongs to another plan" `Text.isInfixOf` reason)
+                            Left failure -> assertFailure ("unexpected duplicate-resource refusal: " <> show failure)
+                            Right () -> assertFailure "the duplicate resource was admitted"
+                        retainedDuplicate <- profileFixtureRecord store rootChildKey
+                        protectedRecordBytes retainedDuplicate @?= rootChildBytes
+                        retainedChild <- profileFixtureRecord store childKey
+                        protectedRecordBytes retainedChild @?= childBytes
+                        protectedRecordVersion retainedChild @?= predecessor
+                        _ <- expectRight =<< withProtectedEntry store
+                            (\session -> compareAndDeleteProtectedRecord session rootChildKey (ExpectVersion duplicate))
+                        withRehydratedAbandonedHarnessResourceSet store reopened $ \set -> do
+                            let (_, (owned, released)) = foldRehydratedResourceSet set (0 :: Int, 0 :: Int)
+                                    (\(count, tombstones) _handle _receipt -> (count + 1, tombstones))
+                                    (\(count, tombstones) _released -> (count, tombstones + 1))
+                            (owned, released) @?= (0, 2)
+                            pure (Right ())
+                case swept of
+                    Left ModeRecoveryRequired{} -> pure ()
+                    other -> assertFailure ("the test left a bound lease deliberately: " <> show other)
+                child <- profileFixtureRecord store childKey
+                protectedRecordBytes child @?= replaceFrame 10 "released" childBytes
+                parent <- profileFixtureRecord store providerKey
+                protectedRecordBytes parent @?= replaceFrame 10 "released" (snd provider)
+                observed <- expectRight =<< withProtectedEntry store (\session -> readProtectedRecord session rootChildKey)
+                fmap protectedRecordBytes observed @?= Nothing
+  where
+    steps = either (error . show) id $ mkStepPlan
+        [ descendsVia localContext (deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged)))
+        , deployKindStep "cluster" (StepFrame "vm" "VM") (const (pure StepChanged))
+        ]
 
 -- Helpers ---------------------------------------------------------------------------------------
 

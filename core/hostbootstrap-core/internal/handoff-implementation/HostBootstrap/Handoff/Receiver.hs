@@ -70,7 +70,7 @@ import HostBootstrap.Handoff (
     AuthenticatedRootScope,
     HandoffBinding,
     HandoffError (HandoffBindingMismatch, HandoffWireTrailingBytes),
-    HandoffPayloadKind (NarrowedProjectConfig, RecoveryAdapterWire),
+    HandoffPayloadKind (NarrowedProjectConfig, ProductionMigrationFrameWire, RecoveredFrameAdapterWire, RecoveryAdapterWire),
     HandoffScope,
     ProjectVerificationKey,
     VerifiedHandoff,
@@ -90,12 +90,16 @@ import HostBootstrap.Handoff (
     handoffScope,
     handoffScopeProject,
     handoffScopeTag,
+    handoffSpecDigest,
     handoffVerb,
+    harnessScopeCapsuleRun,
     mkRecoveryProjectionBindingFromRoute,
+    productionScopeTag,
     providerDependencyPackagesFromFields,
     providerDependencyProbeRequestFields,
     providerDependencyProbeResponseFromFields,
     recoveryWireGrantFromSignature,
+    renderAuthenticatedRootScope,
     renderRecoveryProjectionBinding,
     takeHandoffFrame,
     verificationKeyDigest,
@@ -139,7 +143,7 @@ import HostBootstrap.Handoff.Receiver.Internal (
     receivedEdgeRequestId,
     stopReceivedEdgeAnnouncement,
  )
-import HostBootstrap.Lifecycle.Recovery (decodeRecoveryAdapterWire, isRecoveryAdapterWire)
+import HostBootstrap.Lifecycle.Recovery (decodeRecoveryAdapterWire, isRecoveredFrameBatchWireKernel, isRecoveryAdapterWire, withVerifiedRecoveredFrameWorkKernel)
 
 -- ---------------------------------------------------------------------------
 -- The exchange
@@ -730,8 +734,26 @@ classifyVerified authenticated channel requestId active key evidence verified us
                         ( ReceiverWrongEdge
                             ("a recovery adapter must authorize teardown, received " <> phase)
                         )
+        RecoveredFrameAdapterWire ->
+            case (handoffVerb binding, handoffPhase binding) of
+                ("destroy", "teardown") -> classifyRecovery ProjectDestroy
+                _ -> failAttempt (ReceiverWrongEdge "a recovered-frame adapter must authorize Destroy teardown")
+        ProductionMigrationFrameWire ->
+            case (handoffVerb binding, handoffPhase binding) of
+                ("down", "teardown") -> classifyRecovery ProjectDown
+                ("destroy", "teardown") -> classifyRecovery ProjectDestroy
+                _ -> failAttempt (ReceiverWrongEdge "a Production migration frame must authorize Down or Destroy teardown")
   where
     binding = verifiedHandoffBinding verified
+    harnessScope = case harnessScopeCapsuleRun (renderAuthenticatedRootScope authenticated) of
+        Right _ -> True
+        Left _ -> False
+
+    validBatchScope = case handoffPayloadKind binding of
+        RecoveredFrameAdapterWire -> harnessScope && handoffVerb binding == "destroy"
+        ProductionMigrationFrameWire ->
+            handoffScope binding == productionScopeTag && handoffVerb binding `elem` ["down", "destroy"]
+        _ -> False
 
     classifyRecovery ::
         ProjectVerb verb ->
@@ -739,21 +761,19 @@ classifyVerified authenticated channel requestId active key evidence verified us
     classifyRecovery verb = do
         (rootedBytes, projectionBytes, signature) <- recoveryEvidence evidence
         rooted <- fromHandoff (withVerifiedRootedPayloadBinding verified rootedBytes id)
-        (package, adapter) <-
+        (package, startup, adapter) <-
             fromHandoff
-                ( withVerifiedRecoveryChildPackage verified rooted $ \package _childConfig adapter ->
-                    (package, adapter)
+                ( withVerifiedRecoveryChildPackage verified rooted $ \package childConfig adapter ->
+                    (package, childConfig, adapter)
                 )
-        if isRecoveryAdapterWire adapter
-            then case decodeRecoveryAdapterWire adapter of
-                Left reason -> failAttempt (ReceiverWrongEdge reason)
-                Right (_setDigest, frame, kind, revision)
-                    | frame /= handoffChildFrame binding ->
-                        failAttempt (ReceiverWrongEdge "the recovered-frame adapter names a different child frame")
-                    | kind `notElem` ["preserve", "core-managed", "project-managed", "step-declared"] || revision /= 1 ->
-                        failAttempt (ReceiverWrongEdge "the recovered-frame adapter is not in the core's closed table")
-                    | otherwise -> pure ()
-            else pure ()
+        if isRecoveredFrameBatchWireKernel adapter
+            then
+                if not validBatchScope
+                    then failAttempt (ReceiverWrongEdge "the recovered resource batch names an incompatible scope or verb")
+                    else case withVerifiedRecoveredFrameWorkKernel (handoffSpecDigest binding) (handoffChildFrame binding) adapter startup (\_ _ -> ()) of
+                        Left reason -> failAttempt (ReceiverWrongEdge reason)
+                        Right () -> pure ()
+            else validateLegacyAdapter adapter
         inputAction <-
             fromHandoff
                 ( withRecoveryProjectionBindingInput
@@ -806,6 +826,21 @@ classifyVerified authenticated channel requestId active key evidence verified us
                 )
         action <- inputAction
         pure (handoffChildConfigDigest binding, action)
+
+    validateLegacyAdapter adapter
+        | handoffPayloadKind binding == ProductionMigrationFrameWire =
+            failAttempt (ReceiverWrongEdge "a Production migration frame binding requires an exact resource batch")
+        | isRecoveryAdapterWire adapter = case decodeRecoveryAdapterWire adapter of
+            Left reason -> failAttempt (ReceiverWrongEdge reason)
+            Right (_setDigest, frame, kind, revision)
+                | frame /= handoffChildFrame binding ->
+                    failAttempt (ReceiverWrongEdge "the recovered-frame adapter names a different child frame")
+                | kind `notElem` ["preserve", "core-managed", "project-managed", "step-declared"] || revision /= 1 ->
+                    failAttempt (ReceiverWrongEdge "the recovered-frame adapter is not in the core's closed table")
+                | otherwise -> pure ()
+        | handoffPayloadKind binding == RecoveredFrameAdapterWire =
+            failAttempt (ReceiverWrongEdge "the abandoned recovery edge requires a recovered-frame adapter")
+        | otherwise = pure ()
 
 configEvidence :: ByteString -> Attempt ByteString
 configEvidence evidence = do

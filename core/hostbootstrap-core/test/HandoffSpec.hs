@@ -104,13 +104,19 @@ import HostBootstrap.Handoff.Transaction (
 import HostBootstrap.HostConfig (HostConfig (..))
 import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import HostBootstrap.Lifecycle.Mode (
-    ModeError,
+    ModeError (ModeRecoveryRequired),
     VerifiedIncompleteRunLease,
+    bindRunLease,
     harnessPreconditions,
     harnessRootAuthority,
     harnessRootHarnessAuthority,
+    harnessRootUnboundLease,
+    persistCanonicalPlanSnapshot,
     productionRootAuthority,
     recoverAbandonedHarnessRuns,
+    verifyPlanSnapshot,
+    withAbandonedHarnessRecoveryBroker,
+    withAbandonedHarnessRun,
     withHarnessRoot,
     withProductionRoot,
  )
@@ -159,6 +165,9 @@ import SourceGuard (
     significantHaskellLineCount,
     trim,
  )
+import qualified RecoverySpec
+import ResourceRecordSpec (allFrames, withCanonicalResourceFixtureFor)
+import qualified TestLifecyclePlan as RecoveryPlan
 import qualified SourceGuard
 import System.Directory (createDirectory, createFileLink, doesPathExist, listDirectory, pathIsSymbolicLink, removePathForcibly)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
@@ -329,6 +338,7 @@ privateRouteBehaviorSource =
         , "import HostBootstrap.HostTool (HostTool(..))"
         , "import qualified HostBootstrap.Lifecycle.Mode as M"
         , "import HostBootstrap.Lift.Context"
+        , "import HostBootstrap.Registry (RegistryAuth, dockerHubAuthFromConfig, registryConfigPayload)"
         , "import qualified HostBootstrap.Protected as P"
         , "import qualified Fixture"
         , "import Expect (expectRight)"
@@ -344,12 +354,21 @@ privateRouteBehaviorSource =
         , "context :: [LiftLayer] -> LiftContext"
         , "context layers = either error id (liftContextFromLayers layers)"
         , "run :: [LiftLayer] -> HandoffBindingInput -> Text -> (forall rootPlanId catalogId parent child. LifecycleProcessRoute () rootPlanId () catalogId parent child VerbUp -> IO (Either Text ())) -> IO (Either Text ())"
-        , "run layers input binary callback = withNestedForwardLifecycleProcessRouteKernel runtime (context layers) input ProjectUp binary callback"
+        , "run = runWith Nothing"
+        , "runWith :: Maybe RegistryAuth -> [LiftLayer] -> HandoffBindingInput -> Text -> (forall rootPlanId catalogId parent child. LifecycleProcessRoute () rootPlanId () catalogId parent child VerbUp -> IO (Either Text ())) -> IO (Either Text ())"
+        , "runWith auth layers input binary callback = withNestedForwardLifecycleProcessRouteKernel runtime (context layers) input ProjectUp binary auth callback"
         , "accept :: [LiftLayer] -> Text -> HostTool -> [Text] -> Bool -> IO ()"
-        , "accept layers binary tool arguments interactive = do"
-        , "  result <- run layers binding binary $ \\route -> withLifecycleProcessRouteLaunchKernel route $ \\actual argv -> do"
+        , "accept = acceptWith Nothing"
+        , "acceptWith :: Maybe RegistryAuth -> [LiftLayer] -> Text -> HostTool -> [Text] -> Bool -> IO ()"
+        , "acceptWith auth layers binary tool arguments interactive = do"
+        , "  result <- runWith auth layers binding binary $ \\route -> withLifecycleProcessRouteLaunchKernel route $ \\actual argv delivery -> do"
         , "    let attached = \"-i\" `elem` argv"
-        , "    unless (actual == tool && argv == arguments && attached == interactive) (fail (show (actual, argv, attached)))"
+        , "        delivered = case (auth, delivery) of"
+        , "          (Nothing, AnonymousProcess) -> True"
+        , "          (Just expected, ContainerRegistryEnvironment got) -> actual == Docker && registryConfigPayload got == registryConfigPayload expected"
+        , "          (Just expected, ProviderRegistryInput got) -> actual /= Docker && registryConfigPayload got == registryConfigPayload expected"
+        , "          _ -> False"
+        , "    unless (actual == tool && argv == arguments && attached == interactive && delivered) (fail (show (actual, argv, attached, delivered)))"
         , "    pure (Right ())"
         , "  either (fail . show) pure result"
         , "refuse :: [LiftLayer] -> HandoffBindingInput -> Text -> IO ()"
@@ -369,8 +388,11 @@ privateRouteBehaviorSource =
         , "  accept [incus] binary Incus [\"exec\",\"vm\",\"--cwd\",\"/\",\"-T\",\"--\",binary,marker] False"
         , "  accept [lima] binary Lima [\"shell\",\"--workdir\",\"/\",\"vm\",\"--\",\"sudo\",\"-n\",\"-H\",binary,marker] False"
         , "  accept [wsl] binary Wsl [\"-d\",\"vm\",\"--cd\",\"/\",\"--exec\",\"sudo\",\"-n\",\"-H\",binary,marker] False"
-        , "  accept [ViaContainer container] \"\" Docker [\"run\",\"--rm\",\"-i\",\"--network=host\",\"-e\",\"HOSTBOOTSTRAP_CURRENT_FRAME=child\",\"-e\",\"HOSTBOOTSTRAP_REGISTRY_AUTH\",\"-w\",\"/\",\"image:tag\",marker] True"
-        , "  accept [ViaContainer (container{clMounts=[Mount \"/source\" \"/target\" True,Mount \"/data\" \"/work\" False]})] \"\" Docker [\"run\",\"--rm\",\"-v\",\"/source:/target:ro\",\"-v\",\"/data:/work\",\"-i\",\"--network=host\",\"-e\",\"HOSTBOOTSTRAP_CURRENT_FRAME=child\",\"-e\",\"HOSTBOOTSTRAP_REGISTRY_AUTH\",\"-w\",\"/\",\"image:tag\",marker] True"
+        , "  accept [ViaContainer container] \"\" Docker [\"run\",\"--rm\",\"-i\",\"--network=host\",\"-e\",\"HOSTBOOTSTRAP_CURRENT_FRAME=child\",\"-w\",\"/\",\"image:tag\",marker] True"
+        , "  accept [ViaContainer (container{clMounts=[Mount \"/source\" \"/target\" True,Mount \"/data\" \"/work\" False]})] \"\" Docker [\"run\",\"--rm\",\"-v\",\"/source:/target:ro\",\"-v\",\"/data:/work\",\"-i\",\"--network=host\",\"-e\",\"HOSTBOOTSTRAP_CURRENT_FRAME=child\",\"-w\",\"/\",\"image:tag\",marker] True"
+        , "  let auth = dockerHubAuthFromConfig \"{\\\"auths\\\":{\\\"docker.io\\\":{\\\"auth\\\":\\\"eA==\\\"}}}\""
+        , "  acceptWith auth [incus] binary Incus [\"exec\",\"vm\",\"--cwd\",\"/\",\"-T\",\"--\",binary,marker,\"--hostbootstrap-lifecycle-registry-auth\"] False"
+        , "  acceptWith auth [ViaContainer container] \"\" Docker [\"run\",\"--rm\",\"-i\",\"--network=host\",\"-e\",\"HOSTBOOTSTRAP_CURRENT_FRAME=child\",\"-e\",\"HOSTBOOTSTRAP_REGISTRY_AUTH\",\"-w\",\"/\",\"image:tag\",marker] True"
         , "  refuse [incus,lima] binding binary"
         , "  refuse [incus] binding{requestedPhase=\"teardown\"} binary"
         , "  refuse [incus] binding{requestedChildFrame=\"parent\"} binary"
@@ -719,14 +741,16 @@ frameCrossingTests =
                         , "argv <- getArgs"
                         , "if argv == installedIdentityEntryArguments"
                         , "then installIdentityForInvokedExecutable"
-                        , "else case runExposureRelayEntry argv of"
+                        , "else case runExposureRelayEntry argv <|> runRegistryDockerEntry argv of"
                         , "Just relay -> relay"
                         , "Nothing -> if take 1 argv == workingDirectoryEntryArguments"
                         , "then runWorkingDirectoryEntry (drop 1 argv)"
                         , "else if argv == shippedCommandEntryArguments"
                         , "then runShippedCommandEntry"
                         , "else if argv == lifecycleChildArguments"
-                        , "then runForwardLifecycleChild project finalizedSpec"
+                        , "then withForwardedRegistryAuth (runForwardLifecycleChild Nothing project finalizedSpec)"
+                        , "else if argv == lifecycleChildArguments <> [registryHandoffArgument]"
+                        , "then withRegistryHandoffAuth $ \\credential -> runForwardLifecycleChild (Just credential) project finalizedSpec"
                         , "else case classifyFrameChild argv of"
                         , "Just entry -> runFrameChildEntry (frameInterpreter (interpretProjectFrameTransaction finalizedSpec)) entry"
                         , "Nothing -> join (customExecParser (prefs showHelpOnEmpty) opts)"
@@ -4783,11 +4807,16 @@ lifecycleCompletionWireTests =
             forM_ publicCodecNames $ \name ->
                 assertBool (name <> " is public") (name `elem` exports)
             users "renderLifecycleObservations"
-                @?= ["internal/handoff-implementation/HostBootstrap/Handoff.hs", "internal/handoff-implementation/HostBootstrap/Teardown.hs"]
+                @?= [ "internal/handoff-implementation/HostBootstrap/Handoff.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Teardown.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
+                    ]
             users "lifecycleObservationsFromWire"
                 @?= [ "internal/failed-up/HostBootstrap/Authority/FailedUp/Internal.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs"
                     , "internal/handoff-implementation/HostBootstrap/Teardown.hs"
+                    , "src/HostBootstrap/Command/LifecycleEntry.hs"
                     ]
             users "renderForwardCompletedLifecycleReport"
                 @?= [ "internal/handoff-completion/HostBootstrap/Handoff/TerminalReport.hs"
@@ -4812,6 +4841,7 @@ lifecycleCompletionWireTests =
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Protocol.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"
                     , "src/HostBootstrap/Command/LifecycleEntry.hs"
+                    , "src/HostBootstrap/Handoff/Process.hs"
                     ]
             forM_
                 [ "renderForwardRefusedLifecycleReport"
@@ -5972,7 +6002,11 @@ lifecycleAcknowledgementSubstrateTests =
                 , "serveLifecycleAcknowledgement"
                 ]
             importers "HostBootstrap.Handoff.Relay"
-                @?= ["src/HostBootstrap/Command/Child.hs", "src/HostBootstrap/Command/LifecycleEntry.hs", "src/HostBootstrap/Handoff/Process.hs"]
+                @?= [ "src/HostBootstrap/Command/Child.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
+                    , "src/HostBootstrap/Command/LifecycleEntry.hs"
+                    , "src/HostBootstrap/Handoff/Process.hs"
+                    ]
             mapM_
                 ( \identifier -> do
                     assertBool (identifier <> " is exported only from hidden Relay") (identifier `elem` privateRelay)
@@ -6378,7 +6412,11 @@ lifecycleAcknowledgementSubstrateTests =
                 , "runLifecycleTerminal"
                 ]
             importers "HostBootstrap.Handoff.Relay"
-                @?= ["src/HostBootstrap/Command/Child.hs", "src/HostBootstrap/Command/LifecycleEntry.hs", "src/HostBootstrap/Handoff/Process.hs"]
+                @?= [ "src/HostBootstrap/Command/Child.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
+                    , "src/HostBootstrap/Command/LifecycleEntry.hs"
+                    , "src/HostBootstrap/Handoff/Process.hs"
+                    ]
             mapM_
                 ( \identifier -> do
                     assertBool (identifier <> " is exported only from hidden Relay") (identifier `elem` privateRelay)
@@ -6439,8 +6477,7 @@ lifecycleAcknowledgementSubstrateTests =
                 , "RelayLifecycleCallbackBeforeAcknowledgement"
                 , "RelayLifecycleCallbackAfterAcknowledgement"
                 ]
-            -- The successor-effect pairing adds eight lines to the post-open response family.
-            significantHaskellLineCount relaySource @?= 2868
+            significantHaskellLineCount relaySource @?= 2933
     ]
 
 -- ---------------------------------------------------------------------------
@@ -6520,6 +6557,9 @@ sealedFacadeTests =
                        , "HostBootstrap.ProjectPlan.Construct.Internal"
                        , "as"
                        , "TestFinalizedSpec"
+                       , "HostBootstrap.Config.Schema.Internal"
+                       , "as"
+                       , "TestConfigSchema"
                        , "HostBootstrap.Teardown"
                        , "as"
                        , "TestTeardown"
@@ -6587,7 +6627,8 @@ sealedFacadeTests =
                         assertBool (path <> " is not a registered core-test source") $
                             takeWhile (/= '.') path `elem` testModules
                     else runtimeTestImporters moduleName @?= []
-            runtimeTestImporters "HostBootstrap.Handoff.Rooted" @?= ["CLISpec.hs", "Fixture.hs", "HandoffSpec.hs", "ProjectPlanSpec.hs", "RecursiveLifecycleSpec.hs", "TeardownSpec.hs"]
+            runtimeTestImporters "HostBootstrap.Handoff.Rooted"
+                @?= ["AuthoritySpec.hs", "CLISpec.hs", "Fixture.hs", "HandoffSpec.hs", "ProjectPlanSpec.hs", "RecursiveLifecycleSpec.hs", "TeardownSpec.hs"]
             runtimeTestImporters "HostBootstrap.Handoff.Completion" @?= ["HandoffSpec.hs", "TeardownSpec.hs"]
             traverse_
                 ( \formerSpec -> do
@@ -7155,8 +7196,8 @@ sealedFacadeTests =
                 , "Rooted.rootedPayloadBindingEdgeKernel rooted == renderHandoffBinding binding"
                 , "claimedPayloadDigest == handoffChildConfigDigest binding"
                 , "claimedPayloadDigest /= payloadDigest"
-                , "NarrowedProjectConfig -> requireRooted (claimedConfigDigest == claimedPayloadDigest)"
-                , "RecoveryAdapterWire -> requireRooted (claimedConfigDigest /= claimedPayloadDigest)"
+                , "if isRecoveryPayloadKind (handoffPayloadKind binding) then requireRooted (claimedConfigDigest /= claimedPayloadDigest)"
+                , "else requireRooted (claimedConfigDigest == claimedPayloadDigest)"
                 , "verifyRootedPayloadSignature (verifiedProjectKey verified) rooted"
                 ]
                 rootedFacade
@@ -9167,6 +9208,7 @@ sealedFacadeTests =
             importers "HostBootstrap.Handoff.Internal"
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs"
                     , "internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs"
                     ]
             users "RootedLifecycleResponse"
@@ -9493,6 +9535,7 @@ sealedFacadeTests =
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"
                     , "src/HostBootstrap/Command/Child.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
                     ]
             traverse_
                 (\identifier -> SourceGuard.countHaskellIdentifier identifier transportOnly @?= 0)
@@ -9553,7 +9596,7 @@ sealedFacadeTests =
             childConfigDigest unchangedTransportBytes @?= "5e88ea61407d69faa7870e6be733169a644987b907ba090d708d6d5f8027591e"
             frozenRootedTransportPathsDigest receiverInternalSource
                 >>= (@?= "2c1d3856ecd5b29ec4951c4899f2fa59aa31cde5fcabb314413cbf46f0740ea9")
-            recoverySourceDigest @?= "815f5f78ecc803d3749a3aedd3dea52d3e6123a22b059ac1ecce983f6d5453dc"
+            recoverySourceDigest @?= "87964503f2e717d9f89c19efe7592a3be0be95d94b5d10c6ede21f48b5473cf4"
             frozenSigningCapabilityDigest handoffInternalSource
                 >>= (@?= "78fee3610ada63f9c2c38a8a07589c152e9a90824bbf16fed2ce5f5af5001954")
             frozenHandoffDefinitionDigest ["signRootedLifecycleResponseKernel", "withVerifiedRootedLifecycleResponse"] handoffSource
@@ -9606,6 +9649,15 @@ sealedFacadeTests =
                     , "recoveryChildPackageFromWireKernel"
                     , "renderRecoveryChildPackageKernel"
                     , "withRecoveryChildPackageKernel"
+                    , "RecoveredFrameWork(..)"
+                    , "RecoveredFrameMember(..)"
+                    , "renderRecoveredFrameWorkKernel"
+                    , "readRecoveredFrameWorkKernel"
+                    , "RecoveredFrameAdapters(..)"
+                    , "RecoveredMemberAdapter(..)"
+                    , "isRecoveredFrameBatchWireKernel"
+                    , "renderRecoveredFrameAdaptersKernel"
+                    , "readRecoveredFrameAdaptersKernel"
                     ]
             mapM_
                 (\identifier -> assertBool (identifier <> " is exposed through the facade") (identifier `elem` publicHandoff))
@@ -9625,7 +9677,9 @@ sealedFacadeTests =
                 "data RecoveryChildPackage = RecoveryChildPackage ByteString ByteString"
                 recovery
             SourceGuard.countHaskellTokenSequence ["data", "RecoveryChildPackage"] recoverySource @?= 1
-            SourceGuard.countHaskellIdentifier "data" recoverySource @?= 1
+            mapM_ (\name -> SourceGuard.countHaskellTokenSequence ["data", name] recoverySource @?= 1)
+                ["RecoveredFrameWork", "RecoveredFrameMember", "RecoveredFrameAdapters", "RecoveredMemberAdapter"]
+            SourceGuard.countHaskellIdentifier "data" recoverySource @?= 5
             SourceGuard.countHaskellIdentifier "newtype" recoverySource @?= 0
             assertFragmentsInOrder
                 "package construction checks both fields and the complete size before constructing"
@@ -9658,12 +9712,13 @@ sealedFacadeTests =
                 [ "signRecoveryChildPackageBindingKernel kernel = kernel `seq` consumeRecoverySigningKernel kernel sign"
                 , "withActiveRootBroker broker"
                 , "case validateRecoveryChildPackageSigning broker offer package of"
-                , "Recovery.withRecoveryChildPackageKernel package $ \\childConfig _adapter -> do"
+                , "Recovery.withRecoveryChildPackageKernel package $ \\childConfig adapter -> do"
                 , "packageBytes = renderRecoveryChildPackage package"
                 , "payloadDigest = childConfigDigest packageBytes"
                 , "configDigest = childConfigDigest childConfig"
                 , "_ <- brokerRelay broker binding"
-                , "handoffPayloadKind binding == RecoveryAdapterWire"
+                , "isRecoveryPayloadKind (handoffPayloadKind binding)"
+                , "if Recovery.isRecoveredFrameBatchWireKernel adapter then requireRecoveryBatchBroker broker (handoffPayloadKind binding)"
                 , "offerPayload offer == packageBytes"
                 , "handoffChildConfigDigest binding == payloadDigest"
                 ]
@@ -9673,7 +9728,7 @@ sealedFacadeTests =
                 [ "withVerifiedRecoveryChildPackage verified suppliedRooted use = do"
                 , "withVerifiedRootedPayloadBinding verified (renderRootedPayloadBinding suppliedRooted) id"
                 , "packageBytes = verifiedHandoffPayload verified"
-                , "handoffPayloadKind binding == RecoveryAdapterWire"
+                , "isRecoveryPayloadKind (handoffPayloadKind binding)"
                 , "Recovery.recoveryChildPackageFromWireKernel packageBytes"
                 , "rootedPayloadDigest rooted == childConfigDigest packageBytes"
                 , "rootedChildConfigDigest rooted == childConfigDigest childConfig"
@@ -9721,15 +9776,21 @@ sealedFacadeTests =
             importers "HostBootstrap.Handoff.Recovery"
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs"
                     , "internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs"
                     , "src/HostBootstrap/Command/Child.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
                     , "src/HostBootstrap/Handoff/Process/Route.hs"
                     ]
             users "RecoveryChildPackage"
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Receiver/Internal.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Recovery.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs"
                     , "internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs"
+                    , "src/HostBootstrap/Command/LifecycleEntry.hs"
+                    , "src/HostBootstrap/Handoff/Process.hs"
                     ]
             users "signRecoveryChildPackageBindingKernel"
                 @?= ["internal/handoff-implementation/HostBootstrap/Handoff.hs", "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"]
@@ -9748,8 +9809,8 @@ sealedFacadeTests =
                     ]
                     handoffSource
             childConfigDigest (LazyByteString.toStrict (Aeson.encode recoveryDeclarations))
-                @?= "a6baca281b530a958047e1eca25112d80a729058388b47d0674f9a145abd9451"
-            recoveryAttribution @?= 78
+                @?= "6089c7e657009cf7abb85bcb433103236f46c0858fdc1c60f1b68d6e0572325d"
+            recoveryAttribution @?= 221
     , testCase "authenticated root scope remains nominal, scope-only, and exactly attributed" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
@@ -10110,8 +10171,8 @@ sealedFacadeTests =
                     , repair
                     )
                 ,
-                    ( "a granted token remains consumed while its exact map advances to a fresh token"
-                    , "\"granted:\" `ByteString.isPrefixOf` protectedRecordBytes record -> rotate session mapKey broker input identity mapVersion"
+                    ( "a granted ordinary recovery token remains consumed while its exact map advances to a fresh token"
+                    , "\"granted:\" `ByteString.isPrefixOf` protectedRecordBytes record , requestedPayloadKind input == RecoveryAdapterWire -> rotate session mapKey broker input identity mapVersion"
                     , repair
                     )
                 ,
@@ -10744,7 +10805,7 @@ sealedFacadeTests =
                     , "src/HostBootstrap/Handoff/Process/Route.hs"
                     ]
             importers "HostBootstrap.Handoff.Relay"
-                @?= ["src/HostBootstrap/Command/Child.hs", "src/HostBootstrap/Command/LifecycleEntry.hs", "src/HostBootstrap/Handoff/Process.hs"]
+                @?= ["src/HostBootstrap/Command/Child.hs", "src/HostBootstrap/Command/Child/Reverse.hs", "src/HostBootstrap/Command/LifecycleEntry.hs", "src/HostBootstrap/Handoff/Process.hs"]
             mapM_
                 (\identifier -> SourceGuard.countHaskellIdentifier identifier protocolSource @?= 0)
                 [ "BoundReverseDescent"
@@ -10857,6 +10918,7 @@ sealedFacadeTests =
             importers "HostBootstrap.Handoff.Internal"
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs"
                     , "internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs"
                     ]
             importers "HostBootstrap.Handoff.Protocol"
@@ -10884,19 +10946,28 @@ sealedFacadeTests =
             importers "HostBootstrap.Handoff.Recovery"
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs"
                     , "internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs"
                     , "src/HostBootstrap/Command/Child.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
                     , "src/HostBootstrap/Handoff/Process/Route.hs"
                     ]
             importers "HostBootstrap.Handoff.Receiver"
-                @?= ["src/HostBootstrap/Command/Child.hs"]
+                @?= [ "src/HostBootstrap/Command/Child.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
+                    ]
             importers "HostBootstrap.Handoff.Receiver.Internal"
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"
                     , "src/HostBootstrap/Command/Child.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
                     ]
             importers "HostBootstrap.Handoff.Relay"
-                @?= ["src/HostBootstrap/Command/Child.hs", "src/HostBootstrap/Command/LifecycleEntry.hs", "src/HostBootstrap/Handoff/Process.hs"]
+                @?= [ "src/HostBootstrap/Command/Child.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
+                    , "src/HostBootstrap/Command/LifecycleEntry.hs"
+                    , "src/HostBootstrap/Handoff/Process.hs"
+                    ]
             users "signRecoveryWireKernel"
                 @?= ["internal/handoff-implementation/HostBootstrap/Handoff.hs", "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"]
             users "signRootedPayloadBindingKernel"
@@ -10955,6 +11026,7 @@ sealedFacadeTests =
                     , "rootForwardBrokerLink"
                     , "rootFailedUpReverseBrokerLink"
                     , "rootReverseBrokerLink"
+                    , "rootRecoveredFrameBrokerLinkKernel"
                     , "withConfigBrokerLink"
                     , "withRecoveryBrokerLink"
                     , "withNestedRecursiveHandoffRuntimeKernel"
@@ -10963,6 +11035,7 @@ sealedFacadeTests =
                     , "adoptLifecycleAcknowledgementThroughLink"
                     , "offerHandoffEdge"
                     , "offerReverseDescentKernel"
+                    , "offerRecoveredFrameBatchKernel"
                     , "withRootedOpenedResponseKernel"
                     , "withRootedPreparedResponseKernel"
                     , "PostOpenFamily(..)"
@@ -11236,6 +11309,7 @@ sealedFacadeTests =
                     , "withCarriedProviderDependencyFromCarrierKernel"
                     , "withPreparedReverseLifecycleChildProcess"
                     , "withReverseLifecycleChildProcess"
+                    , "withRecoveredFrameBatchChildProcessKernel"
                     ]
             assertBool
                 "the process owner stays Cabal-private without an exposed row"
@@ -11270,16 +11344,16 @@ sealedFacadeTests =
                 owner
             assertFragmentsInOrder
                 "the route's own launch is the only thing spawned, and only at an absolute resolved path"
-                [ "withLifecycleProcessRouteLaunchKernel route $ \\tool argv -> do"
+                [ "withLifecycleProcessRouteLaunchKernel route $ \\tool argv registry -> do"
                 , "resolved <- resolveInstalled config tool"
                 , "case resolved of"
                 , "\"the route's host tool resolves to no absolute path\""
-                , "Just exe -> spawned (absExePath exe) (hostToolProcessArguments tool exe (map Text.unpack argv))"
+                , "Just exe -> spawned (absExePath exe) (hostToolProcessArguments tool exe (map Text.unpack argv)) registry"
                 ]
                 processSource
             assertContains
                 "one process shape exists: private pipes, inherited diagnostics, and its own group"
-                "childProcess executable arguments = (proc executable arguments) { std_in = CreatePipe , std_out = CreatePipe , std_err = Inherit , create_group = True , close_fds = True }"
+                "childProcess executable arguments environment = (proc executable arguments) { env = environment , std_in = CreatePipe , std_out = CreatePipe , std_err = Inherit , create_group = True , close_fds = True }"
                 owner
             assertContains
                 "channel construction is direct and the relay bounds control frames"
@@ -11373,7 +11447,7 @@ sealedFacadeTests =
                 childGroupSource
             assertContains
                 "termination runs on every exit from the exchange"
-                "Exception.bracket_ (pure ()) (terminateChildGroup group child childStdin childStdout) (do result <- exchange childStdin childStdout serve"
+                "Exception.bracket_ (pure ()) (terminateChildGroup group child childStdin childStdout) (do case registry of ProviderRegistryInput credential -> writeRegistryHandoffAuth childStdin credential _ -> pure () result <- exchange childStdin childStdout serve"
                 owner
             assertFragmentsInOrder
                 "authenticated provider seeding transfers ownership without claiming the parent settlement"
@@ -11409,7 +11483,7 @@ sealedFacadeTests =
                 relay
             assertContains
                 "the launch a route renders is the only thing an owner may spawn"
-                "withLifecycleProcessRouteLaunchKernel route use = case route of LifecycleProcessRoute _ _ _ tool argv _ -> use tool argv"
+                "withLifecycleProcessRouteLaunchKernel route use = case route of LifecycleProcessRoute _ _ _ tool argv _ registry -> use tool argv registry"
                 route
             assertBool
                 "the process owner and the route stay inside their sprint line budgets"
@@ -11655,9 +11729,15 @@ sealedFacadeTests =
                 "recovery classification fixes verb/phase and joins the rooted package before adapter evidence"
                 [ "(\"down\", \"teardown\") -> classifyRecovery ProjectDown"
                 , "(\"destroy\", \"teardown\") -> classifyRecovery ProjectDestroy"
+                , "RecoveredFrameAdapterWire ->"
+                , "(\"destroy\", \"teardown\") -> classifyRecovery ProjectDestroy"
                 , "(rootedBytes, projectionBytes, signature) <- recoveryEvidence evidence"
                 , "withVerifiedRootedPayloadBinding verified rootedBytes"
                 , "withVerifiedRecoveryChildPackage verified rooted"
+                , "isRecoveredFrameBatchWireKernel adapter"
+                , "if not validBatchScope"
+                , "withVerifiedRecoveredFrameWorkKernel (handoffSpecDigest binding) (handoffChildFrame binding) adapter startup"
+                , "else validateLegacyAdapter adapter"
                 , "withRecoveryProjectionBindingInput"
                 , "handoffPlanRevision binding"
                 , "handoffParentFrame binding"
@@ -11880,6 +11960,7 @@ sealedFacadeTests =
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff/Receiver/Internal.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"
                     , "src/HostBootstrap/Command/Child.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
                     ]
             frozenHandoffDefinitionDigest ["signAuthenticatedRootScopeKernel", "withAuthenticatedRootScopeFromWire"] handoffSource
                 >>= (@?= "621e82df4064acb7a5d6cffd852c253626da4626003754613c4a7217f0d7b037")
@@ -11940,7 +12021,10 @@ sealedFacadeTests =
                 "the strict root route derives config or recovery-package signing from the exact offer"
                 [ "rootSignRootedBinding broker offer = case handoffPayloadKind (handoffOfferBinding offer) of"
                 , "NarrowedProjectConfig -> renderSigned (signRootedPayloadBindingKernel recoverySigningKernel broker offer payload)"
-                , "RecoveryAdapterWire -> case Recovery.recoveryChildPackageFromWireKernel payload of"
+                , "RecoveryAdapterWire -> signRecoveryPackage"
+                , "RecoveredFrameAdapterWire -> signRecoveryPackage"
+                , "ProductionMigrationFrameWire -> signRecoveryPackage"
+                , "signRecoveryPackage = case Recovery.recoveryChildPackageFromWireKernel payload of"
                 , "signRecoveryChildPackageBindingKernel recoverySigningKernel broker offer package"
                 , "Right . renderRootedPayloadBinding"
                 ]
@@ -12032,7 +12116,7 @@ sealedFacadeTests =
                 [ "(rootedBytes, projectionBytes, signature) <- recoveryEvidence evidence"
                 , "withVerifiedRootedPayloadBinding verified rootedBytes"
                 , "withVerifiedRecoveryChildPackage verified rooted"
-                , "\\package _childConfig adapter ->"
+                , "\\package childConfig adapter ->"
                 , "mkRecoveryProjectionBindingFromRoute verb (verifiedHandoffRoute verified) input adapter"
                 , "recoveryWireGrantFromSignature projection signature"
                 , "withVerifiedRecoveryWire key projection adapter grant"
@@ -12169,7 +12253,11 @@ sealedFacadeTests =
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Receiver/Internal.hs"
                     , "internal/handoff-implementation/HostBootstrap/Handoff/Recovery.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs"
                     , "internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs"
+                    , "src/HostBootstrap/Command/LifecycleEntry.hs"
+                    , "src/HostBootstrap/Handoff/Process.hs"
                     ]
             users "signRootedPayloadBindingKernel"
                 @?= ["internal/handoff-implementation/HostBootstrap/Handoff.hs", "internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs"]
@@ -12181,6 +12269,7 @@ sealedFacadeTests =
                 @?= ["internal/handoff-implementation/HostBootstrap/Handoff.hs", "internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs"]
             users "recoveryChildPackageKernel"
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff/Recovery.hs"
+                    , "internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs"
                     , "internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs"
                     ]
             assertContains
@@ -12225,7 +12314,7 @@ sealedFacadeTests =
                 ]
                 protocolBound
             frozenHandoffDefinitionDigest ["signRootedPayloadBindingKernel", "withVerifiedRootedPayloadBinding", "renderRecoveryChildPackage", "signRecoveryChildPackageBindingKernel", "withVerifiedRecoveryChildPackage"] handoffSource
-                >>= (@?= "fe95ce390d386f779e420f4e5f851ddbafb2ff0c9047fe3d4f681eed33f9c88f")
+                >>= (@?= "cd3a0502ffc5462a4b46830f54d9c96c4d579b6bccb9f0c0a1c20d2b244c8fc6")
             SourceGuard.recordFieldNames "RecoveryProjectionBindingInput" handoffSource
                 @?= Right ["recoveryInputPlanDigestValue", "recoveryInputParentFrameValue", "recoveryInputChildFrameValue"]
             exports <-
@@ -13400,7 +13489,10 @@ runIsolatedReceiverProbe modeArgument = do
                             else assertFailure "the isolated receiver unexpectedly entered recovery"
                     )
                     (\_ _ _ -> assertFailure "the isolated receiver entered Harness")
-                    (\_ _ -> assertFailure "the isolated receiver entered Harness recovery")
+                    (\descent sendReport ->
+                        if mode == "recovery-batch-ok"
+                            then Relay.withRecoveryBrokerLink descent $ \_ _ -> sendReport report >>= (@?= Right ()) >> pure (Right ())
+                            else assertFailure "the isolated receiver entered Harness recovery")
         let expected = case mode of
                 "key-mismatch" -> Receiver.ReceiverKeyMismatch
                 "other-project" -> Receiver.ReceiverHandoffFailure (HandoffBindingMismatch "the authenticated root scope names another installed project")
@@ -13416,6 +13508,8 @@ runIsolatedReceiverProbe modeArgument = do
                 "recovery-phase" -> Receiver.ReceiverWrongEdge "a recovery adapter must authorize teardown, received execute"
                 "recovery-proof" -> Receiver.ReceiverHandoffFailure (HandoffBindingMismatch "the rooted edge is not the verified one-use edge")
                 "recovery-verb" -> Receiver.ReceiverWrongEdge "a recovery adapter has an unsupported verb, received unsupported-scripted-verb"
+                "recovery-untagged" -> Receiver.ReceiverWrongEdge "the abandoned recovery edge requires a recovered-frame adapter"
+                "recovery-batch-set" -> Receiver.ReceiverWrongEdge "the recovered startup work differs from the signed frame and set"
                 "mutation-open" -> Receiver.ReceiverDeclined relayFinished
                 "mutation-rooted" -> Receiver.ReceiverDeclined relayFinished
                 "duplex-normal" -> Receiver.ReceiverDeclined relayFinished
@@ -13437,6 +13531,7 @@ runIsolatedReceiverProbe modeArgument = do
             ("report-ok", Right result) -> result @?= Right ()
             ("carrier-exact", Right result) -> result @?= Right ()
             ("recovery-ok", Right result) -> result @?= Right ()
+            ("recovery-batch-ok", Right result) -> result @?= Right ()
             ("signed-refused", Right result) -> result @?= Right ()
             (_, Right result) -> result @?= Left expected
             (_, Left failure) -> assertFailure ("unexpected receiver exception: " <> show failure)
@@ -13875,6 +13970,181 @@ receiverCarrierTests =
     , testCase "the genuine recovery package and adapter grant reach the recovery report route" $
         withReceiverRecoveryCarrier "teardown" False $ \project broker offer offered ->
             completeReceiverRecoveryCarrier project broker offer offered Nothing
+    , testCase "the root-built recovered-frame adapter crosses the isolated receiver exactly once and an untagged adapter refuses" $
+        RecoverySpec.withRecoveredDestroyBinding $ \project plan broker recoveredAdapter recoveredProjection ->
+          forM_ [True, False] $ \isRecovered -> do
+            let key = rootBrokerVerificationKey broker
+                childConfig = "the recovered frame's child configuration"
+                adapter = if isRecovered then recoveredAdapter else "the ordinary catalog adapter"
+                packageBytes = renderFrameFields [childConfig, adapter]
+                input =
+                    (bindingInputFor packageBytes)
+                        { requestedPlanRevision = plan
+                        , requestedParentFrame = "host"
+                        , requestedChildFrame = "vm"
+                        , requestedPayloadKind = RecoveredFrameAdapterWire
+                        , requestedPhase = "teardown"
+                        }
+            (fixtureBinding, fixtureOffer) <- newOfferWith broker input packageBytes
+            verified <- verifyOfferedHandoff broker fixtureBinding fixtureOffer
+            proof <- rootedOracleWire 110 canonicalRootedPayloadSigningDomain key (renderHandoffBinding fixtureBinding)
+                (childConfigDigest packageBytes) (childConfigDigest childConfig)
+            rootedFixture <- expectRight (withVerifiedRootedPayloadBinding verified proof id)
+            transmit <- expectRight $ withVerifiedRecoveryChildPackage verified rootedFixture $ \package config wire -> do
+                (config, wire) @?= (childConfig, adapter)
+                (binding, offer) <- newOfferWith broker input packageBytes
+                rooted <- signRecoveryChildPackageBindingKernel HandoffInternal.recoverySigningKernel broker offer package >>= expectRight
+                capsule <- signAuthenticatedRootScopeKernel HandoffInternal.recoverySigningKernel broker (productionHandoffScope project) >>= expectRight
+                withRecoveryInput (RecoveryCoordinates plan "host" "vm") $ \coordinates ->
+                    withRecoveryBinding broker coordinates adapter $ \projection -> do
+                        when isRecovered $
+                            renderRecoveryProjectionBinding projection @?= renderRecoveryProjectionBinding recoveredProjection
+                        grant <-
+                            signRecoveryWireKernel HandoffInternal.recoverySigningKernel broker
+                                (pure (Right adapter :: Either Text.Text ByteString.ByteString)) projection adapter
+                                >>= expectRight >>= expectRight
+                        let (payload, token, _) = handoffOfferFrames offer
+                            authentication = renderFrameFields
+                                [ renderAuthenticatedRootScope capsule
+                                , TextEncoding.encodeUtf8 (verificationKeyDigest key)
+                                , renderRootedPayloadBinding rooted
+                                , renderRecoveryProjectionBinding projection
+                                , recoveryWireGrantSignature grant
+                                ]
+                        offered <- relayMessage Protocol.OfferTag [payload, token, renderHandoffBinding binding, authentication]
+                        if isRecovered
+                            then do
+                                completeReceiverRecoveryCarrier project broker offer offered Nothing
+                                challenge <- freshChallenge
+                                grantHandoff broker offer challenge >>= (@?= Left HandoffTokenConsumed)
+                            else
+                                refuseReceiverRecoveryCarrier project broker offer offered
+                                    (Receiver.ReceiverWrongEdge "the abandoned recovery edge requires a recovered-frame adapter")
+                                    "wrong-edge"
+            transmit
+    , testCase "a signed Harness recovery batch admits both adapters and refuses a substituted complete set" $ do
+        plan <- expectRight $ Step.mkStepPlan
+            [ Step.deployKindStep "cluster" (Step.StepFrame "vm" "VM") (const (pure Step.StepChanged))
+            , Step.reversedBy (\_ _ -> pure Step.TeardownReleased) (Step.deployVMStep "provider" (Step.StepFrame "vm" "VM") (const (pure Step.StepChanged)))
+            ]
+        withCanonicalResourceFixtureFor plan $ \snapshot resources ->
+            withAbandonedHarnessHandoff 110 snapshot $ \store scope broker -> do
+                let frame = "vm"
+                    root = "host"
+                    digest = Text.replicate 64 "a"
+                    planDigest = RecoveryPlan.canonicalPlanSnapshotDigest snapshot
+                    specDigest = RecoveryPlan.canonicalPlanSnapshotSpecDigest snapshot
+                    configDigest = RecoveryPlan.canonicalPlanSnapshotConfigDigest snapshot
+                    word value = ByteString.replicate 7 0 <> ByteString.singleton value
+                    encodedFields operation kind = [operation, kind, word 1]
+                    adapter = renderFrameFields $
+                        ["hostbootstrap/recovered-frame-adapter", "2", TextEncoding.encodeUtf8 digest, "vm", word 2]
+                            <> encodedFields "core:deploy-vm" "step-declared"
+                            <> encodedFields "core:deploy-kind" "core-managed"
+                members <- mapM (\(_key, predecessor) -> do
+                    fields <- expectRight (allFrames predecessor)
+                    operation <- case drop 4 fields of
+                        field : _ -> expectRight (TextEncoding.decodeUtf8' field)
+                        [] -> assertFailure "the fixture resource does not contain its operation"
+                    pure (operation, predecessor)) resources
+                map fst members @?= ["core:deploy-vm", "core:deploy-kind"]
+                forM_ [True, False] $ \exactSet -> do
+                    let recoveredSet = if exactSet then digest else Text.replicate 64 "b"
+                        startup = renderFrameFields $
+                            [ "hostbootstrap/recovered-frame-work", "1", TextEncoding.encodeUtf8 planDigest
+                            , TextEncoding.encodeUtf8 specDigest, TextEncoding.encodeUtf8 configDigest, "vm"
+                            , TextEncoding.encodeUtf8 recoveredSet, RecoveryPlan.canonicalPlanSnapshotBytes snapshot, word 2
+                            ] <> concatMap (\(operation, predecessor) -> [TextEncoding.encodeUtf8 operation, predecessor]) members
+                        packageBytes = renderFrameFields [startup, adapter]
+                        input = (bindingInputFor packageBytes)
+                            { requestedSpecDigest = specDigest
+                            , requestedPlanRevision = planDigest
+                            , requestedParentFrame = root
+                            , requestedChildFrame = frame
+                            , requestedPayloadKind = RecoveredFrameAdapterWire
+                            , requestedPhase = "teardown"
+                            }
+                    (fixtureBinding, fixtureOffer) <- newOfferWith broker input packageBytes
+                    verified <- verifyOfferedHandoff broker fixtureBinding fixtureOffer
+                    rootedWire <- rootedOracleWire 110 canonicalRootedPayloadSigningDomain (rootBrokerVerificationKey broker)
+                        (renderHandoffBinding fixtureBinding) (childConfigDigest packageBytes) (childConfigDigest startup)
+                    fixtureProof <- expectRight (withVerifiedRootedPayloadBinding verified rootedWire id)
+                    transmit <- expectRight $ withVerifiedRecoveryChildPackage verified fixtureProof $ \package _ _ -> do
+                        if exactSet
+                            then do
+                                let admission = pure (Right () :: Either Text.Text ())
+                                (relay, token) <- expectRight =<< expectRight =<< registerRecoverableAdmittedHandoffEdgeKernel HandoffInternal.recoverySigningKernel broker admission input packageBytes
+                                let binding = relayBinding relay
+                                    attachment = Text.replicate 64 "a" <> "-" <> Text.replicate 64 "b"
+                                admittedOffer <- expectRight (mkHandoffOffer relay packageBytes token)
+                                report <- expectRight (renderRecoveredFrameCompletedReportKernel admittedOffer attachment (map fst members))
+                                renderRecoveredFrameCompletedReportKernel admittedOffer "another-attachment" (map fst members)
+                                    @?= Left (HandoffBindingMismatch "the recovered frame report attachment is not canonical")
+                                cfgReport <- expectRight (renderRecoveredFrameCompletedReportKernel admittedOffer attachment (reverse (map fst members)))
+                                assertBool "a reordered batch produced the same terminal report" (cfgReport /= report)
+                                _ <- expectRight =<< Relay.publishRootedLifecycleReportKernel store report
+                                link <- expectRight =<< Relay.rootRecoveredFrameBrokerLinkKernel broker scope input package
+                                    (\offer -> do
+                                        renderHandoffBinding (handoffOfferBinding offer) @?= renderHandoffBinding binding
+                                        pure (Right ()))
+                                    (\_ _ -> assertFailure "the admission probe requested a rooted effect")
+                                withIsolatedReceiverProbe (receiverReportMode "recovery-batch-ok" report) $ \channel ->
+                                    Relay.offerRecoveredFrameBatchKernel link channel relayRequest input package (\_ observed persist -> do
+                                        observed @?= report
+                                        persist observed =<< expectRight (renderLifecycleAcknowledgement observed))
+                                        >>= (@?= Right ())
+                                retry <- registerRecoverableAdmittedHandoffEdgeKernel HandoffInternal.recoverySigningKernel broker admission input packageBytes
+                                fmap (fmap (const ())) retry @?= Left (HandoffBindingMismatch "the recoverable token record conflicts")
+                            else do
+                                (_binding, offer) <- newOfferWith broker input packageBytes
+                                rooted <- signRecoveryChildPackageBindingKernel HandoffInternal.recoverySigningKernel broker offer package >>= expectRight
+                                capsule <- signAuthenticatedRootScopeKernel HandoffInternal.recoverySigningKernel broker scope >>= expectRight
+                                withRecoveryInput (RecoveryCoordinates planDigest root frame) $ \coordinates ->
+                                    withRecoveryBinding broker coordinates adapter $ \projection -> do
+                                        grant <- signRecoveryWireKernel HandoffInternal.recoverySigningKernel broker (pure (Right adapter :: Either Text.Text ByteString.ByteString)) projection adapter >>= expectRight >>= expectRight
+                                        let authentication = renderFrameFields
+                                                [ renderAuthenticatedRootScope capsule
+                                                , TextEncoding.encodeUtf8 (verificationKeyDigest (rootBrokerVerificationKey broker))
+                                                , renderRootedPayloadBinding rooted
+                                                , renderRecoveryProjectionBinding projection
+                                                , recoveryWireGrantSignature grant
+                                                ]
+                                            (payload, token, edge) = handoffOfferFrames offer
+                                        offered <- relayMessage Protocol.OfferTag [payload, token, edge, authentication]
+                                        withIsolatedReceiverProbe "recovery-batch-set" $ \parent -> do
+                                            Protocol.channelSend parent offered >>= (@?= Right ())
+                                            script <- scriptedGrant broker offer parent
+                                            Protocol.channelSend parent script >>= (@?= Right ())
+                                            assertScriptedRefusal parent (Receiver.ReceiverWrongEdge "the recovered startup work differs from the signed frame and set") "wrong-edge"
+                    transmit
+    , testCase "a live Harness Destroy root cannot sign a recovered resource batch" $
+        withHarnessHandoffFor ProjectDestroy 110 $ \_ broker _ -> do
+            let startup = "recovered frame startup"
+                adapter = renderFrameFields ["hostbootstrap/recovered-frame-adapter", "2"]
+                packageBytes = renderFrameFields [startup, adapter]
+                input = (bindingInputFor packageBytes){requestedPayloadKind = RecoveredFrameAdapterWire, requestedPhase = "teardown"}
+            (binding, offer) <- newOfferWith broker input packageBytes
+            verified <- verifyOfferedHandoff broker binding offer
+            oracle <- rootedOracleWire 110 canonicalRootedPayloadSigningDomain (rootBrokerVerificationKey broker)
+                (renderHandoffBinding binding) (childConfigDigest packageBytes) (childConfigDigest startup)
+            evidence <- expectRight (withVerifiedRootedPayloadBinding verified oracle id)
+            attempt <- expectRight $ withVerifiedRecoveryChildPackage verified evidence $ \package _ _ ->
+                signRecoveryChildPackageBindingKernel HandoffInternal.recoverySigningKernel broker offer package
+            fmap (const ()) <$> attempt >>= (@?= Left (HandoffBindingMismatch "a recovered resource batch requires the abandoned Harness Destroy signer"))
+    , testCase "an ordinary Production Destroy root cannot sign a migration resource batch" $
+        withHandoff 110 ProjectDestroy $ \broker -> do
+            let startup = "recovered frame startup"
+                adapter = renderFrameFields ["hostbootstrap/recovered-frame-adapter", "2"]
+                packageBytes = renderFrameFields [startup, adapter]
+                input = (bindingInputFor packageBytes){requestedPayloadKind = ProductionMigrationFrameWire, requestedPhase = "teardown"}
+            (binding, offer) <- newOfferWith broker input packageBytes
+            verified <- verifyOfferedHandoff broker binding offer
+            oracle <- rootedOracleWire 110 canonicalRootedPayloadSigningDomain (rootBrokerVerificationKey broker)
+                (renderHandoffBinding binding) (childConfigDigest packageBytes) (childConfigDigest startup)
+            evidence <- expectRight (withVerifiedRootedPayloadBinding verified oracle id)
+            attempt <- expectRight $ withVerifiedRecoveryChildPackage verified evidence $ \package _ _ ->
+                signRecoveryChildPackageBindingKernel HandoffInternal.recoverySigningKernel broker offer package
+            fmap (const ()) <$> attempt >>= (@?= Left (HandoffBindingMismatch "a Production resource batch requires the admitted migration reverse signer"))
     , testCase "a genuine recovery grant with the wrong phase refuses before branch exposure" $
         withReceiverRecoveryCarrier "execute" False $ \project broker offer offered ->
             refuseReceiverRecoveryCarrier
@@ -14033,7 +14303,7 @@ withReceiverRecoveryCarrier phase crossProof use =
 
 completeReceiverRecoveryCarrier ::
     InstalledProjectIdentity projectId ->
-    RootBroker (Production projectId) generation VerbDown ->
+    RootBroker (Production projectId) generation verb ->
     HandoffOffer (Production projectId) generation ->
     Protocol.ProtocolMessage ->
     Maybe (Protocol.HandoffChannel -> IO Protocol.ProtocolMessage) ->
@@ -14053,7 +14323,7 @@ completeReceiverRecoveryCarrier _project broker offer offered oracle = do
 
 refuseReceiverRecoveryCarrier ::
     InstalledProjectIdentity projectId ->
-    RootBroker (Production projectId) generation VerbDown ->
+    RootBroker (Production projectId) generation verb ->
     HandoffOffer (Production projectId) generation ->
     Protocol.ProtocolMessage ->
     Receiver.ReceiverError ->
@@ -14064,7 +14334,7 @@ refuseReceiverRecoveryCarrier project broker offer offered =
 
 refuseReceiverRecoveryCarrierWith ::
     InstalledProjectIdentity projectId ->
-    RootBroker (Production projectId) generation VerbDown ->
+    RootBroker (Production projectId) generation verb ->
     Protocol.ProtocolMessage ->
     (Protocol.HandoffChannel -> IO Protocol.ProtocolMessage) ->
     Receiver.ReceiverError ->
@@ -14075,6 +14345,7 @@ refuseReceiverRecoveryCarrierWith _project _broker offered grant expected code =
         Receiver.ReceiverWrongEdge "a recovery adapter must authorize teardown, received execute" -> pure "recovery-phase"
         Receiver.ReceiverHandoffFailure (HandoffBindingMismatch "the rooted edge is not the verified one-use edge") -> pure "recovery-proof"
         Receiver.ReceiverWrongEdge "a recovery adapter has an unsupported verb, received unsupported-scripted-verb" -> pure "recovery-verb"
+        Receiver.ReceiverWrongEdge "the abandoned recovery edge requires a recovered-frame adapter" -> pure "recovery-untagged"
         _ -> assertFailure "unexpected recovery refusal fixture"
     withIsolatedReceiverProbe mode $ \parent -> do
         Protocol.channelSend parent offered >>= (@?= Right ())
@@ -15618,7 +15889,19 @@ withHarnessHandoff ::
       IO result
     ) ->
     IO result
-withHarnessHandoff seedByte use =
+withHarnessHandoff = withHarnessHandoffFor ProjectUp
+
+withHarnessHandoffFor ::
+    ProjectVerb verb ->
+    Word8 ->
+    ( forall projectId runId (brokerGeneration :: Type).
+      InstalledProjectIdentity projectId ->
+      RootBroker (Harness projectId runId) brokerGeneration verb ->
+      HarnessAuthority projectId runId ->
+      IO result
+    ) ->
+    IO result
+withHarnessHandoffFor verb seedByte use =
     withSystemTempDirectory "hostbootstrap-handoff-harness" $ \directory -> do
         signing <- expectRight (projectSigningKeyFromBytes (ByteString.replicate 32 seedByte))
         opened <- openProtectedStore (directory </> "authority")
@@ -15629,7 +15912,7 @@ withHarnessHandoff seedByte use =
                 withHarnessRoot
                     store
                     project
-                    ProjectUp
+                    verb
                     (harnessPreconditions project (directory </> "absent-config") (pure False))
                     swept
                     ( \root -> do
@@ -15644,6 +15927,38 @@ withHarnessHandoff seedByte use =
                         pure (Right result)
                     )
             either (assertFailure . show) pure outcome
+
+withAbandonedHarnessHandoff ::
+    Word8 ->
+    RecoveryPlan.CanonicalPlanSnapshot ->
+    ( forall projectId runId generation.
+      ProtectedStore ->
+      HandoffScope (Harness projectId runId) ->
+      RootBroker (Harness projectId runId) generation Authority.VerbDestroy ->
+      IO ()
+    ) ->
+    IO ()
+withAbandonedHarnessHandoff seed snapshot use =
+    withSystemTempDirectory "hostbootstrap-handoff-abandoned" $ \directory -> do
+        signing <- expectRight (projectSigningKeyFromBytes (ByteString.replicate 32 seed))
+        store <- expectRight =<< openProtectedStore (directory </> "authority")
+        Fixture.withFixtureInstalledProject $ \project -> do
+            initial <- expectRight =<< recoverAbandonedHarnessRuns store project recoverNothing recoverNothing
+            _ <- expectRight =<< withHarnessRoot store project ProjectUp (harnessPreconditions project (directory </> "absent-config") (pure False)) initial (\root -> do
+                let unbound = harnessRootUnboundLease root
+                expectRight =<< persistCanonicalPlanSnapshot unbound 1 snapshot
+                verifyPlanSnapshot unbound $ \verified -> do
+                    expectRight =<< bindRunLease unbound verified (const (pure ()))
+                    pure (Right ()))
+            calls <- newIORef (0 :: Int)
+            reopened <- recoverAbandonedHarnessRuns store project recoverNothing $ \abandoned ->
+                withAbandonedHarnessRun store project abandoned $ \run ->
+                    withAbandonedHarnessRecoveryBroker store signing run $ \scope broker -> do
+                        modifyIORef' calls (+ 1)
+                        use store scope broker
+            case reopened of
+                Left ModeRecoveryRequired{} -> readIORef calls >>= (@?= 1)
+                other -> assertFailure ("expected the fixture to retain its abandoned lease: " <> show other)
 
 recoverNothing ::
     VerifiedIncompleteRunLease projectId ->

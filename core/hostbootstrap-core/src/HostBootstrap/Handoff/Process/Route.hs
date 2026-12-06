@@ -39,9 +39,12 @@ protected store.
 -}
 module HostBootstrap.Handoff.Process.Route (
     LifecycleProcessRoute,
+    RegistryProcessDelivery (..),
     withForwardLifecycleProcessRouteKernel,
     withNestedForwardLifecycleProcessRouteKernel,
     withRecoveryLifecycleProcessRouteForKernel,
+    withRecoveredFrameLifecycleProcessRouteKernel,
+    withRecoveredProductionFrameLifecycleProcessRouteKernel,
     withLifecycleProcessRouteLaunchKernel,
     withLifecycleChildOpeningKernel,
 )
@@ -50,18 +53,21 @@ where
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
 import Data.Char (isSpace)
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import qualified Data.Text as Text
-import HostBootstrap.Authority (ProjectVerb)
+import HostBootstrap.Authority (ProjectVerb (ProjectDestroy), VerbDestroy)
 import HostBootstrap.Config.Vocab (Mount (..))
 import HostBootstrap.Handoff (
     HandoffBindingInput,
+    HandoffPayloadKind (ProductionMigrationFrameWire, RecoveredFrameAdapterWire),
     ProjectVerificationKey,
     RootedLifecycleResponse,
     handoffErrorMessage,
     requestedChildFrame,
     requestedParentFrame,
+    requestedPayloadKind,
+    requestedPlanRevision,
     requestedPhase,
     withVerifiedRootedLifecycleResponse,
  )
@@ -76,6 +82,7 @@ import HostBootstrap.Handoff.Runtime (
     withNestedArmRecursiveHandoffRuntimeKernel,
  )
 import HostBootstrap.HostTool (HostTool)
+import HostBootstrap.Lifecycle.Mode (RecoveredChildMaterial, recoveredChildMaterialParts)
 import HostBootstrap.Lift (LiftDispatch (DispatchTool), foldLeaf, lifecycleProcessLeaf)
 import HostBootstrap.Lift.Context (
     ContainerLift (clConfigDelivery, clExtraArgs, clImage, clMounts, clPlacement, clRemoveAfter),
@@ -88,11 +95,14 @@ import HostBootstrap.Lift.Context (
     liftContextFromLayers,
     liftLayers,
     mapTerminalContainer,
+    terminalContainer,
  )
 import HostBootstrap.ProjectPlan.Handoff.Internal (
     CatalogForwardHandoff,
     withCatalogForwardProcessInputsKernel,
  )
+import HostBootstrap.ProjectScope (Harness, Production)
+import HostBootstrap.Registry (RegistryAuth, registryAuthEnvVar, registryHandoffArgument)
 import HostBootstrap.Teardown.Internal (ReverseDescent, withReverseDescentProcessInputsKernel)
 
 {- | One sanitized child invocation and the exchange it may carry.
@@ -115,6 +125,7 @@ data LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent ch
         HostTool ->
         [Text] ->
         ChannelInteractivity ->
+        RegistryProcessDelivery ->
         LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb
 
 type role LifecycleProcessRoute nominal nominal nominal nominal nominal nominal nominal
@@ -133,7 +144,13 @@ data ChannelInteractivity
 {- | One rendered launch: the outermost host tool, the exact argument vector,
 and the channel that vector asks for.
 -}
-data AdmittedLaunch = AdmittedLaunch HostTool [Text] ChannelInteractivity
+data AdmittedLaunch = AdmittedLaunch HostTool [Text] ChannelInteractivity RegistryProcessDelivery
+
+-- | The credential channel selected by an admitted launch.
+data RegistryProcessDelivery
+    = AnonymousProcess
+    | ProviderRegistryInput RegistryAuth
+    | ContainerRegistryEnvironment RegistryAuth
 
 {- | One admitted descent edge: the parent frame, the child frame, and the
 launch rendered across it.
@@ -187,18 +204,19 @@ withForwardLifecycleProcessRouteKernel ::
         childFrame ->
     ProjectVerb verb ->
     Text ->
+    Maybe RegistryAuth ->
     ( forall parent child.
       LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
       IO (Either Text ())
     ) ->
     IO (Either Text ())
 {-# OPAQUE withForwardLifecycleProcessRouteKernel #-}
-withForwardLifecycleProcessRouteKernel package verb targetBinary use =
+withForwardLifecycleProcessRouteKernel package verb targetBinary credential use =
     withCatalogForwardProcessInputsKernel package $ \route input _payload ->
-        case derive verb "execute" (withoutConfigDelivery route) input targetBinary of
+        case derive verb "execute" (withoutConfigDelivery route) input targetBinary credential of
             Left failure -> pure (Left failure)
-            Right (AdmittedEdge parent child (AdmittedLaunch tool argv interactivity)) ->
-                use (LifecycleProcessRoute verb parent child tool argv interactivity)
+            Right (AdmittedEdge parent child (AdmittedLaunch tool argv interactivity registry)) ->
+                use (LifecycleProcessRoute verb parent child tool argv interactivity registry)
 
 {- | Derive the same forward route inside an authenticated child projection.
 
@@ -213,17 +231,18 @@ withNestedForwardLifecycleProcessRouteKernel ::
     HandoffBindingInput ->
     ProjectVerb verb ->
     Text ->
+    Maybe RegistryAuth ->
     ( forall rootPlanId catalogId parent child.
       LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
       IO (Either Text ())
     ) ->
     IO (Either Text ())
-withNestedForwardLifecycleProcessRouteKernel runtime route input verb targetBinary use =
+withNestedForwardLifecycleProcessRouteKernel runtime route input verb targetBinary credential use =
     runtime `seq`
-        case derive verb "execute" route input targetBinary of
+        case derive verb "execute" route input targetBinary credential of
             Left failure -> pure (Left failure)
-            Right (AdmittedEdge parent child (AdmittedLaunch tool argv interactivity)) ->
-                use (LifecycleProcessRoute verb parent child tool argv interactivity)
+            Right (AdmittedEdge parent child (AdmittedLaunch tool argv interactivity registry)) ->
+                use (LifecycleProcessRoute verb parent child tool argv interactivity registry)
 
 {- | Derive a reverse route from one prepared descent. Its package, lift,
 binding input and verb remain coupled to that descent's nominal lineage.
@@ -240,14 +259,58 @@ withRecoveryLifecycleProcessRouteForKernel descent targetBinary use =
     withReverseDescentProcessInputsKernel descent $ \package route input verb ->
         case admitted package route input verb of
             Left failure -> pure (Left failure)
-            Right (AdmittedEdge parent child (AdmittedLaunch tool argv interactivity)) ->
-                use (LifecycleProcessRoute verb parent child tool argv interactivity)
+            Right (AdmittedEdge parent child (AdmittedLaunch tool argv interactivity registry)) ->
+                use (LifecycleProcessRoute verb parent child tool argv interactivity registry)
   where
     admitted package route input verb = do
         withRecoveryChildPackageKernel package $ \childConfig adapter -> do
             require "the recovery package carries no child configuration" (not (ByteString.null childConfig))
             require "the recovery package carries no recovery adapter" (not (ByteString.null adapter))
-        derive verb "teardown" (withoutConfigDelivery route) input targetBinary
+        derive verb "teardown" (withoutConfigDelivery route) input targetBinary Nothing
+
+-- | Launch only the retained root-relative route of a signed recovery batch.
+withRecoveredFrameLifecycleProcessRouteKernel ::
+    RecoveredChildMaterial (Harness projectId runId) rootPlanId brokerGeneration ->
+    HandoffBindingInput -> Text ->
+    (forall catalogId parent child.
+        LifecycleProcessRoute (Harness projectId runId) rootPlanId brokerGeneration catalogId parent child VerbDestroy ->
+        IO (Either Text ())) ->
+    IO (Either Text ())
+withRecoveredFrameLifecycleProcessRouteKernel = withRecoveredResourceBatchRoute RecoveredFrameAdapterWire ProjectDestroy
+
+withRecoveredProductionFrameLifecycleProcessRouteKernel ::
+    ProjectVerb verb ->
+    RecoveredChildMaterial (Production projectId) rootPlanId brokerGeneration ->
+    HandoffBindingInput -> Text ->
+    (forall catalogId parent child.
+        LifecycleProcessRoute (Production projectId) rootPlanId brokerGeneration catalogId parent child verb ->
+        IO (Either Text ())) ->
+    IO (Either Text ())
+withRecoveredProductionFrameLifecycleProcessRouteKernel = withRecoveredResourceBatchRoute ProductionMigrationFrameWire
+
+withRecoveredResourceBatchRoute ::
+    HandoffPayloadKind -> ProjectVerb verb ->
+    RecoveredChildMaterial scope rootPlanId brokerGeneration ->
+    HandoffBindingInput -> Text ->
+    (forall catalogId parent child.
+        LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
+        IO (Either Text ())) ->
+    IO (Either Text ())
+withRecoveredResourceBatchRoute kind verb material input installedBinary use =
+    recoveredChildMaterialParts material $ \parent child lineage _childPlan route ->
+        case exactEdge parent child lineage route of
+            Left failure -> pure (Left failure)
+            Right (AdmittedEdge openedParent openedChild (AdmittedLaunch tool argv interactivity registry)) ->
+                use (LifecycleProcessRoute verb openedParent openedChild tool argv interactivity registry)
+  where
+    exactEdge parent child lineage route = do
+        require "the recovered route does not name its admitted recovery batch" $
+            requestedPayloadKind input == kind
+                && requestedPlanRevision input == lineage
+                && requestedParentFrame input == parent
+                && requestedChildFrame input == child
+        let binary = maybe installedBinary (const "") (terminalContainer route)
+        derive verb "teardown" route input binary Nothing
 
 withoutConfigDelivery :: LiftContext -> LiftContext
 withoutConfigDelivery =
@@ -265,8 +328,9 @@ derive ::
     LiftContext ->
     HandoffBindingInput ->
     Text ->
+    Maybe RegistryAuth ->
     Either Text AdmittedEdge
-derive verb phase route input targetBinary = do
+derive verb phase route input targetBinary credential = do
     require "the admitted edge names an empty parent frame" (not (Text.null parent))
     require "the admitted edge names an empty child frame" (not (Text.null child))
     require "the admitted edge joins one frame to itself" (parent /= child)
@@ -276,7 +340,7 @@ derive verb phase route input targetBinary = do
     require
         "a forward process route must carry exactly one lift layer"
         (phase /= "execute" || length (liftLayers route) == 1)
-    launch <- sanitizedLaunch route child targetBinary (subcommand verb)
+    launch <- sanitizedLaunch route child targetBinary (subcommand verb) credential
     pure (AdmittedEdge parent child launch)
   where
     parent = requestedParentFrame input
@@ -306,28 +370,31 @@ overrides that would detach the child, allocate a terminal, reattach standard
 input, replace the entrypoint, move the working directory, or forward a signal
 have no path into the rendered vector.
 -}
-sanitizedLaunch :: LiftContext -> Text -> Text -> [Text] -> Either Text AdmittedLaunch
-sanitizedLaunch route child targetBinary inner = case liftLayers route of
+sanitizedLaunch :: LiftContext -> Text -> Text -> [Text] -> Maybe RegistryAuth -> Either Text AdmittedLaunch
+sanitizedLaunch route child targetBinary inner credential = case liftLayers route of
     [ViaContainer container] -> do
         require "a container layer needs no target binary path" (Text.null targetBinary)
-        admitted <- admittedContainer child container
-        folded [ViaContainer admitted] "" inner InteractiveChannel
+        admitted <- admittedContainer credential child container
+        folded [ViaContainer admitted] "" inner InteractiveChannel (maybe AnonymousProcess ContainerRegistryEnvironment credential)
     [ViaVM vm] -> do
         binary <- sanitizedPath "the admitted target binary" targetBinary
         name <- sanitizedArgument "the admitted Incus instance" (Text.pack (vmName vm))
-        folded [ViaVM vm{vmName = Text.unpack (admittedText name)}] (admittedPathText binary) inner NoninteractiveChannel
+        folded [ViaVM vm{vmName = Text.unpack (admittedText name)}] (admittedPathText binary) providerInner NoninteractiveChannel providerRegistry
     [ViaLimaVM vm] -> do
         binary <- sanitizedPath "the admitted target binary" targetBinary
         name <- sanitizedArgument "the admitted Lima instance" (Text.pack (limaName vm))
-        folded [ViaLimaVM vm{limaName = Text.unpack (admittedText name)}] (admittedPathText binary) inner NoninteractiveChannel
+        folded [ViaLimaVM vm{limaName = Text.unpack (admittedText name)}] (admittedPathText binary) providerInner NoninteractiveChannel providerRegistry
     [ViaWsl2VM vm] -> do
         binary <- sanitizedPath "the admitted target binary" targetBinary
         name <- sanitizedArgument "the admitted WSL distribution" (Text.pack (wsl2Distro vm))
-        folded [ViaWsl2VM vm{wsl2Distro = Text.unpack (admittedText name)}] (admittedPathText binary) inner NoninteractiveChannel
+        folded [ViaWsl2VM vm{wsl2Distro = Text.unpack (admittedText name)}] (admittedPathText binary) providerInner NoninteractiveChannel providerRegistry
     layers@(_ : _ : _) -> do
         AdmittedLayers admitted binary interactivity <- validateComposedLayers child layers targetBinary
-        folded admitted (maybe "" admittedPathText binary) inner interactivity
+        folded admitted (maybe "" admittedPathText binary) inner interactivity AnonymousProcess
     _ -> Left (routeFailure "a process route carries exactly one plan-owned lift layer")
+  where
+    providerRegistry = maybe AnonymousProcess ProviderRegistryInput credential
+    providerInner = inner <> [Text.pack registryHandoffArgument | isJust credential]
 
 {- | Validate the root-relative route used when the rooted reverse coordinator
 must reach a descendant below its immediate child. Every constituent edge keeps
@@ -340,7 +407,7 @@ validateComposedLayers child layers targetBinary = go layers
     go [] = Left (routeFailure "a composed process route is empty")
     go [ViaContainer container] = do
         require "a container layer needs no target binary path" (Text.null targetBinary)
-        admitted <- admittedContainer child container
+        admitted <- admittedContainer Nothing child container
         pure (AdmittedLayers [ViaContainer admitted] Nothing InteractiveChannel)
     go [ViaVM vm] = validateTerminalVm "Incus instance" (Text.pack (vmName vm)) (\name -> ViaVM vm{vmName = Text.unpack (admittedText name)})
     go [ViaLimaVM vm] = validateTerminalVm "Lima instance" (Text.pack (limaName vm)) (\name -> ViaLimaVM vm{limaName = Text.unpack (admittedText name)})
@@ -365,8 +432,8 @@ validateComposedLayers child layers targetBinary = go layers
         admitted <- sanitizedArgument ("the admitted " <> label) name
         pure (AdmittedLayers [layer admitted] (Just binary) NoninteractiveChannel)
 
-admittedContainer :: Text -> ContainerLift -> Either Text ContainerLift
-admittedContainer child container = do
+admittedContainer :: Maybe RegistryAuth -> Text -> ContainerLift -> Either Text ContainerLift
+admittedContainer credential child container = do
     require
         "the admitted container layer delivers a configuration on standard input"
         (isNothing (clConfigDelivery container))
@@ -391,20 +458,19 @@ admittedContainer child container = do
                 , "--network=host"
                 , "-e"
                 , "HOSTBOOTSTRAP_CURRENT_FRAME=" <> Text.unpack (admittedText frame)
-                , "-e"
-                , "HOSTBOOTSTRAP_REGISTRY_AUTH"
                 ]
+                    ++ (if isJust credential then ["-e", registryAuthEnvVar] else [])
                     ++ placementArgs
                     ++ ["-w", "/"]
             }
 
-folded :: [LiftLayer] -> Text -> [Text] -> ChannelInteractivity -> Either Text AdmittedLaunch
-folded layers binary inner interactivity = do
+folded :: [LiftLayer] -> Text -> [Text] -> ChannelInteractivity -> RegistryProcessDelivery -> Either Text AdmittedLaunch
+folded layers binary inner interactivity registry = do
     route <- case liftContextFromLayers layers of
         Left failure -> Left (routeFailure ("the sanitized lift context is invalid: " <> Text.pack failure))
         Right context -> Right context
     case foldLeaf route (lifecycleProcessLeaf (Text.unpack binary) (map Text.unpack inner)) of
-        DispatchTool tool argv -> Right (AdmittedLaunch tool (map Text.pack argv) interactivity)
+        DispatchTool tool argv -> Right (AdmittedLaunch tool (map Text.pack argv) interactivity registry)
         _ -> Left (routeFailure "a process route must cross exactly one frame")
 
 {- | Admit one bind mount for the shared Lift renderer, or refuse it.
@@ -441,17 +507,17 @@ sanitizedArgument label value = do
 
 {- | Borrow the launch this route renders, and nothing else.
 
-The continuation receives the host tool and exact argument vector. The process
-owner pipes standard input for every provider. It receives no frame, verb,
+The continuation receives the host tool, exact argument vector, and the
+admitted credential delivery. The process owner pipes standard input for every provider. It receives no frame, verb,
 coordinate, or route value, and its result is fixed.
 -}
 withLifecycleProcessRouteLaunchKernel ::
     LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
-    (HostTool -> [Text] -> IO (Either Text ())) ->
+    (HostTool -> [Text] -> RegistryProcessDelivery -> IO (Either Text ())) ->
     IO (Either Text ())
 {-# OPAQUE withLifecycleProcessRouteLaunchKernel #-}
 withLifecycleProcessRouteLaunchKernel route use = case route of
-    LifecycleProcessRoute _ _ _ tool argv _ -> use tool argv
+    LifecycleProcessRoute _ _ _ tool argv _ registry -> use tool argv registry
 
 {- | Raise this frame's own opening and admit the answer to it.
 

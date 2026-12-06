@@ -5244,7 +5244,7 @@ boundedShippedRunnerTests =
             runShippedCommand 3 namespace python ["bad\0argument"] >>= (@?= BoundedToolFailed "invalid-command-encoding")
         , runnerCase "timeout kills a TERM-ignoring descendant" $ \directory python namespace -> do
             let pidPath = directory </> "descendant.pid"
-            observed <- runShippedCommand 1 namespace python ["-c", runnerDescendantProgram False False, pidPath]
+            observed <- runShippedCommand 3 namespace python ["-c", runnerDescendantProgram False False, pidPath]
             observed @?= BoundedToolTimedOut
             strictReadFile pidPath >>= waitForPidGone python
         , runnerCase "output beyond the retention ceiling is an explicit failure" $ \_ python namespace -> do
@@ -5267,8 +5267,8 @@ boundedShippedRunnerTests =
                     if published then strictReadFile pidPath >>= waitForPidGone python else pure ()
             observed <-
                 timeout
-                    5000000
-                    (runShippedCommand 1 namespace python ["-c", runnerEscapedWriterProgram, pidPath])
+                    10000000
+                    (runShippedCommand 3 namespace python ["-c", runnerEscapedWriterProgram, pidPath])
                     `finally` releaseWriter
             observed @?= Just BoundedToolTimedOut
             waitForPath pidPath

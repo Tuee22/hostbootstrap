@@ -6,16 +6,21 @@
 module RecursiveLifecycleSpec (
     fixtureSteps,
     fixtureAuthorityImage,
+    fixtureToolEnvironment,
     projectChild,
     runLifecycleChild,
+    runLifecycleChildWithRegistryAuth,
+    registryCredentialRouteCase,
     runLifecycleFrameChild,
     runLifecycleFixtureClient,
     runLifecycleRoot,
     runCancellationProbe,
-    runDestroyInterruptionProbe,
     runAdoptedInterruptionProbe,
     runRoutedLiveProbe,
-    spawnDestroyInterruptionProbe,
+    nativeReleaseInterruptionCases,
+    nativeDestroyTerminalInterruptionCase,
+    nativeHarnessClosingInterruptionCases,
+    nativeProductionMigrationResourcesCase,
     spawnAdoptedInterruptionProbe,
     runPublicProcess,
     runCrashReverseProcess,
@@ -24,14 +29,20 @@ module RecursiveLifecycleSpec (
     tests,
 ) where
 
-import ConditionalCase (conditionalAction)
+import ConditionalCase (conditionalAction, conditionalCase)
 import Control.Concurrent (forkFinally, forkIO, killThread, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar, takeMVar, tryPutMVar)
 import qualified Control.Exception as Exception
 import Control.Monad (when)
+#if defined(linux_HOST_OS)
+import Control.Monad (forM_)
+#endif
 import Crypto.Error (CryptoFailable (CryptoFailed, CryptoPassed))
 import qualified Crypto.PubKey.Ed25519 as Ed25519
+import qualified Data.ByteString as ByteString
+import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Char8 as ByteStringChar8
+import qualified Data.ByteString.Lazy as LazyByteString
 import Data.Char (toUpper)
 import Data.List (isInfixOf, sortOn)
 import qualified Data.List.NonEmpty as NonEmpty
@@ -39,16 +50,24 @@ import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified Data.Text.IO as TextIO
+import qualified FakeCluster
+import qualified FakeProvider
 import qualified Fixture
 import Expect (expectRight)
 import qualified HostBootstrap.Activation as Activation
+import HostBootstrap.Registry (registryAuthEnvVar, registryHandoffArgument)
 import HostBootstrap.Authority (normalizeExecutableIdentity)
+#if defined(linux_HOST_OS)
+import qualified HostBootstrap.Authority.Kernel as AuthorityKernel
+#endif
 import qualified HostBootstrap.CLI as CLI
 import HostBootstrap.Config.Class (AssemblyRequest (..), ConfigAssembly, ProjectCfg (cfgContext), pureConfigAssembly)
 import HostBootstrap.Config.Schema (writeProjectConfigFile)
 import HostBootstrap.Cluster.Lifecycle (ClusterDriver (KindDriver), ClusterProfile (Production), clusterKubeconfigPath, clusterName, clusterRuntimeStateDirectory, resolvePlan)
+import qualified HostBootstrap.Cluster.Lifecycle as Cluster
 import qualified HostBootstrap.Cluster.Ownership as Owned
 import HostBootstrap.Context (ContextKind (HostOrchestrator, VMOrchestrator, VMProjectContainer), currentFrame)
+import qualified HostBootstrap.Context as Context
 import HostBootstrap.Handoff (
     frameWire,
     providerDependencyProbeRequestFields,
@@ -65,6 +84,9 @@ import HostBootstrap.HostConfig (buildHostConfig, resolveInstalled)
 import HostBootstrap.HostTool (HostTool (Kind), absExePath)
 import HostBootstrap.Identity.Install (provisionInstalledIdentity)
 import HostBootstrap.Lifecycle.Execution (StepExecution, stepExecutionOperationKey, stepExecutionPlanDigest, stepExecutionPreparedGate, stepExecutionSignActivationManifest, stepExecutionTakeProjectedGate, withStepExecutionEffectSuccessor)
+#if defined(linux_HOST_OS)
+import qualified HostBootstrap.Lifecycle.Session as Session
+#endif
 import HostBootstrap.Lift.Context (
     ConfigDelivery (ConfigDelivery),
     ContainerLift (ContainerLift),
@@ -79,7 +101,7 @@ import HostBootstrap.Lift.Context (
 import HostBootstrap.Ownership.Object (OwnershipFault (OwnershipUnsupported))
 import HostBootstrap.Ownership.Posix (posixOwnershipRow, posixOwnershipSupported)
 import HostBootstrap.Ownership.Primitive (OwnershipPrimitive (rowObserveIdentity), withOwnershipRow)
-import HostBootstrap.Protected (Expectation (ExpectAbsent, ExpectVersion), ProtectedStore, RecordKey, compareAndDeleteProtectedRecord, compareAndSwapProtectedRecord, listProtectedRecords, mkRecordKey, mkRecordName, openProtectedStore, protectedRecordBytes, protectedRecordVersion, readProtectedRecord, recordKeyText, recordNameIdentity, withProtectedEntry)
+import HostBootstrap.Protected (Expectation (ExpectAbsent, ExpectVersion), ProtectedRecord, ProtectedStore, RecordKey, compareAndDeleteProtectedRecord, compareAndSwapProtectedRecord, listProtectedRecords, mkRecordKey, mkRecordName, openProtectedStore, protectedRecordBytes, protectedRecordVersion, protectedStoreIdentity, protectedStoreIdentityText, readProtectedRecord, recordKeyText, recordNameIdentity, recordVersionWord, withProtectedEntry)
 import qualified HostBootstrap.Reconcile as Reconcile
 import HostBootstrap.Step (DelayedEffectGuarantee (NoDelayedEffect), RecoveryObservation (RecoveryEffectAbsent, RecoveryInconclusive), RecoveryObserver, mkRecoveryObserver, observesRecoveryWith)
 import HostBootstrap.Step (
@@ -92,10 +114,15 @@ import HostBootstrap.Step (
     TeardownOutcome (TeardownFailed, TeardownRefused, TeardownReleased),
     deployChartStep,
     deployKindStep,
+    deployVMStep,
+    contextInitStep,
+    declaresProviderProbe,
+    ProviderProbeDescription (IncusProviderProbe),
     declaresServiceActivation,
     declaresEmptyChildFrame,
     declaresEffectPreflight,
     descendsVia,
+    descendsTo,
     mkStepPlan,
     postHandoffStep,
     projectStep,
@@ -104,9 +131,13 @@ import HostBootstrap.Step (
     reversedBy,
  )
 import HostBootstrap.Substrate (detect)
+import HostBootstrap.Substrate.Provider.Command (ProviderSizing (ProviderSizing))
+import qualified HostBootstrap.Substrate.Provider.Ownership as NativeProvider
 import PlatformPath (hostPathAsPosixDescriptor)
 import TestExecutionInternal (requestStepPendingEffectKernel)
 import qualified TestPreparedGate as Prepared
+import qualified HostBootstrap.Lifecycle.Session as SessionKernel
+import qualified TestRootedPlan as RootedPlan
 import System.IO.Unsafe (unsafePerformIO)
 import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesFileExist, removeFile, renameFile, withCurrentDirectory)
 #if defined(linux_HOST_OS)
@@ -126,8 +157,8 @@ import Text.Read (readMaybe)
 #if !defined(mingw32_HOST_OS)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Process (exitImmediately, getProcessGroupIDOf, getProcessID)
-import System.Posix.Signals (Handler (Catch, Ignore), installHandler, nullSignal, sigINT, sigTERM, sigUSR1, signalProcess, signalProcessGroup)
-import System.Process (getPid)
+import System.Posix.Signals (Handler (Catch, Ignore), installHandler, nullSignal, sigINT, sigKILL, sigTERM, sigUSR1, signalProcess, signalProcessGroup)
+import System.Process (getPid, getProcessExitCode)
 #endif
 
 tests :: TestTree
@@ -162,12 +193,17 @@ tests =
                                   , ( "docker"
                                     , [ "run", "--rm", "-i", "--network=host"
                                       , "-e", "HOSTBOOTSTRAP_CURRENT_FRAME=vm-project-container-2"
-                                      , "-e", "HOSTBOOTSTRAP_REGISTRY_AUTH", "-w", "/"
+                                      , "-w", "/"
                                       , "fixture:image", "--hostbootstrap-lifecycle-child"
                                       ]
                                     )
                                   ]
                             )
+                    let retainedRows = [(name, record) | (name, Just record) <- rows]
+                        catalogs = [protectedRecordBytes row | (_, row) <- retainedRows, isRootedCatalog (protectedRecordBytes row)]
+                    length catalogs @?= 1
+                    removeFile (root </> Text.unpack projectName <> ".dhall")
+                    mapM_ (verifyRetainedChildSnapshots projectName store retainedRows) catalogs
         , testCase "a Harness test run crosses two real authenticated process boundaries and reverses them child-first" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironmentNamed "hostbootstrap-recursive-harness" False False $ \root _ -> do
@@ -181,8 +217,90 @@ tests =
                     executable <- fixtureExecutable root
                     let projectName = normalizeExecutableIdentity executable
                     store <- expectRight =<< openProtectedStore (root </> ".hostbootstrap" </> "authority" </> Text.unpack projectName)
-                    names <- expectRight =<< withProtectedEntry store (\entry -> fmap (fmap (map recordKeyText)) (listProtectedRecords entry))
+                    rows <- expectRight =<< withProtectedEntry store (\entry -> do
+                        keys <- expectRight =<< listProtectedRecords entry
+                        records <- mapM (\key -> (,) (recordKeyText key) <$> (expectRight =<< readProtectedRecord entry key)) keys
+                        pure (Right [(name, record) | (name, Just record) <- records]))
+                    let names = map fst rows
+                        catalogs = [protectedRecordBytes row | (_, row) <- rows, isRootedCatalog (protectedRecordBytes row)]
                     assertBool ("a mode record survived: " <> show names) (not (any ("mode." `Text.isPrefixOf`) names))
+                    doesFileExist (root </> Text.unpack projectName <> ".dhall") >>= (@?= False)
+                    length catalogs @?= 4
+                    mapM_ (verifyRetainedChildSnapshots projectName store rows) catalogs
+        , testCase "the next Harness run releases an externally killed run child-first" $
+            withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+                withFixtureEnvironmentNamed "hostbootstrap-recursive-native-recovery" False False $ \root _ -> do
+                    executable <- fixtureExecutable root
+                    let config = root </> Text.unpack (normalizeExecutableIdentity executable) <.> "dhall"
+                    removeFile config
+                    _ <- FakeProvider.newProviderFixture (root </> "native-provider") "backend" FakeProvider.ProviderAnswers
+                    _ <- FakeCluster.newClusterFixture (root </> "native-cluster") []
+                    killLiveHarness root
+                    abandoned <- boundFixtureLeases <$> fixtureAuthorityImage root executable
+                    abandonedKey <- case abandoned of
+                        [(key, _)] -> pure key
+                        _ -> assertFailure ("expected one abandoned bound lease, found " <> show abandoned)
+                    owned <- recoveredFixtureResources root executable
+                    length owned @?= 2
+                    mapM_ (\(_, bytes) -> assertBool "the predecessor is owned" (frameWire "owned" `ByteStringChar8.isSuffixOf` bytes)) owned
+                    doesFileExist config >>= (@?= True)
+                    runPublicProcess root False "recover-harness-reinit" >>= (@?= ExitSuccess)
+                    released <- recoveredFixtureResources root executable
+                    released @?= map (\(key, bytes) -> (key, ByteStringChar8.take (ByteStringChar8.length bytes - 13) bytes <> frameWire "released")) owned
+                    doesFileExist config >>= (@?= False)
+                    FakeProvider.recordedProviderMutations (root </> "native-provider") >>= (@?= ["launch", "stop", "delete"])
+                    FakeCluster.readNodes (root </> "native-cluster") >>= (@?= [])
+                    events <- readCrossingEvents root
+                    let selected = [(tool, args) | (tool, args) <- events, ("container" : "rm" : []) == take 2 args || (tool == "incus" && take 2 args == ["delete", "fixture-vm"])]
+                    case selected of
+                        [("docker", ["container", "rm", "--force", "--volumes", _]), ("incus", _)] -> pure ()
+                        _ -> assertFailure ("the retained VM must settle before the provider is deleted: " <> show selected)
+                    final <- fixtureAuthorityImage root executable
+                    assertBool "the project mode was released" $ all (not . Text.isPrefixOf "mode." . fst) final
+                    let leases = [(key, bytes) | (key, Just (_, bytes)) <- final, "lease." `Text.isPrefixOf` key]
+                        closed = ("closed\t" `ByteStringChar8.isPrefixOf`)
+                    assertBool "the same abandoned lease reached Closed" $
+                        maybe False closed (lookup abandonedKey leases)
+                    assertBool "no incomplete run lease survived" (all (closed . snd) leases)
+        , testCase "an unresolved VM release prevents its abandoned host provider and run from closing" $
+            withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+                withFixtureEnvironmentNamed "hostbootstrap-recursive-native-recovery" False False $ \root _ -> do
+                    executable <- fixtureExecutable root
+                    let config = root </> Text.unpack (normalizeExecutableIdentity executable) <.> "dhall"
+                        nativeCluster = root </> "native-cluster"
+                    removeFile config
+                    _ <- FakeProvider.newProviderFixture (root </> "native-provider") "backend" FakeProvider.ProviderAnswers
+                    _ <- FakeCluster.newClusterFixture nativeCluster []
+                    runPublicProcess root False "abandon-harness" >>= (@?= ExitFailure 91)
+                    owned <- recoveredFixtureResources root executable
+                    original <- fixtureAuthorityImage root executable
+                    let leases = boundFixtureLeases original
+                    length leases @?= 1
+                    nodes <- FakeCluster.readNodes nativeCluster
+                    unexpected <- case nodes of
+                        (name, _) : _ -> pure (name <> "-foreign")
+                        _ -> assertFailure "the abandoned VM has no native owned node"
+                    let stranger = (unexpected, FakeCluster.ClusterNode (FakeCluster.fixtureNodeIdentity unexpected) True [])
+                    FakeCluster.writeNodes nativeCluster (stranger : nodes)
+                    removeFile config
+                    runPublicProcess root False "recover-harness" >>= (@?= ExitFailure 1)
+                    recoveredFixtureResources root executable >>= (@?= owned)
+                    FakeCluster.readNodes nativeCluster >>= (@?= (stranger : nodes))
+                    FakeProvider.recordedProviderMutations (root </> "native-provider") >>= (@?= ["launch"])
+                    final <- fixtureAuthorityImage root executable
+                    boundFixtureLeases final @?= leases
+                    assertBool "the already prepared VM session needs an outcome" $
+                        any (\(key, value) -> "op." `Text.isPrefixOf` key && maybe False (ByteStringChar8.isInfixOf "EffectOutcomeUnknown" . snd) value) final
+        , testCase "two sibling VM frames use their named forward and reverse routes" $
+            withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+                withFixtureEnvironmentNamed "hostbootstrap-recursive-siblings" False False $ \root _ -> do
+                    runPublicProcess root False "up" >>= (@?= ExitSuccess)
+                    Text.lines <$> TextIO.readFile (root </> "forward-frames")
+                        >>= (@?= ["vm-orchestrator-1", "vm-orchestrator-secondary"])
+                    runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                    released <- lines <$> readFile (root </> "reverse-attempts")
+                    drop 2 released @?= ["root-secondary", "root"]
+                    sortOn id (take 2 released) @?= ["vm-1", "vm-secondary"]
         , testCase "an admitted empty container frame settles from the root and completes" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironmentNamed "hostbootstrap-recursive-empty-container" False False $ \root _ -> do
@@ -287,7 +405,7 @@ tests =
                             [ "exec", "fixture-vm", "--cwd", "/", "-T", "--"
                             , "docker", "run", "--rm", "-i", "--network=host"
                             , "-e", "HOSTBOOTSTRAP_CURRENT_FRAME=vm-project-container-2"
-                            , "-e", "HOSTBOOTSTRAP_REGISTRY_AUTH", "-w", "/"
+                            , "-w", "/"
                             , "fixture:image", "--hostbootstrap-lifecycle-child"
                             ]
                     -- These are the arguments the existing native proxies
@@ -647,6 +765,62 @@ tests =
                     runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
                     after <- fixtureAuthorityImage root executable
                     mapM_ (\(key, value) -> lookup key after @?= Just value) before
+        , testCase "a completed legacy child failure permits one separately addressed retry" $
+            withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+                withFixtureEnvironmentFor False True $ \root _ -> do
+                    runPublicProcessFor root False True "up" >>= (@?= ExitSuccess)
+                    runPublicProcessFor root False True "destroy" >>= (@?= ExitFailure 1)
+                    assertRecordedChildOperations root "StepObservedTerminal" ["project.container"]
+                    executable <- fixtureExecutable root
+                    image <- fixtureAuthorityImage root executable
+                    (scoped, failed) <- case
+                        [ (key, payload)
+                        | (key, Just (_, payload)) <- image
+                        , Text.isPrefixOf "rooted-node-settlement." key
+                        , ByteStringChar8.isInfixOf "fixture cleanup failure" payload
+                        ] of
+                        [row] -> pure row
+                        rows -> assertFailure ("expected one rooted failure settlement: " <> show (map fst rows))
+                    fields <- settlementFields failed
+                    (legacy, raw, duplicate, duplicateBytes) <- case fields of
+                        [domain, version, phase, lineage, catalog, frame, attached, operation, rawOrdinal, observation] -> do
+                            let token = ByteStringChar8.take 64 attached
+                                ordinal = ByteString.foldl' (\acc byte -> acc * 256 + fromIntegral byte) 0 rawOrdinal
+                            [lineageText, catalogText, frameText, tokenText, operationText] <- mapM
+                                (expectRight . TextEncoding.decodeUtf8') [lineage, catalog, frame, token, operation]
+                            key <- expectRight (SessionKernel.rootedSettlementKeyKernel lineageText catalogText frameText tokenText operationText ordinal)
+                            let otherOrdinal = ordinal + 1
+                                otherRaw = LazyByteString.toStrict (Builder.toLazyByteString (Builder.word64BE otherOrdinal))
+                                at ordinalBytes =
+                                    ByteString.concat (map frameWire [domain, version, phase, lineage, catalog, frame, token, operation, ordinalBytes, observation])
+                            other <- expectRight (SessionKernel.rootedSettlementKeyKernel lineageText catalogText frameText tokenText operationText otherOrdinal)
+                            pure (key, at rawOrdinal, other, at otherRaw)
+                        _ -> assertFailure "the failed rooted settlement has a different canonical shape"
+                    store <- expectRight =<< openProtectedStore (root </> ".hostbootstrap" </> "authority" </> Text.unpack (normalizeExecutableIdentity executable))
+                    scopedKey <- expectRight (mkRecordKey scoped)
+                    _ <- expectRight =<< withProtectedEntry store (\entry -> do
+                        observed <- expectRight =<< readProtectedRecord entry scopedKey
+                        original <- maybe (assertFailure "the scoped failure disappeared") pure observed
+                        _ <- expectRight =<< compareAndSwapProtectedRecord entry legacy ExpectAbsent raw
+                        compareAndDeleteProtectedRecord entry scopedKey (ExpectVersion (protectedRecordVersion original)))
+                    ambiguousVersion <- expectRight =<< withProtectedEntry store (\entry -> compareAndSwapProtectedRecord entry duplicate ExpectAbsent duplicateBytes)
+                    ambiguousImage <- fixtureAuthorityImage root executable
+                    runPublicProcess root False "destroy" >>= (@?= ExitFailure 1)
+                    lines <$> readFile (root </> "reverse-attempts") >>= (@?= ["container"])
+                    afterRefusal <- fixtureAuthorityImage root executable
+                    let allKeys = map fst (ambiguousImage <> afterRefusal)
+                        changed = [key | key <- allKeys, lookup key ambiguousImage /= lookup key afterRefusal]
+                    changed @?= []
+                    _ <- expectRight =<< withProtectedEntry store (\entry -> compareAndDeleteProtectedRecord entry duplicate (ExpectVersion ambiguousVersion))
+                    runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                    lines <$> readFile (root </> "reverse-attempts") >>= (@?= ["container", "container", "vm-extra", "vm", "root"])
+                    _ <- expectRight =<< withProtectedEntry store (\entry -> do
+                        observed <- expectRight =<< readProtectedRecord entry legacy
+                        original <- maybe (assertFailure "the legacy failure disappeared") pure observed
+                        recordVersionWord (protectedRecordVersion original) @?= 1
+                        protectedRecordBytes original @?= raw
+                        pure (Right ()))
+                    pure ()
         , testCase "an empty child reverse refusal settles with a usable detail" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironment False $ \root _ -> do
@@ -730,13 +904,19 @@ tests =
 
 -- | The actual test executable is also the installed child binary.
 runLifecycleChild :: IO ()
-runLifecycleChild = do
+runLifecycleChild = runLifecycleChildWithArguments []
+
+runLifecycleChildWithRegistryAuth :: IO ()
+runLifecycleChildWithRegistryAuth = runLifecycleChildWithArguments [registryHandoffArgument]
+
+runLifecycleChildWithArguments :: [String] -> IO ()
+runLifecycleChildWithArguments registryArguments = do
     project <- normalizeExecutableIdentity <$> getExecutablePath
     root <- getEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_ROOT"
     installFixtureCrashHandler root
     failContainer <- (== Just "1") <$> lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_FAIL"
     failCleanup <- (== Just "1") <$> lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_CLEANUP_FAIL"
-    withArgs ["--hostbootstrap-lifecycle-child"] $
+    withArgs ("--hostbootstrap-lifecycle-child" : registryArguments) $
         CLI.runHostBootstrapCLI (Text.unpack project) (fixtureSpec root failContainer failCleanup)
     naturalExit <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_NATURAL_EXIT"
     when (naturalExit == Just "1") $ do
@@ -767,12 +947,28 @@ runLifecycleRoot verb = do
     failCleanup <- (== Just "1") <$> lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_CLEANUP_FAIL"
     let spec = fixtureSpec root failContainer failCleanup
     case verb of
+        "seed-production-migration" -> do
+            withArgs ["project", "up"] $ CLI.runHostBootstrapCLI (Text.unpack project) spec
+            seedNativeRecoveryFixture root
         -- The Harness route: generate the test config, then run every case against the same
         -- root/VM/container plan, so each child frame admits the Harness root-scope capsule.
         "harness" -> do
             withCurrentDirectory root $ do
                 withArgs ["test", "init", "--replace"] $ CLI.runHostBootstrapCLI (Text.unpack project) spec
                 withArgs ["test", "run", "all"] $ CLI.runHostBootstrapCLI (Text.unpack project) spec
+        "abandon-harness" ->
+            withCurrentDirectory root $ do
+                let abandoned = fixtureSpecWith (abandonedFixtureSuite root) root failContainer failCleanup
+                withArgs ["test", "init", "--replace"] $ CLI.runHostBootstrapCLI (Text.unpack project) abandoned
+                withArgs ["test", "run", "all"] $ CLI.runHostBootstrapCLI (Text.unpack project) abandoned
+        "recover-harness" ->
+            withCurrentDirectory root $ withArgs ["test", "run", "all"] $
+                CLI.runHostBootstrapCLI (Text.unpack project) (recoveredFixtureSuccessorSpec root)
+        "recover-harness-reinit" ->
+            withCurrentDirectory root $ do
+                let successor = recoveredFixtureSuccessorSpec root
+                withArgs ["test", "init", "--replace"] $ CLI.runHostBootstrapCLI (Text.unpack project) successor
+                withArgs ["test", "run", "all"] $ CLI.runHostBootstrapCLI (Text.unpack project) successor
         _ ->
             withArgs ["project", verb] $
                 CLI.runHostBootstrapCLI (Text.unpack project) spec
@@ -966,30 +1162,11 @@ runRoutedLiveProbe =
             putStrLn "routed live cleanup released its owned Kind cluster"
             ) `Exception.finally` cleanup
 
-runDestroyInterruptionProbe :: FilePath -> IO ()
-runDestroyInterruptionProbe readyPath = do
-    runLifecycleRoot "destroy"
-    let pendingPath = readyPath ++ ".pending"
-    writeFile pendingPath "destroy-settled"
-    renameFile pendingPath readyPath
-    threadDelay 600000000
-
 runAdoptedInterruptionProbe :: FilePath -> IO ()
 runAdoptedInterruptionProbe readyPath = do
     setEnv "HOSTBOOTSTRAP_RECURSIVE_PAUSE_ADOPTED" readyPath
     runLifecycleRoot "destroy"
     assertFailure "destroy returned before the adopted interruption"
-
-spawnDestroyInterruptionProbe :: FilePath -> FilePath -> IO ProcessHandle
-spawnDestroyInterruptionProbe root readyPath = do
-    executable <- fixtureExecutable root
-    childEnvironment <- recursiveFixtureEnvironment root False False
-    (_, _, _, child) <-
-        createProcess
-            (proc executable ["--hostbootstrap-destroy-interruption-probe", readyPath])
-                { env = Just childEnvironment
-                }
-    pure child
 
 spawnAdoptedInterruptionProbe :: FilePath -> FilePath -> IO ProcessHandle
 spawnAdoptedInterruptionProbe root readyPath = do
@@ -1093,22 +1270,59 @@ runPublicProcessFor root failContainer failCleanup verb = do
     (_, _, _, child) <- createProcess (proc executable ["--hostbootstrap-recursive-lifecycle-root", verb]){env = Just childEnvironment}
     waitForProcess child
 
+registryCredentialRouteCase :: Maybe (String, String) -> IO ()
+registryCredentialRouteCase credential =
+    withLocalGuestFrame ["RegistrySpec", "registry credential across real process boundaries"] $
+        withFixtureEnvironment False $ \root _ -> do
+            let config = root </> "fixture-docker-config"
+            case credential of
+                Nothing -> pure ()
+                Just (raw, _) -> do
+                    createDirectory config
+                    writeFile (config </> "config.json") raw
+            executable <- fixtureExecutable root
+            environment <- recursiveFixtureEnvironment root False False
+            (status, output, diagnostic) <-
+                readCreateProcessWithExitCode
+                    (proc executable ["--hostbootstrap-recursive-lifecycle-root", "up"])
+                        {env = Just (("HOSTBOOTSTRAP_RECURSIVE_REGISTRY_CASE", "1") : environment)}
+                    ""
+            assertBool (output <> diagnostic) (status == ExitSuccess)
+            let target = "/usr/local/bin/" <> Text.unpack (normalizeExecutableIdentity executable)
+                providerArgs =
+                    ["exec", "fixture-vm", "--cwd", "/", "-T", "--", target, "--hostbootstrap-lifecycle-child"]
+                        <> [registryHandoffArgument | maybe False (const True) credential]
+                dockerArgs =
+                    ["run", "--rm", "-i", "--network=host", "-e", "HOSTBOOTSTRAP_CURRENT_FRAME=vm-project-container-2"]
+                        <> maybe [] (const ["-e", registryAuthEnvVar]) credential
+                        <> ["-w", "/", "fixture:image", "--hostbootstrap-lifecycle-child"]
+            readCrossingEvents root >>= (@?= [("incus", providerArgs), ("docker", dockerArgs)])
+            readFile (root </> "registry-docker-environment")
+                >>= (@?= show (fmap snd credential) <> "\n")
+
 recursiveFixtureEnvironment :: FilePath -> Bool -> Bool -> IO [(String, String)]
 recursiveFixtureEnvironment root failContainer failCleanup = do
     executable <- fixtureExecutable root
-    inherited <- getEnvironment
     fixtureTools <- prepareRecursiveFixtureTools root
-    let
-        inheritedPath = maybe "" id (lookup "PATH" [(map toUpper name, value) | (name, value) <- inherited])
-        overridden =
-            [ ("PATH", fixtureTools <> [searchPathSeparator] <> inheritedPath)
-            , ("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_EXE", executable)
-            , ("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_ROOT", root)
-            , ("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_FAIL", if failContainer then "1" else "0")
-            , ("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_CLEANUP_FAIL", if failCleanup then "1" else "0")
+    filter ((/= registryAuthEnvVar) . map toUpper . fst) <$> fixtureToolEnvironment fixtureTools
+        ( [ ("DOCKER_CONFIG", root </> "fixture-docker-config")
+        , ("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_EXE", executable)
+        , ("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_ROOT", root)
+        , ("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_FAIL", if failContainer then "1" else "0")
+        , ("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_CLEANUP_FAIL", if failCleanup then "1" else "0")
+        ] <> concat
+            [ [("HOSTBOOTSTRAP_HOST_SUBSTRATE", "linux-cpu"), ("HOSTBOOTSTRAP_HOST_ARCH", "amd64")]
+            | "recursive-native-recovery" `isInfixOf` root
             ]
-        names = map (map toUpper . fst) overridden
-    pure (overridden <> filter ((`notElem` names) . map toUpper . fst) inherited)
+        )
+
+fixtureToolEnvironment :: FilePath -> [(String, String)] -> IO [(String, String)]
+fixtureToolEnvironment fixtureTools overrides = do
+    inherited <- getEnvironment
+    let inheritedPath = maybe "" id (lookup "PATH" [(map toUpper name, value) | (name, value) <- inherited])
+        selected = ("PATH", fixtureTools <> [searchPathSeparator] <> inheritedPath) : overrides
+        names = map (map toUpper . fst) selected
+    pure (selected <> filter ((`notElem` names) . map toUpper . fst) inherited)
 
 prepareRecursiveFixtureTools :: FilePath -> IO FilePath
 prepareRecursiveFixtureTools root = do
@@ -1122,7 +1336,7 @@ prepareRecursiveFixtureTools root = do
             present <- doesFileExist path
             if present then pure () else copyFile executable path
         )
-        ["incus", "docker"]
+        (["incus", "docker"] <> ["kind" | "recursive-native-recovery" `isInfixOf` root])
     pure tools
 
 {- | A native client proxy keeps the installed binary's identity and inherited
@@ -1134,11 +1348,16 @@ runLifecycleFixtureClient = do
     root <- getEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_ROOT"
     tool <- takeFileName <$> getExecutablePath
     arguments <- getArgs
+    let nativeRecovery = "recursive-native-recovery" `isInfixOf` root
     liveDocker <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_REAL_DOCKER"
     replayOpen <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_REPLAY_OPEN"
     reverseRefusal <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_REVERSE_REFUSAL"
     pauseAdopted <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_PAUSE_ADOPTED"
     crashAfterSettle <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_CRASH_AFTER_SETTLE"
+    registryCase <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_REGISTRY_CASE"
+    when (tool == "docker" && registryCase == Just "1") $ do
+        forwarded <- lookupEnv registryAuthEnvVar
+        writeFile (root </> "registry-docker-environment") (show forwarded <> "\n")
     if tool == "docker" && liveDocker == Just "1" && "--hostbootstrap-lifecycle-child" `notElem` arguments
         then rawSystem "/usr/bin/docker" arguments >>= exitWith
         else do
@@ -1150,7 +1369,15 @@ runLifecycleFixtureClient = do
                 ("incus", _) | "docker" `elem` arguments, Just readyPath <- pauseAdopted -> adoptedInterruptionProxy root executable readyPath >>= exitWith
                 _ | "--hostbootstrap-frame-child" `elem` arguments ->
                     rawSystem executable ["--hostbootstrap-recursive-frame-child"] >>= exitWith
+                _ | "--hostbootstrap-lifecycle-child" `elem` arguments ->
+                    rawSystem executable
+                        (["--hostbootstrap-recursive-lifecycle-child"] <> [registryHandoffArgument | registryHandoffArgument `elem` arguments])
+                        >>= exitWith
+                ("incus", _) | nativeRecovery ->
+                    FakeProvider.runFakeProviderClient FakeProvider.aliasGuest (root </> "native-provider") arguments
+                _ | nativeRecovery -> FakeCluster.runFakeClusterClient (root </> "native-cluster") arguments
                 _ -> rawSystem executable ["--hostbootstrap-recursive-lifecycle-child"] >>= exitWith
+
 
 -- Relay the actual container protocol until the first settlement response, then
 -- ask the fixture child to exit from its own signal handler with status 9.
@@ -1515,6 +1742,56 @@ lifecycleReportTag report = either (const Nothing) id $
     forwardFailed _ _ _ _ _ = Just "forward-failed"
     reverseCompleted _ _ _ _ _ = Just "reverse-completed"
 
+settlementFields :: ByteStringChar8.ByteString -> IO [ByteStringChar8.ByteString]
+settlementFields input
+    | ByteStringChar8.null input = pure []
+    | otherwise = do
+        (field, trailing) <- expectRight (takeHandoffFrame input)
+        (field :) <$> settlementFields trailing
+
+isRootedCatalog :: ByteStringChar8.ByteString -> Bool
+isRootedCatalog raw = fmap fst (takeHandoffFrame raw) == Right "hostbootstrap/rooted-plan-catalog"
+
+verifyRetainedChildSnapshots ::
+    Text.Text -> ProtectedStore -> [(Text.Text, ProtectedRecord)] -> ByteStringChar8.ByteString -> IO ()
+verifyRetainedChildSnapshots project store rows manifest = do
+    (_, rest) <- expectRight (takeHandoffFrame manifest)
+    (_, profileField) <- catalogText (ByteStringChar8.drop 8 rest)
+    (profile, generationField) <- catalogText profileField
+    let (epoch, metadata) = ByteStringChar8.splitAt 8 generationField
+        generation = ByteStringChar8.foldl' (\value byte -> value * 256 + fromIntegral (fromEnum byte)) 0 epoch
+        storeName = protectedStoreIdentityText (protectedStoreIdentity store)
+    (_, specField) <- catalogText metadata
+    (spec, planField) <- catalogText specField
+    (plan, rootField) <- catalogText planField
+    (root, _) <- catalogText rootField
+    let readCatalog identity = RootedPlan.recordedRootedChildSnapshotsKernel project profile generation identity spec plan root manifest
+    admitted <- expectRight (readCatalog storeName)
+    length admitted @?= 2
+    case readCatalog "another protected store" of
+        Left _ -> pure ()
+        Right _ -> assertFailure "a catalog from another protected store was admitted"
+    mapM_ check admitted
+  where
+    catalogText raw = do
+        (field, trailing) <- expectRight (takeHandoffFrame raw)
+        value <- expectRight (TextEncoding.decodeUtf8' field)
+        pure (value, trailing)
+
+    check child = case lookup (RootedPlan.recordedRootedChildSnapshotKeyKernel child) rows of
+        Nothing -> assertFailure "the child has no retained snapshot"
+        Just record -> do
+            let raw = protectedRecordBytes record
+                version = recordVersionWord (protectedRecordVersion record)
+                verify = RootedPlan.verifyRecordedRootedChildSnapshotKernel child
+            _ <- expectRight (verify version raw)
+            case verify (version + 1) raw of
+                Left reason -> reason @?= "rooted plan catalog: the recorded child snapshot is not at its initial version"
+                Right _ -> assertFailure "a replacement child snapshot version was admitted"
+            case verify version (raw <> "trailing") of
+                Left _ -> pure ()
+                Right _ -> assertFailure "changed child snapshot bytes were admitted"
+
 fixtureAuthorityImage :: FilePath -> FilePath -> IO [(Text.Text, Maybe (String, ByteStringChar8.ByteString))]
 fixtureAuthorityImage root executable = do
     let projectName = normalizeExecutableIdentity executable
@@ -1525,6 +1802,14 @@ fixtureAuthorityImage root executable = do
             record <- expectRight =<< readProtectedRecord entry key
             pure (recordKeyText key, (\value -> (show (protectedRecordVersion value), protectedRecordBytes value)) <$> record)) keys
         pure (Right (sortOn fst rows)))
+
+boundFixtureLeases :: [(Text.Text, Maybe (String, ByteStringChar8.ByteString))] -> [(Text.Text, [ByteStringChar8.ByteString])]
+boundFixtureLeases rows =
+    [ (key, coordinates)
+    | (key, Just (_, bytes)) <- rows
+    , "lease." `Text.isPrefixOf` key
+    , "bound" : _ : coordinates <- [ByteStringChar8.split '\t' bytes]
+    ]
 
 -- | Read only the owned fixture's actual proxy observations. Each native
 -- invocation records its complete vector before entering the child process.
@@ -1541,20 +1826,36 @@ readCrossingEvents root = do
         events
 
 fixtureSpec :: FilePath -> Bool -> Bool -> CLI.ProjectSpec Fixture.ProjectConfig Fixture.TestConfig
-fixtureSpec fixtureRoot failContainer failCleanup =
+fixtureSpec = fixtureSpecWith passingSuite
+
+fixtureSpecWith :: TestSuite -> FilePath -> Bool -> Bool -> CLI.ProjectSpec Fixture.ProjectConfig Fixture.TestConfig
+fixtureSpecWith suite fixtureRoot failContainer failCleanup =
     either (error . show) id $
         CLI.finalizeProjectSpec $
             CLI.addSteps (\_ config -> fixtureSteps fixtureRoot failContainer failCleanup config) $
                 CLI.addForwardChildPlan (projectChild fixtureRoot failContainer failCleanup) $
-                    CLI.projectSpec passingSuite (pure ()) [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble fixtureRoot)
+                    CLI.projectSpec suite (pure ()) [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble fixtureRoot)
 
 projectChild :: FilePath -> Bool -> Bool -> Fixture.ProjectConfig scope -> CLI.ParentFrameId -> CLI.ChildFrameId -> LiftContext -> Either String (FilePath, Fixture.ProjectConfig scope, StepPlan)
 projectChild fixtureRoot failContainer failCleanup parent _parent (CLI.ChildFrameId child) _route = do
-    let kind = if child == "vm-orchestrator-1" then VMOrchestrator else VMProjectContainer
+    let siblings = "recursive-siblings" `isInfixOf` fixtureRoot
+        kind = if siblings || child == "vm-orchestrator-1" then VMOrchestrator else VMProjectContainer
         descriptor = projectDescriptorRoot fixtureRoot <> if kind == VMOrchestrator then "/vm" else "/container"
-    config <- Fixture.deriveProjectConfigForKind kind parent (Text.pack descriptor)
+    derived <- Fixture.deriveProjectConfigForKind kind parent (Text.pack descriptor)
+    config <- if siblings then nameFixtureChild child derived else Right derived
     plan <- either (Left . show) Right (mkStepPlan (fixtureSteps fixtureRoot failContainer failCleanup config))
     pure (descriptor, config, plan)
+
+nameFixtureChild :: Text.Text -> Fixture.ProjectConfig scope -> Either String (Fixture.ProjectConfig scope)
+nameFixtureChild child config = case reverse (Context.topologyFrames (cfgContext config)) of
+    frame : ancestors -> do
+        let renamed = (cfgContext config)
+                { Context.currentFrame = child
+                , Context.topologyFrames = reverse ancestors <> [frame{Context.topologyFrameId = child}]
+                }
+        witnesses <- either (Left . show) Right (Context.contextRequiredWitnesses renamed)
+        pure config{Fixture.context = renamed{Context.runtimeWitnesses = witnesses}}
+    [] -> Left "the fixture did not derive a child frame"
 
 assertRecordedChildOperations :: FilePath -> ByteStringChar8.ByteString -> [Text.Text] -> IO ()
 assertRecordedChildOperations root phase suffixes = do
@@ -1593,7 +1894,10 @@ seedChildResource root suffix operation = do
     pure (store, key, previous)
 
 fixtureSteps :: FilePath -> Bool -> Bool -> Fixture.ProjectConfig scope -> [Step]
-fixtureSteps fixtureRoot failContainer failCleanup config =
+fixtureSteps fixtureRoot failContainer failCleanup config
+    | "recursive-native-recovery" `isInfixOf` fixtureRoot = recoveredFixtureSteps fixtureRoot
+    | "recursive-siblings" `isInfixOf` fixtureRoot = siblingFixtureSteps fixtureRoot
+    | otherwise =
     [ reversible "root" $ descendsVia (vmContext (inVM (IncusVM "fixture-vm" "fixture:image") emptyVMStack)) (node "root" "host-orchestrator-0" StepChanged)
     , reversible "vm" $ emptyContainer $ descendsVia (inContainer _container emptyVMStack) (node "vm" "vm-orchestrator-1" StepChanged)
     , reversible "vm-extra" $ effectPreflight $ node "vm-extra" "vm-orchestrator-1" StepChanged
@@ -1659,8 +1963,551 @@ fixtureSteps fixtureRoot failContainer failCleanup config =
             True
             (Just (ConfigDelivery "/workspace/container/project.dhall" deliveryPayload))
 
+nativeDestroyTerminalInterruptionCase :: TestTree
+nativeDestroyTerminalInterruptionCase =
+    conditionalCase ["recovery-interruption", "destroy-terminal-write"]
+        (os == "linux" && posixOwnershipSupported)
+        "destroy redoes its terminal invocation after a kill before mode release"
+        driveNativeDestroyInterruption
+        (assertBool "the destroy publication interceptor requires the Linux POSIX row" (os /= "linux" || not posixOwnershipSupported))
+
+driveNativeDestroyInterruption :: IO ()
+#if !defined(linux_HOST_OS)
+driveNativeDestroyInterruption = assertFailure "the terminal publication interceptor requires Linux"
+#else
+driveNativeDestroyInterruption =
+    withFixtureEnvironment False $ \root _ -> do
+        runPublicProcess root False "up" >>= (@?= ExitSuccess)
+        executable <- fixtureExecutable root
+        interceptor <- compileReleaseWriteInterceptor root
+        environment <- recursiveFixtureEnvironment root False False
+        let instrumented = [("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_RELEASE_WRITE", "destroy-terminal")]
+                <> filter ((`notElem` ["LD_PRELOAD", "HOSTBOOTSTRAP_FIXTURE_RELEASE_WRITE"]) . fst) environment
+        killed <- timeout 60000000 $
+            readCreateProcessWithExitCode
+                (proc executable ["--hostbootstrap-recursive-lifecycle-root", "destroy"]){env = Just instrumented} ""
+        (result, output, diagnostic) <- maybe (assertFailure "the destroy invocation did not exit") pure killed
+        assertEqual (output <> diagnostic) (ExitFailure (-9)) result
+        image <- fixtureAuthorityImage root executable
+        let retain prefix = [bytes | (key, Just (_, bytes)) <- image, prefix `Text.isPrefixOf` key]
+            exactly label records = case records of
+                [bytes] -> pure bytes
+                _ -> assertFailure ("expected one exact " <> label <> " record")
+        lease <- exactly "Production lease" (retain "lease.")
+        mode <- exactly "Production mode" (retain "mode.")
+        assertBool "the finalizer had not materialized the closed lease"
+            ("closed\t" `ByteStringChar8.isPrefixOf` lease)
+        assertBool "Production mode had already been released"
+            ("production\t" `ByteStringChar8.isPrefixOf` mode)
+        assertBool "the applying finalizer was absent"
+            (any (ByteStringChar8.isInfixOf "finalize-production-project") (retain "transaction."))
+        before <- lines <$> readFile (root </> "reverse-attempts")
+        runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+        lines <$> readFile (root </> "reverse-attempts") >>= (@?= before)
+        runPublicProcess root False "up" >>= (@?= ExitSuccess)
+        runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+#endif
+
+nativeHarnessClosingInterruptionCases :: [TestTree]
+nativeHarnessClosingInterruptionCases =
+    [ conditionalCase ["recovery-interruption", "harness-closing-writes"]
+        (os == "linux" && posixOwnershipSupported)
+        ("Harness Closing recovers after " <> show prefix <> " materialized targets")
+        (driveNativeHarnessClosingInterruption prefix boundary)
+        (assertBool "the Closing publication interceptor requires the Linux POSIX row" (os /= "linux" || not posixOwnershipSupported))
+    | (prefix, boundary) <-
+        [(0, "harness-closing-applying"), (1, "harness-closing-journal"), (2, "harness-closing-invocation")]
+    ]
+
+driveNativeHarnessClosingInterruption :: Int -> String -> IO ()
+#if !defined(linux_HOST_OS)
+driveNativeHarnessClosingInterruption _ _ = assertFailure "the Closing publication interceptor requires Linux"
+#else
+driveNativeHarnessClosingInterruption prefix boundary =
+    withSystemTempDirectory "hb-harness-closing" $ \root -> do
+        executable <- getExecutablePath
+        interceptor <- compileReleaseWriteInterceptor root
+        environment <- getEnvironment
+        let overrides = [("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_RELEASE_WRITE", boundary)]
+            instrumented = overrides <> filter ((`notElem` map fst overrides) . fst) environment
+            ready = root </> "ready"
+            probe = proc executable ["--hostbootstrap-recovery-interruption-probe", root, ready, "harness-terminal-close"]
+        killed <- timeout 60000000 (readCreateProcessWithExitCode probe{env = Just instrumented} "")
+        (status, output, diagnostic) <- maybe (assertFailure "the interrupted Harness producer did not exit") pure killed
+        assertEqual (output <> diagnostic) (ExitFailure (-9)) status
+        doesFileExist ready >>= (@?= False)
+        before <- fixtureAuthorityImage root executable
+        let matching keyPrefix image = [(key, bytes) | (key, Just (_, bytes)) <- image, keyPrefix `Text.isPrefixOf` key]
+            closing = ByteStringChar8.isInfixOf "closing\t"
+        (journalKey, journal) <- case matching "project." before of
+            [row] -> pure row
+            _ -> assertFailure "the Harness fixture must retain one exact project journal"
+        closing journal @?= (prefix >= 1)
+        length (filter (closing . snd) (matching "invocation." before)) @?= (if prefix == 2 then 1 else 0)
+        assertBool "the Harness transaction is still applying"
+            (any (ByteStringChar8.isInfixOf "begin-harness-close" . snd) (matching "transaction." before))
+        let plan = recordNameIdentity (Text.drop (Text.length "project.") journalKey)
+            project = Text.unpack (normalizeExecutableIdentity executable)
+        store <- expectRight =<< openProtectedStore (root </> ".hostbootstrap" </> "authority" </> project)
+        let reopen = expectRight =<< withProtectedEntry store (\entry -> do
+                state <- expectRight =<< Session.readProjectJournalState entry plan
+                case state of
+                    Session.ClosingProject epoch -> do
+                        refused <- Session.openProjectJournal entry plan
+                        (() <$ refused) @?= Left (Session.SessionProjectClosing plan)
+                        pure (Right epoch)
+                    _ -> assertFailure ("expected the recovered Closing journal, got " <> show state))
+        epoch <- reopen
+        after <- fixtureAuthorityImage root executable
+        map snd (matching "invocation." after) @?= ["closing\t" <> ByteStringChar8.pack (show epoch)]
+        assertBool "the Harness coordinator is idle"
+            (any (ByteStringChar8.isPrefixOf "transaction-v1\tidle\t" . snd) (matching "transaction." after))
+        reopen >>= (@?= epoch)
+        fixtureAuthorityImage root executable >>= (@?= after)
+#endif
+
+nativeReleaseInterruptionCases :: [TestTree]
+nativeReleaseInterruptionCases =
+    [ conditionalCase family onLinux title (driveNativeReleaseInterruption stage) unsupported
+    | (stage, title) <-
+        [ ("child-checkpoint", "a killed child release replays its checkpoint before the resource CAS")
+        , ("child-cas", "a killed child release replays its resource CAS before journal acknowledgement")
+        , ("root-checkpoint", "a killed root release replays its checkpoint before the resource CAS")
+        , ("root-cas", "a killed root release replays its resource CAS before journal acknowledgement")
+        ]
+    ]
+  where
+    family = ["recovery-interruption", "recovered-release-writes"]
+    onLinux = os == "linux" && posixOwnershipSupported
+    unsupported = assertBool "the release interceptor requires the Linux POSIX row" (not onLinux)
+
+nativeProductionMigrationResourcesCase :: TestTree
+nativeProductionMigrationResourcesCase = conditionalCase
+    ["recovery-interruption", "native Production migration resources"]
+    (os == "linux" && posixOwnershipSupported)
+    "Production migration freezes the complete physical resource set"
+    (driveNativeProductionMigrationResources >> driveNativeProductionMigrationRootReverse)
+    (assertBool "the migration interceptor requires the Linux POSIX row" (os /= "linux" || not posixOwnershipSupported))
+
+driveNativeProductionMigrationResources :: IO ()
+#if !defined(linux_HOST_OS)
+driveNativeProductionMigrationResources = assertFailure "the Linux migration interceptor is unavailable"
+#else
+driveNativeProductionMigrationResources =
+    forM_ [False, True] $ \unresolved ->
+      withFixtureEnvironmentNamed "hostbootstrap-recursive-native-recovery" False False $ \root _ -> do
+        executable <- fixtureExecutable root
+        let project = normalizeExecutableIdentity executable
+            config = root </> Text.unpack project <.> "dhall"
+            original = Fixture.defaultProjectConfig project (Text.pack root) HostOrchestrator
+            candidate = original{Fixture.resources = Fixture.Resources 5 "8GiB" "20GiB"}
+        _ <- FakeProvider.newProviderFixture (root </> "native-provider") "backend" FakeProvider.ProviderAnswers
+        _ <- FakeCluster.newClusterFixture (root </> "native-cluster") []
+        runPublicProcess root False "seed-production-migration" >>= (@?= ExitSuccess)
+        owned <- recoveredFixtureResources root executable
+        length owned @?= 2
+        coordinates <- mapM (\(_, bytes) -> do
+            (_, versionField) <- expectRight (takeHandoffFrame bytes)
+            (_, planField) <- expectRight (takeHandoffFrame versionField)
+            (rawPlan, frameField) <- expectRight (takeHandoffFrame planField)
+            plan <- expectRight (TextEncoding.decodeUtf8' rawPlan)
+            (frame, _) <- expectRight (takeHandoffFrame frameField)
+            pure (plan, frame)) owned
+        case coordinates of
+            [(first, _), (second, _)] -> assertBool "the two records must belong to independent physical plans" (first /= second)
+            _ -> assertFailure "the fixture retained a different number of physical resources"
+        writeProjectConfigFile Fixture.projectConfigCodec config candidate
+        if unresolved
+            then do
+                child <- case [plan | (plan, "vm-orchestrator-1") <- coordinates] of
+                    [physical] -> pure physical
+                    _ -> assertFailure "the fixture did not retain one exact VM plan"
+                leaveUnresolvedMigrationOperation root project child
+                before <- fixtureAuthorityImage root executable
+                runPublicProcess root False "up" >>= (@?= ExitFailure 1)
+                fixtureAuthorityImage root executable >>= (@?= before)
+            else do
+                interceptor <- compileReleaseWriteInterceptor root
+                environment <- recursiveFixtureEnvironment root False False
+                let instrumentation = [("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_RELEASE_WRITE", "migration-frozen")]
+                    instrumented = instrumentation <> filter ((`notElem` map fst instrumentation) . fst) environment
+                (status, output, diagnostic) <- readCreateProcessWithExitCode
+                    (proc executable ["--hostbootstrap-recursive-lifecycle-root", "up"]){env = Just instrumented} ""
+                assertEqual (output <> diagnostic) (ExitFailure (-9)) status
+                final <- fixtureAuthorityImage root executable
+                assertBool "the migration did not retain its frozen lease" $
+                    any (\(key, value) -> "lease." `Text.isPrefixOf` key && maybe False (("frozen\t" `ByteStringChar8.isPrefixOf`) . snd) value) final
+        recoveredFixtureResources root executable >>= (@?= owned)
+
+driveNativeProductionMigrationRootReverse :: IO ()
+driveNativeProductionMigrationRootReverse =
+    forM_
+        [ (False, False, "root-stop-intent", Just "rearm-lease")
+        , (False, True, "", Nothing)
+        , (True, False, "root-checkpoint", Just "rearm-snapshot")
+        , (True, True, "child-checkpoint", Just "rearm-archive")
+        , (True, True, "child-intent", Nothing)
+        ] $ \(committed, child, reverseBoundary, rearmBoundary) ->
+      withFixtureEnvironmentNamed (if child then "hostbootstrap-recursive-native-recovery" else "hostbootstrap-recursive-native-recovery-root-only")
+        False False $ \root _ -> do
+        executable <- fixtureExecutable root
+        let project = normalizeExecutableIdentity executable
+            config = root </> Text.unpack project <.> "dhall"
+            original = Fixture.defaultProjectConfig project (Text.pack root) HostOrchestrator
+            candidate = original{Fixture.resources = Fixture.Resources 5 "8GiB" "20GiB"}
+            provider = root </> "native-provider"
+            cluster = root </> "native-cluster"
+            releasedRow (key, bytes) = (key, ByteStringChar8.take (ByteStringChar8.length bytes - 13) bytes <> frameWire "released")
+            stoppedRow row@(_, bytes)
+                | frameWire "core:deploy-kind" `ByteStringChar8.isInfixOf` bytes = releasedRow row
+                | otherwise = row
+            interrupt boundary verb = do
+                interceptor <- compileReleaseWriteInterceptor root
+                environment <- recursiveFixtureEnvironment root False False
+                let instrumentation = [("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_RELEASE_WRITE", boundary)]
+                    instrumented = instrumentation <> filter ((`notElem` map fst instrumentation) . fst) environment
+                (status, output, diagnostic) <- readCreateProcessWithExitCode
+                    (proc executable ["--hostbootstrap-recursive-lifecycle-root", verb]){env = Just instrumented} ""
+                assertEqual (output <> diagnostic) (ExitFailure (-9)) status
+        _ <- FakeProvider.newProviderFixture provider "backend" FakeProvider.ProviderAnswers
+        when child $ do
+            _ <- FakeCluster.newClusterFixture cluster []
+            pure ()
+        runPublicProcess root False "seed-production-migration" >>= (@?= ExitSuccess)
+        owned <- recoveredFixtureResources root executable
+        length owned @?= if child then 2 else 1
+        writeProjectConfigFile Fixture.projectConfigCodec config candidate
+        interrupt (if committed then "migration-committed" else "migration-frozen") "up"
+        removeFile config
+        when (child && not committed) $ do
+            store <- expectRight =<< openProtectedStore (root </> ".hostbootstrap" </> "authority" </> Text.unpack project)
+            (archive, bytes) <- expectRight =<< withProtectedEntry store (\entry -> do
+                keys <- expectRight =<< listProtectedRecords entry
+                archive <- case filter (("catalog-recovery-snapshot." `Text.isPrefixOf`) . recordKeyText) keys of
+                    [key] -> pure key
+                    _ -> assertFailure "the migration fixture did not retain one exact child archive"
+                observed <- expectRight =<< readProtectedRecord entry archive
+                row <- maybe (assertFailure "the archive was empty") pure observed
+                _ <- expectRight =<< compareAndDeleteProtectedRecord entry archive (ExpectVersion (protectedRecordVersion row))
+                pure (Right (archive, protectedRecordBytes row)))
+            before <- fixtureAuthorityImage root executable
+            runPublicProcess root False "down" >>= (@?= ExitFailure 1)
+            fixtureAuthorityImage root executable >>= (@?= before)
+            FakeProvider.recordedProviderMutations provider >>= (@?= ["launch"])
+            _ <- expectRight =<< withProtectedEntry store (\entry ->
+                compareAndSwapProtectedRecord entry archive ExpectAbsent bytes)
+            pure ()
+        if committed
+            then do
+                interrupt reverseBoundary "destroy"
+                when child $ FakeProvider.recordedProviderMutations provider >>= (@?= ["launch"])
+            else do
+                when (not child) $ do
+                    interrupt reverseBoundary "down"
+                    FakeProvider.recordedProviderMutations provider >>= (@?= ["launch"])
+                runPublicProcess root False "down" >>= (@?= ExitSuccess)
+                recoveredFixtureResources root executable >>= (@?= map stoppedRow owned)
+                FakeProvider.recordedProviderMutations provider >>= (@?= ["launch", "stop"])
+                stopped <- fixtureAuthorityImage root executable
+                runPublicProcess root False "down" >>= (@?= ExitSuccess)
+                fixtureAuthorityImage root executable >>= (@?= stopped)
+        runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+        FakeProvider.recordedProviderMutations provider >>= (@?= ["launch", "stop", "delete"])
+        released <- recoveredFixtureResources root executable
+        released @?= map releasedRow owned
+        when child $ do
+            FakeCluster.readNodes cluster >>= (@?= [])
+            events <- readCrossingEvents root
+            let releases = [(tool, args) | (tool, args) <- events, take 2 args == ["container", "rm"] || (tool == "incus" && take 2 args == ["delete", "fixture-vm"])]
+            case releases of
+                [("docker", _), ("incus", _)] -> pure ()
+                _ -> assertFailure ("the child release did not precede the provider delete: " <> show releases)
+        terminal <- fixtureAuthorityImage root executable
+        runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+        fixtureAuthorityImage root executable >>= (@?= terminal)
+        forM_ rearmBoundary $ \boundary -> do
+            writeProjectConfigFile Fixture.projectConfigCodec config (if committed then candidate else original)
+            interrupt boundary "up"
+            FakeProvider.recordedProviderMutations provider >>= (@?= ["launch", "stop", "delete"])
+            runPublicProcess root False "up" >>= (@?= ExitSuccess)
+
+leaveUnresolvedMigrationOperation :: FilePath -> Text.Text -> Text.Text -> IO ()
+leaveUnresolvedMigrationOperation root projectName plan = do
+    store <- expectRight =<< openProtectedStore (root </> ".hostbootstrap" </> "authority" </> Text.unpack projectName)
+    Fixture.withFixtureInstalledProject $ \project ->
+        expectRight =<< withProtectedEntry store (\entry -> do
+            admitted <- AuthorityKernel.withReifiedAllocatedBrokerEpochKernel entry project 1 $ \epoch -> do
+                start <- expectRight =<< Session.openProjectJournal entry plan
+                fence <- expectRight =<< Session.establishInitialFence entry start 1
+                (session, opened) <- expectRight =<< Session.openOperationSession entry epoch plan "migration-child-unresolved" start
+                let operation = "fixture-migration-child-operation"
+                intent <- expectRight =<< Session.registerOperationIntent entry session operation Session.NoHistory opened
+                expectRight =<< Session.withPreparedGate entry session epoch fence operation "EffectOutcomeUnknown" intent (\_ _ -> pure (Right ()))
+                pure (Right ())
+            expectRight admitted
+            pure (Right ()))
+#endif
+
+driveNativeReleaseInterruption :: String -> IO ()
+#if !defined(linux_HOST_OS)
+driveNativeReleaseInterruption _ = assertFailure "the Linux release interceptor is unavailable"
+#else
+driveNativeReleaseInterruption stage =
+    withFixtureEnvironmentNamed "hostbootstrap-recursive-native-recovery" False False $ \root _ -> do
+        executable <- fixtureExecutable root
+        let config = root </> Text.unpack (normalizeExecutableIdentity executable) <.> "dhall"
+        removeFile config
+        _ <- FakeProvider.newProviderFixture (root </> "native-provider") "backend" FakeProvider.ProviderAnswers
+        _ <- FakeCluster.newClusterFixture (root </> "native-cluster") []
+        runPublicProcess root False "abandon-harness" >>= (@?= ExitFailure 91)
+        owned <- recoveredFixtureResources root executable
+        length owned @?= 2
+        removeFile config
+        interceptor <- compileReleaseWriteInterceptor root
+        environment <- recursiveFixtureEnvironment root False False
+        let instrumented = [("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_RELEASE_WRITE", stage)]
+                <> filter ((`notElem` ["LD_PRELOAD", "HOSTBOOTSTRAP_FIXTURE_RELEASE_WRITE"]) . fst) environment
+        terminated <- timeout 60000000 $
+            readCreateProcessWithExitCode
+                (proc executable ["--hostbootstrap-recursive-lifecycle-root", "recover-harness"]){env = Just instrumented} ""
+        (result, output, diagnostic) <- maybe (assertFailure "the interrupted recovery did not exit") pure terminated
+        assertEqual (output <> diagnostic) (ExitFailure (-9)) result
+        retained <- fixtureAuthorityImage root executable
+        let sidecarPrefix = if take 4 stage == "root" then "recovered-root-release." else "rooted-node-settlement."
+            operation = if take 4 stage == "root" then "core:deploy-vm" else "core:deploy-kind"
+        assertBool "the exact release checkpoint was durable at interruption" $
+            any (\(key, value) -> sidecarPrefix `Text.isPrefixOf` key &&
+                maybe False (ByteStringChar8.isInfixOf operation . snd) value) retained
+        runPublicProcess root False "recover-harness" >>= (@?= ExitSuccess)
+        released <- recoveredFixtureResources root executable
+        released @?= map (\(key, bytes) -> (key, ByteStringChar8.take (ByteStringChar8.length bytes - 13) bytes <> frameWire "released")) owned
+        FakeProvider.recordedProviderMutations (root </> "native-provider") >>= (@?= ["launch", "stop", "delete"])
+        mutations <- FakeCluster.recordedClusterMutations (root </> "native-cluster")
+        length (filter (isInfixOf "delete-node") mutations) @?= 1
+        doesFileExist config >>= (@?= False)
+
+compileReleaseWriteInterceptor :: FilePath -> IO FilePath
+compileReleaseWriteInterceptor root = do
+    let source = root </> "release-write-interceptor.c"
+        library = root </> "release-write-interceptor.so"
+    writeFile source $ unlines
+        [ "#define _GNU_SOURCE"
+        , "#include <dlfcn.h>"
+        , "#include <fcntl.h>"
+        , "#include <signal.h>"
+        , "#include <stdlib.h>"
+        , "#include <string.h>"
+        , "#include <unistd.h>"
+        , "int rename(const char *source, const char *target) {"
+        , "  static int (*publish)(const char *, const char *);"
+        , "  if (!publish) publish = dlsym(RTLD_NEXT, \"rename\");"
+        , "  const char *stage = getenv(\"HOSTBOOTSTRAP_FIXTURE_RELEASE_WRITE\");"
+        , "  int crash = 0;"
+        , "  if (stage && strstr(target, \"/.hostbootstrap/authority/\")) {"
+        , "    int root = !strncmp(stage, \"root-\", 5);"
+        , "    int checkpoint = strstr(stage, \"checkpoint\") != NULL;"
+        , "    int intent = strstr(stage, \"intent\") != NULL;"
+        , "    int terminal = !strcmp(stage, \"destroy-terminal\");"
+        , "    int migration = !strcmp(stage, \"migration-frozen\");"
+        , "    int commit = !strcmp(stage, \"migration-committed\");"
+        , "    int rearm_lease = !strcmp(stage, \"rearm-lease\");"
+        , "    int rearm_snapshot = !strcmp(stage, \"rearm-snapshot\");"
+        , "    int rearm_archive = !strcmp(stage, \"rearm-archive\");"
+        , "    int closing_applying = !strcmp(stage, \"harness-closing-applying\");"
+        , "    int closing_journal = !strcmp(stage, \"harness-closing-journal\");"
+        , "    int closing_invocation = !strcmp(stage, \"harness-closing-invocation\");"
+        , "    const char *operation = root ? \"core:deploy-vm\" : \"core:deploy-kind\";"
+        , "    const char *key = closing_applying ? \"/transaction.\" : closing_journal ? \"/project.\" : closing_invocation ? \"/invocation.\""
+        , "        : intent ? \"/op.\" : terminal || migration || commit || rearm_lease ? \"/lease.\" : rearm_snapshot ? \"/snapshot.\" : rearm_archive ? \"/retired-production-source.\""
+        , "        : checkpoint ? (root ? \"/recovered-root-release.\" : \"/rooted-node-settlement.\") : \"/resource.\";"
+        , "    if (strstr(target, key)) {"
+        , "      char bytes[16384];"
+        , "      int fd = open(source, O_RDONLY);"
+        , "      if (fd >= 0) {"
+        , "        ssize_t size = read(fd, bytes, sizeof(bytes)); close(fd);"
+        , "        crash = size > 0 && (closing_applying ? memmem(bytes, size, \"begin-harness-close\", 19) != NULL"
+        , "            : closing_journal || closing_invocation ? memmem(bytes, size, \"closing\\t\", 8) != NULL"
+        , "            : intent ? strstr(target, root ? \"deploy-vm\" : \"deploy-kind\") && memmem(bytes, size, \"IntentRecorded\", 14) : migration ? memmem(bytes, size, \"frozen\\t\", 7) != NULL : commit ? memmem(bytes, size, \"migrated\\t\", 9) != NULL : terminal ? memmem(bytes, size, \"closed\\t\", 7) != NULL"
+        , "            : rearm_lease ? memmem(bytes, size, \"unbound\\t\", 8) != NULL : rearm_snapshot || rearm_archive ? memmem(bytes, size, \"HOSTBOOTSTRAP-SNAPSHOT\", 22) != NULL"
+        , "            : memmem(bytes, size, operation, strlen(operation)) && memmem(bytes, size, \"released\", 8));"
+        , "      }"
+        , "    }"
+        , "  }"
+        , "  int result = publish(source, target);"
+        , "  if (crash && result == 0) { kill(getpid(), SIGKILL); _exit(99); }"
+        , "  return result;"
+        , "}"
+        ]
+    compiler <- findExecutable "gcc" >>= maybe (assertFailure "the C compiler is unavailable") pure
+    (status, _, diagnostic) <- readProcessWithExitCode compiler ["-shared", "-fPIC", "-O2", "-o", library, source, "-ldl"] ""
+    assertEqual diagnostic ExitSuccess status
+    pure library
+#endif
+
+recoveredFixtureSteps :: FilePath -> [Step]
+recoveredFixtureSteps root
+    | "root-only" `isInfixOf` root = [declaresProviderProbe backend provider]
+    | otherwise =
+        [ declaresProviderProbe backend $
+            descendsVia (vmContext (inVM (IncusVM "fixture-vm" "fixture:image") emptyVMStack)) provider
+        , deployKindStep "fixture cluster" (StepFrame "vm-orchestrator-1" "VM") (const (pure StepChanged))
+        ]
+  where
+    provider = deployVMStep "fixture provider" (StepFrame "host-orchestrator-0" "Host") (const (pure StepChanged))
+    backend = IncusProviderProbe "fixture-vm" "fixture:image" "fixture-" (root </> "native-provider-store") 2 "2GiB" "12GiB"
+
+recoveredFixtureSuccessorSpec :: FilePath -> CLI.ProjectSpec Fixture.ProjectConfig Fixture.TestConfig
+recoveredFixtureSuccessorSpec root =
+    either (error . show) id $
+        CLI.finalizeProjectSpec $
+            CLI.addSteps (\_ _ -> [contextInitStep "fresh successor" (StepFrame "host-orchestrator-0" "Host") (const (pure StepChanged))]) $
+                CLI.addForwardChildPlan (projectChild root False False) $
+                    CLI.projectSpec passingSuite (pure ()) [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble root)
+
+killLiveHarness :: FilePath -> IO ()
+#if defined(mingw32_HOST_OS)
+killLiveHarness _ = assertFailure "the hard-kill fixture requires POSIX process semantics"
+#else
+killLiveHarness root = do
+    executable <- fixtureExecutable root
+    environment <- recursiveFixtureEnvironment root False False
+    let readyPath = root </> "abandoned-harness-ready"
+        instrumented = ("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_HARNESS_READY", readyPath) : environment
+        waitReady child = do
+            present <- doesFileExist readyPath
+            if present
+                then readFile readyPath >>= (@?= "ready\n")
+                else do
+                    status <- getProcessExitCode child
+                    case status of
+                        Nothing -> threadDelay 25000 >> waitReady child
+                        Just failure -> assertFailure ("the Harness exited before publishing readiness: " <> show failure)
+    withCreateProcess (proc executable ["--hostbootstrap-recursive-lifecycle-root", "abandon-harness"]){env = Just instrumented} $
+        \_ _ _ child -> do
+            ready <- timeout (60 * 1000000) (waitReady child)
+            ready @?= Just ()
+            identity <- getPid child >>= maybe (assertFailure "the Harness exited before the external kill") pure
+            signalProcess sigKILL (fromIntegral identity)
+            waitForProcess child >>= (@?= ExitFailure (-9))
+#endif
+
+abandonedFixtureSuite :: FilePath -> TestSuite
+abandonedFixtureSuite root =
+    TestSuite (pure (Right ())) (\_ _ -> pure ()) [Case (either (error . show) id (mkCaseId "ok")) AssertOnce]
+        (\_ _ -> do
+            seedNativeRecoveryFixture root
+            ready <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_HARNESS_READY"
+            case ready of
+                Nothing -> crashReverseFixture
+                Just marker -> do
+                    let pending = marker <> ".pending"
+                    writeFile pending "ready\n"
+                    renameFile pending marker
+                    threadDelay 600000000
+            pure AssertionPass) (pure ())
+
+recoveredFixtureResources :: FilePath -> FilePath -> IO [(Text.Text, ByteStringChar8.ByteString)]
+recoveredFixtureResources root executable = do
+    rows <- fixtureAuthorityImage root executable
+    pure [(key, bytes) | (key, Just (_, bytes)) <- rows, "resource." `Text.isPrefixOf` key, frameWire "hostbootstrap/resource-record-bundle" `ByteStringChar8.isPrefixOf` bytes]
+
+-- The ordinary Up above creates and closes the real root and child journals.
+-- This assertion models the native acquisitions against those exact retained plans.
+seedNativeRecoveryFixture :: FilePath -> IO ()
+seedNativeRecoveryFixture root = do
+    executable <- fixtureExecutable root
+    let project = normalizeExecutableIdentity executable
+        providerOperation = "core:deploy-vm"
+        clusterOperation = "core:deploy-kind"
+        providerState = root </> "native-provider-store"
+    store <- expectRight =<< openProtectedStore (root </> ".hostbootstrap" </> "authority" </> Text.unpack project)
+    (profile, rootPlan, rootFrame, child) <- expectRight =<< withProtectedEntry store (\entry -> do
+        keys <- expectRight =<< listProtectedRecords entry
+        records <- mapM (\key -> expectRight =<< readProtectedRecord entry key) keys
+        manifest <- case [raw | Just row <- records, let raw = protectedRecordBytes row, isRootedCatalog raw] of
+            [raw] -> pure raw
+            _ -> assertFailure "the abandoned fixture must have one real Up catalog"
+        (_, rest) <- expectRight (takeHandoffFrame manifest)
+        (_, profileField) <- readField (ByteStringChar8.drop 8 rest)
+        (profile, generationField) <- readField profileField
+        let (epoch, metadata) = ByteStringChar8.splitAt 8 generationField
+            generation = ByteStringChar8.foldl' (\value byte -> value * 256 + fromIntegral (fromEnum byte)) 0 epoch
+            storeName = protectedStoreIdentityText (protectedStoreIdentity store)
+        (_, specField) <- readField metadata
+        (spec, planField) <- readField specField
+        (plan, frameField) <- readField planField
+        (frame, _) <- readField frameField
+        children <- expectRight (RootedPlan.recordedRootedChildSnapshotsKernel project profile generation storeName spec plan frame manifest)
+        case children of
+            [child] -> pure (Right (profile, plan, frame, Just child))
+            [] | "root-only" `isInfixOf` root -> pure (Right (profile, plan, frame, Nothing))
+            _ -> assertFailure "the abandoned fixture must select its exact physical VM plan")
+    childSnapshot <- traverse (\selected -> expectRight =<< withProtectedEntry store (\entry -> do
+        key <- expectRight (mkRecordKey (RootedPlan.recordedRootedChildSnapshotKeyKernel selected))
+        observed <- expectRight =<< readProtectedRecord entry key
+        record <- maybe (assertFailure "the VM snapshot is absent") pure observed
+        snapshot <- expectRight (RootedPlan.verifyRecordedRootedChildSnapshotKernel selected (recordVersionWord (protectedRecordVersion record)) (protectedRecordBytes record))
+        pure (Right snapshot))) child
+    let childFrame = "vm-orchestrator-1"
+        sized value = Text.pack (show (Text.length value)) <> ":" <> value
+        semantic = Text.concat (map sized ["hostbootstrap/provider-backend/incus/v1", "fixture-vm", "fixture:image", Text.pack providerState, "2", "2GiB", "12GiB"])
+        owner = Text.concat (map sized ["hostbootstrap/provider-origin/v2", rootPlan, providerOperation, "1", semantic])
+        provider = NativeProvider.OwnedProviderInstance "fixture-vm" "fixture:image" "fixture-" (ProviderSizing 2 "2GiB" "12GiB") owner
+    host <- buildHostConfig =<< (expectRight =<< detect)
+    native <- expectRight =<< openProtectedStore providerState
+    providerKey <- expectRight (NativeProvider.ownedInstanceRecordKey provider)
+    _ <- expectRight =<< expectRight =<< withProtectedEntry native (\entry -> Right <$> NativeProvider.provisionOwnedInstance host entry providerKey provider)
+    childRecords <- traverse (\snapshot -> do
+        let childPlan = Reconcile.canonicalPlanSnapshotDigest snapshot
+        clusterProfile <- expectRight (Cluster.profileFromPlanName profile)
+        let target = Cluster.resolvePlan (Text.unpack project) (Reconcile.canonicalPlanSnapshotRoot snapshot) clusterProfile
+            retained = Cluster.retainedClusterProjection target
+        (control, workers) <- case Cluster.retainedClusterNodeNames retained of
+            first : rest -> pure (first, rest)
+            [] -> assertFailure "the VM cluster has no node"
+        let cluster = Owned.OwnedCluster (Cluster.clusterName target) control workers Nothing (Cluster.retainedClusterKubeconfigPath retained) (childPlan <> ":" <> clusterOperation)
+        FakeCluster.declareNodes (root </> "native-cluster") (control : workers)
+        clusterStore <- expectRight =<< openProtectedStore (Cluster.retainedClusterStateDirectory retained)
+        clusterKey <- expectRight (Owned.ownedClusterRecordKey cluster)
+        _ <- expectRight =<< expectRight =<< withProtectedEntry clusterStore (\entry -> Right <$> Owned.reconcileOwnedCluster KindDriver host entry clusterKey cluster)
+        pure (childPlan, childFrame, clusterOperation)) childSnapshot
+    _ <- expectRight =<< withProtectedEntry store (\entry -> do
+        let writeResource (plan, frame, operation) = do
+                key <- expectRight (Reconcile.resourceRecordKey plan frame operation) >>= expectRight . mkRecordKey
+                let raw = ByteStringChar8.concat (map frameWire
+                            ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 plan,
+                             TextEncoding.encodeUtf8 frame, TextEncoding.encodeUtf8 operation, "1",
+                             TextEncoding.encodeUtf8 operation, "1", "running", "fixture", "owned"])
+                _ <- expectRight =<< compareAndSwapProtectedRecord entry key ExpectAbsent raw
+                pure ()
+        writeResource (rootPlan, rootFrame, providerOperation)
+        mapM_ writeResource childRecords
+        pure (Right ()))
+    pure ()
+  where
+    readField input = do
+        (text, rest) <- expectRight (takeHandoffFrame input)
+        value <- expectRight (TextEncoding.decodeUtf8' text)
+        pure (value, rest)
+
 projectDescriptorRoot :: FilePath -> FilePath
 projectDescriptorRoot = hostPathAsPosixDescriptor
+
+siblingFixtureSteps :: FilePath -> [Step]
+siblingFixtureSteps directory =
+    [ rootNode "root" "vm-orchestrator-1" "fixture-vm"
+    , rootNode "root-secondary" "vm-orchestrator-secondary" "fixture-vm-secondary"
+    , branchNode "vm-1" "vm-orchestrator-1" True
+    , branchNode "vm-secondary" "vm-orchestrator-secondary" True
+    ]
+  where
+    rootNode name child provider =
+        descendsTo child (vmContext (inVM (IncusVM provider "fixture:image") emptyVMStack)) (branchNode name "host-orchestrator-0" False)
+    branchNode name frame descendant =
+        reversedBy (\_ _ -> appendFile (directory </> "reverse-attempts") (name <> "\n") >> pure TeardownReleased) $
+            projectStep (stepId name) ProjectManagedReverse name (StepFrame frame frame) $ \_ -> do
+                when descendant (appendFile (directory </> "forward-frames") (frame <> "\n"))
+                pure StepChanged
 
 {- | The local process fixture represents POSIX guest frames. Where that row
 cannot execute locally, assert its actual refusal and then prove that the

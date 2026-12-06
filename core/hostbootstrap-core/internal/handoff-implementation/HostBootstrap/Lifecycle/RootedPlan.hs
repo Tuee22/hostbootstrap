@@ -30,6 +30,7 @@ module HostBootstrap.Lifecycle.RootedPlan (
     ConfigDigest (..),
     PayloadDigest (..),
     withRootedPlanCatalogKernel,
+    withRootedPlanCatalogForAcquisitionKernel,
     withRootedPlanCatalogRootKernel,
     withRootedPlanCatalogEntriesKernel,
     withRootedPlanCatalogEntriesContinuationKernel,
@@ -37,18 +38,21 @@ module HostBootstrap.Lifecycle.RootedPlan (
     rootedPlanCatalogChildRoutesKernel,
     rootedPlanCatalogRecordIdentityKernel,
     rootedPlanCatalogManifestKernel,
+    rootedPlanCatalogRecoverySnapshotsKernel,
+    RecordedRootedChildSnapshot,
+    recordedRootedChildSnapshotKeyKernel,
+    recordedRootedChildSnapshotsKernel,
+    verifyRecordedRootedChildSnapshotKernel,
     rootedPlanCatalogManifestMatchesKernel,
+    recordedRootedPlanCatalogFramesKernel,
+    rebaseRecordedRootedPlanCatalogKernel,
 )
 where
 
-import Data.Bits (shiftR)
 import Data.ByteString (ByteString)
-import qualified Data.ByteString as ByteString
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.Text (Text)
 import qualified Data.Text as Text
-import qualified Data.Text.Encoding as TextEncoding
-import Data.Word (Word64)
 import HostBootstrap.Authority.Kernel (
     RootInvocationAuthority,
     brokerEpochWord,
@@ -66,21 +70,41 @@ import HostBootstrap.Lifecycle.Plan (
     PlanDigestBinding,
     ProjectPlan,
     forwardKernel,
-    planDigestBindingDigestKernel,
     plannedStepFrameIdKernel,
     plannedStepProjectedOperationKeysKernel,
+    plannedStepStepKernel,
     projectPlanProfileEpochKernel,
     projectPlanProfileNameKernel,
     projectPlanProfileProjectNameKernel,
     projectPlanProfileStoreIdentityKernel,
+    projectPlanStepPlanKernel,
     renderSnapshotKernel,
     stablePlanSnapshotDigestKernel,
-    stablePlanSnapshotSpecDigestKernel,
-    topologyDescentFromKernel,
+    topologyDescentEdgesKernel,
     topologyFrameOrderKernel,
     topologyKernel,
  )
-import HostBootstrap.Lifecycle.RootedPlan.Internal (ChildFrameId (..), ConfigDigest (..), ParentFrameId (..), PayloadDigest (..), RawLiftRoute (..), RootedPlanCatalog (..), StrippedLiftRoute (..))
+import HostBootstrap.Lifecycle.RootedPlan.Internal (
+    ChildFrameId (..),
+    ConfigDigest (..),
+    ParentFrameId (..),
+    PayloadDigest (..),
+    RawLiftRoute (..),
+    RecordedRootedChildSnapshot,
+    RootedPlanCatalog (..),
+    StrippedLiftRoute (..),
+    recordedRootedChildSnapshotKeyKernel,
+    recordedRootedChildSnapshotsKernel,
+    recordedRootedPlanCatalogFramesKernel,
+    rebaseRecordedRootedPlanCatalogKernel,
+    rootedPlanCatalogManifestKernel,
+    rootedPlanCatalogManifestMatchesKernel,
+    rootedPlanCatalogRecoverySnapshotsKernel,
+    verifyRecordedRootedChildSnapshotKernel,
+    withRootedPlanCatalogEntriesKernel,
+    withRootedPlanCatalogRootKernel,
+ )
+import HostBootstrap.Lifecycle.Session (AcquisitionJournal, acquisitionJournalMigratedRevision)
 import HostBootstrap.Lift.Context (LiftContext, liftContextFromLayers, liftLayers)
 import HostBootstrap.ProjectPlan.Construct.Internal (FinalizedProjectSpec)
 import HostBootstrap.ProjectPlan.Frame (
@@ -89,8 +113,8 @@ import HostBootstrap.ProjectPlan.Frame (
     projectFrameId,
     validatedContextValue,
  )
-import HostBootstrap.ProjectPlan.Projection.Internal (withImmediateTargetKernel)
-import HostBootstrap.Step (OperationKey, operationKeyText)
+import HostBootstrap.ProjectPlan.Projection.Internal (withImmediateTargetAtKernel)
+import HostBootstrap.Step (OperationKey, stepPlanDescentTargets)
 
 {- | Construct the catalog for one root frame.
 
@@ -115,7 +139,41 @@ withRootedPlanCatalogKernel ::
       IO (Either Text ())
     ) ->
     IO (Either Text ())
-withRootedPlanCatalogKernel finalized authority rootPlan rootCurrent lifecycle use =
+withRootedPlanCatalogKernel = withRootedPlanCatalogAtKernel Nothing
+
+-- | Keep the old broker's ordinary catalog address intact after activating a
+-- new canonical plan under its allocation. Only the admitted acquisition
+-- journal selects the migrated catalog address.
+withRootedPlanCatalogForAcquisitionKernel ::
+    (ProjectCfg cfg) =>
+    AcquisitionJournal scope rootPlanId brokerGeneration ->
+    FinalizedProjectSpec scope specDigest cfg ->
+    RootInvocationAuthority scope brokerGeneration verb ->
+    ProjectPlan scope specDigest rootPlanId rootConfigId cfg ->
+    CurrentFrame scope rootPlanId rootFrame ->
+    ValidatedLifecycleContext scope specDigest rootPlanId rootConfigId rootFrame ->
+    ( forall catalogId.
+      RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->
+      IO (Either Text ())
+    ) ->
+    IO (Either Text ())
+withRootedPlanCatalogForAcquisitionKernel journal =
+    withRootedPlanCatalogAtKernel (acquisitionJournalMigratedRevision journal)
+
+withRootedPlanCatalogAtKernel ::
+    (ProjectCfg cfg) =>
+    Maybe Text ->
+    FinalizedProjectSpec scope specDigest cfg ->
+    RootInvocationAuthority scope brokerGeneration verb ->
+    ProjectPlan scope specDigest rootPlanId rootConfigId cfg ->
+    CurrentFrame scope rootPlanId rootFrame ->
+    ValidatedLifecycleContext scope specDigest rootPlanId rootConfigId rootFrame ->
+    ( forall catalogId.
+      RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->
+      IO (Either Text ())
+    ) ->
+    IO (Either Text ())
+withRootedPlanCatalogAtKernel migrated finalized authority rootPlan rootCurrent lifecycle use =
     case withValidatedRootLifecycleContext lifecycle borrow of
         Left failure -> pure (Left (failureText "lifecycle context" failure))
         Right action -> action
@@ -134,11 +192,14 @@ withRootedPlanCatalogKernel finalized authority rootPlan rootCurrent lifecycle u
             pure (refusal "root invocation authority names another durable store identity")
         | brokerEpochWord (rootAuthorityEpoch authority) /= projectPlanProfileEpochKernel rootPlan =
             pure (refusal "root invocation authority names another broker epoch")
+        | Just revision <- migrated
+        , revision /= stablePlanSnapshotDigestKernel (renderSnapshotKernel rootPlan) =
+            pure (refusal "the migrated catalog lineage differs from the admitted root plan")
         | otherwise =
             descendRootedPlanCatalogKernel
                 finalized
                 (length (NonEmpty.toList (topologyFrameOrderKernel (topologyKernel rootPlan))))
-                (RootedPlanCatalogRoot finalized authority rootPlan rootCurrent lifecycle)
+                (RootedPlanCatalogRoot finalized authority rootPlan rootCurrent lifecycle migrated)
                 rootPlan
                 rootCurrent
                 rootContext
@@ -146,9 +207,7 @@ withRootedPlanCatalogKernel finalized authority rootPlan rootCurrent lifecycle u
       where
         rootId = currentFrameId rootCurrent
 
-{- | Extend the catalog along the single declared descent of one admitted
-frame, then continue from the admitted target.
--}
+-- | Extend the catalog one admitted child and its descendants at a time.
 descendRootedPlanCatalogKernel ::
     (ProjectCfg cfg) =>
     FinalizedProjectSpec scope specDigest cfg ->
@@ -160,103 +219,60 @@ descendRootedPlanCatalogKernel ::
     (RootedPlanCatalog scope rootPlanId brokerGeneration catalogId -> IO (Either Text ())) ->
     IO (Either Text ())
 descendRootedPlanCatalogKernel finalized budget catalog plan current context use =
-    case topologyDescentFromKernel (topologyKernel plan) frameName of
-        Nothing -> use catalog
-        Just _
-            | budget <= 0 ->
-                pure (refusal "the recursive catalog exceeds the root topology depth")
-            | otherwise ->
-                withImmediateTargetKernel finalized plan current context extend
+    collect catalog children
   where
     frameName = currentFrameId current
+    children =
+        [ ChildFrameId child
+        | (parent, child, _) <- topologyDescentEdgesKernel (topologyKernel plan)
+        , parent == frameName
+        ]
 
-    extend targetPlan binding targetCurrent childContext parentFrame childFrame raw route payload configDigest payloadDigest _input =
-        descendRootedPlanCatalogKernel
-            finalized
-            (budget - 1)
-            ( RootedPlanCatalogDescent
-                catalog
-                targetPlan
-                binding
-                targetCurrent
-                (ParentFrameId parentFrame)
-                (ChildFrameId childFrame)
-                (RawLiftRoute raw)
-                (StrippedLiftRoute route)
-                payload
-                (ConfigDigest configDigest)
-                (PayloadDigest payloadDigest)
-                (projectedNodeKeys plan parentFrame)
-            )
-            targetPlan
-            targetCurrent
-            childContext
-            use
+    collect accumulated [] = use accumulated
+    collect accumulated (child : remaining)
+        | budget <= 0 = pure (refusal "the recursive catalog exceeds the root topology depth")
+        | otherwise =
+            withImmediateTargetAtKernel (Just child) finalized plan current context $
+                \targetPlan binding targetCurrent childContext parentFrame childFrame raw route payload configDigest payloadDigest _input ->
+                    descendRootedPlanCatalogKernel
+                        finalized
+                        (budget - 1)
+                        ( RootedPlanCatalogDescent
+                            accumulated
+                            targetPlan
+                            binding
+                            targetCurrent
+                            (ParentFrameId parentFrame)
+                            (ChildFrameId childFrame)
+                            (RawLiftRoute raw)
+                            (StrippedLiftRoute route)
+                            payload
+                            (ConfigDigest configDigest)
+                            (PayloadDigest payloadDigest)
+                            (projectedNodeKeys plan parentFrame childFrame)
+                        )
+                        targetPlan
+                        targetCurrent
+                        childContext
+                        (\advanced -> collect advanced remaining)
 
 {- | The exact plan-owned operation keys one frame's steps project onto their
 declared descent.
 -}
 projectedNodeKeys ::
-    ProjectPlan scope specDigest planId configId cfg -> Text -> [OperationKey]
-projectedNodeKeys plan frameName =
+    ProjectPlan scope specDigest planId configId cfg -> Text -> Text -> [OperationKey]
+projectedNodeKeys plan frameName childFrame =
     concat
         [ plannedStepProjectedOperationKeysKernel step
         | step <- NonEmpty.toList (forwardKernel plan)
         , plannedStepFrameIdKernel step == frameName
+        , oneChild || childFrame `elem` map (Text.pack . fst) (stepPlanDescentTargets graph (plannedStepStepKernel step))
         ]
-
--- | Borrow the root evidence the catalog was constructed from.
-withRootedPlanCatalogRootKernel ::
-    RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->
-    ( forall specDigest rootConfigId rootFrame verb cfg.
-      (ProjectCfg cfg) =>
-      FinalizedProjectSpec scope specDigest cfg ->
-      RootInvocationAuthority scope brokerGeneration verb ->
-      ProjectPlan scope specDigest rootPlanId rootConfigId cfg ->
-      CurrentFrame scope rootPlanId rootFrame ->
-      ValidatedLifecycleContext scope specDigest rootPlanId rootConfigId rootFrame ->
-      result
-    ) ->
-    result
-withRootedPlanCatalogRootKernel catalog use =
-    case catalog of
-        RootedPlanCatalogRoot finalized authority plan current lifecycle ->
-            use finalized authority plan current lifecycle
-        RootedPlanCatalogDescent ancestors _ _ _ _ _ _ _ _ _ _ _ ->
-            withRootedPlanCatalogRootKernel ancestors use
-
-{- | Fold every admitted descent entry in canonical root-first order.
-
-Each entry jointly exposes the exact target plan, its digest binding and
-current frame, the parent/child edge, the raw and stripped plan-owned routes,
-the canonical child configuration bytes, the configuration and payload
-digests, and the frame's projected node keys.
--}
-withRootedPlanCatalogEntriesKernel ::
-    RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->
-    ( forall specDigest childPlanDigest childPlanId childConfigId childFrame cfg.
-      (ProjectCfg cfg) =>
-      ProjectPlan scope specDigest childPlanId childConfigId cfg ->
-      PlanDigestBinding scope specDigest childPlanDigest childPlanId ->
-      CurrentFrame scope childPlanId childFrame ->
-      ParentFrameId ->
-      ChildFrameId ->
-      RawLiftRoute ->
-      StrippedLiftRoute ->
-      ByteString ->
-      ConfigDigest ->
-      PayloadDigest ->
-      [OperationKey] ->
-      result
-    ) ->
-    [result]
-withRootedPlanCatalogEntriesKernel catalog use = collect catalog []
   where
-    collect (RootedPlanCatalogRoot _ _ _ _ _) collected = collected
-    collect (RootedPlanCatalogDescent ancestors plan binding current parent child raw route payload configDigest payloadDigest keys) collected =
-        collect
-            ancestors
-            (use plan binding current parent child raw route payload configDigest payloadDigest keys : collected)
+    graph = projectPlanStepPlanKernel plan
+    oneChild = case [child | (parent, child, _) <- topologyDescentEdgesKernel (topologyKernel plan), parent == frameName] of
+        [_] -> True
+        _ -> False
 
 {- | Visit admitted entries root-first without allowing an existential plan to
 escape through an intermediate list.
@@ -290,7 +306,7 @@ withRootedPlanCatalogEntriesContinuationKernel ::
 withRootedPlanCatalogEntriesContinuationKernel catalog initial visit done =
     walk catalog initial done
   where
-    walk (RootedPlanCatalogRoot _ _ _ _ _) state continue = continue state
+    walk (RootedPlanCatalogRoot _ _ _ _ _ _) state continue = continue state
     walk (RootedPlanCatalogDescent ancestors plan binding current parent child raw route payload configDigest payloadDigest keys) state continue =
         walk ancestors state $ \next ->
             visit plan binding current parent child raw route payload configDigest payloadDigest keys next continue
@@ -328,18 +344,19 @@ frame, or whose composed layers are not a lift context, refuses.
 rootedPlanCatalogChildRoutesKernel ::
     RootedPlanCatalog scope rootPlanId brokerGeneration catalogId -> Either Text [(ChildFrameId, LiftContext)]
 rootedPlanCatalogChildRoutesKernel catalog =
-    withRootedPlanCatalogRootKernel catalog (\_ _ _ rootCurrent _ -> chain (currentFrameId rootCurrent) [] edges)
+    withRootedPlanCatalogRootKernel catalog (\_ _ _ rootCurrent _ -> chain [(currentFrameId rootCurrent, [])] edges)
   where
     edges =
         withRootedPlanCatalogEntriesKernel catalog $ \_ _ _ (ParentFrameId parent) child@(ChildFrameId childName) _ (StrippedLiftRoute route) _ _ _ _ ->
             (parent, (child, childName), liftLayers route)
-    chain _ _ [] = Right []
-    chain expected prefix ((parent, (child, childName), layers) : rest)
-        | parent /= expected = refusal "the catalog's descent edges do not chain from the root frame"
-        | otherwise = do
+    chain _ [] = Right []
+    chain known ((parent, (child, childName), layers) : rest) = case lookup parent known of
+        Nothing -> refusal "the catalog's descent edges do not chain from the root frame"
+        Just _ | childName `elem` map fst known -> refusal "the catalog has more than one route to a child frame"
+        Just prefix -> do
             let composed = prefix ++ layers
             route <- either (const (refusal "the composed root route is not a lift context")) Right (liftContextFromLayers composed)
-            ((child, route) :) <$> chain childName composed rest
+            ((child, route) :) <$> chain ((childName, composed) : known) rest
 
 withRootedPlanCatalogEdgeKernel ::
     RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->
@@ -366,7 +383,7 @@ withRootedPlanCatalogEdgeKernel catalog requestedParent requestedChild use =
         [selected] -> selected
         _ -> refusal "more than one admitted descent edge names the requested child frame"
   where
-    collect (RootedPlanCatalogRoot _ _ _ _ _) collected = collected
+    collect (RootedPlanCatalogRoot _ _ _ _ _ _) collected = collected
     collect (RootedPlanCatalogDescent ancestors plan binding current parent child raw route payload configDigest payloadDigest keys) collected
         | child /= requestedChild = collect ancestors collected
         | otherwise =
@@ -376,14 +393,14 @@ withRootedPlanCatalogEdgeKernel catalog requestedParent requestedChild use =
 
     admit ancestors plan binding current parent@(ParentFrameId parentName) (ChildFrameId childName) raw@(RawLiftRoute rawContext) route payload configDigest payloadDigest keys
         | parent /= requestedParent = refusal "the admitted edge names another parent frame"
-        | otherwise = withRootedPlanCatalogFrameKernel ancestors joinParent
+        | otherwise = withRootedPlanCatalogFrameKernel ancestors parentName joinParent
       where
         joinParent parentPlan parentCurrent
             | currentFrameId parentCurrent /= parentName =
                 refusal "the admitted parent frame is not its own retained current frame"
-            | topologyDescentFromKernel (topologyKernel parentPlan) parentName /= Just (childName, rawContext) =
+            | (parentName, childName, rawContext) `notElem` topologyDescentEdgesKernel (topologyKernel parentPlan) =
                 refusal "the parent plan declares no such descent out of the admitted parent frame"
-            | projectedNodeKeys parentPlan parentName /= keys =
+            | projectedNodeKeys parentPlan parentName childName /= keys =
                 refusal "the admitted projected node keys are not the parent plan's own"
             | otherwise =
                 Right
@@ -397,17 +414,22 @@ next level down.
 -}
 withRootedPlanCatalogFrameKernel ::
     RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->
+    Text ->
     ( forall specDigest planId configId frame cfg.
       (ProjectCfg cfg) =>
       ProjectPlan scope specDigest planId configId cfg ->
       CurrentFrame scope planId frame ->
-      result
+      Either Text result
     ) ->
-    result
-withRootedPlanCatalogFrameKernel catalog use =
+    Either Text result
+withRootedPlanCatalogFrameKernel catalog wanted use =
     case catalog of
-        RootedPlanCatalogRoot _ _ plan current _ -> use plan current
-        RootedPlanCatalogDescent _ plan _ current _ _ _ _ _ _ _ _ -> use plan current
+        RootedPlanCatalogRoot _ _ plan current _ _
+            | currentFrameId current == wanted -> use plan current
+            | otherwise -> refusal "the admitted parent frame is not its own retained current frame"
+        RootedPlanCatalogDescent ancestors plan _ current _ _ _ _ _ _ _ _
+            | currentFrameId current == wanted -> use plan current
+            | otherwise -> withRootedPlanCatalogFrameKernel ancestors wanted use
 
 {- | The durable record identity one catalog is keyed by.
 
@@ -419,113 +441,19 @@ root entry that owns the store encodes it into a record name.
 -}
 rootedPlanCatalogRecordIdentityKernel ::
     RootedPlanCatalog scope rootPlanId brokerGeneration catalogId -> Text
-rootedPlanCatalogRecordIdentityKernel catalog =
-    withRootedPlanCatalogRootKernel catalog identity
-  where
-    identity _finalized _authority plan _current _lifecycle =
-        "catalog/"
-            <> projectPlanProfileProjectNameKernel plan
-            <> "/"
-            <> projectPlanProfileNameKernel plan
-            <> "/"
-            <> Text.pack (show (projectPlanProfileEpochKernel plan))
-
-{- | Render the one bounded canonical manifest for a complete catalog.
-
-Every variable-width value is length-framed and every list carries an explicit
-count, so the bytes are canonical rather than delimiter-joined.  The root
-header frames the installed project, stable profile, broker epoch, durable
-store identity, specification digest, root plan digest, and root frame; each
-admitted descent then frames its exact parent/child edge, target plan digest,
-configuration and payload digests, and the parent frame's plan-owned projected
-node keys, in the catalog's own root-first order.  A raw configuration payload
-is never present.  Both ceilings are refusals rather than truncations.
--}
-rootedPlanCatalogManifestKernel ::
-    RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->
-    Either Text ByteString
-rootedPlanCatalogManifestKernel catalog
-    | entryCount > rootedPlanCatalogEntryCeiling =
-        refusal "the recursive catalog manifest exceeds its entry ceiling"
-    | ByteString.length rendered > rootedPlanCatalogManifestCeiling =
-        refusal "the recursive catalog manifest exceeds its byte ceiling"
-    | otherwise = Right rendered
-  where
-    entries = withRootedPlanCatalogEntriesKernel catalog manifestEntry
-    entryCount = length entries
-    rendered =
-        ByteString.concat
-            ( withRootedPlanCatalogRootKernel catalog manifestRoot
-                : manifestWord (fromIntegral entryCount)
-                : entries
-            )
-
-    manifestRoot _finalized _authority plan current _lifecycle =
-        ByteString.concat
-            [ manifestFrame "hostbootstrap/rooted-plan-catalog"
-            , manifestWord 1
-            , manifestText (projectPlanProfileProjectNameKernel plan)
-            , manifestText (projectPlanProfileNameKernel plan)
-            , manifestWord (projectPlanProfileEpochKernel plan)
-            , manifestText (projectPlanProfileStoreIdentityKernel plan)
-            , manifestText (stablePlanSnapshotSpecDigestKernel snapshot)
-            , manifestText (stablePlanSnapshotDigestKernel snapshot)
-            , manifestText (currentFrameId current)
-            ]
-      where
-        snapshot = renderSnapshotKernel plan
-
-    manifestEntry plan binding _current (ParentFrameId parent) (ChildFrameId child) _raw _route _payload (ConfigDigest configDigest) (PayloadDigest payloadDigest) keys =
-        ByteString.concat
-            [ manifestText parent
-            , manifestText child
-            , manifestText (planDigestBindingDigestKernel binding)
-            , manifestText (stablePlanSnapshotDigestKernel (renderSnapshotKernel plan))
-            , manifestText configDigest
-            , manifestText payloadDigest
-            , manifestWord (fromIntegral (length keys))
-            , ByteString.concat
-                [manifestText (Text.pack (operationKeyText key)) | key <- keys]
-            ]
-
-{- | Strictly compare an observed durable manifest with this catalog's own.
-
-Equality is over the complete canonical bytes, so a differing root plan
-digest, specification digest, broker epoch, entry count, entry order, edge
-coordinate, digest, or projected node key is a refusal rather than a partial
-match.
--}
-rootedPlanCatalogManifestMatchesKernel ::
-    RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->
-    ByteString ->
-    Either Text ()
-rootedPlanCatalogManifestMatchesKernel catalog observed =
-    case rootedPlanCatalogManifestKernel catalog of
-        Left failure -> Left failure
-        Right expected
-            | expected == observed -> Right ()
-            | otherwise ->
-                refusal "the durable recursive catalog manifest differs from the admitted catalog"
-
--- | The most admitted descent edges one durable manifest may carry.
-rootedPlanCatalogEntryCeiling :: Int
-rootedPlanCatalogEntryCeiling = 64
-
--- | The most canonical bytes one durable manifest may occupy.
-rootedPlanCatalogManifestCeiling :: Int
-rootedPlanCatalogManifestCeiling = 65536
-
-manifestFrame :: ByteString -> ByteString
-manifestFrame value =
-    manifestWord (fromIntegral (ByteString.length value)) <> value
-
-manifestText :: Text -> ByteString
-manifestText = manifestFrame . TextEncoding.encodeUtf8
-
-manifestWord :: Word64 -> ByteString
-manifestWord value =
-    ByteString.pack
-        [fromIntegral (value `shiftR` offset) | offset <- [56, 48, 40, 32, 24, 16, 8, 0]]
+rootedPlanCatalogRecordIdentityKernel catalog = case catalog of
+    RootedPlanCatalogDescent ancestors _ _ _ _ _ _ _ _ _ _ _ ->
+        rootedPlanCatalogRecordIdentityKernel ancestors
+    RootedPlanCatalogRoot _ _ plan _ _ migrated ->
+        let coordinates =
+                projectPlanProfileProjectNameKernel plan
+                    <> "/"
+                    <> projectPlanProfileNameKernel plan
+                    <> "/"
+                    <> Text.pack (show (projectPlanProfileEpochKernel plan))
+         in case migrated of
+                Nothing -> "catalog/" <> coordinates
+                Just digest -> "catalog-migration/" <> coordinates <> "/" <> digest
 
 refusal :: Text -> Either Text value
 refusal detail = Left ("rooted plan catalog: " <> detail)

@@ -16,7 +16,7 @@ Every check finishes before the rank-2 continuation runs, so a refusal cannot
 create a handoff, session, or backend effect through this boundary.
 -}
 module HostBootstrap.ProjectPlan.Projection.Internal (
-    withImmediateTargetKernel,
+    withImmediateTargetAtKernel,
 )
 where
 
@@ -71,18 +71,10 @@ import HostBootstrap.ProjectPlan.Frame (
     withCurrentFrame,
  )
 
-{- | Project the single declared descent of one exact parent frame.
-
-The supplied current frame must be the admitted context's own endpoint, the
-parent plan must retain exactly that context, the topology and placement must
-be total, and the frame must declare exactly one one-layer forward edge.  The
-fixed project-owned projector then yields the child descriptor, configuration,
-and step plan; the target plan is admitted independently at that descriptor;
-and the canonical payload, both digests, the ancestry prefixes, and the
-selected lift are joined before the continuation receives any evidence.
--}
-withImmediateTargetKernel ::
+-- | Select the unique edge to the named child in the admitted topology.
+withImmediateTargetAtKernel ::
     (ProjectCfg cfg) =>
+    Maybe ChildFrameId ->
     FinalizedProjectSpec scope specDigest cfg ->
     ProjectPlan scope specDigest parentPlanId parentConfigId cfg ->
     CurrentFrame scope parentPlanId parentFrame ->
@@ -103,7 +95,7 @@ withImmediateTargetKernel ::
       IO (Either Text ())
     ) ->
     IO (Either Text ())
-withImmediateTargetKernel finalized parent suppliedCurrent parentContext use
+withImmediateTargetAtKernel requested finalized parent suppliedCurrent parentContext use
     | parentFrameId /= Context.currentFrame parentContext =
         pure (refusal "parent frame evidence differs from its admitted context")
     | cfgContext (validatedConfigValue parentConfig) /= parentContext =
@@ -121,6 +113,7 @@ withImmediateTargetKernel finalized parent suppliedCurrent parentContext use
         case [ (child, route)
              | (edgeParent, child, route) <- topologyDescentEdgesKernel (topologyKernel parent)
              , edgeParent == parentFrameId
+             , maybe True (== ChildFrameId child) requested
              ] of
             [(child, rawRoute)]
                 | [_] <- liftLayers rawRoute ->
@@ -136,7 +129,7 @@ withImmediateTargetKernel finalized parent suppliedCurrent parentContext use
             _ -> pure (refusal "the current frame has multiple forward topology edges")
 
     admitProjection placement child rawRoute descriptor childConfig childPlan =
-        case expectedChildContext placement parentContext descriptor rawRoute of
+        case expectedChildContext child placement parentContext descriptor rawRoute of
             Left failure -> pure (Left failure)
             Right expected
                 | cfgContext (validatedConfigValue childConfig) /= expected ->
@@ -196,14 +189,15 @@ withImmediateTargetKernel finalized parent suppliedCurrent parentContext use
                 }
 
 expectedChildContext ::
+    Text ->
     Context.ContextPlacement ->
     Context.BinaryContext ->
     FilePath ->
     LiftContext ->
     Either Text Context.BinaryContext
-expectedChildContext placement parent descriptor route
+expectedChildContext child placement parent descriptor route
     | [layer] <- liftLayers route = do
-        expected <- case (placement, layer) of
+        derived <- case (placement, layer) of
             (Context.HostOrchestratorPlacement, ViaVM _) ->
                 Right (Context.deriveVMContextWithProvider Context.IncusVMProvider parent root)
             (Context.HostOrchestratorPlacement, ViaLimaVM _) ->
@@ -215,10 +209,18 @@ expectedChildContext placement parent descriptor route
             (Context.VMOrchestratorPlacement _, ViaContainer _) ->
                 Right (Context.deriveContainerContext parent root)
             _ -> refusal "the selected lift is illegal for the parent placement"
+        newest <- case reverse (Context.topologyFrames derived) of
+            frame : _ -> Right frame{Context.topologyFrameId = child}
+            [] -> refusal "the derived context has no child frame"
+        let expected = derived
+                { Context.currentFrame = child
+                , Context.topologyFrames = Context.topologyFrames parent <> [newest]
+                }
+        witnesses <- either (Left . failureText "binary context") Right (Context.contextRequiredWitnesses expected)
         case (Context.validateTopology expected, Context.contextPlacement expected) of
             (Left failure, _) -> Left (failureText "binary context" failure)
             (_, Left failure) -> Left (failureText "binary context" failure)
-            (Right (), Right _) -> Right expected
+            (Right (), Right _) -> Right expected{Context.runtimeWitnesses = witnesses}
     | otherwise = refusal "the selected lift is not exactly one layer"
   where
     root = Text.pack descriptor
@@ -248,12 +250,12 @@ validatePlanPrefixes parent targetPlan childContext placement = do
         | frame <- Context.topologyFrames childContext
         , not (Text.null (Context.topologyParentId frame))
         ]
-    parentFrames = take (length contextIds) (NonEmpty.toList (topologyFrameOrderKernel parentTopology))
-    targetFrames = take (length contextIds) (NonEmpty.toList (topologyFrameOrderKernel targetTopology))
-    parentEdges = take (length contextEdges) (topologyParentEdgesKernel parentTopology)
-    targetEdges = take (length contextEdges) (topologyParentEdgesKernel targetTopology)
-    parentDescents = take (length contextEdges) (topologyDescentEdgesKernel parentTopology)
-    targetDescents = take (length contextEdges) (topologyDescentEdgesKernel targetTopology)
+    parentFrames = filter ((`elem` contextIds) . fst) (NonEmpty.toList (topologyFrameOrderKernel parentTopology))
+    targetFrames = filter ((`elem` contextIds) . fst) (NonEmpty.toList (topologyFrameOrderKernel targetTopology))
+    parentEdges = filter ((`elem` contextIds) . snd) (topologyParentEdgesKernel parentTopology)
+    targetEdges = filter ((`elem` contextIds) . snd) (topologyParentEdgesKernel targetTopology)
+    parentDescents = filter ((`elem` contextIds) . snd . edgePair) (topologyDescentEdgesKernel parentTopology)
+    targetDescents = filter ((`elem` contextIds) . snd . edgePair) (topologyDescentEdgesKernel targetTopology)
     edgePair (from, to, _) = (from, to)
     descentLift (_, _, route) = route
 

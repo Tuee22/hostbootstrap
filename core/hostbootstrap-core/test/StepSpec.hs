@@ -627,7 +627,7 @@ validationCases =
                 , ProjectManagedReverse
                 , ProjectManagedReverse
                 ]
-    , testCase "a frame that descends into another must declare exactly one descent" $ do
+    , testCase "an inferred descent requires one successor" $ do
         case mkStepPlan [deployVMStep "a" metal noop, contextInitStep "b" vmFrame noop] of
             Left err -> err @?= MissingFrameDescent "host-orchestrator-0"
             Right _ -> assertFailure "a frame with a successor and no descent was validated"
@@ -644,6 +644,33 @@ validationCases =
             ] of
             Left err -> err @?= DuplicateFrameDescent "host-orchestrator-0" 2
             Right _ -> assertFailure "a step declaring two descents was validated"
+    , testCase "one frame can declare two different named children" $ do
+        let sibling = StepFrame "peer" "Peer"
+            author = descendsTo (frameId vmFrame) localContext $ descendsTo (frameId sibling) localContext $
+                deployVMStep "two descents" metal noop
+        case mkStepPlan [author, contextInitStep "child" vmFrame noop, copySourceStep "peer" sibling noop] of
+            Left failure -> assertFailure (show failure)
+            Right plan -> do
+                frameDescents (frameId metal) plan @?= [("peer", localContext), (frameId vmFrame, localContext)]
+                stepPlanDescentTargets plan author @?= frameDescents (frameId metal) plan
+                frameDescents (frameId vmFrame) plan @?= []
+        assertPlanRefusal
+            (AmbiguousProjectedDescent (CoreStepIdentity DeployVMId))
+            [ projectsOperation "core:deploy-vm/native-alias" author
+            , contextInitStep "child" vmFrame noop
+            , copySourceStep "peer" sibling noop
+            ]
+    , testCase "a named descent refuses unknown children and multiple parents" $ do
+        let sibling = StepFrame "peer" "Peer"
+        assertPlanRefusal
+            (InvalidFrameDescentTarget (frameId metal) "unknown")
+            [descendsTo "unknown" localContext (deployVMStep "first" metal noop), contextInitStep "child" vmFrame noop]
+        assertPlanRefusal
+            (DuplicateFrameParents "peer" [frameId metal, frameId vmFrame])
+            [ descendsTo "peer" localContext $ descendsTo (frameId vmFrame) localContext $ deployVMStep "first" metal noop
+            , descendsTo "peer" localContext $ contextInitStep "second" vmFrame noop
+            , copySourceStep "peer" sibling noop
+            ]
     , testCase "the innermost frame and post-handoff hooks declare no descent" $ do
         case mkStepPlan
             [ descendsVia localContext (deployVMStep "a" metal noop)

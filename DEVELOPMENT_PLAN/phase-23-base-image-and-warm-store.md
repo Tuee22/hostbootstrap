@@ -690,7 +690,8 @@ that did the amd64 work, so they are reported outstanding rather than emulated.
 
 #### Validation
 
-Not yet run.
+On 2026-12-06 the session had an x86_64 Ubuntu 24.04.5 LTS host. The native arm64 publication
+gate and pulled-image compatibility smoke are pending access to an Apple Silicon host.
 
 #### Remaining Work
 

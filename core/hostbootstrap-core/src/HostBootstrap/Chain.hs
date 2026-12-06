@@ -38,6 +38,7 @@ import HostBootstrap.Authority (
     invocationIdText,
  )
 import HostBootstrap.Chain.EntryPolicy (validateCurrentFrameEntry)
+import HostBootstrap.Config.Class (ProjectCfg)
 import HostBootstrap.HostConfig (HostConfig)
 import HostBootstrap.Lifecycle.Execution (
     stepExecutionFrame,
@@ -126,6 +127,7 @@ import HostBootstrap.ProjectPlan (
     runPlannedStep,
     stablePlanSnapshotDigest,
     topology,
+    topologyDescentEdges,
     topologyDescentFrom,
     topologyFrameOrder,
  )
@@ -194,6 +196,7 @@ identical at this boundary: none has yet been admitted for unwind settlement.
 -}
 runChainFromFrameWithDescentFailure ::
     forall scope specDigest planId configId cfg frame brokerGeneration.
+    ProjectCfg cfg =>
     HostConfig ->
     SelfRef ->
     ProtectedStore ->
@@ -223,6 +226,7 @@ runChainFromFrameWithDescentFailure cfg _self store plan authority cursor runDes
 
 runChainFromFrameWithDescentObserved ::
     forall scope specDigest planId configId cfg frame brokerGeneration.
+    ProjectCfg cfg =>
     HostConfig ->
     ProtectedStore ->
     ProjectPlan scope specDigest planId configId cfg ->
@@ -313,19 +317,9 @@ runChainFromFrameWithDescentObserved cfg store plan authority cursor runDescent 
         preRan <- runPlanSteps carrier session fence permit preHandoff
         case preRan of
             Left failure -> pure (Left failure)
-            Right afterPre ->
-                case nextFrameAfter derivedTopology current of
-                    Nothing ->
-                        runPostHandoff carrier session fence afterPre postHandoff
-                    Just (childFrame, descent) ->
-                        descendInto
-                            carrier
-                            session
-                            fence
-                            afterPre
-                            postHandoff
-                            childFrame
-                            descent
+            Right afterPre -> descendInto carrier session fence afterPre postHandoff children
+      where
+        children = [(child, route) | (parent, child, route) <- topologyDescentEdges derivedTopology, parent == current]
 
     runPlanSteps _ _ _ permit [] = pure (Right permit)
     runPlanSteps carrier session fence permit (planned : rest) = do
@@ -607,12 +601,14 @@ runChainFromFrameWithDescentObserved cfg store plan authority cursor runDescent 
         raw <- either (Left . SessionPreparedGateMismatch) Right (resourceRecordKeyKernel digest frame resource)
         either (Left . SessionStoreFailure) Right (mkRecordKey raw)
 
-    descendInto carrier session fence permit postHandoff childFrame descent = do
+    descendInto carrier session fence permit postHandoff [] =
+        runPostHandoff carrier session fence permit postHandoff
+    descendInto carrier session fence permit postHandoff ((childFrame, descent) : remaining) = do
         attempted <- tryAny (runDescent carrier current childFrame descent)
         case attempted of
             Left failure -> pure (Left ("authenticated project descent raised an exception: " ++ displayException failure))
             Right result -> case result of
-                Right () -> runPostHandoff carrier session fence permit postHandoff
+                Right () -> descendInto carrier session fence permit postHandoff remaining
                 Left failure -> do
                     putStrLn ("project up: authenticated descent refused: " ++ failure)
                     closed <- closeAfterNode session permit

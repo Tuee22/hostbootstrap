@@ -30,6 +30,7 @@ module HostBootstrap.Lifecycle.Rooted.Node (
     withJournalPreparedRootedEffectNodeGrantKernel,
     withJournalPreparedRootedEffectSuccessorGrantKernel,
     withRootedFrameJournalKernel,
+    withRecoveredRootedFrameJournalKernel,
     withSettledRootedNodeKernel,
 )
 where
@@ -39,8 +40,6 @@ import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, takeMVar,
 import Control.Exception (SomeException, displayException, mask, onException)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
-import qualified Data.ByteString.Builder as Builder
-import qualified Data.ByteString.Lazy as LazyByteString
 import Data.List (nub)
 import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
@@ -88,6 +87,7 @@ import HostBootstrap.Lifecycle.Prepared.Internal (
     renderPreparedGatePackagesKernel,
  )
 import HostBootstrap.Lifecycle.Rooted (
+    RecoveredFrameJournalSelection,
     RootedFrameSession,
     RootedOperationJournal,
     RootedResourceObservation,
@@ -98,9 +98,11 @@ import HostBootstrap.Lifecycle.Rooted (
     prepareRootedOperationJournalForPrerequisitesKernel,
     publishRootedSettlementExactKernel,
     readRootedResourcePredecessorInEntryKernel,
+    rootedSettlementHeaderKernel,
     rootedSettlementSessionTokenKernel,
     selectRootedSettlementAddressKernel,
     validateRootedJournalCoordinatesKernel,
+    withRecoveredFrameJournalSelectionKernel,
     withRootedFrameSessionKernel,
     withRootedOperationJournalKernel,
  )
@@ -281,33 +283,73 @@ withRootedFrameJournalKernel runtime root session catalog store use =
         ]
 
     open :: forall specDigest childPlanId childConfigId cfg. ProjectPlan scope specDigest childPlanId childConfigId cfg -> Text -> IO (Either Text ())
-    open plan token = do
-        let digest = stablePlanSnapshotDigest (renderSnapshot plan)
-        entered <- withProtectedEntry store $ \protected -> do
-            live <- validateAllocatedBrokerEpochKernel protected (rootAuthorityEpoch root)
-            case live of
-                Left failure -> pure (Right (Left (Text.pack (show failure))))
-                Right () -> do
-                    opened <- openProjectJournal protected digest
-                    case opened of
-                        Left failure -> pure (Right (Left (Text.pack (sessionErrorMessage failure))))
-                        Right (initial :: ProjectPermit scope childPlanId) -> do
-                            fence <- establishInitialFence protected initial 1
-                            case fence of
-                                Left failure -> pure (Right (Left (Text.pack (sessionErrorMessage failure))))
-                                Right observed -> do
-                                    started <- openOperationSession protected (rootAuthorityEpoch root) digest (rootedOperationSessionName token (fenceEpochWord observed)) initial
-                                    pure
-                                        ( Right
-                                            ( case started of
-                                                Left failure -> Left (Text.pack (sessionErrorMessage failure))
-                                                Right (operationSession, afterOpen) -> Right (operationSession, observed, afterOpen)
-                                            )
+    open plan token =
+        openPhysicalFrameJournal root store (stablePlanSnapshotDigest (renderSnapshot plan)) token use
+
+-- | Attach a journal to the exact physical plan selected by the recovered
+-- frame's own opening, under the live Destroy broker and protected store.
+withRecoveredRootedFrameJournalKernel ::
+    RecursiveHandoffRuntime scope brokerGeneration verb ->
+    RootInvocationAuthority scope brokerGeneration verb ->
+    RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
+    RecoveredFrameJournalSelection scope rootPlanId brokerGeneration catalogId frame sessionId ->
+    ProtectedStore ->
+    ( forall childPlanId.
+      OperationSession scope childPlanId ->
+      FenceEpoch scope childPlanId ->
+      ProjectPermit scope childPlanId ->
+      IO (Either Text ())
+    ) -> IO (Either Text ())
+withRecoveredRootedFrameJournalKernel runtime root session selected store use =
+    withRootedFrameSessionKernel session $ \attached verbName _lineage catalog frame path token _stage _ordinal _predecessor ->
+        withRecoveredFrameJournalSelectionKernel selected $ \plan selectedStore selectedCatalog selectedFrame expectedToken ->
+            withRecursiveHandoffRuntimeKernel runtime $ \atRoot project _tag runtimeStore generation runtimeVerb _keyDigest current ->
+                let expectedVerb = projectVerbName (rootAuthorityVerb root)
+                 in if attached && atRoot && isNothing current
+                    && (catalog, frame, path, token) == (selectedCatalog, selectedFrame, [selectedFrame], expectedToken)
+                    && (runtimeStore, project, generation, runtimeVerb, verbName) == (selectedStore, rootAuthorityProjectName root, brokerEpochWord (rootAuthorityEpoch root), expectedVerb, expectedVerb)
+                    && expectedVerb `elem` ["down", "destroy"]
+                    && selectedStore == protectedStoreIdentityText (protectedStoreIdentity store)
+                    && selectedStore == rootAuthorityStoreIdentity root
+                    then openPhysicalFrameJournal root store plan token use
+                    else pure (Left (nodeFailure "the recovery journal names another admitted frame or broker"))
+
+openPhysicalFrameJournal ::
+    forall scope brokerGeneration verb.
+    RootInvocationAuthority scope brokerGeneration verb ->
+    ProtectedStore -> Text -> Text ->
+    ( forall childPlanId.
+      OperationSession scope childPlanId ->
+      FenceEpoch scope childPlanId ->
+      ProjectPermit scope childPlanId ->
+      IO (Either Text ())
+    ) -> IO (Either Text ())
+openPhysicalFrameJournal root store digest token use = do
+    entered <- withProtectedEntry store $ \protected -> do
+        live <- validateAllocatedBrokerEpochKernel protected (rootAuthorityEpoch root)
+        case live of
+            Left failure -> pure (Right (Left (Text.pack (show failure))))
+            Right () -> do
+                opened <- openProjectJournal protected digest
+                case opened of
+                    Left failure -> pure (Right (Left (Text.pack (sessionErrorMessage failure))))
+                    Right (initial :: ProjectPermit scope ()) -> do
+                        fence <- establishInitialFence protected initial 1
+                        case fence of
+                            Left failure -> pure (Right (Left (Text.pack (sessionErrorMessage failure))))
+                            Right observed -> do
+                                started <- openOperationSession protected (rootAuthorityEpoch root) digest (rootedOperationSessionName token (fenceEpochWord observed)) initial
+                                pure
+                                    ( Right
+                                        ( case started of
+                                            Left failure -> Left (Text.pack (sessionErrorMessage failure))
+                                            Right (operationSession, afterOpen) -> Right (operationSession, observed, afterOpen)
                                         )
-        case entered of
-            Left failure -> pure (Left (nodeFailure (Text.pack (show failure))))
-            Right (Left failure) -> pure (Left (nodeFailure failure))
-            Right (Right (operationSession, fence, permit)) -> use operationSession fence permit
+                                    )
+    case entered of
+        Left failure -> pure (Left (nodeFailure (Text.pack (show failure))))
+        Right (Left failure) -> pure (Left (nodeFailure failure))
+        Right (Right (operationSession, fence, permit)) -> use operationSession fence permit
 
 -- | Mint a forward grant only from the retained journal's exact unknown gates.
 withJournalPreparedRootedNodeGrantKernel ::
@@ -534,8 +576,8 @@ withSettledRootedNodeKernel runtime session store node request signedSettled bef
                             Nothing -> pure (Left (nodeFailure "the frame has no attached settlement identity"))
                             Just scopedToken -> case (rootedSettlementKeyKernel lineage catalogIdentity frame token node ordinal, rootedSettlementKeyKernel lineage catalogIdentity frame scopedToken node ordinal) of
                                 (Right legacyKey, Right scopedKey) -> do
-                                    let row name = renderSettledRow lineage catalogIdentity frame name node ordinal observation
-                                    selected <- selectRootedSettlementAddressKernel store legacyKey (row token) scopedKey (row scopedToken)
+                                    let row name = rootedSettlementHeaderKernel lineage catalogIdentity frame name node ordinal <> frameWire observation
+                                    selected <- selectRootedSettlementAddressKernel store session legacyKey (row token) scopedKey (row scopedToken)
                                     case selected of
                                         Left failure -> pure (Left (nodeFailure failure))
                                         Right (key, settled) -> do
@@ -602,29 +644,6 @@ withSettledRootedNodeKernel runtime session store node request signedSettled bef
         Left (nodeFailure "only a SettleNode or DescendResult request settles a rooted node")
     outsideSettlementFamily =
         Left (nodeFailure "only a paired Settled response settles a rooted node")
-
-    renderSettledRow lineage catalogIdentity frame token settledNode ordinal observation =
-        ByteString.concat
-            [ framedText rootedSettlementDomain
-            , framedWord 1
-            , framedText "settled"
-            , framedText lineage
-            , framedText catalogIdentity
-            , framedText frame
-            , framedText token
-            , framedText settledNode
-            , framedWord ordinal
-            , frameWire observation
-            ]
-
-rootedSettlementDomain :: Text
-rootedSettlementDomain = "hostbootstrap/rooted-node-settlement"
-
-framedText :: Text -> ByteString
-framedText = frameWire . TextEncoding.encodeUtf8
-
-framedWord :: Word64 -> ByteString
-framedWord = frameWire . LazyByteString.toStrict . Builder.toLazyByteString . Builder.word64BE
 
 require :: Text -> Bool -> Either Text ()
 require _ True = Right ()

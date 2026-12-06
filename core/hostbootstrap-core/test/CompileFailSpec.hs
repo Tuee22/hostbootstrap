@@ -445,7 +445,7 @@ compileFailCases rejectsWith =
         )
     , rejectsWith
         "OpenImmediateTargetProjection.hs"
-        (("Module 'HostBootstrap.ProjectPlan' does not export 'withImmediateTargetKernel'") :| [])
+        (("Module 'HostBootstrap.ProjectPlan' does not export 'withImmediateTargetAtKernel'") :| [])
     , rejectsWith
         "OpenRootedPlanCatalog.hs"
         ( ("Module 'HostBootstrap.Lifecycle.Session' does not export 'RootedPlanCatalog'")
@@ -1360,9 +1360,13 @@ compileFailCases rejectsWith =
         "ConstructRawHostEndpoint.hs"
         ("Module 'HostBootstrap.Network' does not export 'mkEndpoint'" :| [])
     , rejectsWith
+        "RelabelVmExposureAsHost.hs"
+        ("Couldn't match type 'VmLocal' with 'HostLocal'" :| [])
+    , rejectsWith
         "CoerceResolvedExposureRoles.hs"
         ( ("Couldn't match type 'ResolvedScopeA' with 'ResolvedScopeB' arising from a use of 'coerce'")
-            :| [ "Couldn't match type 'ResolvedPlanA' with 'ResolvedPlanB' arising from a use of 'coerce'"
+            :| [ "Couldn't match type 'VmLocal' with 'HostLocal' arising from a use of 'coerce'"
+               , "Couldn't match type 'ResolvedPlanA' with 'ResolvedPlanB' arising from a use of 'coerce'"
                , "Couldn't match type 'ResolvedClusterA' with 'ResolvedClusterB' arising from a use of 'coerce'"
                , "Couldn't match type 'ResolvedServiceA' with 'ResolvedServiceB' arising from a use of 'coerce'"
                , "Couldn't match type 'PreparedScopeA' with 'PreparedScopeB' arising from a use of 'coerce'"
@@ -1428,6 +1432,10 @@ compileFailCases rejectsWith =
     , rejectsWith
         "ForgeRecoveredProjectFrame.hs"
         (("Illegal term-level use of the type constructor 'RecoveredProjectFrame'") :| [])
+    , rejectsWith
+        "ForgeRecoveredReleaseAuthority.hs"
+        ("Illegal term-level use of the type constructor 'RecoveredResourceExecutor'" :|
+            ["Illegal term-level use of the type constructor 'RecoveredResourceRelease'"])
     , rejectsWith
         "ResourceRecordTombstoneAsReceipt.hs"
         (("Couldn't match expected type 'OwnershipReceipt scope planId id resource' with actual type '()'") :| [])
@@ -2403,6 +2411,9 @@ compileFailCases rejectsWith =
     , rejectsWith
         "CoerceCurrentBrokerAdmissionBroker.hs"
         ("Couldn't match type 'Broker' with 'BrokerAlias' arising from a use of 'coerce'" :| [])
+    , rejectsWith
+        "EscapeVerifiedSessionManifestEntry.hs"
+        ("Couldn't match type 'session1' with 'session'" :| [])
     , rejectsWith
         "CoerceSessionManifestPlan.hs"
         ("Couldn't match type 'Plan' with 'PlanAlias' arising from a use of 'coerce'" :| [])
@@ -3592,6 +3603,7 @@ shareDescriptorRuntimeControl getCompiler =
                         , "            node{Internal.executionNodeDependencies = []}"
                         , "            (fmap (filter ((/= \"core:deploy-vm\") . fst)) (Internal.planExecutionPackageResourceDependencies package))"
                         , "            (fmap (filter (\\(key, _, _) -> key /= \"core:deploy-vm\")) (Internal.planExecutionPackageResourceMembers package))"
+                        , "            (Internal.planExecutionPackageFrameContext package)"
                         , ""
                         , "main :: IO ()"
                         , "main = do"
@@ -3845,6 +3857,7 @@ compileProviderOriginProgram context directory executable = do
                 , "            node"
                 , "            (fmap (filter (hasDependency . fst)) (Execution.planExecutionPackageResourceDependencies package))"
                 , "            (fmap (filter (\\(key, _, _) -> hasMember key)) (Execution.planExecutionPackageResourceMembers package))"
+                , "            (Execution.planExecutionPackageFrameContext package)"
                 , "    in Execution.mintStepExecution (Execution.stepExecutionHostConfig execution) changed"
                 , "        (Execution.stepExecutionRuntime execution)"
                 , ""

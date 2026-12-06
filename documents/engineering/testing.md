@@ -355,6 +355,20 @@ The recovery-interruption probes close sibling readiness files before renaming t
 `RecoveryInterruptionSpec` brackets producer termination and reaping around readiness checks, so a
 failed assertion or timeout also cleans up the child. Successful cases still kill a real process and
 open the same protected store in a successor to check its exact convergence or refusal.
+The Linux process fixture kills after either a child or local release checkpoint and after either resource
+CAS. The successor checks the exact released records and requires one native removal per resource. The
+public Destroy case also interrupts after the closed lease is written and before mode release, then verifies
+that retry completes the recorded transaction and permits a fresh Up.
+The Closing probe remains inside its protected entry until the producer is terminated. A separate Linux
+fixture kills the real Harness close immediately after publishing its applying descriptor, after the
+journal target, and after the invocation target. Each successor completes the same epoch, refuses an
+ordinary journal permit, and preserves the resulting bytes and versions on retry.
+
+The recursive Harness process case publishes readiness after acquisition, then kills the owning process.
+The successor uses the public test command and checks that recovery removes its recorded child Docker
+resource before deleting the root Incus provider. It verifies closure of the exact abandoned lease.
+The foreign-child case checks that recovery preserves the bound lease, native inventory, and parent
+provider while retaining the child's unresolved operation for recovery.
 
 The suite's liveness probe returns 0 for acquisition, 3 for a live peer and 4 for a typed refusal.
 Authority cases exercise a live peer before/after release, invalid names before filesystem effects,
@@ -497,8 +511,9 @@ then drives real duplex channels through compiled local clients. On a POSIX gate
 root/VM/container protocol locally. Where the POSIX row is unavailable, the same process cases assert the
 row's refusal and the native receiver's rejection of a guest snapshot with a different canonical root.
 `CoverageManifest` counts every case, including the Down-to-Destroy continuation and fresh Up rearm,
-and reports which outcomes are refusals. These are local
-protocol tests; live provider and container execution has its separate substrate gate.
+and reports which outcomes are refusals. The sibling VM case drives public Up and Destroy and checks
+declaration order, reverse sibling order, and child-before-parent settlement. Live provider and container
+execution has its separate substrate gate.
 
 The [host-providers-and-self-reference-lift
 phase](../../DEVELOPMENT_PLAN/phase-15-host-providers-and-the-lift.md) records the separate native

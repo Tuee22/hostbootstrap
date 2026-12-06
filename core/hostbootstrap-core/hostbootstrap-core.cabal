@@ -890,6 +890,7 @@ test-suite hostbootstrap-core-test
         , HostBootstrap.Lifecycle.RootedPlan.Testing as TestCatalogFixtures
         , HostBootstrap.ProjectPlan.Handoff.Internal as TestForwardHandoff
         , HostBootstrap.ProjectPlan.Construct.Internal as TestFinalizedSpec
+        , HostBootstrap.Config.Schema.Internal as TestConfigSchema
         , HostBootstrap.Teardown as TestTeardown
         , HostBootstrap.Teardown.Internal as TestTeardownInternal
         )

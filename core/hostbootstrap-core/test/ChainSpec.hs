@@ -2200,7 +2200,7 @@ sourceShapeCases =
             signatures =
                 [ "renderChain :: ProjectPlan scope specDigest planId configId cfg -> String"
                 , "nextFrameAfter :: DerivedTopology scope planId -> Text -> Maybe (Text, LiftContext)"
-                , "runChainFromFrameWithDescentFailure :: forall scope specDigest planId configId cfg frame brokerGeneration. HostConfig -> SelfRef -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg -> CommandAuthority scope planId frame brokerGeneration VerbUp ExecutePhase -> LifecycleCursor scope planId frame brokerGeneration VerbUp ExecutePhase -> (ResourceCarrier scope planId -> Text -> Text -> LiftContext -> IO (Either String ())) -> IO (Either (String, [Text], [Text]) ())"
+                , "runChainFromFrameWithDescentFailure :: forall scope specDigest planId configId cfg frame brokerGeneration. ProjectCfg cfg => HostConfig -> SelfRef -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg -> CommandAuthority scope planId frame brokerGeneration VerbUp ExecutePhase -> LifecycleCursor scope planId frame brokerGeneration VerbUp ExecutePhase -> (ResourceCarrier scope planId -> Text -> Text -> LiftContext -> IO (Either String ())) -> IO (Either (String, [Text], [Text]) ())"
                 ]
         mapM_
             ( \signature ->
@@ -2216,7 +2216,7 @@ sourceShapeCases =
                 , "stepExecutionFor plan cfg runtime planned"
                 , "preflightDeclaredPlannedStepKernel planned cfg"
                 , "runPlannedStep planned execution"
-                , "nextFrameAfter derivedTopology current"
+                , "topologyDescentEdges derivedTopology, parent == current"
                 , "validateCurrentFrameEntry"
                 , "lifecycleCursorMatchesCommandAuthority authority cursor"
                 , "validateCurrentLifecycleCursor protected cursor"

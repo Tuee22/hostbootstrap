@@ -1981,6 +1981,55 @@ tests =
                                 Left _ -> pure ()
                                 Right _ -> assertFailure "a replaced Incus provider passed the root recheck"
                             FakeProvider.recordedProviderMutations directory >>= (@?= mutations)
+        , testCase "a recovered Incus deletion checks the exact native origin and is idempotent" $
+            withSystemTempDirectory "recovered-incus-delete" $ \directory -> do
+                let state = directory </> "state"
+                    name = "hb-recovery"
+                    image = "images:ubuntu/24.04"
+                    prefix = "hb-"
+                    frame = StepFrame "host" "Host"
+                    operation = "core:deploy-vm"
+                    description = IncusProviderProbe name image prefix state 2 "2GiB" "12GiB"
+                    step = declaresProviderProbe description (deployVMStep "provider" frame (const (pure StepChanged)))
+                    sized value = Text.pack (show (Text.length value)) <> ":" <> value
+                    semantic = Text.concat (map sized ["hostbootstrap/provider-backend/incus/v1", name, image, Text.pack state, "2", "2GiB", "12GiB"])
+                executable <- getExecutablePath
+                incus <- expectRight (mkAbsExe executable)
+                let host = HostConfig (Substrate LinuxCpu Amd64) (Map.singleton Incus incus)
+                _ <- FakeProvider.newProviderFixture directory "backend" FakeProvider.ProviderAnswers
+                FakeProvider.withFakeProviderClient directory $
+                    withFoundation $ \_codec profile root config ->
+                        withAdmittedProjectPlan profile root config (expectStepPlan [step]) $ \plan -> do
+                            let snapshot = Fixture.canonicalSnapshotFromProjectPlan plan
+                                digest = stablePlanSnapshotDigest (renderSnapshot plan)
+                                owner = Text.concat (map sized ["hostbootstrap/provider-origin/v2", digest, operation, "1", semantic])
+                                owned = ProviderOwnership.OwnedProviderInstance (Text.unpack name) (Text.unpack image) (Text.unpack prefix) (ProviderSizing 2 "2GiB" "12GiB") owner
+                                gate =
+                                    PreparedCodec.mintRoutedPreparedGate
+                                        (PreparedCodec.GatePlanDigest digest)
+                                        (PreparedCodec.GateOperationKey operation)
+                                        (PreparedCodec.GateSession "recovered-incus-session")
+                                        (PreparedCodec.GateSupersessionGeneration 4)
+                                        (PreparedCodec.GateFence 1)
+                                        (PreparedCodec.GateAttempt 1)
+                                        (PreparedCodec.GateJournalVersion 1)
+                                bundle generation = ByteString.concat (map frameWire
+                                    ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 digest,
+                                     "host", TextEncoding.encodeUtf8 operation, generation, TextEncoding.encodeUtf8 operation,
+                                     "1", "running", "fixture", "owned"])
+                                remove = ProviderBackend.runRecoveredProviderDelete host snapshot "host" gate
+                            nativeStore <- expectRight =<< openProtectedStore state
+                            nativeKey <- expectRight (ProviderOwnership.ownedInstanceRecordKey owned)
+                            _ <- expectRight =<< expectRight =<< withProtectedEntry nativeStore (\session -> Right <$> ProviderOwnership.provisionOwnedInstance host session nativeKey owned)
+                            before <- expectRight =<< withProtectedEntry nativeStore (\session -> readProtectedRecord session nativeKey)
+                            forbidden <- remove (bundle "2")
+                            assertBool "a foreign generation was accepted" (either (const True) (const False) forbidden)
+                            (expectRight =<< withProtectedEntry nativeStore (\session -> readProtectedRecord session nativeKey)) >>= (@?= before)
+                            FakeProvider.recordedProviderMutations directory >>= (@?= ["launch"])
+                            remove (bundle "1") >>= (@?= Right ())
+                            remove (bundle "1") >>= (@?= Right ())
+                            (expectRight =<< withProtectedEntry nativeStore (\session -> readProtectedRecord session nativeKey)) >>= (@?= Nothing)
+                            FakeProvider.recordedProviderMutations directory >>= (@?= ["launch", "stop", "delete"])
         , testCase "rooted Lima provider observation refuses stopped and replaced guests without mutation" $
             withSystemTempDirectory "root-lima-observation" $ \directory -> do
                 let name = "hostbootstrap-provider-test"
@@ -4252,10 +4301,13 @@ sourceBoundaryTests =
                             , "HostBootstrap.ProjectPlan.Snapshot"
                             , "HostBootstrap.Authority.ProjectPlan"
                             , "HostBootstrap.Chain"
+                            , "HostBootstrap.Cluster.Backend"
                             , "HostBootstrap.Cluster.Budget"
+                            , "HostBootstrap.Cluster.Reconcile"
                             , "HostBootstrap.Cluster.Workload.Binding"
                             , "HostBootstrap.Cluster.Workload"
                             , "HostBootstrap.Command.Child"
+                            , "HostBootstrap.Command.Child.Reverse"
                             , "HostBootstrap.Command.LifecycleEntry"
                             , "HostBootstrap.Lifecycle.Context"
                             , "HostBootstrap.Lifecycle.Mode"
@@ -4271,6 +4323,11 @@ sourceBoundaryTests =
                             , "HostBootstrap.Teardown.Internal"
                             ]
                 importers @?= allowed
+                case lookup "HostBootstrap.Cluster.Reconcile" importerSources of
+                    Nothing -> assertFailure "the cluster cordon no longer reads its admitted configuration"
+                    Just source ->
+                        SourceGuard.moduleImportTokens "HostBootstrap.Lifecycle.Plan" source
+                            @?= Just ["projectPlanValidatedConfigKernel"]
                 case lookup "HostBootstrap.Lifecycle.ResourceRecord" importerSources of
                     Nothing -> assertFailure "the resource-record verifier no longer takes the bound plan witness"
                     Just source ->
@@ -4980,8 +5037,9 @@ sourceBoundaryTests =
                                 , "withPlannedForwardHandoffKernel"
                                 ]
                             ]
-                filter (/= ",") projectionExports @?= ["withImmediateTargetKernel"]
+                filter (/= ",") projectionExports @?= ["withImmediateTargetAtKernel"]
                 modulesExporting "withImmediateTargetKernel" publicExports @?= []
+                modulesExporting "withImmediateTargetAtKernel" publicExports @?= []
                 length
                     (filter (== "HostBootstrap.ProjectPlan.Projection.Internal") privateModules)
                     @?= 1
@@ -4995,11 +5053,8 @@ sourceBoundaryTests =
                     @?= [ "HostBootstrap.Command.Child"
                         , "HostBootstrap.Lifecycle.RootedPlan"
                         ]
-                users "withImmediateTargetKernel"
-                    @?= [ "HostBootstrap.Command.Child"
-                        , "HostBootstrap.Lifecycle.RootedPlan"
-                        , "HostBootstrap.ProjectPlan.Projection.Internal"
-                        ]
+                users "withImmediateTargetKernel" @?= []
+                users "withImmediateTargetAtKernel" @?= ["HostBootstrap.Command.Child", "HostBootstrap.Lifecycle.RootedPlan", "HostBootstrap.ProjectPlan.Projection.Internal"]
                 users "withProjectedProjectPlanKernel"
                     @?= [ "HostBootstrap.Lifecycle.Plan"
                         , "HostBootstrap.ProjectPlan.Projection.Internal"
@@ -5047,7 +5102,7 @@ sourceBoundaryTests =
                     ]
                 assertContains
                     "the shared kernel takes only VLC-free parent evidence and one admitted context"
-                    "withImmediateTargetKernel :: (ProjectCfg cfg) => FinalizedProjectSpec scope specDigest cfg -> ProjectPlan scope specDigest parentPlanId parentConfigId cfg -> CurrentFrame scope parentPlanId parentFrame -> Context.BinaryContext -> ( forall childPlanDigest childPlanId childConfigId childFrame. ProjectPlan scope specDigest childPlanId childConfigId cfg -> PlanDigestBinding scope specDigest childPlanDigest childPlanId -> CurrentFrame scope childPlanId childFrame -> Context.BinaryContext -> Text -> Text -> LiftContext -> LiftContext -> ByteString -> Text -> Text -> HandoffBindingInput -> IO (Either Text ()) ) -> IO (Either Text ())"
+                    "withImmediateTargetAtKernel :: (ProjectCfg cfg) => Maybe ChildFrameId -> FinalizedProjectSpec scope specDigest cfg -> ProjectPlan scope specDigest parentPlanId parentConfigId cfg -> CurrentFrame scope parentPlanId parentFrame -> Context.BinaryContext -> ( forall childPlanDigest childPlanId childConfigId childFrame. ProjectPlan scope specDigest childPlanId childConfigId cfg -> PlanDigestBinding scope specDigest childPlanDigest childPlanId -> CurrentFrame scope childPlanId childFrame -> Context.BinaryContext -> Text -> Text -> LiftContext -> LiftContext -> ByteString -> Text -> Text -> HandoffBindingInput -> IO (Either Text ()) ) -> IO (Either Text ())"
                     projection
                 assertFragmentsInOrder
                     "frame, admitted-config, topology, and placement joins precede edge selection"
@@ -5057,6 +5112,7 @@ sourceBoundaryTests =
                     , "Context.contextPlacement parentContext"
                     , "topologyDescentEdgesKernel (topologyKernel parent)"
                     , "edgeParent == parentFrameId"
+                    , "maybe True (== ChildFrameId child) requested"
                     , "[(child, rawRoute)] | [_] <- liftLayers rawRoute ->"
                     , "withFinalizedForwardChildProjectionKernel finalized parentConfig (ParentFrameId parentFrameId) (ChildFrameId child) rawRoute"
                     , "admitProjection placement child rawRoute"
@@ -5095,14 +5151,14 @@ sourceBoundaryTests =
                     ]
                     plan
                 assertFragmentsInOrder
-                    "ancestry comparison deliberately takes only the child prefix"
+                    "ancestry comparison selects only the admitted child path"
                     [ "contextIds = map Context.topologyFrameId (Context.topologyFrames childContext)"
-                    , "parentFrames = take (length contextIds)"
-                    , "targetFrames = take (length contextIds)"
-                    , "parentEdges = take (length contextEdges)"
-                    , "targetEdges = take (length contextEdges)"
-                    , "parentDescents = take (length contextEdges)"
-                    , "targetDescents = take (length contextEdges)"
+                    , "parentFrames = filter ((`elem` contextIds) . fst)"
+                    , "targetFrames = filter ((`elem` contextIds) . fst)"
+                    , "parentEdges = filter ((`elem` contextIds) . snd)"
+                    , "targetEdges = filter ((`elem` contextIds) . snd)"
+                    , "parentDescents = filter ((`elem` contextIds) . snd . edgePair)"
+                    , "targetDescents = filter ((`elem` contextIds) . snd . edgePair)"
                     ]
                     projection
                 assertFragmentsInOrder
@@ -5182,7 +5238,7 @@ sourceBoundaryTests =
                     , "System.Process"
                     ]
                 sha256Text projectionBytes
-                    @?= "3bbfe8c9a3d45f74dff7f4be6bcad90c8dd0a8886dad298759971dda5c5be4ca"
+                    @?= "2bae9034f720042ec3e3f8af8b36c99f536d30a4641914054e8d4487ab34ef6a"
                 assertBool
                     "the immediate-target projection crossed the 400-line split boundary"
                     (significantHaskellLineCount projectionSource < 400)
@@ -5290,6 +5346,7 @@ sourceBoundaryTests =
                         , ".."
                         , ")"
                         , "withRootedPlanCatalogKernel"
+                        , "withRootedPlanCatalogForAcquisitionKernel"
                         , "withRootedPlanCatalogRootKernel"
                         , "withRootedPlanCatalogEntriesKernel"
                         , "withRootedPlanCatalogEntriesContinuationKernel"
@@ -5297,12 +5354,20 @@ sourceBoundaryTests =
                         , "rootedPlanCatalogChildRoutesKernel"
                         , "rootedPlanCatalogRecordIdentityKernel"
                         , "rootedPlanCatalogManifestKernel"
+                        , "rootedPlanCatalogRecoverySnapshotsKernel"
+                        , "RecordedRootedChildSnapshot"
+                        , "recordedRootedChildSnapshotKeyKernel"
+                        , "recordedRootedChildSnapshotsKernel"
+                        , "verifyRecordedRootedChildSnapshotKernel"
                         , "rootedPlanCatalogManifestMatchesKernel"
+                        , "recordedRootedPlanCatalogFramesKernel"
+                        , "rebaseRecordedRootedPlanCatalogKernel"
                         ]
                 mapM_
                     (\name -> modulesExporting name publicExports @?= [])
                     [ "RootedPlanCatalog"
                     , "withRootedPlanCatalogKernel"
+                    , "withRootedPlanCatalogForAcquisitionKernel"
                     , "withRootedPlanCatalogRootKernel"
                     , "withRootedPlanCatalogEntriesKernel"
                     , "withRootedPlanCatalogEntriesContinuationKernel"
@@ -5311,7 +5376,13 @@ sourceBoundaryTests =
                     , "rootedPlanCatalogChildRoutesKernel"
                     , "rootedPlanCatalogRecordIdentityKernel"
                     , "rootedPlanCatalogManifestKernel"
+                    , "rootedPlanCatalogRecoverySnapshotsKernel"
+                    , "RecordedRootedChildSnapshot"
+                    , "recordedRootedChildSnapshotKeyKernel"
+                    , "recordedRootedChildSnapshotsKernel"
+                    , "verifyRecordedRootedChildSnapshotKernel"
                     , "rootedPlanCatalogManifestMatchesKernel"
+                    , "recordedRootedPlanCatalogFramesKernel"
                     ]
                 length
                     (filter (== "HostBootstrap.Lifecycle.RootedPlan") privateModules)
@@ -5326,6 +5397,7 @@ sourceBoundaryTests =
                     @?= [ "HostBootstrap.Authority.FailedUp.Internal"
                         , "HostBootstrap.Command.LifecycleEntry"
                         , "HostBootstrap.Handoff.TerminalReport"
+                        , "HostBootstrap.Lifecycle.Mode"
                         , "HostBootstrap.Lifecycle.Rooted"
                         , "HostBootstrap.Lifecycle.Rooted.Node"
                         , "HostBootstrap.Lifecycle.RootedPlan.Testing"
@@ -5334,20 +5406,17 @@ sourceBoundaryTests =
                         ]
                 sort (SourceGuard.haskellImports catalogSource)
                     @?= sort
-                        [ "Data.Bits"
-                        , "Data.ByteString"
-                        , "Data.ByteString"
+                        [ "Data.ByteString"
                         , "Data.List.NonEmpty"
                         , "Data.Text"
                         , "Data.Text"
-                        , "Data.Text.Encoding"
-                        , "Data.Word"
                         , "HostBootstrap.Authority.Kernel"
                         , "HostBootstrap.Config.Class"
                         , "HostBootstrap.Context"
                         , "HostBootstrap.Lifecycle.Context.Internal"
                         , "HostBootstrap.Lifecycle.Plan"
                         , "HostBootstrap.Lifecycle.RootedPlan.Internal"
+                        , "HostBootstrap.Lifecycle.Session"
                         , "HostBootstrap.Lift.Context"
                         , "HostBootstrap.ProjectPlan.Construct.Internal"
                         , "HostBootstrap.ProjectPlan.Frame"
@@ -5355,7 +5424,9 @@ sourceBoundaryTests =
                         , "HostBootstrap.Step"
                         ]
                 SourceGuard.countHaskellTokenSequence ["data", "RootedPlanCatalog"] representationSource @?= 1
-                SourceGuard.countHaskellIdentifier "data" representationSource @?= 1
+                SourceGuard.countHaskellTokenSequence ["data", "RecordedRootedChildSnapshot"] representationSource @?= 1
+                SourceGuard.countHaskellTokenSequence ["data", "RecordedChildCatalogEntry"] representationSource @?= 1
+                SourceGuard.countHaskellIdentifier "data" representationSource @?= 3
                 -- The shared frame identities and the catalog's four edge values remain distinct roles.
                 SourceGuard.countHaskellIdentifier "newtype" frameRoleSource @?= 2
                 forM_ ["ParentFrameId", "ChildFrameId"] $ \role ->
@@ -5384,30 +5455,35 @@ sourceBoundaryTests =
                     , "brokerEpochWord (rootAuthorityEpoch authority) /= projectPlanProfileEpochKernel rootPlan"
                     , "root invocation authority names another broker epoch"
                     , "descendRootedPlanCatalogKernel finalized"
-                    , "RootedPlanCatalogRoot finalized authority rootPlan rootCurrent lifecycle"
+                    , "RootedPlanCatalogRoot finalized authority rootPlan rootCurrent lifecycle migrated"
                     , "rootId = currentFrameId rootCurrent"
                     ]
                     catalog
                 assertFragmentsInOrder
                     "descent is topology-terminated, depth-bounded, and driven only by the shared kernel"
-                    [ "case topologyDescentFromKernel (topologyKernel plan) frameName of"
-                    , "Nothing -> use catalog"
+                    [ "collect catalog children"
+                    , "frameName = currentFrameId current"
+                    , "ChildFrameId child"
+                    , "topologyDescentEdgesKernel (topologyKernel plan)"
+                    , "parent == frameName"
+                    , "collect accumulated [] = use accumulated"
+                    , "collect accumulated (child : remaining)"
                     , "budget <= 0"
                     , "the recursive catalog exceeds the root topology depth"
-                    , "withImmediateTargetKernel finalized plan current context extend"
-                    , "frameName = currentFrameId current"
-                    , "extend targetPlan binding targetCurrent childContext parentFrame childFrame raw route payload configDigest payloadDigest _input"
-                    , "descendRootedPlanCatalogKernel finalized (budget - 1) ( RootedPlanCatalogDescent catalog targetPlan binding targetCurrent (ParentFrameId parentFrame) (ChildFrameId childFrame) (RawLiftRoute raw) (StrippedLiftRoute route) payload (ConfigDigest configDigest) (PayloadDigest payloadDigest) (projectedNodeKeys plan parentFrame) ) targetPlan targetCurrent childContext use"
+                    , "withImmediateTargetAtKernel (Just child) finalized plan current context"
+                    , "descendRootedPlanCatalogKernel finalized (budget - 1)"
+                    , "projectedNodeKeys plan parentFrame childFrame"
+                    , "collect advanced remaining"
                     ]
                     catalog
                 assertContains
                     "projected node keys come only from the parent plan's own indexed steps"
-                    "projectedNodeKeys plan frameName = concat [ plannedStepProjectedOperationKeysKernel step | step <- NonEmpty.toList (forwardKernel plan) , plannedStepFrameIdKernel step == frameName ]"
+                    "projectedNodeKeys plan frameName childFrame = concat [ plannedStepProjectedOperationKeysKernel step | step <- NonEmpty.toList (forwardKernel plan) , plannedStepFrameIdKernel step == frameName , oneChild || childFrame `elem` map (Text.pack . fst) (stepPlanDescentTargets graph (plannedStepStepKernel step)) ]"
                     catalog
                 assertContains
                     "entries are folded in canonical root-first order"
-                    "withRootedPlanCatalogEntriesKernel catalog use = collect catalog [] where collect (RootedPlanCatalogRoot _ _ _ _ _) collected = collected"
-                    catalog
+                    "withRootedPlanCatalogEntriesKernel catalog use = collect catalog [] where collect (RootedPlanCatalogRoot _ _ _ _ _ _) collected = collected"
+                    representation
                 assertContains
                     "the edge fold discloses the parent level only as its own frame identity"
                     "withRootedPlanCatalogEdgeKernel :: RootedPlanCatalog scope rootPlanId brokerGeneration catalogId -> ParentFrameId -> ChildFrameId -> ( forall parentPlanId parentFrame specDigest childPlanDigest childPlanId childConfigId childFrame cfg. (ProjectCfg cfg) => CurrentFrame scope parentPlanId parentFrame -> ProjectPlan scope specDigest childPlanId childConfigId cfg -> PlanDigestBinding scope specDigest childPlanDigest childPlanId -> CurrentFrame scope childPlanId childFrame -> RawLiftRoute -> StrippedLiftRoute -> ByteString -> ConfigDigest -> PayloadDigest -> [OperationKey] -> result ) -> Either Text result"
@@ -5420,20 +5496,20 @@ sourceBoundaryTests =
                     , "_ -> refusal \"more than one admitted descent edge names the requested child frame\""
                     , "child /= requestedChild = collect ancestors collected"
                     , "parent /= requestedParent = refusal \"the admitted edge names another parent frame\""
-                    , "withRootedPlanCatalogFrameKernel ancestors joinParent"
+                    , "withRootedPlanCatalogFrameKernel ancestors parentName joinParent"
                     , "currentFrameId parentCurrent /= parentName"
-                    , "topologyDescentFromKernel (topologyKernel parentPlan) parentName /= Just (childName, rawContext)"
-                    , "projectedNodeKeys parentPlan parentName /= keys"
+                    , "(parentName, childName, rawContext) `notElem` topologyDescentEdgesKernel (topologyKernel parentPlan)"
+                    , "projectedNodeKeys parentPlan parentName childName /= keys"
                     , "use parentCurrent plan binding current raw route payload configDigest payloadDigest keys"
                     ]
                     catalog
                 assertContains
                     "each catalog level stands on its own retained plan and current frame"
-                    "RootedPlanCatalogRoot _ _ plan current _ -> use plan current RootedPlanCatalogDescent _ plan _ current _ _ _ _ _ _ _ _ -> use plan current"
+                    "RootedPlanCatalogRoot _ _ plan current _ _ | currentFrameId current == wanted -> use plan current | otherwise -> refusal"
                     catalog
                 assertContains
                     "the durable record identity carries only the root plan's own lineage"
-                    "\"catalog/\" <> projectPlanProfileProjectNameKernel plan <> \"/\" <> projectPlanProfileNameKernel plan <> \"/\" <> Text.pack (show (projectPlanProfileEpochKernel plan))"
+                    "let coordinates = projectPlanProfileProjectNameKernel plan <> \"/\" <> projectPlanProfileNameKernel plan <> \"/\" <> Text.pack (show (projectPlanProfileEpochKernel plan)) in case migrated of Nothing -> \"catalog/\" <> coordinates Just digest -> \"catalog-migration/\" <> coordinates <> \"/\" <> digest"
                     catalog
                 assertFragmentsInOrder
                     "the manifest is bounded, length-framed, counted, and root-first"
@@ -5451,26 +5527,26 @@ sourceBoundaryTests =
                     , "manifestText (planDigestBindingDigestKernel binding)"
                     , "manifestWord (fromIntegral (length keys))"
                     ]
-                    catalog
+                    representation
                 assertContains
                     "readback is strict equality over the complete canonical bytes"
                     "Right expected | expected == observed -> Right () | otherwise -> refusal \"the durable recursive catalog manifest differs from the admitted catalog\""
-                    catalog
+                    representation
                 assertContains
                     "every variable-width manifest value is length-framed"
                     "manifestFrame value = manifestWord (fromIntegral (ByteString.length value)) <> value"
-                    catalog
+                    representation
                 assertBool
                     "the manifest renders a raw configuration payload"
                     (not ("manifestFrame payload" `isInfixOf` catalog))
                 assertContains
                     "the admitted-edge ceiling is fixed"
                     "rootedPlanCatalogEntryCeiling = 64"
-                    catalog
+                    representation
                 assertContains
                     "the manifest byte ceiling is fixed"
                     "rootedPlanCatalogManifestCeiling = 65536"
-                    catalog
+                    representation
                 mapM_
                     (\identifier -> SourceGuard.countHaskellIdentifier identifier catalogSource @?= 0)
                     [ "withValidatedNestedLifecycleContext"
@@ -5486,7 +5562,6 @@ sourceBoundaryTests =
                     , "unsafePerformIO"
                     , "compareAndSwapProtectedRecord"
                     , "withProtectedEntry"
-                    , "AcquisitionJournal"
                     , "LifecycleCursor"
                     , "CommandAuthority"
                     , "signHandoff"
@@ -5510,11 +5585,11 @@ sourceBoundaryTests =
                     , "System.Process"
                     ]
                 importers "HostBootstrap.Lifecycle.RootedPlan.Internal"
-                    @?= ["HostBootstrap.Lifecycle.RootedPlan", "HostBootstrap.Lifecycle.RootedPlan.Testing"]
+                    @?= ["HostBootstrap.Lifecycle.Recovery", "HostBootstrap.Lifecycle.RootedPlan", "HostBootstrap.Lifecycle.RootedPlan.Testing"]
                 sha256Text representationBytes
-                    @?= "46dec4914a150c540c6472e041cc142fb4dd11ed2a40c2263db626f8785525f9"
+                    @?= "6b8e30fef4c2aff1ae9fcf6f430b31fcc7d0e78d4f4145b556d85c4865e533ee"
                 sha256Text catalogBytes
-                    @?= "ae4cfc483f30b234540f8f216248bf4e95fd89e74a233503a61f7cc7d2fc361b"
+                    @?= "6597780ad0607fb46d0a26c7440a0dd7926b0a24920b78f46cfbc288698166b5"
                 assertBool
                     "the recursive catalog owner crossed the hard 400-line split boundary"
                     (catalogSignificant < 400)
@@ -5533,10 +5608,22 @@ sourceBoundaryTests =
                 metadataHidden <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
                 rootedExports <-
                     requiredModuleExports "HostBootstrap.Lifecycle.Rooted" rootedSource
-                openerSource <-
-                    requiredSourceSection
-                        "the root opening"
+                openingEntrySource <-
+                    requiredSourceSectionFrom
+                        "the ordinary root opening entry points"
                         "withRootOpenedFrameSessionKernel ::"
+                        "type role RecoveredFrameJournalSelection nominal"
+                        rootedSource
+                recoveredOpenerSource <-
+                    requiredSourceSectionFrom
+                        "the recovered direct opening and migration attempt"
+                        "type role RecoveredFrameJournalSelection nominal"
+                        "withRootOpenedFrameSessionPathKernel ::"
+                        rootedSource
+                openingPathSource <-
+                    requiredSourceSectionFrom
+                        "the ordinary root requester-path opening"
+                        "withRootOpenedFrameSessionPathKernel ::"
                         "withAttachedRootedFrameSessionKernel ::"
                         rootedSource
                 attachSource <-
@@ -5553,7 +5640,9 @@ sourceBoundaryTests =
                         rootedSource
                 publicExports <- readPublicModuleExports packageRoot
                 let rooted = normalizeHaskellSource rootedSource
+                    openerSource = openingEntrySource <> openingPathSource
                     opener = normalizeHaskellSource openerSource
+                    recoveredOpener = normalizeHaskellSource recoveredOpenerSource
                     attach = normalizeHaskellSource attachSource
                     eliminator = normalizeHaskellSource eliminatorSource
                     exposed = metadataPublic
@@ -5607,12 +5696,33 @@ sourceBoundaryTests =
                         , "recheckRootedClusterObjectKernel"
                         , "withRootedPreparedResourcePredecessorKernel"
                         , "checkRootedSettlementRowKernel"
+                        , "rootedSettlementHeaderKernel"
                         , "rootedSettlementSessionTokenKernel"
+                        , "readAbandonedRootedReleaseCheckpointKernel"
+                        , "readMigrationChildReleaseCheckpointKernel"
+                        , "preflightLegacyRootedReleaseCheckpointKernel"
+                        , "preflightLegacyRootedRetryCatalogKernel"
+                        , "RecoveredResourceExecutor", "(", "..", ")"
+                        , "RecoveredForestDriveKernel", "(", "RecoveredForestDriveKernel", ")"
+                        , "RecoveredRunContext", "(", "..", ")"
+                        , "RecoveredResourceRequest"
+                        , "recoveredFrameTargetName"
+                        , "recoveredRequestAdapter"
+                        , "recoveredRequestRecordKey"
+                        , "recoveredRequestRevision"
+                        , "recoveredRequestSuccessor"
+                        , "recoveredRequestTarget"
+                        , "verifyRecoveredForestReleaseKernel"
+                        , "recoveredOwnedReleaseTransitionKernel"
                         , "selectRootedSettlementAddressKernel"
                         , "publishRootedSettlementExactKernel"
                         , "closeRootedOperationJournalKernel"
                         , "withRootOpenedFrameSessionKernel"
                         , "withRootOpenedDirectFrameSessionKernel"
+                        , "RecoveredFrameJournalSelection"
+                        , "withRecoveredFrameJournalSelectionKernel"
+                        , "withRecoveredDirectFrameSessionKernel"
+                        , "withRecoveredProductionDirectFrameSessionKernel"
                         , "withAttachedRootedFrameSessionKernel"
                         , "withRootedFrameOpeningKernel"
                         , "withRootedFrameSessionKernel"
@@ -5621,7 +5731,7 @@ sourceBoundaryTests =
                         , "cancelUnattachedRootedFrameSessionKernel"
                         ]
                 sites "persistResourceSettlementKernel"
-                    @?= [ ("HostBootstrap.Lifecycle.ResourceRecord", 3)
+                    @?= [ ("HostBootstrap.Lifecycle.ResourceRecord", 4)
                         , ("HostBootstrap.Lifecycle.Rooted", 4)
                         ]
                 assertBool
@@ -5669,7 +5779,9 @@ sourceBoundaryTests =
                     , "recheckRootedClusterObjectKernel"
                     , "withRootedPreparedResourcePredecessorKernel"
                     , "checkRootedSettlementRowKernel"
+                    , "rootedSettlementHeaderKernel"
                     , "rootedSettlementSessionTokenKernel"
+                    , "readAbandonedRootedReleaseCheckpointKernel"
                     , "selectRootedSettlementAddressKernel"
                     , "publishRootedSettlementExactKernel"
                     , "closeRootedOperationJournalKernel"
@@ -5689,16 +5801,16 @@ sourceBoundaryTests =
                     "the retained journal carries the same seven nominal authorities"
                     "type role RootedOperationJournal nominal nominal nominal nominal nominal nominal nominal"
                     rooted
-                -- The fifth is the opaque rooted cluster-object observation, which grants nothing.
-                SourceGuard.countHaskellIdentifier "data" rootedSource @?= 5
+                -- Legacy settlement and failure are private classifications of retained bytes.
+                SourceGuard.countHaskellIdentifier "data" rootedSource @?= 8
                 SourceGuard.countHaskellIdentifier "newtype" rootedSource @?= 0
-                SourceGuard.countHaskellIdentifier "type" rootedSource @?= 2
+                SourceGuard.countHaskellIdentifier "type" rootedSource @?= 3
                 assertContains
                     "an attachment retains opening fields, not another session"
                     "AttachedRootedFrameSession :: OpenedFrameFields verb -> ByteString -> Text -> RecordVersion -> ByteString -> RootedFrameSession"
                     rooted
                 sha256Text rootedBytes
-                    @?= "737d56d254b2e052069239450bafce95558ceabff31487b6979b936f1b63df1c"
+                    @?= "263db9bbaee489cb28e232a5b79afea1bc179f6825286d50efd2a3b78fe9bee2"
                 let rootedImports =
                         [ if name == "qualified" then qualifiedName else name
                         | line <- lines rootedSource
@@ -5709,6 +5821,7 @@ sourceBoundaryTests =
                 rootedImports
                     @?= [ "Control.Concurrent.MVar"
                         , "Control.Exception"
+                        , "Control.Monad"
                         , "Data.ByteString"
                         , "Data.ByteString"
                         , "Data.ByteString.Builder"
@@ -5726,11 +5839,13 @@ sourceBoundaryTests =
                         , "HostBootstrap.Handoff.Runtime"
                         , "HostBootstrap.Lifecycle.Plan"
                         , "HostBootstrap.Lifecycle.Prepared.Internal"
+                        , "HostBootstrap.Lifecycle.Recovery"
                         , "HostBootstrap.Lifecycle.ResourceRecord"
                         , "HostBootstrap.Lifecycle.RootedPlan"
                         , "HostBootstrap.Lifecycle.Session"
                         , "HostBootstrap.ProjectPlan"
                         , "HostBootstrap.ProjectPlan.Frame"
+                        , "HostBootstrap.ProjectScope"
                         , "HostBootstrap.Protected"
                         , "HostBootstrap.Step"
                         ]
@@ -5745,6 +5860,10 @@ sourceBoundaryTests =
                 assertContains
                     "the versioned session token includes opening mode"
                     "framedWord 2 , framedText (if direct then \"direct\" else \"canonical\")"
+                    rooted
+                assertContains
+                    "the opener uses the same canonical token as abandonment recovery"
+                    "sessionTokenFor = rootedFrameSessionToken direct rootPlanDigest catalogIdentity requestedFrame verbName"
                     opener
                 assertContains
                     "the root lineage is derived from the catalog"
@@ -5760,8 +5879,18 @@ sourceBoundaryTests =
                     , "Left failure -> pure (Left failure)"
                     , "Right (path, key, opened) -> do"
                     , "entered <- withProtectedEntry store"
-                    , "openOrRestartDirect session path key opened"
+                    , "openOrRestartDirect session generation path key opened"
                     , "present /= opened"
+                    ]
+                    opener
+                assertFragmentsInOrder
+                    "legacy attempt preflight gates direct restart inside the protected entry"
+                    [ "openOrRestartDirect session generation path key opened = do"
+                    , "checked <- preflightLegacyAttempt session generation path key opened"
+                    , "case checked of"
+                    , "Left failure -> pure (Left failure)"
+                    , "Right () -> openChecked session path key opened"
+                    , "observed <- openRootedFrameSessionRecordKernel session key opened"
                     ]
                     opener
                 assertFragmentsInOrder
@@ -5798,8 +5927,8 @@ sourceBoundaryTests =
                     opener
                 assertContains
                     "the opened row carries the root-selected coordinates and no predecessor"
-                    "framedText \"opened\" , framedText rootPlanDigest , framedText catalogIdentity , framedText requestedFrame , framedText verbName , framedText (sessionTokenFor path) , framedText openingStage , framedWord initialOrdinal"
-                    opener
+                    "framedText \"opened\" , framedText lineage , framedText catalog , framedText frame , framedText verb , framedText token , framedText stage , framedWord initialOrdinal"
+                    rooted
                 assertBool
                     "the initial ordinal is nonzero and the stage is fixed"
                     ( "initialOrdinal = 1" `isInfixOf` rooted
@@ -5895,7 +6024,7 @@ sourceBoundaryTests =
                         , ("HostBootstrap.Lifecycle.Rooted", 3)
                         ]
                 sites "rootedFrameSessionKeyKernel"
-                    @?= [ ("HostBootstrap.Lifecycle.Rooted", 2)
+                    @?= [ ("HostBootstrap.Lifecycle.Rooted", 3)
                         , ("HostBootstrap.Lifecycle.Session", 3)
                         ]
                 importers "HostBootstrap.Lifecycle.Rooted"
@@ -5903,16 +6032,40 @@ sourceBoundaryTests =
                         , "HostBootstrap.Command.LifecycleEntry"
                         , "HostBootstrap.Handoff.Relay"
                         , "HostBootstrap.Handoff.TerminalReport"
+                        , "HostBootstrap.Harness.Ownership"
+                        , "HostBootstrap.Lifecycle.Mode"
                         , "HostBootstrap.Lifecycle.Rooted.Node"
                         , "HostBootstrap.Lifecycle.Rooted.Receipt"
                         , "HostBootstrap.Substrate.Provider.Backend"
                         ]
                 assertBool
-                    "the sprint-owned opening and attachment slices stay inside their coherent budget"
+                    "the ordinary opening and attachment stay inside their sprint budget"
                     ( significantHaskellLineCount openerSource
                         + significantHaskellLineCount attachSource
                         < 400
                     )
+                assertFragmentsInOrder
+                    "recovered opening verifies the retained route before selecting its journal attempt"
+                    [ "verified <- validateAllocatedBrokerEpochKernel session epoch"
+                    , "retained <- readProtectedRecord session catalogKey"
+                    , "case recordedFrame frame parentFrame retained of"
+                    , "then selectMigrationFrameAttempt session lineage catalog physicalPlan frame expectedVerb"
+                    , "observed <- openRootedFrameSessionRecordKernel session key opening"
+                    , "RecoveredFrameJournalSelection physicalPlan storeIdentity catalog frame token"
+                    ]
+                    recoveredOpener
+                assertFragmentsInOrder
+                    "migration retry verifies the prior attachment and closed journal before advancing"
+                    [ "retained <- readMigrationFrameAttemptKernel protected lineage catalog frame verb"
+                    , "attachedRootedFrameSessionNonce lineage catalog [frame] bytes (protectedRecordBytes receipt)"
+                    , "closed <- verifyAllSessionsClosed protected physical"
+                    , "Right _ -> publish attempt (value + 1)"
+                    , "advanceMigrationFrameAttemptKernel protected attempt"
+                    ]
+                    recoveredOpener
+                assertBool
+                    "the recovered opening and attempt selection stay inside their own budget"
+                    (significantHaskellLineCount recoveredOpenerSource < 200)
         , testCase "failed-Up unwind authority is hidden, nominal, exact, and narrower than Destroy" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 authoritySource <-
@@ -6215,11 +6368,11 @@ sourceBoundaryTests =
                         , ("HostBootstrap.Lifecycle.Rooted", 4)
                         ]
                 sites "withRootedOpenedResponseKernel"
-                    @?= [ ("HostBootstrap.Command.LifecycleEntry", 3)
+                    @?= [ ("HostBootstrap.Command.LifecycleEntry", 4)
                         , ("HostBootstrap.Handoff.Relay", 3)
                         ]
                 sites "RootedLifecycleService"
-                    @?= [("HostBootstrap.Handoff.Relay", 5)]
+                    @?= [("HostBootstrap.Handoff.Relay", 6)]
                 assertBool
                     "the rooted-opening runtime stays inside its sprint line budget"
                     ( significantHaskellLineCount runtimeSource
@@ -6525,11 +6678,12 @@ sourceBoundaryTests =
                     , "System.Process"
                     ]
                 importers "HostBootstrap.Lifecycle.FrameExecutor"
-                    @?= ["HostBootstrap.Command.Child"]
+                    @?= ["HostBootstrap.Command.Child", "HostBootstrap.Command.Child.Reverse"]
                 sites "withOpenedFrameExecutorKernel"
                     @?= [("HostBootstrap.Lifecycle.FrameExecutor", 4)]
                 sites "withOpenedReverseFrameExecutorKernel"
-                    @?= [ ("HostBootstrap.Command.Child", 2)
+                    @?= [ ("HostBootstrap.Command.Child.Reverse", 2)
+                        , ("HostBootstrap.Command.Child", 2)
                         , ("HostBootstrap.Lifecycle.FrameExecutor", 3)
                         ]
                 sites "withOpenedFrameExecutorForPlanKernel"
@@ -6550,7 +6704,7 @@ sourceBoundaryTests =
                 -- Includes signed successor admission over the existing frame checks.
                 significantHaskellLineCount executorSource @?= 568
                 -- The managed transition codec extends the existing gate owner.
-                significantHaskellLineCount gateSource @?= 442
+                significantHaskellLineCount gateSource @?= 446
         , testCase "the forward child owns one authenticated storeless conversation" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 childSource <-
@@ -6651,7 +6805,7 @@ sourceBoundaryTests =
                     child
                 assertContains
                     "descent launches only its immediate projected child and reports the closed result"
-                    "withImmediateTargetKernel finalized plan current"
+                    "withImmediateTargetAtKernel (Just (ChildFrameId nextChild)) finalized plan current"
                     child
                 assertContains
                     "the nested process uses the keyless link and sanitized immediate route"
@@ -6721,10 +6875,11 @@ sourceBoundaryTests =
                         source
                 assertFragmentsInOrder
                     "only an outstanding descent accepts a descent observation"
-                    [ "if descended || noDescent || stage /= \"descend\""
-                    , "the frame has no outstanding descent"
+                    [ "if stage == \"descend\" then Right () else Left \"the frame has no outstanding descent\""
+                    , "case (admitted, drop descended childFrames) of"
+                    , "(Right (), nextChild : _)"
                     , "Right (\"hostbootstrap/forward-descent-result/v1\", _)"
-                    , "settle session"
+                    , "settle session (\"descent/\" <> nextChild) Nothing observation (modifyIORef' descendedRef (+ 1))"
                     ]
                     descentService
         , testCase "the protocol-safe process route sanitizes its launch and orders its opening" $
@@ -6743,7 +6898,7 @@ sourceBoundaryTests =
                     requiredSourceSection
                         "the process route derivation"
                         "withForwardLifecycleProcessRouteKernel ::"
-                        "sanitizedLaunch :: LiftContext -> Text -> Text -> [Text] -> Either Text AdmittedLaunch"
+                        "sanitizedLaunch :: LiftContext -> Text -> Text -> [Text] -> Maybe RegistryAuth -> Either Text AdmittedLaunch"
                         routeSource
                 launchSource <-
                     requiredSourceSection
@@ -6772,10 +6927,13 @@ sourceBoundaryTests =
                             , SourceGuard.importsModule moduleName source
                             ]
                 filter (/= ",") routeExports
-                    @?= [ "LifecycleProcessRoute"
-                        , "withForwardLifecycleProcessRouteKernel"
+                    @?= [ "LifecycleProcessRoute" ]
+                        <> SourceGuard.haskellTokens "RegistryProcessDelivery (..)"
+                        <> [ "withForwardLifecycleProcessRouteKernel"
                         , "withNestedForwardLifecycleProcessRouteKernel"
                         , "withRecoveryLifecycleProcessRouteForKernel"
+                        , "withRecoveredFrameLifecycleProcessRouteKernel"
+                        , "withRecoveredProductionFrameLifecycleProcessRouteKernel"
                         , "withLifecycleProcessRouteLaunchKernel"
                         , "withLifecycleChildOpeningKernel"
                         ]
@@ -6790,8 +6948,10 @@ sourceBoundaryTests =
                     (\name -> modulesExporting name publicExports @?= [])
                     [ "LifecycleProcessRoute"
                     , "ChannelInteractivity"
+                    , "RegistryProcessDelivery"
                     , "withForwardLifecycleProcessRouteKernel"
                     , "withRecoveryLifecycleProcessRouteForKernel"
+                    , "withRecoveredFrameLifecycleProcessRouteKernel"
                     , "withLifecycleProcessRouteLaunchKernel"
                     , "withLifecycleChildOpeningKernel"
                     ]
@@ -6799,23 +6959,22 @@ sourceBoundaryTests =
                     "the sealed route carries seven nominal roles"
                     "type role LifecycleProcessRoute nominal nominal nominal nominal nominal nominal nominal"
                     route
-                -- The route type, the two-case channel the launch names, the
-                -- three admitted results that used to be anonymous tuples, and
-                -- the two wrappers that separate admitted text from any other
-                -- text. Nothing else here is allowed to become a type.
+                -- The named route types keep the launch arguments, channel and
+                -- credential transport in one admitted result.
                 assertContains
                     "the channel a launch asks for is a two-case type rather than a boolean"
                     "data ChannelInteractivity = InteractiveChannel | NoninteractiveChannel"
                     route
                 mapM_
                     (\declaration -> assertContains "the route's named results" declaration route)
-                    [ "data AdmittedLaunch = AdmittedLaunch HostTool [Text] ChannelInteractivity"
+                    [ "data AdmittedLaunch = AdmittedLaunch HostTool [Text] ChannelInteractivity RegistryProcessDelivery"
+                    , "data RegistryProcessDelivery = AnonymousProcess | ProviderRegistryInput RegistryAuth | ContainerRegistryEnvironment RegistryAuth"
                     , "data AdmittedEdge = AdmittedEdge Text Text AdmittedLaunch"
                     , "data AdmittedLayers = AdmittedLayers [LiftLayer] (Maybe ValidatedPath) ChannelInteractivity"
                     , "newtype ValidatedArgument = ValidatedArgument {admittedText :: Text}"
                     , "newtype ValidatedPath = ValidatedPath {admittedPathText :: Text}"
                     ]
-                SourceGuard.countHaskellIdentifier "data" routeSource @?= 5
+                SourceGuard.countHaskellIdentifier "data" routeSource @?= 6
                 SourceGuard.countHaskellIdentifier "newtype" routeSource @?= 2
                 assertBool
                     "the only Bool left is the predicate `require` takes, never a threaded result"
@@ -6829,11 +6988,11 @@ sourceBoundaryTests =
                 assertFragmentsInOrder
                     "both routes are derived from a package rather than assembled from arguments"
                     [ "withCatalogForwardProcessInputsKernel package $ \\route input _payload ->"
-                    , "case derive verb \"execute\" (withoutConfigDelivery route) input targetBinary of"
-                    , "Right (AdmittedEdge parent child (AdmittedLaunch tool argv interactivity))"
-                    , "use (LifecycleProcessRoute verb parent child tool argv interactivity)"
+                    , "case derive verb \"execute\" (withoutConfigDelivery route) input targetBinary credential of"
+                    , "Right (AdmittedEdge parent child (AdmittedLaunch tool argv interactivity registry))"
+                    , "use (LifecycleProcessRoute verb parent child tool argv interactivity registry)"
                     , "withReverseDescentProcessInputsKernel descent"
-                    , "derive verb \"teardown\" (withoutConfigDelivery route) input targetBinary"
+                    , "derive verb \"teardown\" (withoutConfigDelivery route) input targetBinary Nothing"
                     ]
                     derivation
                 assertFragmentsInOrder
@@ -6841,7 +7000,7 @@ sourceBoundaryTests =
                     [ "require \"the admitted edge joins one frame to itself\" (parent /= child)"
                     , "(requestedPhase input == phase)"
                     , "(phase /= \"execute\" || length (liftLayers route) == 1)"
-                    , "launch <- sanitizedLaunch route child targetBinary (subcommand verb)"
+                    , "launch <- sanitizedLaunch route child targetBinary (subcommand verb) credential"
                     , "pure (AdmittedEdge parent child launch)"
                     , "parent = requestedParentFrame input"
                     , "child = requestedChildFrame input"
@@ -6861,13 +7020,13 @@ sourceBoundaryTests =
                     launch
                 assertFragmentsInOrder
                     "the route validates policy and delegates every crossing argv to the sole Lift fold"
-                    [ "admitted <- admittedContainer child container"
+                    [ "admitted <- admittedContainer credential child container"
                     , "folded [ViaContainer admitted] \"\" inner InteractiveChannel"
-                    , "folded [ViaVM vm{vmName = Text.unpack (admittedText name)}] (admittedPathText binary) inner NoninteractiveChannel"
-                    , "folded [ViaLimaVM vm{limaName = Text.unpack (admittedText name)}] (admittedPathText binary) inner NoninteractiveChannel"
-                    , "folded [ViaWsl2VM vm{wsl2Distro = Text.unpack (admittedText name)}] (admittedPathText binary) inner NoninteractiveChannel"
+                    , "folded [ViaVM vm{vmName = Text.unpack (admittedText name)}] (admittedPathText binary) providerInner NoninteractiveChannel providerRegistry"
+                    , "folded [ViaLimaVM vm{limaName = Text.unpack (admittedText name)}] (admittedPathText binary) providerInner NoninteractiveChannel providerRegistry"
+                    , "folded [ViaWsl2VM vm{wsl2Distro = Text.unpack (admittedText name)}] (admittedPathText binary) providerInner NoninteractiveChannel providerRegistry"
                     , "AdmittedLayers admitted binary interactivity <- validateComposedLayers child layers targetBinary"
-                    , "folded admitted (maybe \"\" admittedPathText binary) inner interactivity"
+                    , "folded admitted (maybe \"\" admittedPathText binary) inner interactivity AnonymousProcess"
                     , "HOSTBOOTSTRAP_DIRECT_CONTAINER=linux-gpu"
                     , "HOSTBOOTSTRAP_CURRENT_FRAME=\" <> Text.unpack (admittedText frame)"
                     , "++ placementArgs"
@@ -6881,13 +7040,13 @@ sourceBoundaryTests =
                 assertFragmentsInOrder
                     "a composed terminal container receives the same admitted protocol-channel arguments"
                     [ "go [ViaContainer container] = do"
-                    , "admitted <- admittedContainer child container"
+                    , "admitted <- admittedContainer Nothing child container"
                     , "pure (AdmittedLayers [ViaContainer admitted] Nothing InteractiveChannel)"
-                    , "admittedContainer child container = do"
+                    , "admittedContainer credential child container = do"
                     , "\"-i\""
                     , "\"--network=host\""
                     , "HOSTBOOTSTRAP_CURRENT_FRAME="
-                    , "HOSTBOOTSTRAP_REGISTRY_AUTH"
+                    , "if isJust credential then [\"-e\", registryAuthEnvVar] else []"
                     , "[\"-w\", \"/\"]"
                     ]
                     launch
@@ -7004,6 +7163,7 @@ sourceBoundaryTests =
                     ]
                 importers "HostBootstrap.Handoff.Process.Route"
                     @?= [ "HostBootstrap.Command.Child"
+                        , "HostBootstrap.Command.Child.Reverse"
                         , "HostBootstrap.Command.LifecycleEntry"
                         , "HostBootstrap.Handoff.Process"
                         ]
@@ -7039,7 +7199,7 @@ sourceBoundaryTests =
                     requiredSourceSection
                         "the durable node settlement"
                         "withSettledRootedNodeKernel ::"
-                        "rootedSettlementDomain :: Text"
+                        "require :: Text -> Bool -> Either Text ()"
                         rootedSource
                 reverseSettlementSource <-
                     requiredSourceSection
@@ -7053,6 +7213,7 @@ sourceBoundaryTests =
                     , "validatePreparedGateForSettlementKernel protected session gate permit"
                     , "verifyRecoveredResourceReleaseKernel"
                     , "checkResourceSettlementKernel"
+                    , "verifyCheckpoint lineage catalog frame token ordinal key row"
                     , "publishRootedSettlementRowKernel protected key row"
                     , "persistResourceSettlementKernel"
                     , "acknowledgeOutcome protected session gate"
@@ -7129,6 +7290,7 @@ sourceBoundaryTests =
                         , "preparedGateJournalVersion"
                         , "preparedGateEffect"
                         , "bindPreparedGateEffect"
+                        , "bindPreparedGateBrokerKernel"
                         , "mintPreparedGate"
                         , "mintRoutedPreparedGate"
                         , "PreparedNodeGrant"
@@ -7254,8 +7416,13 @@ sourceBoundaryTests =
                     @?= [ ("HostBootstrap.Lifecycle.Prepared.Internal", 3)
                         , ("HostBootstrap.Lifecycle.Rooted.Node", 3)
                         ]
+                sites "bindPreparedGateBrokerKernel"
+                    @?= [ ("HostBootstrap.Lifecycle.Mode", 3)
+                        , ("HostBootstrap.Lifecycle.Prepared.Internal", 3)
+                        ]
                 sites "publishRootedSettlementRowKernel"
-                    @?= [ ("HostBootstrap.Lifecycle.Rooted", 3)
+                    @?= [ ("HostBootstrap.Lifecycle.Mode", 2)
+                        , ("HostBootstrap.Lifecycle.Rooted", 4)
                         , ("HostBootstrap.Lifecycle.Session", 3)
                         ]
                 filter (/= ",") nodeExports
@@ -7267,6 +7434,7 @@ sourceBoundaryTests =
                         , "withJournalPreparedRootedEffectNodeGrantKernel"
                         , "withJournalPreparedRootedEffectSuccessorGrantKernel"
                         , "withRootedFrameJournalKernel"
+                        , "withRecoveredRootedFrameJournalKernel"
                         , "withSettledRootedNodeKernel"
                         ]
                 mapM_
@@ -7314,7 +7482,7 @@ sourceBoundaryTests =
                     "only the paired Settled response family settles"
                     "outsideSettlementFamily = Left (nodeFailure \"only a paired Settled response settles a rooted node\")"
                     settlement
-                Text.count "TextEncoding.encodeUtf8 (childConfigDigest observation)" (Text.pack (normalizeHaskellSource coordinatorSource)) @?= 3
+                Text.count "TextEncoding.encodeUtf8 (childConfigDigest observation)" (Text.pack (normalizeHaskellSource coordinatorSource)) @?= 4
                 assertContains
                     "a signed refusal cannot settle"
                     "a signed Refused response does not settle a rooted node"
@@ -7323,14 +7491,15 @@ sourceBoundaryTests =
                     "the observation row is published and read back before the response digest is taken"
                     [ "rootedSettlementSessionTokenKernel session"
                     , "rootedSettlementKeyKernel lineage catalogIdentity frame token node ordinal"
+                    , "rootedSettlementHeaderKernel lineage catalogIdentity frame name node ordinal <> frameWire observation"
                     , "published <- publishRootedSettlementExactKernel store key settled"
                     , "Right _ -> use (childConfigDigest signedSettled)"
                     ]
                     settlement
                 assertContains
                     "the settlement row is keyed by ordinal, so one node settled twice cannot overwrite itself"
-                    "framedText settledNode , framedWord ordinal , frameWire observation"
-                    settlement
+                    "rootedSettlementPrefix lineage catalog frame token operation <> framedWord ordinal"
+                    (normalizeHaskellSource sessionOwnerSource)
                 assertBool
                     "settlement mints no child gate or local execution authority"
                     ( SourceGuard.countHaskellIdentifier "mintPreparedGate" rootedSource == 0
@@ -7338,11 +7507,12 @@ sourceBoundaryTests =
                     )
                 sites "rootedSettlementKeyKernel"
                     @?= [ ("HostBootstrap.Lifecycle.Rooted.Node", 3)
+                        , ("HostBootstrap.Lifecycle.Rooted", 4)
                         , ("HostBootstrap.Lifecycle.Session", 3)
                         ]
-                significantHaskellLineCount gateSource @?= 442
+                significantHaskellLineCount gateSource @?= 446
                 -- The node count covers the successor grant and checked coordinates.
-                significantHaskellLineCount rootedSource @?= 547
+                significantHaskellLineCount rootedSource @?= 566
         , testCase "the terminal receipt owner joins session, report, and receipt without a store" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 receiptSource <-
@@ -7526,11 +7696,11 @@ sourceBoundaryTests =
                     ]
                     callSite
                 sites "withRootedTerminalReportKernel"
-                    @?= [ ("HostBootstrap.Command.LifecycleEntry", 3)
+                    @?= [ ("HostBootstrap.Command.LifecycleEntry", 4)
                         , ("HostBootstrap.Lifecycle.Rooted.Receipt", 4)
                         ]
                 sites "withRootedReceiptConfirmationKernel"
-                    @?= [ ("HostBootstrap.Command.LifecycleEntry", 3)
+                    @?= [ ("HostBootstrap.Command.LifecycleEntry", 4)
                         , ("HostBootstrap.Lifecycle.Rooted.Receipt", 4)
                         ]
                 sites "withRootedTerminalReceiptKernel" @?= []
@@ -7541,6 +7711,8 @@ sourceBoundaryTests =
                         , "HostBootstrap.Command.LifecycleEntry"
                         , "HostBootstrap.Handoff.Relay"
                         , "HostBootstrap.Handoff.TerminalReport"
+                        , "HostBootstrap.Harness.Ownership"
+                        , "HostBootstrap.Lifecycle.Mode"
                         , "HostBootstrap.Lifecycle.Rooted.Node"
                         , "HostBootstrap.Lifecycle.Rooted.Receipt"
                         , "HostBootstrap.Substrate.Provider.Backend"
@@ -7548,7 +7720,7 @@ sourceBoundaryTests =
                 assertBool
                     "the receipt owner stays inside its sprint line budget"
                     (significantHaskellLineCount receiptSource < 400)
-                significantHaskellLineCount nodeOwnerSource @?= 547
+                significantHaskellLineCount nodeOwnerSource @?= 566
         , testCase "reconciliation consumes the admitted plan without another producer" $
             -- See DEVELOPMENT_PLAN/rationale.md#reconciliation-takes-the-admitted-plan.
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
@@ -7884,7 +8056,7 @@ sourceBoundaryTests =
                     , ("ReverseRootDestroyTerminal", 4)
                     , ("encodeReverseRootIntent", 7)
                     , ("decodeReverseRootIntent", 14)
-                    , ("reverseRootIntentKey", 7)
+                    , ("reverseRootIntentKey", 12)
                     , ("reverseRootIntentKeyForName", 6)
                     ]
                 mapM_
@@ -8276,12 +8448,11 @@ sourceBoundaryTests =
                     , "readOpenRevisionKindForKey session"
                     , "exactWordRecord session acquisitionKey acquisitionVersion acquisitionBytes"
                     , "exactWordRecord session cursorKey cursorVersion cursorBytes"
-                    , "verifySessionManifest session plan"
                     , "readVerifiedPlanSnapshotAt session"
                     , "Right InvocationOpen"
                     , "Right NormalRevision"
                     , "admitPersistedCanonicalPlanSnapshotKernel"
-                    , "verifyReverseSessionReceipts session projectName storeIdentity plan source sessions allowedTargets"
+                    , "withVerifiedReverseSessionReceipts session projectName storeIdentity plan source sessions allowedTargets"
                     , "verifyAllSessionsClosed session plan"
                     , "requireText \"closed-session plan\" plan"
                     , "useCommon verified canonical False"
@@ -8291,8 +8462,9 @@ sourceBoundaryTests =
                     common
                 assertFragmentsInOrder
                     "session admission verifies the source count and exact continuation receipts"
-                    [ "verifyRootSourceCommitment session project store plan source expectedSource"
-                    , "verifySessionManifest session plan"
+                    [ "withVerifiedRecoveredSessionGenerationsKernel session project store plan source allowed"
+                    , "verifyRootSourceCommitment session project store plan source expectedSource manifest"
+                    , "traverse verifyMember (manifestSessions manifest)"
                     , "readProtectedRecord session key"
                     , "recordVersionWord (protectedRecordVersion record) == 1"
                     , "Right receiptOperation == recordName (recordNameIdentity receiptOperation)"
@@ -9225,9 +9397,8 @@ sourceBoundaryTests =
                 SourceGuard.countHaskellIdentifier "RootDownLifecycleEntry" sealerSection @?= 1
                 SourceGuard.countHaskellIdentifier "RootDestroyLifecycleEntry" sealerSection @?= 1
                 SourceGuard.countHaskellIdentifier "withAcquisitionJournalPhase" sourceCallback @?= 1
-                mapM_
-                    (\name -> SourceGuard.countHaskellIdentifier name entrySource @?= 8)
-                    ["RootDownLifecycleEntry", "RootDestroyLifecycleEntry"]
+                SourceGuard.countHaskellIdentifier "RootDownLifecycleEntry" entrySource @?= 8
+                SourceGuard.countHaskellIdentifier "RootDestroyLifecycleEntry" entrySource @?= 9
                 sources <- readProductionSources packageRoot
                 let sites name =
                         [ (moduleName, count)
@@ -9268,20 +9439,28 @@ sourceBoundaryTests =
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 entrySource <- readModuleSource packageRoot "HostBootstrap.Command.LifecycleEntry"
                 modeSource <- readModuleSource packageRoot "HostBootstrap.Lifecycle.Mode"
-                -- The root reverse entry and the three Mode recovery entries (the
-                -- migration settlement, the root-outcome check and the reverse receipt
-                -- read) each call the shared preflight once, beside its import.
+                -- The root reverse entry and the four Mode recovery entries share
+                -- the preflight, including the abandoned child's readmission.
                 SourceGuard.countHaskellIdentifier "verifyNoUnknownSessionOperations" entrySource @?= 2
-                SourceGuard.countHaskellIdentifier "verifyNoUnknownSessionOperations" modeSource @?= 4
-                -- The root reads unresolved rows only to ask their observers; no
-                -- entry classifies a recorded phase for itself.
+                SourceGuard.countHaskellIdentifier "verifyNoUnknownSessionOperations" modeSource @?= 6
+                -- The root asks declared observers. The abandoned sweep joins exact
+                -- checkpoints to its recorded child sessions through the same owner.
                 SourceGuard.countHaskellIdentifier "findUnresolvedSessionOperations" entrySource @?= 2
-                SourceGuard.countHaskellIdentifier "findUnresolvedSessionOperations" modeSource @?= 0
+                SourceGuard.countHaskellIdentifier "findUnresolvedSessionOperations" modeSource @?= 4
+                assertFragmentsInOrder
+                    "the abandoned sweep joins a recorded child session before replay"
+                    [ "rows <- findUnresolvedSessionOperations session journalPlan"
+                    , "readAbandonedRootedReleaseCheckpointKernel session rootPlan catalog journalPlan frame path sid operation generation fence"
+                    , "reconciled <- reconcileAbandonedRootedReleaseKernel session epoch row checkpoint"
+                    ]
+                    modeSource
                 forM_ [entrySource, modeSource] $ \source ->
                     SourceGuard.countHaskellIdentifier "classifyRecordedPhase" source @?= 0
                 assertFragmentsInOrder
                     "the root observes before the shared preflight, which still refuses"
-                    [ "observed <- observeUnresolvedRecovery root plan catalog"
+                    [ "preflightLegacyRootedRetryCatalogKernel protected root catalog"
+                    , "ExceptT (pure earlier)"
+                    , "observed <- lift (observeUnresolvedRecovery root plan catalog)"
                     , "ExceptT (preflightPlans root observed digests)"
                     , "mapM_ (ExceptT . recoverPlan root) digests"
                     , "describeUnresolvedRefusal digest observed"
@@ -10147,7 +10326,7 @@ sourceBoundaryTests =
                         )
                     ,
                         ( "retained reverse evidence selects its own kernel while absent mode permits ordinary rearm"
-                        , "Right (Just _) -> do mode <- currentMode session project case mode of Left failure -> pure (Left failure) Right Nothing -> prepareExistingBoundSnapshotAt session location project Right (Just _) -> pure (Left ModeReverseRootInProgress)"
+                        , "Right (Just _) -> withModeResult (readRetiredProductionMigration session project location) $ \\retired -> case retired of Just _ -> pure (Left (ModeLeaseNotBindable \"production\" \"unbound\")) Nothing -> do mode <- currentMode session project case mode of Left failure -> pure (Left failure) Right Nothing -> prepareExistingBoundSnapshotAt session location project Right (Just _) -> pure (Left ModeReverseRootInProgress)"
                         , bound
                         )
                     ,
@@ -10172,7 +10351,7 @@ sourceBoundaryTests =
                         )
                     ,
                         ( "migration activation exclusion"
-                        , "activateMigratedPlanConfigless session barrier bound epoch rehydrated = withOrdinaryProjectAdmissionForName session project proceed"
+                        , "activateMigratedPlanConfigless session barrier bound epoch rehydrated = withOrdinaryProjectAdmissionForName session (leaseLocationProjectName (boundRunLeaseLocation bound)) $ activateMigratedPlanConfiglessWhileAdmitted Nothing session barrier bound epoch rehydrated"
                         , mode
                         )
                     ,
@@ -10339,7 +10518,7 @@ sourceBoundaryTests =
                 recoveredAdmission <-
                     requiredSourceSection
                         "recovered Production plan admission"
-                        "withRecoveredProductionPlan store root candidateConfig ctx use ="
+                        "withRecoveredProductionPlan store root candidateWire candidateConfig ctx use ="
                         "startsFreshProductionInvocation ::"
                         command
                 upCommand <-
@@ -10359,9 +10538,16 @@ sourceBoundaryTests =
                 SourceGuard.countHaskellIdentifier "withCurrentFrame" freshAdmission @?= 1
                 SourceGuard.countHaskellIdentifier "withRecoveredProductionProjectPlanInputs" recoveredAdmission @?= 1
                 SourceGuard.countHaskellIdentifier "withRecoveredProductionProjectPlan" recoveredAdmission @?= 1
-                SourceGuard.countHaskellIdentifier "withCurrentFrame" recoveredAdmission @?= 1
+                SourceGuard.countHaskellIdentifier "withCurrentFrame" recoveredAdmission @?= 2
+                SourceGuard.countHaskellIdentifier "withActivatedRecoveredProductionMigration" recoveredAdmission @?= 1
                 SourceGuard.countHaskellIdentifier "withProjectPlan" recoveredAdmission @?= 0
                 SourceGuard.countHaskellIdentifier "withRecoveredProductionPlan" upCommand @?= 1
+                assertFragmentsInOrder "migration recovery precedes ordinary Up admission"
+                    [ "withResumedProductionMigrationUp store project codec wire validated"
+                    , "Right Nothing -> do"
+                    , "withRecoveredProductionPlan store root wire validated ctx"
+                    ]
+                    upCommand
                 SourceGuard.countHaskellIdentifier "withFreshProductionPlan" upCommand @?= 1
                 SourceGuard.countHaskellIdentifier "withRootProjectReverseLifecycleEntry" teardownCommand @?= 1
                 SourceGuard.countHaskellIdentifier "runRootProjectReverseLifecycleEntry" teardownCommand @?= 1

@@ -210,7 +210,7 @@ operation keys — the structural property § W requires of the forward and
 reverse projections.
 -}
 data TeardownPlan scope planId frame verb
-    = TeardownPlan (ProjectVerb verb) Bool Text Text [Text] [[ReverseStep]]
+    = TeardownPlan (ProjectVerb verb) Bool Text Text [(Text, Text)] [[ReverseStep]]
 
 type role TeardownPlan nominal nominal nominal nominal
 
@@ -243,28 +243,21 @@ teardownPlan plan current verb =
         False
         (stablePlanSnapshotDigest (renderSnapshot plan))
         currentId
-        frames
+        edges
         levels
   where
     currentId = currentFrameId current
     steps = NonEmpty.toList (forward plan)
-    frames =
-        dropWhile
-            (/= currentId)
-            (map fst (NonEmpty.toList (topologyFrameOrder (topology plan))))
+    edges = topologyParentEdges (topology plan)
     levels =
         [ level
-        | frame <- reverse frames
+        | frame <- postorderFrames edges currentId
         , let level =
                 reverse
                     (mapMaybe (reverseStepFor verb (placementFor frame)) (removableIn frame))
         , not (null level)
         ]
-    placementFor frame
-        | frame == currentId = ReverseLocal currentId
-        | otherwise = case frames of
-            (_opening : child : _) -> ReverseDescent currentId child
-            _ -> ReverseLocal currentId
+    placementFor = placementFrom edges currentId
     removableIn frame =
         [ step
         | step <- steps
@@ -296,20 +289,18 @@ failedUpTeardownPlanKernel plan current reached
                     <> Text.intercalate ", " reached
                 )
             )
-    | otherwise = Right (TeardownPlan ProjectUp True digest currentId frames levels)
+    | otherwise = Right (TeardownPlan ProjectUp True digest currentId edges levels)
   where
     digest = stablePlanSnapshotDigest (renderSnapshot plan)
     currentId = currentFrameId current
     steps = NonEmpty.toList (forward plan)
+    edges = topologyParentEdges (topology plan)
     frames =
-        dropWhile
-            (/= currentId)
-            (map fst (NonEmpty.toList (topologyFrameOrder (topology plan))))
-    placementFor frame
-        | frame == currentId = ReverseLocal currentId
-        | otherwise = case frames of
-            (_opening : child : _) -> ReverseDescent currentId child
-            _ -> ReverseLocal currentId
+        [ frame
+        | (frame, _) <- NonEmpty.toList (topologyFrameOrder (topology plan))
+        , Just _ <- [framePathFrom edges currentId frame]
+        ]
+    placementFor = placementFrom edges currentId
     selected frame =
         [ step
         | step <- steps
@@ -330,10 +321,34 @@ failedUpTeardownPlanKernel plan current reached
         ]
     levels =
         [ level
-        | frame <- reverse frames
+        | frame <- postorderFrames edges currentId
         , let level = reverse (mapMaybe (reverseStepFor ProjectDestroy (placementFor frame)) (selected frame))
         , not (null level)
         ]
+
+-- | Each entry in the path is a child edge below the selected opening frame.
+framePathFrom :: [(Text, Text)] -> Text -> Text -> Maybe [Text]
+framePathFrom edges opening frame = reverse <$> ascend frame
+  where
+    ascend current
+        | current == opening = Just []
+        | otherwise = do
+            parent <- lookup current parents
+            (current :) <$> ascend parent
+    parents = [(child, parent) | (parent, child) <- edges]
+
+-- | Reverse admission order between siblings, with each child before its owner.
+postorderFrames :: [(Text, Text)] -> Text -> [Text]
+postorderFrames edges frame = concatMap (postorderFrames edges) (reverseChildren edges frame) <> [frame]
+
+reverseChildren :: [(Text, Text)] -> Text -> [Text]
+reverseChildren edges frame = reverse [child | (parent, child) <- edges, parent == frame]
+
+placementFrom :: [(Text, Text)] -> Text -> Text -> ReversePlacement
+placementFrom edges opening frame = case framePathFrom edges opening frame of
+    Just [] -> ReverseLocal opening
+    Just (child : _) -> ReverseDescent opening child
+    Nothing -> error "the reverse step lies outside its projected frame ancestry"
 
 reverseStepFor ::
     ProjectVerb verb ->
@@ -416,24 +431,23 @@ stopped and its retained children are unreachable until it is started again.
 openTeardownForest ::
     TeardownPlan scope planId frame verb ->
     Either TeardownError (TeardownForest scope planId frame verb)
-openTeardownForest projection@(TeardownPlan verb failedUp _ _ _ levels)
+openTeardownForest projection@(TeardownPlan verb failedUp _ opening edges levels)
     | ProjectUp <- verb, not failedUp = Left TeardownProjectUpHasNoReverse
     | null levels = Left (TeardownPlanEmpty (projectVerbName verb))
-    | otherwise = Right (TeardownForest projection (nest verb levels))
+    | otherwise = Right (TeardownForest projection (nest verb opening edges levels))
 
-{- | Nest the per-frame levels so the deepest frame's nodes precede every node
-in the next frame out. Levels arrive innermost-first, so the fold attaches each
-level to the one already built beneath it.
-
-The first reverse node owns the attachment; its siblings wait for the same
-child operations without duplicating their work. A VM provider then owns the
-reverse prefix acquired after it, preventing failure in that prefix from
-exposing the provider's stop/delete action.
+{- | Attach each direct child forest once. An empty frame still contributes its
+child subtree. Resource siblings at a frame share the child dependencies.
 -}
-nest :: ProjectVerb verb -> [[ReverseStep]] -> [Node]
-nest verb = foldl attach []
+nest :: ProjectVerb verb -> Text -> [(Text, Text)] -> [[ReverseStep]] -> [Node]
+nest verb opening edges levels = frameForest opening
   where
-    attach deeper level = retainFrameOwner (attachDeeper deeper level)
+    frameForest frame =
+        let children = concatMap frameForest (reverseChildren edges frame)
+            steps = [step | level <- levels, step <- level, reverseFrame step == frame]
+         in case steps of
+                [] -> children
+                _ -> retainFrameOwner (attachDeeper children steps)
 
     attachDeeper deeper level = case level of
         [] -> []
@@ -833,10 +847,8 @@ ordinaryWork point step = case reversePlacement step of
         DescentTeardownWork
             (DescentWork point parent child (descentProjection point child))
 
-{- | Reindex the exact suffix already retained by a parent forest at its
-immediate child. The child index is introduced only by the private
-'DescentWork' constructor, so descriptive frame text never escapes as
-authority.
+{- | Reindex the exact child subtree already retained by the parent forest.
+Only the private 'DescentWork' constructor introduces the child frame index.
 -}
 descentProjection ::
     TeardownAuthorizationPoint scope planId frame verb ->
@@ -844,28 +856,23 @@ descentProjection ::
     TeardownPlan scope planId childFrame verb
 descentProjection (TeardownAuthorizationPoint (TeardownForest parentProjection _) _ _ _) child =
     case parentProjection of
-        TeardownPlan verb failedUp digest _ frames levels ->
-            let exactChildFrames = dropWhile (/= child) frames
-             in TeardownPlan
-                    verb
-                    failedUp
-                    digest
-                    child
-                    exactChildFrames
-                    [ map (placeForChild exactChildFrames) level
-                    | level <- levels
-                    , any ((`elem` exactChildFrames) . reverseFrame) level
-                    ]
-  where
-    placeForChild exactChildFrames step =
-        step
-            { reversePlacement =
-                if reverseFrame step == child
-                    then ReverseLocal child
-                    else case exactChildFrames of
-                        (_ : immediate : _) -> ReverseDescent child immediate
-                        _ -> ReverseLocal child
-            }
+        TeardownPlan verb failedUp digest _ edges levels ->
+            TeardownPlan
+                verb
+                failedUp
+                digest
+                child
+                edges
+                [ admitted
+                | level <- levels
+                , let admitted =
+                        [ step{reversePlacement = placementFrom edges child frame}
+                        | step <- level
+                        , let frame = reverseFrame step
+                        , Just _ <- [framePathFrom edges child frame]
+                        ]
+                , not (null admitted)
+                ]
 
 -- ---------------------------------------------------------------------------
 -- Attempting one step

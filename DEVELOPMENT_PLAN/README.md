@@ -54,14 +54,14 @@ its row here.
 | 12 | [Step algebra and the project plan](phase-12-step-algebra-and-project-plan.md) | Done | linux-cpu | — |
 | 13 | [Authenticated handoff and child admission](phase-13-authenticated-handoff-and-child-admission.md) | Done | linux-cpu | — |
 | 14 | [Ownership clauses and reservations](phase-14-ownership-clauses-and-reservations.md) | Done | linux-cpu | — |
-| 15 | [Host providers and the lift](phase-15-host-providers-and-the-lift.md) | Active | linux-cpu | Sprint 15.63; 1 Active |
+| 15 | [Host providers and the lift](phase-15-host-providers-and-the-lift.md) | Done | linux-cpu | — |
 | 16 | [Cluster lifecycle, budgets, and cordoning](phase-16-cluster-lifecycle-and-cordoning.md) | Done | linux-cpu | — |
 | 17 | [Recursive lifecycle command](phase-17-recursive-lifecycle-command.md) | Done | linux-cpu | — |
-| 18 | [Recovery and migration](phase-18-recovery-and-migration.md) | Active | linux-cpu | Sprint 18.15; 3 Active, 9 Planned |
-| 19 | [Test harness and run ownership](phase-19-test-harness-and-run-ownership.md) | Active | linux-cpu | Sprint 19.1; 1 Active, 1 Planned |
+| 18 | [Recovery and migration](phase-18-recovery-and-migration.md) | Done | linux-cpu | — |
+| 19 | [Test harness and run ownership](phase-19-test-harness-and-run-ownership.md) | Done | linux-cpu | — |
 | 20 | [`test` and `context` commands](phase-20-test-and-context-commands.md) | Done | linux-cpu | — |
-| 21 | [Composition and network algebra](phase-21-composition-and-network-algebra.md) | Active | linux-cpu | Sprint 21.6; 1 Active, 3 Planned |
-| 22 | [Service runtime](phase-22-service-runtime.md) | Done | linux-cpu | None |
+| 21 | [Composition and network algebra](phase-21-composition-and-network-algebra.md) | Done | linux-cpu | — |
+| 22 | [Service runtime](phase-22-service-runtime.md) | Done | linux-cpu | — |
 | 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Active | linux-cpu | Sprint 23.12; 1 Active |
 | 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.1; 24 Active, 22 Planned |
 | 25 | [Documentation reconciliation](phase-25-documentation-reconciliation.md) | Active | — | Sprint 25.25; 1 Active, 1 Planned |
@@ -72,10 +72,7 @@ its row here.
 
 ## The current frontier
 
-Phases 0 through 17 are `Done`. Phases 18 through 29 are `Active`. Sprint 4.7 made the store's lock open
-close-on-exec atomically after a failed gate leg exposed the race. Phase 15's provider gate passed on
-2026-11-25 in Sprint 15.69. Phase 16's cluster gate passed that day in Sprint 16.106 after the
-exact reconciliation gate change.
+The status table identifies the current sprint for each open phase.
 A `Done` phase whose covered source a later sprint edits expires its evidence (§ C) and owes its gate again,
 so a phase 17 sprint that edits provider code reopens phase 15 and names the phase 15 sprint that re-runs it.
 Each Active baseline phase owes code changes and behavioural tests that its own contracts name. Its

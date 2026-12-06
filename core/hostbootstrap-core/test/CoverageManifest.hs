@@ -96,6 +96,20 @@ manifest =
         , familyReason = "the effective principal or filesystem does not enforce a read-only records directory"
         }
     , ConditionalFamily
+        { familyPath = ["recovery-interruption", "native Production migration"]
+        , familyCases = 1
+        , familyRowCases = 1
+        , familyRowHolds = os == "linux"
+        , familyReason = "the interrupted Production migration fixture uses Linux dynamic symbol interposition"
+        }
+    , ConditionalFamily
+        { familyPath = ["recovery-interruption", "native Production migration resources"]
+        , familyCases = 1
+        , familyRowCases = 1
+        , familyRowHolds = os == "linux" && posixOwnershipSupported
+        , familyReason = "the migration-interruption fixture checks owned resources on the Linux POSIX row"
+        }
+    , ConditionalFamily
         { familyPath = ["ColimaSpec"]
         , familyCases = 300
         , familyRowCases = 31
@@ -254,8 +268,8 @@ manifest =
         }
     , ConditionalFamily
         { familyPath = ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"]
-        , familyCases = 32
-        , familyRowCases = 29
+        , familyCases = 36
+        , familyRowCases = 33
         , familyRowHolds = posixOwnershipSupported
         , familyReason =
             "local guest execution needs the POSIX row and its canonical path grammar;"
@@ -270,10 +284,31 @@ manifest =
         }
     , ConditionalFamily
         { familyPath = ["recovery-interruption"]
-        , familyCases = 8
-        , familyRowCases = 3
+        , familyCases = 15
+        , familyRowCases = 2
         , familyRowHolds = posixOwnershipSupported
         , familyReason = "recursive destroy recovery uses the declared POSIX guest row; the native receiver refuses a different guest-root snapshot"
+        }
+    , ConditionalFamily
+        { familyPath = ["recovery-interruption", "harness-closing-writes"]
+        , familyCases = 3
+        , familyRowCases = 3
+        , familyRowHolds = os == "linux" && posixOwnershipSupported
+        , familyReason = "the Harness Closing publication interceptor requires Linux and the POSIX ownership row"
+        }
+    , ConditionalFamily
+        { familyPath = ["recovery-interruption", "destroy-terminal-write"]
+        , familyCases = 1
+        , familyRowCases = 1
+        , familyRowHolds = os == "linux" && posixOwnershipSupported
+        , familyReason = "the terminal lease interceptor requires Linux and the POSIX ownership row"
+        }
+    , ConditionalFamily
+        { familyPath = ["recovery-interruption", "recovered-release-writes"]
+        , familyCases = 4
+        , familyRowCases = 4
+        , familyRowHolds = os == "linux" && posixOwnershipSupported
+        , familyReason = "the release publication interceptor requires Linux and the POSIX ownership row"
         }
     , hostWallFamily ["WslGlobalWallHostSpec", "apply over a present origin"] 4 4
     , hostWallFamily ["WslGlobalWallHostSpec", "ownership refusals"] 17 16

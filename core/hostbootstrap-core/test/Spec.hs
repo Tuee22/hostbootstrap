@@ -44,6 +44,7 @@ import HostBootstrap.Effect.Run (runWorkingDirectoryEntry, workingDirectoryEntry
 import HostBootstrap.Ensure.Colima.Backend.Runner (runShippedCommandEntry, shippedCommandEntryArguments)
 import HostBootstrap.Handoff.Transaction (classifyFrameChild, frameInterpreter, runFrameChildEntry)
 import HostBootstrap.Identity.Install (provisionInstalledIdentity)
+import HostBootstrap.Registry (registryHandoffArgument, runRegistryDockerEntry)
 import HostBootstrap.Substrate.Provider (RawProviderOutcome (RawProviderFailure))
 import qualified HostToolSpec
 import qualified IdentityInstallSpec
@@ -109,6 +110,8 @@ runLiftProbe mode = do
     case mode of
         ["stdout", payload] -> ByteString.hPut stdout (TextEncoding.encodeUtf8 (Text.pack payload))
         ["stdin"] -> ByteString.hGetContents stdin >>= ByteString.hPut stdout
+        ["environment", name] ->
+            lookupEnv name >>= mapM_ (ByteString.hPut stdout . TextEncoding.encodeUtf8 . Text.pack)
         _ -> ioError (userError ("unknown lift probe: " <> show mode))
 
 {- | Normalize the process's file-creation mask, where the host has one.
@@ -149,6 +152,8 @@ main = do
     args <- getArgs
     case args of
         ["--hostbootstrap-child-group-probe", mode, directory] -> HandoffSpec.runChildGroupProbe mode directory
+        ["--hostbootstrap-harness-configless-root-release", root] ->
+            HarnessSpec.runHarnessConfiglessRootReleaseProbe root
         _ -> runTestSuite args
 
 runTestSuite :: [String] -> IO ()
@@ -167,7 +172,10 @@ runTestSuite args = do
     fakeCluster <- lookupEnv FakeCluster.fakeClusterVariable
     executableName <- takeBaseName <$> getExecutablePath
     recursiveFixture <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_ROOT"
+    registryProbe <- lookupEnv RegistrySpec.registryDockerProbeVariable
     case args of
+        _ | Just entry <- runRegistryDockerEntry args -> entry
+        _ | executableName == "docker", Just _ <- registryProbe -> RegistrySpec.runRegistryDockerProbe args
         ("--hostbootstrap-lift-probe" : mode) -> runLiftProbe mode
         ["--hostbootstrap-frame-io-failure-probe"] -> HandoffSpec.runFrameInterpreterFailureProbe
         ["--hostbootstrap-private-protocol-stdio-probe"] -> HandoffSpec.runPrivateProtocolStdioProbe "normal"
@@ -178,7 +186,7 @@ runTestSuite args = do
         ["-n", "hw.ncpu"] -> putStrLn "2"
         ["-n", "hw.memsize"] -> putStrLn "1073741824"
         _
-            | executableName `elem` ["incus", "docker"]
+            | executableName `elem` ["incus", "docker", "kind"]
             , Just _ <- recursiveFixture ->
                 RecursiveLifecycleSpec.runLifecycleFixtureClient
         _
@@ -196,8 +204,13 @@ runTestSuite args = do
             CLISpec.runSchemaFixture fixture
         ["--hostbootstrap-cli-identity-mismatch-probe"] ->
             CLISpec.runIdentityMismatchProbe
+        ["--hostbootstrap-production-migration-probe", verb] ->
+            CLISpec.runProductionMigrationProbe verb
         ["--hostbootstrap-recursive-lifecycle-child"] ->
             RecursiveLifecycleSpec.runLifecycleChild
+        ["--hostbootstrap-recursive-lifecycle-child", registryMode]
+            | registryMode == registryHandoffArgument ->
+                RecursiveLifecycleSpec.runLifecycleChildWithRegistryAuth
         ["--hostbootstrap-recursive-frame-child"] ->
             RecursiveLifecycleSpec.runLifecycleFrameChild
         ["--hostbootstrap-recursive-lifecycle-root", verb] ->
@@ -206,8 +219,6 @@ runTestSuite args = do
             RecursiveLifecycleSpec.runCancellationProbe
         ["--hostbootstrap-routed-live-probe"] ->
             RecursiveLifecycleSpec.runRoutedLiveProbe
-        ["--hostbootstrap-destroy-interruption-probe", readyPath] ->
-            RecursiveLifecycleSpec.runDestroyInterruptionProbe readyPath
         ["--hostbootstrap-adopted-interruption-probe", readyPath] ->
             RecursiveLifecycleSpec.runAdoptedInterruptionProbe readyPath
         -- A separate process attempting the protected store's exclusive entry,

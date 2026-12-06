@@ -11,5 +11,5 @@ data Plan
 
 newtype ScopeAlias = ScopeAlias Scope
 
-changeScope :: OldPermitsFenced Scope Plan -> OldPermitsFenced ScopeAlias Plan
+changeScope :: OldPermitsFenced session Scope Plan -> OldPermitsFenced session ScopeAlias Plan
 changeScope = coerce

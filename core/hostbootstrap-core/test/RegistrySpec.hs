@@ -1,22 +1,21 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | Tests for the Docker Hub credential model ('HostBootstrap.Registry'): the
-credential carries only the Docker Hub auth (never the host's other registry
-secrets), it never prints its payload, and the ephemeral-forwarding wrapper
-never embeds the secret (it travels on @stdin@, not in the script).
+{- | Docker Hub credential selection, ephemeral consumption, and the exact
+provider dispatch of the private binary operation.
 -}
-module RegistrySpec (tests) where
+module RegistrySpec (tests, registryDockerProbeVariable, runRegistryDockerProbe) where
 
 import Control.Exception (SomeException, finally, throwIO, try)
+import Data.Char (isAlphaNum, toUpper)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy.Char8 as BL
-import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf)
-import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import HostBootstrap.DocValidator (findRepoRoot)
-import HostBootstrap.HostConfig (HostConfig (..))
+import HostBootstrap.Effect (CapturedRun (..), HostCommand (commandArguments))
+import HostBootstrap.Effect.Run (RunFailure, runCapturedWithEnvironment)
 import HostBootstrap.HostTool (HostTool (Incus, Lima, Wsl))
 import HostBootstrap.Lift (
     ConfigDelivery (..),
@@ -25,6 +24,7 @@ import HostBootstrap.Lift (
     InVMSelfPath (InVMSelfPath),
     IncusVM (..),
     LiftDispatch (..),
+    LiftLeaf (SelfSub),
     LimaVM (..),
     LocalSelfPath (LocalSelfPath),
     Wsl2VM (..),
@@ -37,29 +37,40 @@ import HostBootstrap.Lift (
     inLimaVM,
     inVM,
     inWsl2VM,
-    liftSubcommand,
+    liftLeafWithStdinWith,
     localContext,
     mkSelfRef,
  )
 import HostBootstrap.Lift.Context (emptyVMStack, vmContext)
 import HostBootstrap.Registry (
     discoverHostRegistryAuth,
-    dockerAuthStdinWrapper,
     dockerHubAuthFromConfig,
-    liftSubcommandWithAuth,
+    liftSubcommandWithAuthWith,
     registryAuthEnvVar,
     registryAuthLiftPlan,
     registryConfigPayload,
     withForwardedRegistryAuth,
  )
-import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
+import qualified RecursiveLifecycleSpec
 import qualified SourceGuard
-import System.Directory (createDirectory, doesDirectoryExist, getCurrentDirectory, getTemporaryDirectory, listDirectory)
-import System.Environment (lookupEnv, setEnv, unsetEnv)
-import System.FilePath ((</>))
+import System.Directory (
+    copyFile,
+    copyPermissions,
+    createDirectory,
+    doesDirectoryExist,
+    doesFileExist,
+    getCurrentDirectory,
+    getTemporaryDirectory,
+    listDirectory,
+ )
+import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath (takeExtension, (</>))
+import System.Info (os)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import Text.Read (readMaybe)
 
 -- A host config.json logged in to Docker Hub AND a private registry. The Docker
 -- Hub secrets are the only ones that should ever be forwarded.
@@ -87,7 +98,7 @@ authContainer =
         { clImage = "demo:local"
         , clPlacement = ProviderGuestContainer
         , clMounts = []
-        , clExtraArgs = ["-e", registryAuthEnvVar]
+        , clExtraArgs = []
         , clRemoveAfter = True
         , clConfigDelivery = Nothing
         }
@@ -95,11 +106,18 @@ authContainer =
 authSubcommand :: [String]
 authSubcommand = ["project", "up"]
 
-authScript :: String
-authScript =
-    "export HOSTBOOTSTRAP_REGISTRY_AUTH=\"$(cat)\"; exec "
-        ++ "'docker' 'run' '--rm' '-e' 'HOSTBOOTSTRAP_REGISTRY_AUTH' "
-        ++ "'demo:local' 'project' 'up'"
+binaryForwardArguments :: [String]
+binaryForwardArguments =
+    [ "/usr/local/bin/hostbootstrap-registry-spec"
+    , "--hostbootstrap-registry-docker"
+    , "run"
+    , "--rm"
+    , "-e"
+    , "HOSTBOOTSTRAP_REGISTRY_AUTH"
+    , "demo:local"
+    , "project"
+    , "up"
+    ]
 
 hubCases :: TestTree
 hubCases =
@@ -164,11 +182,87 @@ hubCases =
     hbDirs tmp = filter ("hb-registry-" `isPrefixOf`) <$> listDirectory tmp
     hubConfig k v = BL.pack ("{\"auths\":{\"" <> k <> "\":" <> v <> "}}")
 
+registryDockerProbeVariable :: String
+registryDockerProbeVariable = "HOSTBOOTSTRAP_TEST_REGISTRY_DOCKER"
+
+runRegistryDockerProbe :: [String] -> IO ()
+runRegistryDockerProbe arguments = do
+    payload <- lookupEnv registryAuthEnvVar
+    config <- lookupEnv "DOCKER_CONFIG"
+    contents <- case config of
+        Nothing -> pure Nothing
+        Just directory -> do
+            let path = directory </> "config.json"
+            configExists <- doesFileExist path
+            if configExists then Just <$> readFile path else pure Nothing
+    input <- getContents
+    print (arguments, payload, config, contents, input)
+
+registryEntryCases :: TestTree
+registryEntryCases =
+    testGroup
+        "private registry Docker entry"
+        [ testCase "the Docker run child receives the forwarded value and empty input" $
+            withRegistryDockerProbe $ \previous payload invoke -> do
+                let arguments = ["run", "--rm", "-e", registryAuthEnvVar, "demo:local", "project", "up"]
+                result <- invoke arguments
+                let expected = show (arguments, Just payload, Just previous, Nothing :: Maybe String, "" :: String)
+                result @?= Right (CapturedRun ExitSuccess (expected <> "\n") "")
+        , testCase "the pull child reads a temporary configuration and cleanup removes it" $
+            withRegistryDockerProbe $ \previous payload invoke -> do
+                let arguments = ["pull", "demo:local"]
+                result <- invoke arguments
+                if os == "mingw32"
+                    then case result of
+                        Right (CapturedRun (ExitFailure _) "" diagnostic) ->
+                            assertBool diagnostic (hasStr "configuration is consumed inside the Linux guest" diagnostic)
+                        _ -> assertFailure "expected the native Windows registry entry to refuse guest config consumption"
+                    else case result of
+                        Right (CapturedRun ExitSuccess output "") ->
+                            case readMaybe output of
+                                Just (sent, auth, Just directory, config, input) -> do
+                                    sent @?= arguments
+                                    (auth :: Maybe String) @?= Nothing
+                                    config @?= Just payload
+                                    (input :: String) @?= ""
+                                    assertBool "the Docker child uses a new config directory" (directory /= previous)
+                                    doesDirectoryExist directory >>= (@?= False)
+                                _ -> assertFailure "the Docker child did not report its configuration"
+                        _ -> assertFailure "the registry pull entry did not complete"
+        ]
+
+withRegistryDockerProbe ::
+    (FilePath -> String -> ([String] -> IO (Either RunFailure CapturedRun)) -> IO ()) -> IO ()
+withRegistryDockerProbe use =
+    withSystemTempDirectory "hb-registry-entry" $ \directory -> do
+        executable <- getExecutablePath
+        let docker = directory </> ("docker" <> takeExtension executable)
+            previous = directory </> "previous"
+        copyFile executable docker
+        copyPermissions executable docker
+        createDirectory previous
+        environment <-
+            RecursiveLifecycleSpec.fixtureToolEnvironment directory
+                [(registryDockerProbeVariable, "1"), ("DOCKER_CONFIG", previous)]
+        auth <- maybe (assertFailure "the Docker Hub fixture is absent") pure (dockerHubAuthFromConfig multiRegistryConfig)
+        let payload = T.unpack (registryConfigPayload auth)
+            scoped = filter ((/= registryAuthEnvVar) . map toUpper . fst) environment
+            invoke arguments =
+                runCapturedWithEnvironment (Just scoped) executable ("--hostbootstrap-registry-docker" : arguments) payload
+        use previous payload invoke
+
 tests :: TestTree
 tests =
     testGroup
         "RegistrySpec"
         [ hubCases
+        , registryEntryCases
+        , testCase "the ordinary lifecycle route omits forwarding for an anonymous host" $
+            RecursiveLifecycleSpec.registryCredentialRouteCase Nothing
+        , testCase "the host credential crosses the provider and reaches the container launch" $ do
+            credential <- maybe (assertFailure "the Docker Hub fixture is absent") pure (dockerHubAuthFromConfig multiRegistryConfig)
+            RecursiveLifecycleSpec.registryCredentialRouteCase
+                (Just (BL.unpack multiRegistryConfig, T.unpack (registryConfigPayload credential)))
         , testGroup
             "dockerHubAuthFromConfig projects out only the Docker Hub auth"
             [ testCase "keeps the index.docker.io entry and its token" $ do
@@ -241,114 +335,60 @@ tests =
                 Just auth -> do
                     show auth @?= "RegistryAuth <redacted>"
                     assertBool "shown form omits the identity token" (not (hasStr "HUB-IDENTITY-TOKEN" (show auth)))
-        , testGroup
-            "the stdin wrapper forwards ephemerally and embeds no secret"
-            [ testCase "materialises and scrubs a transient DOCKER_CONFIG" $ do
-                let script = dockerAuthStdinWrapper "docker build ."
-                assertBool "creates a temp dir" (hasStr "mktemp -d" script)
-                assertBool "reads the payload from stdin" (hasStr "cat >" script)
-                assertBool "points DOCKER_CONFIG at it" (hasStr "DOCKER_CONFIG=" script)
-                assertBool "removes it on exit" (hasStr "trap" script && hasStr "rm -rf" script)
-                assertBool "runs the inner command" (hasStr "docker build ." script)
-            , testCase "the wrapper script is pure (no secret embedded)" $ do
-                let script = dockerAuthStdinWrapper "docker build ."
-                assertBool
-                    "wrapper carries no auth material"
-                    (not (hasStr "HUB-IDENTITY-TOKEN" script) && not (hasStr "ZG9ja2VyOnB1bGw=" script))
-            ]
         , testCase "the forwarding env var name is stable" $
             registryAuthEnvVar @?= "HOSTBOOTSTRAP_REGISTRY_AUTH"
         , testGroup
             "registry-aware lift planning"
-            [ testCase "Incus carries the exact Docker argv through one VM shell" $
+            [ testCase "Incus invokes the guest binary with the exact authenticated Docker argv" $
+                registryAuthLiftPlan self incusContainer authSubcommand
+                    @?= Just (Incus, ["exec", "incus-vm", "--"] <> binaryForwardArguments)
+            , testCase "Lima invokes the guest binary with the exact authenticated Docker argv" $
                 registryAuthLiftPlan
-                    (inContainer authContainer (inVM (IncusVM "incus-vm" "images:ubuntu/24.04") emptyVMStack))
-                    authSubcommand
-                    @?= Just
-                        ( Incus
-                        , ["exec", "incus-vm", "--", "bash", "-lc", authScript]
-                        )
-            , testCase "Lima carries the exact Docker argv through its root shell" $
-                registryAuthLiftPlan
+                    self
                     (inContainer authContainer (inLimaVM (LimaVM "lima-vm") emptyVMStack))
                     authSubcommand
-                    @?= Just
-                        ( Lima
-                        , ["shell", "lima-vm", "--", "sudo", "-H", "bash", "-lc", authScript]
-                        )
-            , testCase "WSL2 carries the exact Docker argv through its distro" $
+                    @?= Just (Lima, ["shell", "lima-vm", "--", "sudo", "-H"] <> binaryForwardArguments)
+            , testCase "WSL2 invokes the guest binary with the exact authenticated Docker argv" $
                 registryAuthLiftPlan
+                    self
                     (inContainer authContainer (inWsl2VM (Wsl2VM "wsl-distro") emptyVMStack))
                     authSubcommand
-                    @?= Just
-                        ( Wsl
-                        , ["-d", "wsl-distro", "--exec", "bash", "-lc", authScript]
-                        )
-            , testCase "an empty subcommand has no authenticated plan for a supported context" $
+                    @?= Just (Wsl, ["-d", "wsl-distro", "--exec"] <> binaryForwardArguments)
+            , testCase "an empty subcommand has no authenticated plan" $
+                registryAuthLiftPlan self incusContainer [] @?= Nothing
+            , testCase "a configuration delivery reserves standard input for its config" $
                 registryAuthLiftPlan
-                    (inContainer authContainer (inVM (IncusVM "incus-vm" "image") emptyVMStack))
-                    []
-                    @?= Nothing
-            , testCase "a staged config delivery has no single authenticated command plan" $
-                registryAuthLiftPlan
+                    self
                     ( inContainer
                         (authContainer{clConfigDelivery = Just (ConfigDelivery "/app/project.dhall" "projection")})
-                        (inVM (IncusVM "incus-vm" "image") emptyVMStack)
+                        incusStack
                     )
                     authSubcommand
                     @?= Nothing
-            , testCase "two valid VM crossings and a terminal container remain unsupported" $
-                registryAuthLiftPlan
-                    ( inContainer
-                        authContainer
-                        (inLimaVM (LimaVM "inner-vm") (inVM (IncusVM "outer-vm" "image") emptyVMStack))
-                    )
-                    authSubcommand
-                    @?= Nothing
-            , testCase "the descriptive plan contains no credential payload" $ do
-                let plans =
-                        [ registryAuthLiftPlan
-                            (inContainer authContainer (inVM (IncusVM "incus-vm" "image") emptyVMStack))
-                            authSubcommand
-                        , registryAuthLiftPlan
-                            (inContainer authContainer (inLimaVM (LimaVM "lima-vm") emptyVMStack))
-                            authSubcommand
-                        , registryAuthLiftPlan
-                            (inContainer authContainer (inWsl2VM (Wsl2VM "wsl-distro") emptyVMStack))
-                            authSubcommand
-                        ]
-                    rendered = show plans
-                assertBool "plan exposed the Docker Hub auth" (not (hasStr "ZG9ja2VyOnB1bGw=" rendered))
-                assertBool "plan exposed the Docker Hub token" (not (hasStr "HUB-IDENTITY-TOKEN" rendered))
-            , testCase "an unsupported context has no authenticated plan" $
+            , testCase "unsupported contexts have no authenticated plan" $
                 mapM_
-                    (\context -> registryAuthLiftPlan context authSubcommand @?= Nothing)
+                    (\context -> registryAuthLiftPlan self context authSubcommand @?= Nothing)
                     [ localContext
                     , inContainer authContainer emptyVMStack
-                    , -- Duplicate/nonterminal containers cannot inhabit a closed
-                      -- context. LiftContextSpec retains their exact parser
-                      -- refusals; VMLayerAfterContainer holds the type boundary.
-                      vmContext (inVM (IncusVM "inner" "image") (inVM (IncusVM "outer" "image") emptyVMStack))
+                    , vmContext (inVM (IncusVM "inner" "image") (inVM (IncusVM "outer" "image") emptyVMStack))
+                    , inContainer authContainer (inLimaVM (LimaVM "inner-vm") incusStack)
                     ]
-            , testCase "Nothing and unsupported authenticated contexts use the ordinary lift" $ do
-                let cfg =
-                        HostConfig
-                            { hcSubstrate = Substrate LinuxCpu Amd64
-                            , hcToolPaths = Map.empty
-                            }
-                    self = mkSelfRef (LocalSelfPath "/hostbootstrap-registry-spec-missing") (InVMSelfPath "hostbootstrap")
-                    vmOnly = vmContext (inVM (IncusVM "incus-vm" "image") emptyVMStack)
-                    containerOnly = inContainer authContainer emptyVMStack
-                ordinaryVm <- liftSubcommand cfg self vmOnly authSubcommand
-                anonymousVm <- liftSubcommandWithAuth cfg Nothing self vmOnly authSubcommand
-                anonymousVm @?= ordinaryVm
-                case dockerHubAuthFromConfig multiRegistryConfig of
-                    Nothing -> assertBool "expected a credential" False
-                    Just auth -> do
-                        ordinaryContainer <- liftSubcommand cfg self containerOnly authSubcommand
-                        authenticatedContainer <-
-                            liftSubcommandWithAuth cfg (Just auth) self containerOnly authSubcommand
-                        authenticatedContainer @?= ordinaryContainer
+            , testCase "an anonymous lift describes the ordinary supported crossing" $ do
+                seen <- newIORef []
+                let capture command = do
+                        modifyIORef' seen (<> [command])
+                        pure (Right (CapturedRun ExitSuccess "" ""))
+                liftLeafWithStdinWith capture incusContainer (SelfSub self authSubcommand) ""
+                    >>= (@?= Right (ExitSuccess, "", ""))
+                liftSubcommandWithAuthWith capture Nothing self incusContainer authSubcommand
+                    >>= (@?= Right (ExitSuccess, "", ""))
+                commands <- readIORef seen
+                case commands of
+                    [ordinary, anonymous] -> do
+                        anonymous @?= ordinary
+                        commandArguments anonymous
+                            @?= ["exec", "incus-vm", "--", "docker", "run", "--rm", "demo:local", "project", "up"]
+                    _ -> assertBool "both lifts describe one command" False
             ]
         , testCase "registry-aware lifting depends from Registry to lower Lift only" $ do
             cwd <- getCurrentDirectory
@@ -378,6 +418,10 @@ tests =
             assertBool
                 "registry crossings consume the shared fold"
                 (SourceGuard.countHaskellIdentifier "foldLeaf" registrySource >= 2)
+            let interpreterWords = words (map (\character -> if isAlphaNum character || character == '-' then character else ' ') registrySource)
+            mapM_
+                (\token -> assertBool ("registry contains interpreter text: " <> token) (token `notElem` interpreterWords))
+                ["bash", "sh", "-lc", "mktemp", "trap"]
             assertBool
                 "Network must project local endpoints from the cluster backend authority"
                 ( importsModule "HostBootstrap.Cluster.Backend" networkSource
@@ -395,6 +439,11 @@ tests =
                 "reachLeaf remains an additive helper in generic Lift"
                 (hasStr "reachLeaf :: String -> LiftLeaf" liftSource)
         ]
+
+  where
+    self = mkSelfRef (LocalSelfPath "/hostbootstrap-registry-spec") (InVMSelfPath "/usr/local/bin/hostbootstrap-registry-spec")
+    incusStack = inVM (IncusVM "incus-vm" "image") emptyVMStack
+    incusContainer = inContainer authContainer incusStack
 
 importsModule :: String -> String -> Bool
 importsModule imported = any imports . lines

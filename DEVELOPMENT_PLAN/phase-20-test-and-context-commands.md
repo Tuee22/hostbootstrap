@@ -6,11 +6,13 @@
 **Gate**: `cabal test all` from `core/`, plus the focused `CLISpec` and `ContextSpec`
 groups inside a realized linux-cpu host
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-04 ; native x86_64 Ubuntu 24.04 (Linux 7.0.0-44), GHC 9.12.4, Cabal 3.16.1.0, the
-package's own `-Werror` warning stanza ; `cabal test all` from `core/` (5880 tests, 2091 seconds) and the demo
-workspace (5880 tests, 1957 seconds), then the focused `CLISpec` (141 tests) and `ContextSpec` (129 tests) groups
-from `core/` ; pass ;
-covers 2dba26f6bf167265c0004b67354c83c4e5ea42577c85ad218624b48669bb5cbc
+**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44
+and dedicated realized linux-cpu guest with Linux 6.8.0-151, both GHC 9.12.4 and Cabal 3.16.1.0 ;
+`cabal test all --test-show-details=direct` from desktop `core/`, then focused
+`CLISpec` and `ContextSpec` in the guest with
+`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec'` and
+`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern ContextSpec'`
+from guest `core/` ; pass ; covers bb55ac900fe6931661dc877a3a42405ccaf953838b7ebd29f719d7826e708b2a
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs` `core/hostbootstrap-core/test/CLISpec.hs` `core/hostbootstrap-core/test/ContextSpec.hs`
 
 > **Purpose**: Fix the exact grammar and side-effect boundary of `test init`, `test run <case-id>|all`,
@@ -652,6 +654,41 @@ design-error reopening.
 On 2026-12-04 on the native Ubuntu 24.04 x86_64 host: `cabal test all` from `core/` passed 5,880 tests (2,091 s); the same
 suite through the demo workspace passed 5,880 tests (1,957 s); the focused `CLISpec` group passed 141 tests and
 `ContextSpec` 129 tests. The `**Gate evidence**` row above carries the re-measured `**Evidence covers**` digest.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.15: Refresh evidence for the recovered Harness entry [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`, `documents/architecture/harness_workflow.md`
+
+#### Objective
+
+Restore this phase's completion evidence after the recovered Harness and Production migration changes
+to the covered command entry and CLI tests. Keep the documented root check aligned with the command.
+
+#### Deliverables
+
+- Validate the complete declared phase gate and record the covered-path digest.
+
+#### Validation
+
+On 2026-12-06 UTC, the phase resumed its evidence refresh. The Harness workflow now describes the
+shared root check exercised by the public off-root, malformed-config, and bootstrap cases.
+All 1,252 transferred files matched the dedicated realized linux-cpu guest. Its focused `CLISpec` group
+passed all 144 cases in 16.45 seconds, and its `ContextSpec` group passed all 129 in 1.82 seconds.
+The guest runs x86_64 Ubuntu 24.04.5 with Linux 6.8.0-151, GHC 9.12.4, and Cabal 3.16.1.0.
+The desktop and guest measured `bb55ac900fe6931661dc877a3a42405ccaf953838b7ebd29f719d7826e708b2a`
+over the five covered files, and the guest measured it again before shutdown. The guest's nested
+instance inventory was empty.
+
+The full native desktop core workspace passed all 5,945 cases in 2,035.17 seconds. All 1,117
+core and demo paths matched the gate checkout. The separate working-tree documentation case
+passed in 27.55 seconds. The covered-source digest remained the one measured in the guest.
 
 #### Remaining Work
 

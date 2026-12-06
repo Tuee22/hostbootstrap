@@ -559,7 +559,7 @@ effectiveNonRootUser = do
 (a Docker Hub credential) on @stdin@ rather than in @argv@, so it never appears
 in a process listing. The @stdin@ string is the only channel the secret
 travels on, and it is consumed by the wrapped command (see
-'HostBootstrap.Registry.dockerAuthStdinWrapper').
+'HostBootstrap.Registry.registryDockerInVM').
 -}
 runToolWithStdin :: HostConfig -> HostTool -> [String] -> String -> IO (Either String (ExitCode, String, String))
 runToolWithStdin cfg t args input =

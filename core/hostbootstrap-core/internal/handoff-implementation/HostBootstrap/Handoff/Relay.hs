@@ -43,6 +43,7 @@ module HostBootstrap.Handoff.Relay (
     rootBrokerLink,
     rootForwardBrokerLink,
     rootReverseBrokerLink,
+    rootRecoveredFrameBrokerLinkKernel,
     rootFailedUpReverseBrokerLink,
     publishRootedLifecycleReportKernel,
     persistRootedLifecycleCompletionKernel,
@@ -55,6 +56,7 @@ module HostBootstrap.Handoff.Relay (
     -- * Handing an edge to a child
     offerHandoffEdge,
     offerReverseDescentKernel,
+    offerRecoveredFrameBatchKernel,
 
     -- * Opening one rooted frame exchange
     withRootedOpenedResponseKernel,
@@ -120,7 +122,7 @@ import HostBootstrap.Handoff (
     HandoffError (HandoffBindingMismatch, HandoffWireTrailingBytes),
     HandoffGrant,
     HandoffOffer,
-    HandoffPayloadKind (NarrowedProjectConfig, RecoveryAdapterWire),
+    HandoffPayloadKind (NarrowedProjectConfig, ProductionMigrationFrameWire, RecoveredFrameAdapterWire, RecoveryAdapterWire),
     HandoffScope,
     HandoffToken,
     ProjectVerificationKey,
@@ -177,9 +179,13 @@ import HostBootstrap.Handoff (
     renderRootedLifecycleResponse,
     renderRootedPayloadBinding,
     requestedChildConfigDigest,
+    requestedChildFrame,
     requestedParentFrame,
     requestedPayloadKind,
+    requestedPlanRevision,
+    requestedRecoveryChildFrame,
     requestedRecoveryParentFrame,
+    requestedRecoveryPlanDigest,
     rootBrokerRoute,
     signAuthenticatedRootScopeKernel,
     signFailedUpRecoveryWireKernel,
@@ -608,6 +614,27 @@ rootReverseBrokerLink broker scope admits admitsRecovery retainOffer serveRooted
   where
     route = rootBrokerRoute broker
     registered = either (Left . RelayHandoffFailure) (either (Left . RelayEdgeNotPlanned) Right)
+
+-- | Serve exactly one prepared recovery batch from the abandoned Destroy root.
+rootRecoveredFrameBrokerLinkKernel ::
+    RootBroker scope brokerGeneration verb ->
+    HandoffScope scope ->
+    HandoffBindingInput -> Recovery.RecoveryChildPackage ->
+    (HandoffOffer scope brokerGeneration -> IO (Either Text ())) ->
+    RootedLifecycleService ->
+    IO (Either RelayError (BrokerLink scope brokerGeneration))
+rootRecoveredFrameBrokerLinkKernel broker scope exact package =
+    rootReverseBrokerLink broker scope admitOpen admitRecovery
+  where
+    admitOpen input = pure $
+        if requestedPayloadKind exact `elem` [RecoveredFrameAdapterWire, ProductionMigrationFrameWire] && renderHandoffBindingInput input == renderHandoffBindingInput exact
+            then Right ()
+            else Left "the recovery broker admits only its prepared resource batch"
+    admitRecovery input = pure $
+        if (requestedRecoveryPlanDigest input, requestedRecoveryParentFrame input, requestedRecoveryChildFrame input)
+            == (requestedPlanRevision exact, requestedParentFrame exact, requestedChildFrame exact)
+            then Recovery.withRecoveryChildPackageKernel package (\_ descriptor -> Right descriptor)
+            else Left "the recovered batch signing request names another frame or plan"
 
 -- | Root link scoped to the prepared failed-Up reverse descent.
 rootFailedUpReverseBrokerLink ::
@@ -1197,6 +1224,8 @@ rootedSigningVersion = ByteString.pack [0, 0, 0, 0, 0, 0, 0, 1]
 rootedSigningKindName :: HandoffPayloadKind -> ByteString
 rootedSigningKindName NarrowedProjectConfig = "config"
 rootedSigningKindName RecoveryAdapterWire = "recovery-package"
+rootedSigningKindName RecoveredFrameAdapterWire = "recovered-frame-package"
+rootedSigningKindName ProductionMigrationFrameWire = "production-migration-frame-package"
 
 renderRootedSigningHeader :: HandoffOffer scope brokerGeneration -> ByteString
 renderRootedSigningHeader offer =
@@ -1217,6 +1246,8 @@ rootedSigningKind raw = do
                 else case kind of
                     "config" -> Right (Just NarrowedProjectConfig)
                     "recovery-package" -> Right (Just RecoveryAdapterWire)
+                    "recovered-frame-package" -> Right (Just RecoveredFrameAdapterWire)
+                    "production-migration-frame-package" -> Right (Just ProductionMigrationFrameWire)
                     _ -> requesterMismatch "the rooted signing kind is not closed"
 
 -- | Route rooted signing for the exact offer already held by this frame.
@@ -1239,19 +1270,14 @@ rootSignRootedBinding broker offer = case handoffPayloadKind (handoffOfferBindin
     NarrowedProjectConfig ->
         renderSigned
             (signRootedPayloadBindingKernel recoverySigningKernel broker offer payload)
-    RecoveryAdapterWire -> case Recovery.recoveryChildPackageFromWireKernel payload of
-        Left detail ->
-            pure
-                ( Left
-                    ( RelayHandoffFailure
-                        (HandoffBindingMismatch ("recovery child package " <> detail))
-                    )
-                )
-        Right package ->
-            renderSigned
-                (signRecoveryChildPackageBindingKernel recoverySigningKernel broker offer package)
+    RecoveryAdapterWire -> signRecoveryPackage
+    RecoveredFrameAdapterWire -> signRecoveryPackage
+    ProductionMigrationFrameWire -> signRecoveryPackage
   where
     (payload, _, _) = handoffOfferFrames offer
+    signRecoveryPackage = case Recovery.recoveryChildPackageFromWireKernel payload of
+        Left detail -> pure (Left (RelayHandoffFailure (HandoffBindingMismatch ("recovery child package " <> detail))))
+        Right package -> renderSigned (signRecoveryChildPackageBindingKernel recoverySigningKernel broker offer package)
     renderSigned action = do
         signed <- action
         pure (either (Left . RelayHandoffFailure) (Right . renderRootedPayloadBinding) signed)
@@ -2545,6 +2571,15 @@ offerAuthentication link offer =
                                         )
                                     )
                                 )
+                RecoveredFrameAdapterWire ->
+                    case (handoffVerb binding, handoffPhase binding) of
+                        ("destroy", "teardown") -> recoveryAuthentication rooted ProjectDestroy
+                        _ -> pure (requesterMismatch "a recovered-frame adapter must authorize Destroy teardown")
+                ProductionMigrationFrameWire ->
+                    case (handoffVerb binding, handoffPhase binding) of
+                        ("down", "teardown") -> recoveryAuthentication rooted ProjectDown
+                        ("destroy", "teardown") -> recoveryAuthentication rooted ProjectDestroy
+                        _ -> pure (requesterMismatch "a Production migration frame must authorize Down or Destroy teardown")
   where
     binding = handoffOfferBinding offer
     (payload, _, _) = handoffOfferFrames offer
@@ -3517,3 +3552,37 @@ splitPair raw = do
     if ByteString.null trailing
         then Right (first, second)
         else Left (RelayMalformedMessage OfferResponseTag 1)
+
+-- | Send one already prepared configless batch over the existing reverse channel.
+offerRecoveredFrameBatchKernel ::
+    BrokerLink scope brokerGeneration -> HandoffChannel -> Word64 ->
+    HandoffBindingInput -> Recovery.RecoveryChildPackage ->
+    ( HandoffOffer scope brokerGeneration -> ByteString ->
+      (ByteString -> ByteString -> IO (Either Text ())) -> IO (Either Text ())
+    ) -> IO (Either RelayError ())
+offerRecoveredFrameBatchKernel _ _ 0 _ _ _ = pure (Left (RelayProtocolFailure ProtocolZeroRequestId))
+offerRecoveredFrameBatchKernel link channel request input package terminal =
+    case admission of
+        Left failure -> refuse channel request failure
+        Right () -> do
+            opened <- linkRecoverableOpenRaw link [] input payload
+            case opened of
+                Left failure -> refuse channel request failure
+                Right (relay, token) -> case mkHandoffOffer relay payload token of
+                    Left failure -> refuse channel request (RelayHandoffFailure failure)
+                    Right offer -> do
+                        authenticated <- offerAuthentication link offer
+                        case authenticated of
+                            Left failure -> refuse channel request failure
+                            Right authentication -> do
+                                sent <- transmit channel OfferTag request (offerFieldsOf offer authentication)
+                                case sent of
+                                    Left failure -> pure (Left failure)
+                                    Right () -> awaitChallenge link channel request offer (terminal offer)
+  where
+    payload = Recovery.renderRecoveryChildPackageKernel package
+    admission = do
+        requireOfferPayloadBound payload
+        if requestedPayloadKind input `elem` [RecoveredFrameAdapterWire, ProductionMigrationFrameWire]
+            then requireOwnFrame link "recovered batch parent frame" (requestedParentFrame input)
+            else requesterMismatch "a recovered resource offer requires a recovered-frame adapter"

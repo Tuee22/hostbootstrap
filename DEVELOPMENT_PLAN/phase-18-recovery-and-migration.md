@@ -1,11 +1,11 @@
 # Phase 18 — Recovery and migration
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 17 (the recursive lifecycle command)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
 **Gate kind**: self-verifying
-**Gate evidence**: 2026-09-06 ; arm64 macOS 26.6.2 (build 25G83), GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --ghc-options=-Werror` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/` ; pass ; covers in-gate
 
 > **Purpose**: Let the next invocation resolve whatever a killed predecessor left, without ever adopting state
 > it cannot attribute.
@@ -971,12 +971,12 @@ refusing as "conflicting parents", and a version-10 rewrite of the nested plan r
 
 None.
 
-### Sprint 18.14c: Step algebra admits sibling descents [Planned]
+### Sprint 18.14c: Represent named sibling descents in the step algebra [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
-`core/hostbootstrap-core/test/StepSpec.hs`
+`core/hostbootstrap-core/test/StepSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -987,28 +987,175 @@ going forward.
 
 #### Deliverables
 
-- The step algebra admits a frame with more than one descent target; `chainFrames` and `frameDescent` stop
-  assuming a single linear chain, and `descentDestination` names each descent's own target instead of the next
-  frame in chain order.
+- The step algebra resolves each named descent against its declared child and admits exactly one incoming
+  edge for every non-root frame. A `descendsVia` declaration still resolves to the next declared frame.
+- The admitted graph exposes every ordered child. Operator admission adopts this representation after the
+  projection, catalog, teardown, and process interpreters can consume it.
 
 #### Validation
 
-`StepSpec` replaces the `DuplicateFrameDescent` and `MissingFrameDescent` cases that pin the linear rule with the
-sibling rule, and `cabal test all` from `core/` passes.
+On 2026-12-06 UTC, all 59 `StepSpec` cases and the governed documentation validator passed against the
+working tree in 56.01 seconds. The named cases check sibling declaration order, inferred linear descent,
+unknown children, and multiple parents. All 1,116 core and demo files matched the isolated validation tree.
+The first complete Cabal runs used the earlier subprocess bounds and failed in the Effect and Colima
+fixtures and their coverage check. With the confirmed fixture bounds from Sprint 18.16hf, `cabal test all`
+passed all 5,913 core cases in 2,169.51 seconds from `core/` and 5,913 core cases in 2,214.73 seconds plus
+all 205 demo cases in 2.60 seconds from `demo/`. The unchanged Python legs passed under Sprint 18.16hg.
 
 #### Remaining Work
 
-- The whole sprint. `Step.hs` (`descentFailure`, `frameDescentCount`, `chainFrames`, `frameDescent`) and the
-  chain consumers in `Lifecycle/Plan.hs` assume one chain; the existing refusals in `StepSpec`,
-  `ProjectPlanSpec`, and `TeardownSpec` pin that rule and change with it.
+None.
 
-### Sprint 18.15: Recovery-wire boundary admission [Active]
+### Sprint 18.14ca: Project the admitted child graph [Done]
 
-**Status**: Active
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Frame.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Projection/Internal.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Derive plan topology, canonical snapshots, and immediate child projections from the same ordered edges.
+
+#### Deliverables
+
+- Resolve the selected child by its exact edge, parent frame, projected scope, and route.
+- Preserve the canonical encoding of admitted linear plans and decode their retained empty child frames.
+
+#### Validation
+
+On 2026-12-06 UTC, the two `ProjectPlanSpec` source guards for child projection and the hidden target
+selector passed in 8.72 seconds. `RecoverySpec`, `RecursiveLifecycleSpec`, `TeardownSpec`, and the governed
+documentation validator passed four retained empty-child and documentation cases in 52.08 seconds.
+All 1,116 core and demo files matched the isolated child-projection tree.
+
+The first full workspace runs used the earlier subprocess bounds. They failed in the Effect cases and
+their coverage check. With the confirmed bounds from Sprint 18.16hf, `cabal test all` from `core/`
+passed all 5,913 cases in 2,410.29 seconds. `cabal test all` from `demo/` passed 5,913 core cases in
+2,469.87 seconds and all 205 demo cases in 3.22 seconds.
+The unchanged Python legs passed under Sprint 18.16hg.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.14cb: Catalog and settle sibling subtrees [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/TeardownSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Catalog each child on its admitted root-relative path and settle every child before its parent.
+
+#### Deliverables
+
+- Compose and retain one exact route for each cataloged child.
+- Traverse reverse siblings in reverse admission order while holding each parent's child dependencies.
+
+#### Validation
+
+On 2026-12-06 UTC, seven working-tree cases passed in 142.95 seconds. `ProjectPlanSpec` checked catalog
+ownership and forward handoff. `TeardownSpec` checked the retained child plan digests and paths,
+child-before-parent dependencies, and continued processing of an independent sibling after a failure.
+The governed documentation validator also passed. All 1,116 core and demo files matched the isolated
+catalog and teardown tree. `cabal test all` from `core/` passed all 5,913 cases in 2,606.51 seconds.
+`cabal test all` from `demo/` passed 5,913 core cases in 2,852.77 seconds and all 205 demo cases in
+2.74 seconds. The unchanged Python legs passed under Sprint 18.16hg.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.14cc: Drive each admitted child through its own process route [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Chain.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Serve each immediate child in declaration order and confirm its terminal descent before advancing the parent.
+
+#### Deliverables
+
+- Route the next child through its exact catalog entry and authenticated requester path.
+- Bind each descendant result to the pending edge before the parent advances.
+
+#### Validation
+
+On 2026-12-06 UTC, five working-tree cases passed in 150.67 seconds. `RecursiveLifecycleSpec` ran public
+Up and Harness through two authenticated process boundaries. `ProjectPlanSpec` checked the exact hidden
+child selector, `ChainSpec` checked the public forward interpreter, and the governed documentation
+validator passed. All 1,116 core and demo files matched the isolated process-route tree. `cabal test all`
+from `core/` passed all 5,913 cases in 3,051.69 seconds. `cabal test all` from `demo/` passed 5,913 core
+cases in 3,185.24 seconds and all 205 demo cases in 4.15 seconds. The unchanged Python legs passed under
+Sprint 18.16hg.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.14cd: Admit sibling plans at the operator entry [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Projection/Internal.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`,
+`core/hostbootstrap-core/test/compile-fail/OpenImmediateTargetProjection.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/testing.md`,
+`documents/architecture/composition_methodology.md`, `documents/architecture/unrepresentable_state.md`
+
+#### Objective
+
+Run the admitted sibling graph through public Up and Destroy commands.
+
+#### Deliverables
+
+- Admit named siblings through the operator plan constructor and retain their independent forward and reverse
+  routes through the shipped child process.
+
+#### Validation
+
+On 2026-12-06 UTC, `RecursiveLifecycleSpec` drove two sibling VM frames through public Up and Destroy.
+The case checked forward declaration order, reverse sibling order, and child-before-parent settlement.
+That case, the hidden-selector guard in `ProjectPlanSpec`, and the governed documentation validator
+passed against the working tree in 110.72 seconds. All 1,116 core and demo files matched the isolated
+operator-admission tree.
+
+`cabal test all` from `core/` passed all 5,914 cases in 3,307.02 seconds. This includes the tracked sibling
+coverage and the compile-fail probe that checks the selected-child kernel remains private.
+`cabal test all` from `demo/` passed all 5,914 core cases in 3,315.65 seconds and all 205 demo cases in
+4.22 seconds. The unchanged Python legs passed under Sprint 18.16hg.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.15: Recovery-wire boundary admission [Done]
+
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs`,
-`core/hostbootstrap-core/test/RecoverySpec.hs`
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs`,
+`core/hostbootstrap-core/test/Fixture.hs`, `core/hostbootstrap-core/test/ResourceRecordSpec.hs`,
+`core/hostbootstrap-core/test/RecoverySpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/harness_workflow.md`
@@ -1027,26 +1174,21 @@ Use the authenticated-handoff phase's recovery wire as the sole nested entry fro
   `withVerifiedRecoveryWire` and its grant, rather than an adapter taken from a child config package;
   `withVerifiedRecoveryHandoff` joins the binding to the typed down/destroy handoff, which the descent entry
   consumes with the forest authorization point. Immediate parents receive no signing key.
+- The signed `RecoveredFrameAdapterWire` binding admits only Destroy teardown and requires a canonical
+  recovered-frame adapter. Ordinary catalog-bound teardown retains `RecoveryAdapterWire`.
 - Replay or any plan/edge/frame/digest/payload/verb/phase mismatch refuses before dispatch; the boundary has no
   config handoff and no route to `ProjectUp`.
 
 #### Validation
 
-`RecoverySpec` builds a binding from two recovered frames, checks only that the wire and rendered binding are
-non-empty, and refuses a reversed edge. `HandoffSpec` covers the generic recovery-wire refusals (wrong keys,
-stores, broker generations, plans, edges, payloads, phases, verbs, replay) over wires that are not
-recovered-frame bindings. `CompileFailSpec` pins that config handoff and recovery handoff are not
-interchangeable.
-
-The sprint closes when `RecoverySpec` carries: an exact-wire case that rebuilds the expected
-`hostbootstrap/recovered-frame-adapter` bytes from the snapshot's set digest, the child frame name, and its
-adapter and compares them byte-for-byte, and decodes the rendered binding asserting its plan digest, parent
-frame `host`, child frame `vm`, and wire digest; a different-complete-set case asserting
-`HandoffBindingMismatch` "the recovered frames do not retain the same complete resource set"; and a round-trip
-case that passes the recovered binding and wire through `withVerifiedRecoveryWire` and the receiver, then
-refuses a replay and a substituted plan, set digest, and child frame. `HandoffSpec` or `RecursiveLifecycleSpec`
-carries one case that crosses a real process boundary with a recovered-frame wire. `cabal test all` from
-`core/` passes.
+`RecoverySpec` compares the complete adapter wire byte for byte with an independently framed expectation
+using the verified resource-set digest. It decodes the rendered projection and compares the Destroy verb,
+exact plan digest, parent `host`, child `vm`, and wire digest. It checks reversed edges and frames with
+different complete sets. A Destroy-root case verifies the broker's signed adapter and refuses signatures
+reused with a substituted plan, resource-set digest, or child frame. In `HandoffSpec`, a root-built adapter
+crosses a real receiver process and completes the acknowledged recovery report. A second grant for the same
+offer refuses with `HandoffTokenConsumed`. `HandoffSpec` also covers generic key, store, broker generation,
+edge, payload, phase, and verb refusals. `CompileFailSpec` pins the distinct config and recovery grants.
 
 On 2026-08-22, the focused recovery selection passed all 93 cases and `RecoverySpec` passed its 9 cases.
 The root-only recovered-edge constructor now checks the exact parent relation and shared complete set, then
@@ -1056,8 +1198,6 @@ that wire and its independently signed grant, joins it only to a teardown-phase 
 refuses wrong keys, stores, broker generations, plans, edges, payloads, phases, verbs, and replay. Existing
 compile-fail fixtures keep config grants and recovery grants non-interchangeable. `cabal test all
 --ghc-options=-Werror` passed all 2,352 tests on linux-cpu, including governed documentation validation.
-
-#### Remaining Work
 
 On 2026-11-26, `Receiver.classifyRecovery` began decoding any adapter that opens with the
 `hostbootstrap/recovered-frame-adapter` tag through `decodeRecoveryAdapterWire` and refusing a malformed wire,
@@ -1071,50 +1211,54 @@ teardown path builds its adapter with `renderReverseAdapterKernel` from the root
 kind, a separate producer from the configless recovered-frame adapter. The full `cabal test all` from
 `core/` then passed all 5,697 tests on linux-cpu (2,807 s), including governed documentation validation.
 
+On 2026-12-05, the focused `RecoverySpec` and root-built adapter receiver selection pass all 30 cases
+in 2.67 seconds on native x86_64 Ubuntu 24.04.5, GHC 9.12.4, and Cabal 3.16.1.0. The Destroy fixture
+rehydrates the resource set inside the live protected session before entering the signing continuation.
+
+The signed recovered-frame kind reaches the isolated Destroy receiver with the root-built adapter.
+The same kind carrying a signed untagged adapter refuses before the recovery callback. The ordinary
+recovery carrier still reaches its receiver. After remeasuring the affected Handoff declaration pins,
+the `HandoffSpec`, `RecoverySpec`, `ResourceRecordSpec`, and `DocValidatorSpec` selection passes
+all 342 cases in 110.92 seconds on the same host. Python code checks pass and all 384 Python tests
+pass with 100% statement and branch coverage.
+
+The native `cabal test all` leg from `core/` passes all 5,884 core cases in 2,101.49 seconds,
+including governed documentation validation. The ordinary provider component passes its declared
+unrequested case. The `cabal test all` leg from `demo/` passes all 205 demo cases in 2.42 seconds
+and all 5,884 core cases in 2,112.06 seconds. Both Cabal commands exit 0. The Python code checks and
+the Python suite complete the four-leg host static gate.
+
 #### Remaining Work
 
-- Sprint 18.16's recovery executor sends the recovered-frame wire as its adapter, after which the receiver
-  refuses an untagged adapter on a recovery-originated edge.
-- Add the verified round-trip/replay/substitution case (passing the recovered binding and wire through
-  `withVerifiedRecoveryWire` and the receiver, then refusing a replay and a substituted plan, set digest, and
-  child frame) and the real-process recovered-frame case to `HandoffSpec` or `RecursiveLifecycleSpec`.
+None.
 
-- Finding 2026-12-04: the verified round-trip case cannot be written against `withRecoveryRootFixtureFor`, whose root is `VerbUp` while recovery signing admits only Down or Destroy (`handoff: recovery admits only down or destroy, not up`). It needs a Destroy-verb recovery root fixture in `ResourceRecordSpec`, which the first step of the case must add.
+### Sprint 18.16: Child-first forest and rooted release publication [Done]
 
-### Sprint 18.16: Child-first abandoned-run teardown [Active]
-
-**Status**: Active
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`,
+`core/hostbootstrap-core/test/RecoverySpec.hs`, `core/hostbootstrap-core/test/ResourceRecordSpec.hs`,
+`core/hostbootstrap-core/test/TeardownSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/harness_workflow.md`,
-`documents/architecture/lifecycle_state_model.md`
+`documents/architecture/lifecycle_state_model.md`, `documents/architecture/durable_state.md`
 
 #### Objective
 
-Resolve a bound abandoned run that acquired resources by driving its recovered forest to terminal closure.
+Settle the verified abandoned resource forest child-first and persist each exact rooted release before
+acknowledging it.
 
 #### Deliverables
 
 - The acquired-resource branch of `withAbandonedHarnessRun` opens the recovered frame-indexed forest from the
   bound snapshot and complete rehydrated set.
-- The driver consumes one verified recovery handoff for each foreign cursor and settles every child before its
-  parent, using exact recovered resources and no backend call for a released member.
-- Recovery selects a phase 17 rooted release checkpoint through the verified abandoned session, validates its
-  coordinates and resource transition under current authority, and reconciles it with the journal and
-  durable resource before deciding whether another backend release is required.
-- The production `test run` command path (`Command.hs` → `protectedProjectRunOwnership`) installs a real
-  `RecoveredResourceExecutor` that dispatches each owned resource of a foreign frame through
-  `withRecoveredChildProjectionBinding` and the authenticated recovery handoff (Sprint 18.15), and each
-  resource of the root frame through the root's own reverse adapter; after each successful release
-  `recordRecoveredResourceReleased` compare-and-swaps the owned record to its released bytes.
-- Only settled destroy plus all sessions Closed authorizes harness closure and reclamation; every unresolved
-  outcome retains the lease, mode, snapshot, and records, and the sweep reports the recovery failure that
-  actually occurred (store, session, snapshot, closure, authorize, or finalize), not the pre-teardown ownership
-  refusal.
-- The recovered-resource executor seam is not part of the public library: no consumer can install an executor
-  that reports a release the backend did not perform.
+- The driver follows the durable edges and settles every child before its parent, using exact recovered
+  resources and skipping backend calls for released members.
+- A successful release compare-and-swaps the owned record to its canonical released bytes before the next
+  frame proceeds. A repeat converges on those same bytes.
+- The root requires the checkpoint for a rooted resource release, checks its attached-session coordinates and
+  exact resource transition, and publishes it before recording the released member and acknowledging the journal.
 
 #### Validation
 
@@ -1124,12 +1268,9 @@ injected callback, released tombstones without a backend call, a backend refusal
 only that both calls return `Right`). `HarnessSpec` covers a single-frame (`host`) abandoned owned resource
 released and closed, a failed release retained for exact retry, and a released tombstone closing without a
 backend call — all through `protectedProjectRunOwnershipWithRecovery` with a test executor; the production
-`protectedProjectRunOwnership` installs `refusingRecoveredResourceExecutor`.
+route was wired to its verified executor in Sprint 18.16i.
 
-The sprint closes when: `HarnessSpec` drives an abandoned bound run holding owned resources in two frames
-(host→vm) through the production `protectedProjectRunOwnership` bracket and asserts the successor is admitted,
-the vm resource is released before the host resource, both resource records read back as released, and the
-lease is closed; `RecoverySpec`'s recorded-release case reads each resource key back from the protected store
+`RecoverySpec`'s recorded-release case reads each resource key back from the protected store
 after `driveRecoveredForest` returns and asserts its bytes equal the canonical released bytes, and also reads
 the record between the two `recordRecoveredResourceReleased` calls and asserts it already holds the released
 bytes, so idempotent retry is distinguished from a no-op; the backend-refusal case matches
@@ -1142,7 +1283,9 @@ canonical bytes (a higher generation) first, asserting `ModeSnapshotMismatch "ow
 with the record unchanged, and the record deleted first, asserting `ModeSnapshotMissing`; `HarnessSpec`
 carries a case whose test executor releases the run's only resource and then rewrites the abandoned run's lease
 record to different well-formed bytes, so the forest settles and `authorizeHarnessClose` refuses, asserting the
-sweep returns that refusal rather than `ModeOwnershipUnresolved`; and `cabal test all` from `core/` passes.
+sweep returns that refusal rather than `ModeOwnershipUnresolved`. The topology case exercises a snapshot
+with a child listed before its parent. `TeardownSpec` checks absent and substituted checkpoints, exact
+publication, and response interruption. Validation runs the host static gate.
 
 On 2026-08-22, `RecoverySpec` passed all 13 cases, the abandoned-run selection passed all 33 cases, and the
 focused recovered selection passed all 38 cases. The abandoned bound branch now rehydrates the snapshot's
@@ -1161,28 +1304,11 @@ asserts that failure (`HarnessSpec` 54 of 54). `RecoverySpec` tightened the back
 `driveRecoveredForest` cases asserting zero callback invocations (23 of 23). The full `cabal test all` from `core/` passed all
 5,699 tests on linux-cpu (2,680 s), including governed documentation validation.
 
-The recovered-resource executor constructor moved into the sealed `HostBootstrap.Lifecycle.Mode`; the public
-`HostBootstrap.Harness.Ownership` exports `RecoveredResourceExecutor` abstractly, so no consumer of the library
-can install an executor that reports a release the backend did not perform. The test suite builds one through the
-sealed module (`HarnessSpec`, `RecoverySpec`, and the sealed-export pins passed, 545 of 545 in the focused run). The full
+The recovered-resource executor constructor moved from `HostBootstrap.Harness.Ownership` to
+`HostBootstrap.Lifecycle.Mode`, leaving the Ownership export abstract. The test suite builds one through Mode
+(`HarnessSpec`, `RecoverySpec`, and the sealed-export pins passed, 545 of 545 in the focused run). The full
 `cabal test all` from `core/` passed all 5,699 tests on linux-cpu (2,283 s), including governed documentation validation.
-
-Design decision recorded 2026-12-01. The recovery executor is constructed in the command layer and injected into
-the Harness ownership bracket; the sealed `RecoveredResourceExecutor` type stays in `HostBootstrap.Lifecycle.Mode`,
-whose constructor cannot be reached by library consumers. The type cannot be built in `Mode.hs` itself, because the
-executor must spawn each child frame through its lift context and complete the signed recovery handoff, and
-`HostBootstrap.Handoff` and the process layer sit above `Mode` and are not imported by it. `HostBootstrap.Command`
-already imports both and already builds the Harness ownership with `protectedProjectRunOwnership`, so it is the one
-layer that can supply a frame-aware executor. The seam therefore needs one narrow exported constructor in `Mode`
-whose callback can only return a settlement proof the handoff layer mints from a verified child release, never a
-bare `Right ()`.
-
-Why the root sweep alone cannot settle an abandoned multi-frame run (found while withdrawing the Sprint 19.11
-hard-kill case): a root-store sweep sees only root-owned resource records. A child frame's session lives in that
-child's store, and `recoverAbandonedSessions` deliberately refuses to sweep a session whose operation was killed
-mid-effect, because its outcome is unknown. The next run's forward descent then fails in the child with "an older
-session ... is still open" while the root's lease is already closed. Settling the child needs the recovery descent to
-reach the child and reverse through its adapter, which is exactly what the executor does.
+The main library also reexports Mode. Sprint 18.16e closes the public executor construction path.
 
 On 2026-12-02, `RecoverySpec` gained three cases (28 of 28 pass). The recorded-release case now reads the
 released-record count from the protected store around each `recordRecoveredResourceReleased` call: it is 1 after
@@ -1195,20 +1321,833 @@ refuses, and the sweep returns that refusal (`expected InvocationClosing 7 but o
 rather than the ownership refusal. The full `cabal test all` from `core/` passed all 5,844 tests on linux-cpu
 (1,885 s), including governed documentation validation.
 
+On 2026-12-05, `RecoverySpec` checks the exact released bytes immediately after each first release,
+after its retry, and after the forest settles. The child callback observes the initial owned records.
+The parent callback observes the child's released record and its own owned record. All successful
+forest cases compare the settled plan digest with the verified snapshot. The focused selection passes
+all 29 cases in 3.17 seconds on native x86_64 Ubuntu 24.04.5 with GHC 9.12.4 and Cabal 3.16.1.0.
+
+The rebuilt Cabal test executable passed the 30 `RecoverySpec` cases plus the rooted release checkpoint
+case in 10.13 seconds. The altered topology lists the deepest child before its parent and verifies the
+release callback order over all four exact members. The checkpoint case verifies that absence and substitutions
+of the key, attached session, or release transition leave the protected image unchanged. The Python code check
+passed, and `poetry run python -m hostbootstrap.test_all` passed all 384 tests in 7.69 seconds at 100% coverage.
+On 2026-12-05, `cabal test all` from `core/` passed all 5,885 cases in 3,029.37 seconds.
+`cabal test all` from `demo/` passed all 5,885 core cases in 3,035.13 seconds and all 205 demo cases
+in 4.51 seconds. Both ordinary static runs reported the documented opt-in disposition for the live provider
+suite. The demo reported the unavailable Nvcc lane. Both used native x86_64 Ubuntu 24.04.5 with GHC 9.12.4
+and Cabal 3.16.1.0.
+
 #### Remaining Work
 
-- Replace `refusingRecoveredResourceExecutor` as the executor `protectedProjectRunOwnership` installs (and
-  `ownRun` uses) with the real executor described in Deliverables: for a foreign frame it builds the recovered
-  edge with `withRecoveredChildProjectionBinding`, sends the recovery handoff, and releases through the child's
-  verified recovery descent (Sprint 18.15's receiver); for the root frame it calls the root's reverse adapter.
-  With the refusing executor, any abandoned bound `test run` holding one owned resource fails every sweep with
-  "no recovered backend is installed" and the lease, mode, and records stay stuck. Delete
-  `refusingRecoveredResourceExecutor` once no caller remains.
-- Reconstruct and validate an interrupted rooted release checkpoint against the abandoned session and current
-  recovery authority; converge the matching journal and resource without repeating an already-proved release,
-  and refuse foreign, stale, incomplete, or contradictory evidence without changing it.
-- Add the production-bracket two-frame `HarnessSpec` case named in Validation; it needs the real executor above.
-- Assert `recoveredForestPlanDigest` in the remaining existing forest cases (the recorded-release case asserts it).
+None.
+
+### Sprint 18.16a: Reconcile an interrupted rooted release [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
+`core/hostbootstrap-core/test/TeardownSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Use the verified abandoned session and current authority to recover a release that the predecessor already
+proved.
+
+#### Deliverables
+
+- Select the Phase 17 checkpoint through the verified abandoned session. Check the plan, catalog, frame,
+  attachment, operation, ordinal, and exact owned-to-released transition before adopting its observation.
+- Reconcile the exact resource record and its operation journal before deciding whether another backend release
+  is required. Keep foreign, stale, incomplete, and contradictory evidence intact and refuse recovery.
+
+#### Validation
+
+Exercise interrupted prefixes before resource publication and before acknowledgment. Verify exact readback and
+that retry makes no backend call. Foreign, stale, incomplete, and contradictory records must refuse with
+unchanged protected images. Run the host static gate.
+
+On 2026-12-05, the reader and transaction were exercised in an isolated checkout with the catalog projection.
+The 14 selected cases passed at `-O0`. `TeardownSpec` checks interruption with the exact owned predecessor or
+released successor, an absent checkpoint, conflicting resource bytes, a foreign key, and two contradictory
+checkpoints. The tests compare record bytes and versions and refuse a stale reacknowledgment.
+
+On the same date, the optimized native Ubuntu build passed the six `TeardownSpec` checkpoint cases,
+the `AuthoritySpec` sealed export inventory, and the `RecoverySpec` child-before-parent case in 1.90 seconds.
+The governed documentation check passed in 65.03 seconds.
+
+The host static gate passed on 2026-12-05 on native x86_64 Ubuntu 24.04.5 with GHC 9.12.4 and
+Cabal 3.16.1.0. `cabal test all` passed 5,891 core tests in 2,433.80 seconds from `core/`. From `demo/`,
+it passed 5,891 core tests in 2,382.87 seconds and 205 demo tests in 3.40 seconds.
+`poetry run python -m hostbootstrap.check_code` passed, and the `hostbootstrap.test_all` runner passed 384
+tests in 9.28 seconds with 100% coverage.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16b: Reopen recorded child catalogs in the abandoned-run sweep [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/TeardownSpec.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Join interrupted child journals to the catalog written by the abandoned run and replay its verified release
+checkpoints during reopening.
+
+#### Deliverables
+
+- Read the abandoned run's exact protected catalog for its old broker generation. Check the header against the
+  retained project, scope, store, and verified root snapshot. Derive each child journal's plan and requester path
+  from the recorded entries.
+- Use those coordinates to replay an authenticated checkpoint before interpreting the child journal or issuing a
+  teardown retry. Require the child session to close before admitting work under the current broker.
+
+#### Validation
+
+Exercise replay through the real abandoned-run bracket with independently stored root and child plan digests.
+Refuse foreign catalogs and child sessions that retain unknown work. Run the host static gate.
+
+On 2026-12-05, an isolated native Ubuntu run of 189 selected tests passed in 104.23 seconds. The
+`AuthoritySpec` child-catalog group settles an interrupted child release, rejects a catalog from another
+store, and retains a child with no checkpoint. The run also exercised the project-plan source guards,
+the sealed export inventory, and the `recovery-interruption` group.
+
+The working-tree governed documentation check passed in 35.16 seconds. `poetry run python -m
+hostbootstrap.check_code` passed, and `poetry run python -m hostbootstrap.test_all` passed 384 tests in
+6.99 seconds at 100% coverage.
+
+The first full Cabal runs reached 5,895 core cases in both workspaces. Each found one stale source
+guard, and the demo suite passed all 205 cases. The guard now includes `AuthoritySpec`, which uses the
+private Rooted codec to encode the exact terminal observation for the interrupted child fixture.
+The rebuilt core test executable passed the five selected cases in 12 seconds, including the sealed
+Handoff import check, the abandoned catalog recovery group, and the recorded catalog round trip.
+
+On 2026-12-05, the corrected `cabal test all` passed all 5,895 core cases in 2,777.94 seconds in
+`core/` and 2,804.06 seconds in `demo/`. The demo's own 205 cases passed in 3.16 seconds. Both
+workspaces ran on native x86_64 Ubuntu 24.04.5 with GHC 9.12.4 and Cabal 3.16.1.0.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16c: Rehydrate resources at their recorded child-plan addresses [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
+`core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Join the root snapshot's complete resource membership to the physical plan that recorded each frame's resource.
+
+#### Deliverables
+
+- Open each child resource and its journal under the physical child-plan digest retained in the abandoned
+  catalog. Include those addresses in no-effects and all-sessions-closed checks.
+- Check the broker allocation and the complete expected membership before finishing a pending resource
+  publication. A duplicate at the root address leaves the pending child record and its version intact.
+- Carry the selected physical address and canonical predecessor through rehydration and release publication.
+
+#### Validation
+
+Exercise a child-only effect, rejection of an extra root copy while child publication is pending, and
+root and child releases at their original addresses through the real abandoned-run bracket. Run the host
+static gate.
+
+On 2026-12-05, a native x86_64 Ubuntu run passed 163 selected cases in 94.09 seconds. The
+`AuthoritySpec` case `catalog resource recovery retains the child journal's own durable resource address`
+checks a child-only acquisition and release. The case also rejects a duplicate at the root address,
+confirms the pending child row kept its predecessor bytes and version, and finishes the release only
+after the duplicate is removed. `refuses a catalog missing a child edge` checks that an incomplete
+catalog cannot authorize checkpoint replay.
+
+On 2026-12-05, `cabal test all` passed all 5,897 core cases in 2,799.07 seconds in `core/` and
+2,799.52 seconds in `demo/`. The demo suite also passed a dedicated rerun of all 205 cases in
+3.38 seconds. The Cabal workspaces used native x86_64 Ubuntu 24.04.5, GHC 9.12.4, and Cabal 3.16.1.0.
+All 1,115 tracked `core/` and `demo/` files in the isolated runs matched the working tree byte for byte.
+`poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all`
+passed in the working tree at 100% Python coverage. The working tree's governed documentation case
+passed in 41.38 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16ca: Retain empty child frames in recovered topology [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/test/RecoverySpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Include an explicitly declared empty child when comparing a recorded catalog with its canonical root topology.
+
+#### Deliverables
+
+- Decode the empty child identity carried by the admitted snapshot and retain its exact incoming edge.
+- Carry zero operations for the frame and preserve its established canonical bytes and plan digest.
+
+#### Validation
+
+`RecoverySpec` checks the frame and its parent edge in `a declared empty child retains its canonical frame
+and parent edge`. Exercise recorded catalog validation and run the host static gate.
+
+On 2026-12-05, the empty-frame case and four recorded catalog cases passed in 1.40 seconds on native
+x86_64 Ubuntu 24.04.5. The isolated Cabal workspaces match all 1,115 tracked `core/` and `demo/`
+files in the working tree. The working-tree Python checks passed, and all 384 Python tests passed in
+7.18 seconds at 100% coverage. The governed documentation case passed against the latest working-tree
+pages in 72.05 seconds.
+
+On 2026-12-05, `cabal test all` passed all 5,898 core cases in 3,359.57 seconds in `core/` and
+3,361.32 seconds in `demo/`. The demo suite passed all 205 cases in 3.23 seconds. Both legs ran on
+native x86_64 Ubuntu 24.04.5 with GHC 9.12.4 and Cabal 3.16.1.0.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16d: Bind a recovered release to its frame and predecessor [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/test/ResourceRecordSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Carry the reopened Destroy root, exact frame edge, and recovered-set member through private release verification.
+
+#### Deliverables
+
+- Distinguish a root-local resource from an exact parent-child edge while traversing the recovered forest.
+- Form a request with the member's operation, physical key, adapter revision, and exact predecessor and successor.
+- Produce private release evidence only when the reported successor matches the requested ownership transition.
+
+#### Validation
+
+Exercise root and child forest traversal and reject a release that changes the recorded resource generation.
+Run the host static gate.
+
+On 2026-12-05, the working-tree Python checks passed on native x86_64 Ubuntu 24.04.5. All
+384 tests passed in 6.72 seconds at 100% coverage. The governed documentation case passed
+in 117.94 seconds. Both Cabal workspaces matched all 1,115 tracked core and demo files byte for byte.
+`cabal test all` passed all 5,898 core cases in 4,103.47 seconds in `core/` and 4,150.42 seconds
+in `demo/`. The demo suite passed all 205 cases in 3.17 seconds. Both legs used native GHC 9.12.4
+and Cabal 3.16.1.0. `ResourceRecordSpec` checks the requested record key and predecessor bytes,
+accepts the exact successor, and refuses a substituted resource generation.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16e: Require verified release evidence to settle the abandoned-run sweep [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Require the exact resource release evidence before publishing settlement or admitting Harness closure.
+
+#### Deliverables
+
+- Pass the actual reopened Destroy run and the verified member to the package-private release executor.
+- Publish only the verified successor under the current broker while the protected resource retains the
+  exact predecessor or the already published successor.
+- Keep the executor constructor and test-only forest entry inside the package implementation boundary.
+
+#### Validation
+
+Exercise real root and child member requests, refuse substituted release bytes, and verify that a library
+consumer cannot manufacture a release proof. Run the host static gate.
+
+On 2026-12-05, four native x86_64 Ubuntu 24.04.5 cases passed in 2.63 seconds. They cover an
+acquired root resource and abandoned lease closure, refusal of release bytes naming another frame,
+the catalog-selected child resource address, and `ForgeRecoveredReleaseAuthority`. The isolated
+Cabal workspaces matched all 1,116 working-tree core and demo files, including the new compile-fail
+fixture. The working-tree Python checks passed, and all 384 Python tests passed in 13.44 seconds
+at 100% coverage. The working-tree governed documentation case passed in 42.16 seconds. The full
+`cabal test all` from `core/` passed all 5,900 core cases in 4,664.15 seconds. The full command
+from `demo/` passed the same 5,900 core cases in 4,647.74 seconds and all 205 demo cases.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16f: Retain exact non-secret child plans for configless recovery [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Internal.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Retain the exact canonical snapshot of each independently projected Harness child plan before its effect runs.
+
+#### Deliverables
+
+- Commit the canonical child snapshot alongside the Harness catalog under its recorded plan digest. Exact
+  restart reuses the original bytes and record version.
+- Recover a snapshot only at the catalog's project, scope, parent, child, and plan coordinates. Verify the
+  retained spec and configuration digests and the exact canonical plan bytes.
+
+#### Validation
+
+Read a snapshot produced by real catalog settlement after generated config is absent. Refuse a foreign or
+replaced snapshot without changing the catalog. Run the host static gate.
+
+On 2026-12-05, the native x86_64 Ubuntu 24.04.5 Harness process case passed in 22.67 seconds. It
+reads both child snapshots from four catalogs after the generated config is absent. It checks each exact
+version-one snapshot, foreign store refusal, replacement version refusal, and changed bytes refusal.
+The isolated Cabal workspaces matched all 1,116 working-tree core and demo files. The complete core
+leg passed all 5,900 core tests in 4,478.18 seconds. The complete demo leg passed all 5,900 core
+tests in 4,648.29 seconds and all 205 demo tests. The working-tree Python checks passed, and all
+384 Python tests passed in 9.86 seconds at 100% coverage. The governed documentation case passed
+in 65.54 seconds against the working tree.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16g: Settle each recovered frame through one executor entry [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Release a frame's exact owned resources in one executor entry, with each verified settlement durable before
+the executor requests the next member.
+
+#### Deliverables
+
+- Pass one ordered batch of verified requests for each recoverable frame. Continue visiting children first.
+- Check each reported address and successor against the outstanding request before publishing its release.
+- Refuse completion while a request remains outstanding. A retry starts with the members still owned.
+
+#### Validation
+
+Exercise one frame with two owned resources. Interrupt completion after its first verified release, then
+confirm the successor retries only the outstanding resource. Run the host static gate.
+
+On 2026-12-05, the native x86_64 Ubuntu 24.04.5 frame replay case and governed documentation
+case passed in 103.54 seconds against the working tree. The case verifies that a two-member frame
+retains the first settlement across interruption and requests only the outstanding member on retry.
+The isolated Cabal workspaces match all 1,116 working-tree core and demo files. The Python checks
+passed, and all 384 Python tests passed in 14.68 seconds at 100% coverage.
+
+On 2026-12-05, `cabal test all` passed all 5,901 core cases in 4,921.60 seconds in `core/`
+and 4,870.92 seconds in `demo/`. The demo suite passed all 205 cases in 3.56 seconds.
+Both Cabal workspaces ran on native x86_64 Ubuntu 24.04.5 with GHC 9.12.4 and Cabal 3.16.1.0.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16h: Authenticate a recovered child's exact release batch [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Recovery.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Carry the exact child snapshot, physical resource predecessors, and declared adapters in the one-use
+Harness Destroy exchange.
+
+#### Deliverables
+
+- Bind the batch, frame, and complete recovered resource set in the signed projection. Admit each requested
+  operation and adapter revision against the retained child plan.
+- Refuse duplicate or altered members, substituted child snapshots, and non-Harness or non-Destroy batch offers.
+- Continue to admit the existing catalog-bound release package and single recovered-frame descriptor.
+
+#### Validation
+
+Exercise a genuine process handoff with mixed adapters. Refuse malformed batches and a batch signed for the
+wrong scope, child, plan, or recovery set before exposing the release executor. Run the host static gate.
+
+On 2026-12-05, the signed mixed-adapter batch case and governed documentation case passed in
+46.88 seconds against the working tree. The batch case admits both exact adapters and rejects a substituted
+recovered-set digest. The full Cabal suites passed all 5,902 core cases in 4,834.74 seconds in `core/` and
+4,916.86 seconds in `demo/`. The demo suite passed all 205 cases in 3.49 seconds. All 1,116 core and demo
+files matched the working tree. The two Cabal workspaces ran on native x86_64 Ubuntu 24.04.5 with GHC
+9.12.4 and Cabal 3.16.1.0. The working-tree Python checks passed, and all 384 Python tests passed in
+7.88 seconds at 100% coverage.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16ha: Restrict batch signing to a reopened Harness Destroy root [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Give the exact reopened abandoned Harness run exclusive authority to sign its recovered resource batches.
+
+#### Deliverables
+
+- Borrow a Destroy signer after rechecking the broker allocation, mode, bound lease, and Open disposition.
+- Require that signer for a batch while preserving the admission rules for the existing recovery packages.
+
+#### Validation
+
+`HandoffSpec` exercises a batch signed by the abandoned Harness Destroy root and the refusal
+`a live Harness Destroy root cannot sign a recovered resource batch`. Run the host static gate.
+
+On 2026-12-05, both signer cases and governed documentation passed in 47.16 seconds against the
+working tree. Both full Cabal suites passed all 5,903 core cases in 4,449.78 seconds in `core/`
+and 4,442.44 seconds in `demo/`. The demo suite passed all 205 cases in 3.47 seconds. All 1,116 core
+and demo files matched the working tree. The two workspaces ran on native x86_64 Ubuntu 24.04.5 with
+GHC 9.12.4 and Cabal 3.16.1.0. The working-tree Python checks passed, and all 384 Python tests passed in
+7.88 seconds at 100% coverage.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16hb: Rebind archived child catalogs to the current broker [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Internal.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Keep an interrupted recovery attachment addressable under the broker that opens it.
+
+#### Deliverables
+
+- Verify historical catalogs agree on the immutable child projection before rebinding their generation.
+- Publish the rebound catalog after prior sessions are interpreted and retain the old version and bytes.
+
+#### Validation
+
+`AuthoritySpec` checks the original and rebound catalogs in `settles an interrupted child release` and
+exercises the foreign-store and missing-checkpoint refusals. Run the host static gate.
+
+On 2026-12-05, four catalog recovery cases and governed documentation passed in 62.28 seconds on
+native x86_64 Ubuntu 24.04.5 against the working tree. The cases compare the original and rebound
+version-one catalogs and exercise the foreign-store, missing-edge, and missing-checkpoint branches.
+All 1,116 core and demo files match the running isolated Cabal workspaces. The working-tree Python checks
+passed, and all 384 Python tests passed in 9.02 seconds at 100% coverage.
+
+The first full core run in each workspace found three source assertions carried over from before the
+restricted signer. The catalog replay cases passed. The corrected assertions restore the signer export
+and importer pins and the reverse entry's Destroy constructor count. The three corrected assertions
+and governed documentation passed together in 254.69 seconds against the working tree. Both full
+Cabal legs were rerun at the corrected source on native x86_64 Ubuntu 24.04.5. The `core/` leg passed
+all 5,903 tests in 4,387.23 seconds. The `demo/` leg passed its 205 demo tests in 10.69 seconds and all
+5,903 imported core tests in 4,383.74 seconds. Both invocations also passed the ordinary provider
+suites, whose live probes remain opt-in.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16hc: Open the physical journal selected by a recovered frame [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Attach the recovered child to its exact durable journal and issue permits under the current Destroy broker.
+
+#### Deliverables
+
+- Derive the direct attachment and physical plan from the rebound catalog and the admitted child edge.
+- Use the existing rooted journal opener after checking the attachment's store, frame, and session token.
+
+#### Validation
+
+Exercise the correct journal and refusal of foreign frame, store, or broker coordinates. Run the host static gate.
+
+On 2026-12-05, both Cabal legs passed on native x86_64 Ubuntu 24.04.5. The `core/` and `demo/` legs
+passed all 5,903 core tests in 5,425.34 and 5,522.32 seconds respectively, and the demo and ordinary
+provider suites passed. All 1,116 core and demo files match the isolated Cabal workspaces. The
+working-tree Python checks passed, and all 384 Python tests passed in 11.77 seconds at 100% coverage.
+The four focused catalog recovery cases and governed documentation passed against the working tree
+in 57.73 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16hd: Restore the recorded child plan and native lift route [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Internal.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Recover the child's exact non-secret snapshot and root-relative process route from durable evidence.
+
+#### Deliverables
+
+- Decode the archived lift terms and compose only the ancestors of the admitted child.
+- Retain each container's placement with the exact catalog-selected snapshot. Refuse a container route whose
+  placement cannot be proved and strip all config delivery from the recovered route.
+
+#### Validation
+
+`RecoverySpec` exercises `a retained container route requires exact placement and strips config delivery`.
+Exercise archived child material through the real protected store and run the host static gate.
+
+On 2026-12-05, the first full Cabal legs passed the archived route cases and found two existing
+contract failures. The importer inventory now records the recovery module's authority dependency, and
+an unrecognized archived lift kind preserves the malformed-layer diagnostic. The corrected
+working-tree source matches all 1,116 core and demo files in the running Cabal workspaces.
+The retained placement and configuration-delivery case, both corrected assertions, and governed
+documentation passed against the working tree in 83.72 seconds. Python code checks passed, and all
+384 Python tests passed in 7.82 seconds at 100% coverage.
+Both corrected Cabal legs passed on the native x86_64 Ubuntu 24.04.5 host with GHC 9.12.4 and
+Cabal 3.16.1.0. Each ran 5,904 core cases. The `core/` cases passed in 3,202.65 seconds and
+the `demo/` import of those cases passed in 3,048.17 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16he: Transport the recovered batch on the existing handoff channel [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Durably bind one exact recovered batch to the existing reverse exchange before sending its offer.
+
+#### Deliverables
+
+- Restrict recovery opening to the prepared batch and its admitted edge. Keep token selection and receipt
+  confirmation in the existing handoff protocol.
+- Refuse reuse of an already granted recovery-batch token under the same broker.
+
+#### Validation
+
+`HandoffSpec` drives the real relay against an isolated receiver, including durable open replay,
+authenticated terminal reporting, and refusal of token reuse. Run the host static gate.
+
+On 2026-12-05, Python code checks passed and all 384 Python tests passed in 13.37 seconds at 100%
+coverage. All 1,116 working-tree core and demo files match the running full Cabal workspaces.
+The signed recovery batch, both relay source contracts, and governed documentation passed in 222.22
+seconds against the working tree.
+The corrected full `cabal test all` commands passed on native x86_64 Ubuntu 24.04.5 with GHC
+9.12.4 and Cabal 3.16.1.0. All 5,904 core cases passed in 3,268.23 seconds from `core/` and
+in 3,324.34 seconds through the `demo/` workspace.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16hea: Bind the recovered batch to its scoped signer and terminal origin [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Borrow the reopened run's signer for the exact recovered package and bind the terminal report to that offer.
+
+#### Deliverables
+
+- Supply the exact offer binding and package from the admitted child material and ordered batch.
+- Open the signer under the reopened Harness Destroy run.
+- Render and verify the terminal origin against the signed binding and canonical journal attachment.
+
+#### Validation
+
+On 2026-12-06 UTC, the focused run passed three cases in 193.65 seconds, including
+`HandoffSpec`'s signed Harness recovery batch and opaque recovery-package signer
+cases and `DocValidatorSpec`'s governed documentation check. The batch case
+checks the exact offer, ordered terminal bytes, and refusal of substituted
+attachment material. A second `DocValidatorSpec` run passed in 164.12 seconds
+after the architecture wording changed. Python `check_code` passes, and
+`test_all` passes all 384 tests in 13.54 seconds with 100% coverage. The complete
+`cabal test all` run from `core/` passed all 5,904 cases in 4,783.77 seconds on
+native x86_64 Ubuntu 24.04.5 with GHC 9.12.4 and Cabal 3.16.1.0. The `demo/`
+workspace leg passed its 205 cases and imported all 5,904 core cases, which
+passed in 4,832.26 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16hf: Serve rooted preparation and settlement for an admitted recovery batch [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Handoff/Process/Route.hs`,
+`core/hostbootstrap-core/test/EffectSpec.hs`, `core/hostbootstrap-core/test/ColimaSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Serve the recovered child's exact batch using its prepared journal and the existing rooted lifecycle protocol.
+
+#### Deliverables
+
+- Launch the verified route through the existing scoped child process bracket.
+- Prepare only the next admitted member. Acknowledge a release after the existing checkpoint and protected
+  resource writes, and close the frame only after the whole admitted batch settles.
+
+#### Validation
+
+On 2026-12-06 UTC, seven focused cases passed in 29.25 seconds on native x86_64 Ubuntu 24.04.5.
+`TeardownSpec` checked catalog-plan journal selection, substituted frame and operation evidence, stale
+gates, exact owned successors, and stale receipt refusal. `ProjectPlanSpec` checked the protocol-safe
+launch and opening, and the terminal receipt's session and report binding. Five focused cases also passed
+against the working tree in 161.61 seconds, including `DocValidatorSpec` on the updated architecture and
+plan. Python `check_code` passed, and `test_all` passed all 384 cases in 13.43 seconds with 100% coverage.
+
+The first full Cabal runs had one failure in the core workspace and seven in the demo workspace's core
+suite. The failures involved Effect and Colima process deadlines and their coverage manifest. The same
+23 deadline and capture cases passed in both workspaces with CPU affinity separating them from the other
+validation jobs. The isolated demo gate passed all 205 demo cases and its imported core suite. The
+isolated core run failed when the escalation probe reached its wall deadline before publishing process IDs.
+That failure also left its coverage row incomplete.
+
+`EffectSpec` and `ColimaSpec` now give the native fixture processes three seconds to start and exercise
+their exact capture, timeout, and cleanup results. The one-wall case uses its independent one-second budget.
+All 23 cases passed with these fixture bounds in 25.17 seconds in an isolated checkout. The complete
+`cabal test all` rerun from `core/` passed all 5,904 cases in 2,233.61 seconds with the updated fixtures.
+The same command from `demo/` passed 5,904 core cases in 2,269.38 seconds and all 205 demo cases in
+2.91 seconds. The working-tree documentation validator also passed in 54.74 seconds with the updated
+plan and fixtures.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16hg: Checkpoint and resume a local recovered release [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Prepared/Internal.hs`,
+`core/hostbootstrap-core/test/HarnessSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Hold a local release to its exact physical resource and journal, including when an interruption leaves its
+observation recorded before settlement completes.
+
+#### Deliverables
+
+- Prepare the root operation under its broker epoch, exact owned predecessor, and store lock.
+- Record the exact release observation before replacing the resource and acknowledging its journal outcome.
+- Reuse the dormant journal replay kernel to finish a recorded local release during the next sweep.
+
+#### Validation
+
+On 2026-12-06 UTC, `HarnessSpec` passed both local release cases. They check the durable checkpoint, exact
+publication and acknowledgement, lease closure, and refusal of a checkpoint for another frame. The two cases
+and `DocValidatorSpec` passed in 53.15 seconds against the working tree. All 1,116 core and demo files matched
+the isolated tree used to validate the change.
+
+On native x86_64 Ubuntu 24.04.5, `cabal test all` passed 5,906 core cases in 2,588.22 seconds from `core/`
+and 5,906 in 2,544.19 seconds plus all 205 demo cases from `demo/`. Those runs used the previous subprocess
+fixture bounds. The 23 affected fixture cases passed with the current bounds in both workspaces in 17.96
+and 18.15 seconds. Python `check_code` passed, and `test_all` passed all 384 cases in 11.61 seconds with
+100% coverage.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16hh: Bind recovered provider deletion to the retained Incus owner [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
+
+#### Objective
+
+Delete a provider from the recovered operation's canonical backend coordinates and its own retained owner.
+
+#### Deliverables
+
+- Decode the backend description from the identified operation in the retained snapshot.
+- Verify the current Destroy permit and recorded provider generation against the native ownership record
+  under the same lock used for stop and deletion.
+- Retain a foreign claim and report its conflict before any native mutation. Revalidate Phase 15 as its
+  provider source evidence expires.
+
+#### Validation
+
+On 2026-12-06 UTC, `ProjectPlanSpec` exercised the exact Incus origin, a foreign origin, and a retry after
+the owned instance was already absent. The working-tree case passed in 0.98 seconds. All 1,116 core and
+demo files matched the isolated checkout used for the provider sprint. Its two `cabal test all` runs
+passed 5,907 core cases in 2,485.39 seconds from `core/` and 5,907 in 2,470.56 seconds plus all 205 demo
+cases from `demo/`, with the previous subprocess fixture bounds. The two workspaces also passed 24
+focused cases with the current fixture bounds, including the native ownership check, in 18.46 seconds
+and 18.76 seconds. The unchanged Python legs passed under Sprint 18.16hg.
+
+Sprint 15.64 passed the complete declared Incus provider gate and checked cleanup. The 18 covered files
+measured `b253f66a17fa969d90f4e4638ee13b1231597831dbb569c5003daf0b540185af` in the working tree,
+matching the validated desktop and CPU-guest copies. The working-tree ownership case and the governed
+documentation validator passed together in 61.93 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16hi: Release a recovered Kind cluster by its retained node identities [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
+`core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Command.hs`,
+`core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Ownership.hs`,
+`core/hostbootstrap-core/test/ClusterBackendSpec.hs`, `core/hostbootstrap-core/test/FakeCluster.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Perform a recovered cluster release using the exact ownership claim and full runtime IDs of its nodes.
+
+#### Deliverables
+
+- Bind the retained cluster state to the authenticated plan, frame, and prepared operation.
+- Verify the complete runtime inventory and retained owner before issuing identity-addressed node removal.
+- Retain and report unexpected members, and settle the ownership records only after observing absence.
+  Revalidate Phase 16 as its cluster source evidence expires.
+
+#### Validation
+
+On 2026-12-06 UTC, `ClusterBackendSpec` passed the native release fixture in 13.60 seconds. It exercises
+exact release and retry, a foreign frame, and an extra runtime node, and checks that refusal preserves the
+foreign node and protected ownership records. All 1,116 core and demo files matched the validated Kind tree.
+
+`cabal test all` from `core/` passed all 5,908 cases in 5,443.22 seconds with the previous subprocess fixture
+bounds. The 23 affected cases passed with the updated fixture bounds. The complete demo workspace rerun with
+the updated fixtures passed the 5,908 core cases in 2,157.12 seconds and the 205 demo cases in 2.55 seconds.
+The unchanged Python legs passed under Sprint 18.16hg.
+
+Sprint 16.110 passed the declared live Kind gate in a native x86_64 CPU guest and verified removal of its
+containers and cluster. The 44 covered files measured
+`6d8edfabeec44092b3526d5a84c308c111e1ab6cce2fee5705999a0b4d16c0a8` in the guest, the isolated checkout,
+and the working tree. The working-tree Kind ownership case and the governed documentation validator
+passed in 64.67 seconds after the current gate digests replaced the earlier header rows.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.16i: Execute abandoned-run teardown in the production bracket [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/Child/Reverse.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`,
+`core/hostbootstrap-core/test/HandoffSpec.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`,
+`core/hostbootstrap-core/test/PortabilitySpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/Spec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Resolve an abandoned bound Harness run with owned resources through the production `test run` command.
+
+#### Deliverables
+
+- Install the verified executor in the production `protectedProjectRunOwnership` bracket and remove its
+  former refusing fallback. Dispatch each root resource through its verified local reverse adapter.
+- For each foreign frame, use `withRecoveredChildProjectionBinding` and one authenticated recovery handoff
+  from Sprint 18.15. Settle that child's owned resources through its verified recovery descent before
+  proceeding to the parent.
+- Publish every settled resource through `recordRecoveredResourceReleased`. Use settled Destroy and all
+  sessions Closed to authorize Harness closure and reclamation. Retain the lease, mode, snapshot, and
+  records for unresolved work, and report the actual store, session, snapshot, closure, authorize, or
+  finalize failure.
+
+#### Validation
+
+On 2026-12-06 UTC, `HarnessSpec` and `RecursiveLifecycleSpec` passed three focused cases in 28.65 seconds
+on native x86_64 Ubuntu 24.04.5. The cases exercise the production ownership bracket, configless local
+release, the shipped child process, child-before-parent native release order, and closure of the original
+lease. An unresolved child case refuses before parent release and retains the abandoned run. All 1,116
+core and demo files matched the validated production recovery tree. Those three cases and the governed
+documentation validator passed against the working tree in 64.83 seconds.
+
+`cabal test all` from `core/` passed all 5,911 cases in 2,210.86 seconds with the updated subprocess
+fixtures. The complete demo workspace run passed 5,911 core cases in 4,625.40 seconds and all 205 demo
+cases with the previous fixture bounds. The unchanged Python legs passed under Sprint 18.16hg.
+The covered change to `CLISpec.hs` expires Phase 20's deferred evidence. Sprint 20.15 owns its gate rerun.
+
+#### Remaining Work
+
+None.
 
 ### Sprint 18.17: Production lifecycle ownership adoption [Done]
 
@@ -1403,12 +2342,12 @@ equals the uninterrupted bytes, the coordinator is idle, and a retry changes not
 
 None.
 
-### Sprint 18.19: Deterministic interruption fixtures [Active]
+### Sprint 18.19: Deterministic interruption fixtures [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`,
-`core/hostbootstrap-core/test/HarnessSpec.hs`,
-`core/hostbootstrap-core/test/Spec.hs`
+`core/hostbootstrap-core/test/HarnessSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
+`core/hostbootstrap-core/test/CoverageManifest.hs`, `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/testing.md`
 
@@ -1431,85 +2370,136 @@ Expose deterministic process-death boundaries for every recovery transition the 
 
 #### Validation
 
-`cabal test all --ghc-options=-Werror` from `core/` runs the complete deterministic fixture matrix and all
-negative protocol cases. The later [test-harness phase](phase-19-test-harness-and-run-ownership.md) reruns it
-on linux-cpu from `core/` with
-`cabal test hostbootstrap-core:test:hostbootstrap-core-test --ghc-options=-Werror --test-options='--pattern recovery-interruption'`;
-that acceptance is not part of this phase's closure gate.
+The core workspace phase gate runs the `recovery-interruption` family and its negative protocol cases.
+The [test harness phase](phase-19-test-harness-and-run-ownership.md) also runs the family on a realized
+linux-cpu host with `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'`
+from `core/`.
 
-On 2026-08-22, the named `recovery-interruption` group passed all five subprocess cases. Each producer
-publishes readiness and is hard-killed; each successor is a separately exec'd test process opening the same
-store. The `owned-resource-settled` producer writes a single-frame (`host`) owned resource and is killed before
-any settlement, so its expected events are `["host"]`. The `migration-frozen` and `migration-committed`
-producers (`abandonBoundRunWithMigration` in `HarnessSpec`) persist a plan snapshot, bind an ordinary lease,
-and write only the `IncompleteMigration` or `CompletedMigration` revision kind; no frozen or migrated lease,
-prospective snapshot, or barrier exists, and the successor accepts either "converged" or "refused-exactly"
-(the completed side passes through the "plan snapshot is persisted" refusal). The `closing-persisted` case
-covers fresh-permit refusal, and the destroy case runs a public root/VM/container Destroy followed by a fresh
-Up and Destroy; it pins closed Production-lease reuse: only a fresh Up broker may reopen the fixed Production
-lease, clear the prior invocation acknowledgment, and consume an older retained terminal intent; Down,
-Destroy, and stale generations cannot rearm it. On 2026-08-22 (linux-cpu, GHC 9.12.4),
-`cabal test all --ghc-options=-Werror --test-options='--hide-successes' --test-show-details=direct`
-from `core/` passed all 2364 tests in 146.93 seconds.
+The complete core suite passed 2,364 cases in 146.93 seconds on linux-cpu with GHC 9.12.4 on 2026-08-22.
+On 2026-11-26 the interruption family passed eight cases, and the full linux-cpu core suite passed
+5,724 cases in 1,816 and 1,781 seconds. On 2026-12-01 the complete core suite passed 5,820 cases in
+2,355.68 seconds on x86_64 Ubuntu 24.04 with GHC 9.12.4 and Cabal 3.16.1.0. Its owned-forest case
+observed exactly the VM release from the killed process and the host release from the successor.
 
-The sprint closes when the `recovery-interruption` group carries: an `owned-resource-settled` producer over a
-two-frame (host→vm) owned forest that is killed after the vm release has been recorded and before the host
-release, with the successor asserting events `["vm", "host"]` across both processes (the vm resource is
-released exactly once) and a closed lease; a `migration-frozen` producer that runs the real
-`withPlanMigration` on a Production root and is killed after the frozen lease is written, with the successor
-asserting the run resumes or cancels through the Production migration recovery of Sprint 18.21 and ends with
-the exact old-bound or new-bound lease; a `migration-committed` producer that runs the real
-`commitMigrationActivation` and is killed after it returns, with the successor asserting convergence through
-`withCompletedMigrationRecovery` and `activateMigratedPlanConfigless`; and one exact expected successor result
-per boundary instead of accepting either result. The `destroy-settled` probe publishes readiness from inside
-`project destroy` at the settled boundary (before the closure finalizer), and the parent, after the kill and
-before the next `up`, opens the protected store and asserts the invocation lease's terminal state and the
-persisted mode; every boundary whose executor must not fire passes `Just []`, with a missing events file read as
-the empty list; the `closing-persisted` producer is killed before its Closing entry returns, and its successor
-matches `Left (SessionProjectClosing "interruption-plan")` and dies on any other `Left`; and producers publish
-readiness by writing a temporary file and renaming it into place, while `awaitFile` polls until the content is
-non-empty or the producer has exited (reporting its exit code), with a longer budget for the destroy probe.
-`cabal test all` from `core/` passes.
+On 2026-12-06 UTC, the native Linux interruption cases in `RecursiveLifecycleSpec` passed at four release
+boundaries. They kill the root process after the child or local release checkpoint, or after its resource
+CAS and before acknowledgement. The successor checks the exact released records and generated-config
+removal and asserts that recovery does not issue another native removal. The public Destroy case kills after
+writing the closed lease while the Production mode and applying transaction remain. It then retries Destroy
+without another release and admits fresh Up. All 15 selected interruption and coverage checks passed.
+The documentation check passed separately in 75.46 seconds after restoring the 39 missing governed files
+in the isolated test checkout. All 1,116 core and demo files matched that checkout, and the working-tree
+documentation check passed in 78.90 seconds. The full core workspace passed all 5,920 cases in
+3,090.54 seconds with the earlier one-wall fixture.
 
-On 2026-11-26, `boundaryCase` takes one expected successor result per boundary (`converged` for
-`owned-resource-settled` and `closing-persisted`, `refused-exactly` for the two migration boundaries) instead of
-accepting either, and the migration and closing boundaries pass `Just []` with a missing events file read as empty,
-so a successor that runs the executor fails. `awaitFile` takes the probe handle and polls until the sentinel is
-non-empty, failing with the probe's exit code if it exits first, and the destroy probe gets a longer budget; the
-probes already publish readiness by writing a temporary file and renaming it into place (`recovery-interruption`
-passed 8 of 8). The full `cabal test all` suite from `core/` passed all 5,724 tests on linux-cpu
-(1,816 s). The full `cabal test all` suite
-from `core/` passed all 5,724 tests on linux-cpu (1,781 s).
+The dated run under Sprint 18.21c passed the public Production Up restart checks in `CLISpec` and the
+native resource case in `RecursiveLifecycleSpec`. The producers reach the real migration bracket before
+freeze, after freeze, and after commit. The successor accepts the exact saved candidate. An edited candidate
+refuses with the protected image unchanged.
 
-On 2026-12-01, the `recovery-interruption` group gained `owned-forest-partial`: the producer abandons a bound run
-that owns resources in two frames (`host` over `vm`), runs the sweep with an executor that records the `vm` release
-and then publishes readiness from the `host` release and is hard-killed; the separately exec'd successor sweeps the
-same store, finds the `vm` release already recorded, releases `host` once, and the group pins the cross-process
-events `["vm","host"]` with the exact result `converged`. The group's manifest family is now 8 cases. The full
-`cabal test all` from `core/` passed all 5820 tests in 2355.68 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal
-3.16.1.0), including governed documentation validation.
+The complete interruption selection and governed documentation check passed 22 cases in 116.28 seconds
+on the integrated staging tree. The Closing probe holds its protected entry until termination. The native
+Harness close fixture kills the real producer after the applying descriptor, journal target, and invocation
+target in separate runs. Each successor reaches the exact Closing epoch, refuses a new journal permit,
+and preserves the settled protected image on retry. The full core and demo gates include these fixtures.
+After the source landed, all 1,117 tracked and new core and demo paths matched the staging tree.
+The governed documentation case passed in the working tree in 48.69 seconds, including the refreshed
+provider and cluster evidence.
+
+The integrated recovery family exercised real Production Up before and after freeze and after
+commit, child-first migration teardown, the four release replay boundaries, terminal Destroy replay,
+and Harness Closing after each durable write. The focused recovery and documentation selection
+passed all 22 cases in 116.28 seconds.
+
+On 2026-12-06 UTC the native Ubuntu 24.04.5 x86_64 core workspace passed all 5,944 cases in 2,163.45
+seconds and its ordinary provider-live driver completed. The demo workspace gate passed, including
+all 205 demo cases in 3.61 seconds. Poetry code checks passed and the Python suite passed 384 cases
+at 100% coverage. The 1,117 exact core/demo paths and the separate working-tree documentation check
+are recorded above.
 
 #### Remaining Work
 
-- Add rooted release checkpoint kill points and assert exact recovery and resource state at each write boundary.
-- Rebuild the `migration-frozen` and `migration-committed` probes on the real `withPlanMigration` and
-  `commitMigrationActivation` brackets over a Production root (replacing `abandonBoundRunWithMigration`'s
-  synthetic revision records), with successors that assert convergence through the Production migration
-  recovery of Sprint 18.21.
-- Move the `destroy-settled` readiness sentinel inside `project destroy` at the settled boundary
-  (`runDestroyInterruptionProbe` in `RecursiveLifecycleSpec` writes it after destroy returns, so the kill
-  interrupts nothing), and assert the lease's terminal state and the mode from the protected store before the
-  next `up`.
-- Kill the `closing-persisted` producer inside its Closing entry (the successor already matches
-  `SessionProjectClosing "interruption-plan"` and dies on any other `Left`; the full `cabal test all` suite from `core/` passed all 5,724 tests on linux-cpu in
-  1,854 s).
+None.
 
-### Sprint 18.20: Production up carries a compatible revision through the migration barrier [Planned]
+### Sprint 18.20: Activate an exact compatible Production revision [Done]
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Join candidate comparison, freeze, commit, activation, and acquisition admission under the existing
+Production root. Keep the original acquisition record available alongside the candidate's journal.
+
+#### Deliverables
+
+- Compare the exact canonical candidate before writing a prospective record.
+- Open a plan-specific acquisition journal from the activated revision's live lease and barrier evidence.
+
+#### Validation
+
+Exercise compatible, unchanged, and refused candidates. Confirm the original acquisition bytes and version
+remain available after the new journal opens. Run the host static gate.
+
+The dated run under Sprint 18.21c passed both public Up cases in `LifecycleSpec`. The compatible
+case retained the original acquisition version and bytes while opening a candidate acquisition. The
+unchanged case wrote no migration or prospective record.
+`cabal test all` from `core/` in the isolated Sprint 18.20 tree passed all 5,920 cases in 3,108.37
+seconds with the earlier one-wall fixture.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.20a: Preserve the old catalog when a migrated plan opens [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Internal.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Give the migrated acquisition a catalog address that names its exact plan under the retained broker epoch.
+
+#### Deliverables
+
+- Derive the migrated catalog address from the admitted acquisition journal and the verified candidate.
+- Keep the original catalog and its canonical bytes available at the original address.
+
+#### Validation
+
+Exercise exact migrated catalog admission, idempotent readback, and original catalog preservation. Run the
+host static gate.
+
+The dated run under Sprint 18.21c passed the compatible public Up case in `LifecycleSpec`. It
+checks original catalog bytes and versions after activation, one candidate catalog, and byte-identical
+readback during another Up.
+The exact CLI route and recursive catalog guards also passed on the Sprint 18.20a tree in 4.21 seconds.
+`cabal test all` from `core/` in that tree passed all 5,920 cases in 3,145.87 seconds with the earlier
+one-wall fixture.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.20b: Production up carries a compatible revision through the migration barrier [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
+`core/hostbootstrap-core/test/LifecycleSpec.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -1540,66 +2530,93 @@ the recorded revision kind is `CompletedMigration` with the stable key, the leas
 digest, and the barrier's set digest equals the old exact-set digest; a same-plan `up` case asserts no
 prospective record is written. `cabal test all` from `core/` passes.
 
+Both public Up cases passed in the dated run under Sprint 18.21c. The compatible case checks the
+migrated lease, completed revision, stable migration key, and source resource-set digest.
+Both cases also passed on the Sprint 18.20b tree in 1.25 seconds.
+`cabal test all` from `core/` in that tree passed all 5,922 cases in 2,735.73 seconds with the earlier
+one-wall fixture.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
 #### Remaining Work
 
-- Wire the migration chain named in Deliverables into the Production `up` route; outside `Mode.hs` the brackets
-  are referenced only by tests and source guards, and no command freezes a Production revision.
-- Add the two `LifecycleSpec` cases named in Validation.
+None.
 
-### Sprint 18.21: Production recovery of an interrupted migration [Planned]
+### Sprint 18.20c: Attribute Production migration resources to their physical child plans [Done]
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
-`core/hostbootstrap-core/test/AuthoritySpec.hs`
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Internal.hs`,
+`core/hostbootstrap-core/test/CoverageManifest.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Freeze the complete source revision using the physical plans that acquired its resources and opened its sessions.
+
+#### Deliverables
+
+- Retain the non-secret canonical snapshots of Production child plans alongside the root catalog.
+- Join the migration source snapshot to its own catalog and check its exact frame topology before reading
+  physical child resource addresses.
+- Check every source plan for unresolved effects before freezing. Require the corresponding sessions to
+  close before the lease crosses the barrier.
+
+#### Validation
+
+Recover the canonical child snapshots after removing the generated configuration. Exercise migration
+with physical child resources or unresolved sessions and compare the retained records on refusal. Run the
+host static gate.
+
+The `RecursiveLifecycleSpec` resource-set case passed in the dated run under Sprint 18.21c. Its
+source records belong to distinct physical plans. The unresolved child refuses with the complete
+protected image unchanged, and the frozen run retains the original resource records.
+The resource-set case and the governed documentation validator also passed from the isolated
+Sprint 18.20c tree in 95.77 seconds.
+`cabal test all` from `core/` in that tree passed all 5,924 cases in 2,611.81 seconds with the earlier
+one-wall fixture.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21: Resume interrupted Production migration on Up [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`,
+`core/hostbootstrap-core/test/CoverageManifest.hs`,
+`core/hostbootstrap-core/test/HarnessSpec.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
-Give a killed Production migration a recovery path: the next Production invocation classifies the recorded
-revision kind, re-mints the frozen capability from durable state, and reaches Sprint 18.11's resume or cancel,
-or the completed-migration activation.
+Resume the recorded Production revision on the next Up invocation, including interruptions between
+publishing the incomplete revision and freezing its lease.
 
 #### Deliverables
 
-- The Production recovered route dispatches on the recorded revision kind of the bound run before any other
-  recovery: `NormalRevision` keeps the existing recovered route; `IncompleteMigration` and
-  `CompletedMigration` take the branches below.
-- `withDurableFrozenMigration` (`Mode.hs`) mints a `FrozenMigrationRunLease` from durable state alone, for an
-  invocation that never ran `withPlanMigration`. It takes the `ProtectedSession`, the
-  `InstalledProjectIdentity projectId`, and the run's `RunIdentity (Production projectId)`; under one ordinary
-  project admission it reads the run's `LeaseFrozen` lease record and requires the recorded revision kind to be
-  `IncompleteMigration` naming the lease's stable key, then reifies the lease's recorded epoch through
-  `withRecordedEpoch` (which accepts only the currently allocated generation, so the route opens the frozen
-  migration before it allocates a fresh epoch) and passes the capability and that `BrokerEpoch` to a
-  continuation with fresh rank-2 old/new spec and plan digest indices and `brokerGeneration`. Any other lease state refuses with `ModeLeaseNotBindable <run> <state name>`,
-  and any other revision kind refuses with the constructors `withRecoveredMigrationPlanSnapshot` uses.
-- `IncompleteMigration` opens the frozen capability through `withDurableFrozenMigration`; under `up` it resumes
-  through `withRecoveredMigrationPlanSnapshot` (config and drafts must render the persisted candidate) and then
-  `commitMigrationActivation`; under `down`/`destroy` it cancels through
-  `cancelIncompletePlanMigrationForTeardown` and continues teardown on the restored old-bound lease.
-- `CompletedMigration` under `up` rebuilds through `withCompletedMigrationPlan` and activates with
-  `activateMigratedPlan`; under `down`/`destroy` it activates configlessly through
-  `withCompletedMigrationRecovery` and `activateMigratedPlanConfigless` before teardown.
-- A refusal in any branch retains the frozen or migrated lease, mode, snapshot, and records.
+- Check the protected revision kind before the ordinary recovered Up path. Keep the normal revision route.
+- Re-mint a frozen migration lease from the exact protected lease and revision key under the currently
+  allocated broker. Rebuild the retained candidate from the admitted configuration and drafts before
+  resuming the freeze, completing the commit, or activating an already committed candidate.
+- Refuse conflicting candidate bytes or recorded authority before altering the interrupted lease.
 
 #### Validation
 
-`LifecycleSpec` carries one case per branch (incomplete + `up`, incomplete + `down`, completed + `up`,
-completed + `destroy`), each starting from the durable state the real brackets leave after an injected failure
-at that point and asserting the terminal lease, revision kind, and mode; and one case per branch with the
-config edited or deleted between failure and recovery, asserting the configful branches refuse and the
-configless branches converge. The `recovery-interruption` migration boundaries of Sprint 18.19 run against
-these branches. `AuthoritySpec`'s `migrationCases` carries opener cases that run the real `withPlanMigration`,
-discard the returned capability, and open a fresh protected entry on the same store: `withDurableFrozenMigration`
-followed by `withRecoveredMigrationPlanSnapshot` and `commitMigrationActivation` reaches `CompletedMigration`;
-followed by `cancelIncompletePlanMigrationForTeardown ProjectDown` it restores the old-bound lease and records
-`NormalRevision`; a run whose lease is `LeaseBound` refuses with `ModeLeaseNotBindable <run> "bound"`; and a
-`LeaseFrozen` run whose revision kind is `NormalRevision` refuses with
-`ModeWrongRecoveryScope "incomplete-migration" "normal revision"`, each refusal leaving the lease and
-revision-kind records unchanged. `cabal test all` from `core/` passes.
+Exercise public Up after interruptions before freeze, after freezing and after commit. In each case compare
+the retained records when the candidate configuration changes and check convergence with the exact candidate.
+Exercise the durable frozen opener and run the host static gate.
 
 On 2026-11-26, `withDurableFrozenMigration` was added to `Lifecycle.Mode` and its export list (with `RunIdentity` as an
 abstract type and `boundRunLeaseIdentity`, so a caller can name the run). It takes the `ProtectedStore` in addition
@@ -1615,17 +2632,480 @@ with `ModeWrongRecoveryScope "incomplete-migration" "normal revision"` and an un
 The full `cabal test all` suite from `core/` passed all 5,728 tests on linux-cpu (1,863 s).
 The full `cabal test all` suite from `core/` passed all 5,726 tests on linux-cpu (1,847 s).
 
+In the dated run under Sprint 18.21c, the `recovery-interruption` group ran the real public Up
+restart case in `CLISpec`. The producer was killed before freeze, after freeze, and after commit.
+The exact candidate resumed, and an edited candidate left the protected store unchanged on refusal.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
 #### Remaining Work
 
-- Add the opener's follow-on `withRecoveredMigrationPlanSnapshot` and `commitMigrationActivation` case, which needs
-  the route's own codec and drafts rebuilt under the opener's fresh indices.
-- Add the revision-kind dispatch and the four branches named in Deliverables to the Production recovered
-  route; no Production recovery path dispatches on `IncompleteMigration` or `CompletedMigration`, and the only
-  revision-kind dispatcher is the Harness `resolveBoundRun`, whose migration branches Sprint 18.22 turns into
-  refusals (its `resumeCompletedMigration` sequence — `withCompletedMigrationRecovery`,
-  `withMigratedRecoveredProjectFrames`, `activateMigratedPlanConfigless` — is the configless order this route
-  uses).
-- Add the `LifecycleSpec` cases named in Validation.
+None.
+
+### Sprint 18.21a: Admit the exact configless Production reverse revision [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`,
+`core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Select the exact reverse plan and its physical resource records from the interrupted Production migration.
+
+#### Deliverables
+
+- Join the current broker and canonical root to the exact migration record and preflight every retained source
+  journal. Check available reverse adapters before canceling a staged or frozen migration.
+- Cancel `IncompleteMigration` through the old-bound lease. For `CompletedMigration`, verify the
+  superseded and candidate snapshots and activate the candidate without a configuration payload.
+- Supply the verified selected plan and the source resource set under the same broker to the reverse driver.
+  Preserve the protected image on a refusal.
+
+#### Validation
+
+Delete the generated configuration after each real migration interruption. Check the exact old plan and
+revision for Down and the exact candidate and original physical resource set for Destroy. Run the host static
+gate.
+
+The dated run under Sprint 18.21c passed the `CLISpec` reverse-preparation case after removing
+the generated config. Down resolved the incomplete revision to its old bound plan. Destroy selected
+the persisted candidate for the completed revision and retained the original physical source digest.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21b: Persist the configless Production reverse intent [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Keep interrupted migrations addressable throughout the reverse invocation.
+
+#### Deliverables
+
+- Retain a same-verb reverse intent tied to the migration key, selected plan, exact source resources and
+  broker before changes that would erase the recovery route.
+- Read the same intent on retry and refuse a different origin or verb before changing the lease.
+
+#### Validation
+
+Interrupt and replay the reverse intent publication with the generated configuration absent.
+Run the host static gate.
+
+The `CLISpec` public reverse-command case passed in the dated run under Sprint 18.21c. The
+Down caller was killed after publishing the pending intent, then resumed against that exact retained
+intent with the edited or absent configuration unchanged.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21ba: Persist configless Production reverse settlement [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Apply ordinary Production mode closure to the exact settled migration forest.
+
+#### Deliverables
+
+- Accept only a complete settled forest and closed journals. Down records completion and retains Production
+  mode and resources whose reverse policy stops them. Destroy closes the lease and releases mode through the
+  protected redo boundary.
+
+#### Validation
+
+Interrupt and replay the closure writes. Check exact terminal lease, mode, and resource versions.
+Run the host static gate.
+
+The same `CLISpec` group exercised a kill at terminal Destroy publication. The successor
+closed the lease and removed the mode. Repeating the terminal invocation left the protected image
+byte-identical. A Destroy following recovered Down also closed the restored source lease.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21bb: Replay a root-local Production migration release [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Accept a changed source resource disposition only when the retained root checkpoint proves the exact release.
+
+#### Deliverables
+
+- Recheck the original resource-set commitment and replay the exact checkpoint under the recorded broker.
+- Settle the original journal after publishing or verifying the same resource successor.
+
+#### Validation
+
+Interrupt Destroy after a root release checkpoint and verify that recovery completes without repeating the
+native release. Run the host static gate.
+
+The dated run under Sprint 18.21c passed the root-local provider case in `RecursiveLifecycleSpec`.
+The committed Destroy was killed after recording the provider release checkpoint. Its successor settled
+the resource row, and the fixture observed one launch, stop, and deletion across both processes.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21c: Run configless Production root teardown from the operator entry [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
+
+#### Objective
+
+Continue root-local reverse work through public Down and Destroy after the generated configuration changes
+or disappears.
+
+#### Deliverables
+
+- Open and validate the installed project's existing protected store before loading mutable configuration.
+- Execute the selected root actions through their exact journal and native owner checks. Stop retained
+  providers for Down, release Kind clusters for both verbs, and release retained providers for Destroy.
+- Check that the rejected path makes no native mutation or protected write when the recorded route or an
+  adapter cannot be authenticated.
+
+#### Validation
+
+Drive the public CLI from canceled and committed migration barriers with edited or removed configuration.
+Check terminal mode, lease, exact backend operations, and the retained ownership rows through the
+`recovery-interruption` family. Run the host static gate.
+
+On 2026-12-06 UTC, 20 tests passed against the working tree in 162.05 seconds. The run covered
+public compatible and unchanged Up, interrupted Up and configless reverse, physical resource retention,
+root-local Down and Destroy, checkpoint replay, and the governed documentation validator. All 1,116
+core and demo files matched the provider validation tree. The 18 covered files measured
+`ce693415c8bc2f2212b43d4ec674cb6b623140d42db46ced5254159be4d4a87f` in the working tree.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21d: Bind migration reverse signing to the pending intent [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Authorize configless child signing under the exact pending Production reverse intent.
+
+#### Deliverables
+
+- Bind the signer to the installed project, protected store, current broker, and reverse verb.
+- Check the protected pending intent again when borrowing the signer.
+
+#### Validation
+
+Mode rechecks the persisted reverse intent and broker before lending its migration signing scope.
+CLISpec checks admitted Down and Destroy, and HandoffSpec refuses a migration batch signed by an
+ordinary Production Destroy root.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21e: Authenticate Production migration resource batches [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`,
+`core/hostbootstrap-core/test/HandoffSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Carry an exact Production reverse batch through the authenticated handoff protocol.
+
+#### Deliverables
+
+- Sign and receive the Production migration payload kind for Down and Destroy using the pending-intent signer.
+- Bind the terminal report to the same offer and attachment. Preserve existing Harness payloads.
+
+#### Validation
+
+HandoffSpec checks the migration-signing boundary. The recovery-interruption resource case uses the
+authenticated batch and terminal report on the real child process.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21f: Prove the archived Production child route and journal [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Join the reverse frame to its physical child snapshot and archived lift route.
+
+#### Deliverables
+
+- Verify the original physical child plan, its placement, and its route from the root.
+- Open the matching journal after the child attaches under the recorded broker and verb.
+
+#### Validation
+
+The RecursiveLifecycleSpec migration resource case checks archived canonical child material, rejects
+a missing archive, and keeps the protected image intact on refusal. ProjectPlanSpec pins the
+archived route and journal opening.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21g: Execute a received Production migration batch [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/Child/Reverse.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Handoff/Process/Route.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Run the retained native adapter in the frame that owns the resource.
+
+#### Deliverables
+
+- Launch the exact retained lift without configuration delivery.
+- Check the signed frame request and prepared predecessor before invoking the adapter.
+- Confirm the matching settlement and terminal report over the same exchange.
+
+#### Validation
+
+The RecursiveLifecycleSpec migration resource case exercises the child launch, prepared gate, native
+observation, and terminal receipt. ProjectPlanSpec pins that process route.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21ga: Admit Production batches at the child command [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Route an authenticated Production migration payload to the configless child executor.
+
+#### Deliverables
+
+- Dispatch the received signed payload to the migration executor and retain ordinary recovery admission.
+
+#### Validation
+
+The installed subprocess handles the migration reverse package in RecursiveLifecycleSpec. Ordinary
+Harness recovery still runs through the same shipped child in the independent Harness subprocess
+cases.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21h: Drive Production migration teardown child-first [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
+`core/hostbootstrap-core/test/HandoffSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Complete the selected forest through the operator command when the mutable configuration is absent.
+
+#### Deliverables
+
+- Verify the retained child routes before writing the reverse intent or canceling the barrier.
+- Complete each authenticated child batch before reversing its parent.
+- Keep ownership of stopped providers and release the rows for deleted resources.
+
+#### Validation
+
+The RecursiveLifecycleSpec migration resource case exercises public Down and Destroy with a retained
+child Kind cluster and its root Incus provider, requiring the child to settle first and comparing
+the protected image when the archive is absent.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21ha: Keep migration frame attempt counters under the session owner [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/SessionSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Give migration frame replay an entry-bound counter for the next distinct attachment.
+
+#### Deliverables
+
+- Select the counter by retained plan, catalog, frame, and reverse verb.
+- Advance only the exact counter version observed in the current protected entry. Leave frame
+  openings and settlement receipts at their original addresses.
+
+#### Validation
+
+SessionSpec runs the migration frame attempt counter case. It validates the first publication, next
+attempt, stale-predecessor refusal, and independent frame and verb counters.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21i: Replay a migration child settlement under its recorded broker [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Recover known child settlements before requesting the remaining reverse work.
+
+#### Deliverables
+
+- Check the retained attachment and checkpoint before publishing a resource successor or acknowledging its exact operation.
+- Close recovered sessions and preserve an unproved outcome. If interruption preceded the effect, start a
+  fresh attachment only after the previous journal is closed.
+
+#### Validation
+
+The RecursiveLifecycleSpec migration resource case interrupts child settlement and exercises the
+retry from its recorded checkpoint before release of the parent. The source guard checks observation
+and attempt admission order.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.21j: Admit fresh Production Up after migration Destroy [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Allow a fresh Production invocation after migration Destroy reaches its terminal state.
+
+#### Deliverables
+
+- Verify the terminal migration intent, closed lease, and selected journal before admitting a fresh broker.
+- Reopen the exact terminal journal and clear the retired invocation's routing records.
+
+#### Validation
+
+The RecursiveLifecycleSpec root migration reverse cases exercise fresh public Up after both canceled
+and committed migration Destroy and check the successor lease.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
 
 ### Sprint 18.22: Harness recovery admits only harness lease states [Done]
 
@@ -1705,12 +3185,52 @@ write the run's revision record through one raw protected-write helper in `Resou
 
 None.
 
-### Sprint 18.23: Invocation dispositions are write-once [Planned]
+### Sprint 18.23: Persist the Harness Closing epoch with the project journal [Done]
 
-**Status**: Planned
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/HarnessSpec.hs`,
+`core/hostbootstrap-core/test/CoverageManifest.hs`,
+`core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Make the journal's chosen Closing epoch and its invocation disposition converge across an interrupted write.
+
+#### Deliverables
+
+- Derive a protected-entry-bound Closing proof from the current coordinator and record the matching
+  invocation disposition in the same redo transaction.
+- Replay each retained write prefix and require the exact Closing epoch before recording the journal Closed.
+
+#### Validation
+
+The native Harness close fixture killed the real producer immediately after publishing Applying,
+after the stamped journal write, and after the raw invocation write. The successor finished the same
+Closing epoch, refused a fresh permit, and kept every protected record unchanged on exact replay.
+All three prefixes passed.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.23a: Invocation dispositions are write-once [Done]
+
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`
+`core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
+`core/hostbootstrap-core/test/AuthoritySpec.hs`,
+`core/hostbootstrap-core/test/HarnessSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/compile-fail/AuthorizeHarnessCloseWithoutClosure.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -1749,22 +3269,62 @@ an identical rewrite. The full `cabal test all` suite from `core/` passed all 5,
 `ModeEvidenceMismatch` leaving the store image unchanged, and accepts an identical rewrite of 5 as a no-op. The full `cabal test all` suite from `core/` passed all 5,724 tests on
 linux-cpu (1,791 s).
 
+AuthoritySpec exercises the real settled-destroy authorization, matching journal and disposition,
+identical replay with the protected image unchanged, and conflicting Production acknowledgments. The
+native Closing prefix cases exercise the shipped producer. HarnessSpec checks the refusal for a
+retained Closing disposition with an Open journal.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
 #### Remaining Work
 
-- Derive the Closing epoch from `beginClosingProject`'s Closing state and pass it to `authorizeHarnessClose`
-  from `Command.hs` and `Harness/Ownership.hs`, which pass the literal `1`; align the
-  `HarnessCloseAuthorization` and `authorizeHarnessClose` Haddocks with that evidence.
-- Remove `recordHarnessClosingEpoch` from `Mode.hs`'s export list and rewrite the two `AuthoritySpec` cases that
-  call it.
-- Add the remaining cases named in Validation: `Acknowledged k1` then `Acknowledged k2` beyond the Production
-  close case already present, `Closing` then `Acknowledged`, a second `authorizeHarnessClose` with a different
-  Closing epoch, and two harness closes whose persisted epochs equal the epochs `beginClosingProject` returned.
-### Sprint 18.24: Recorded-session recovery evidence is entry-bound [Planned]
+None.
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+### Sprint 18.23b: Reopen a closed journal for a fresh Harness run [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Allow consecutive Harness runs to use the same canonical plan after the first run closes its journal.
+
+#### Deliverables
+
+- Reopen a terminal journal only during fresh Harness Up admission, after verifying the live lease and broker.
+- Advance the project journal through the coordinator so permits from the previous invocation stay stale.
+
+#### Validation
+
+The public Harness matrix runs two variants assembled from the same fixture configuration through
+forward and reverse and checks both bound plans. The persisted-close process case proves the next
+run reclaims both owned objects and sees a closed predecessor lease. The Closing interruption tests
+retain refusal for a new journal permit.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.24: Recorded-session recovery evidence is entry-bound [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/test/CompileFailSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`
+`core/hostbootstrap-core/test/compile-fail/CoerceInterpretedRecoveryPlan.hs`,
+`core/hostbootstrap-core/test/compile-fail/CoerceOldPermitsFencedPlan.hs`,
+`core/hostbootstrap-core/test/compile-fail/CoerceOldPermitsFencedScope.hs`,
+`core/hostbootstrap-core/test/compile-fail/CoerceSessionManifestPlan.hs`,
+`core/hostbootstrap-core/test/compile-fail/EscapeVerifiedSessionManifestEntry.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`,
@@ -1836,14 +3396,14 @@ set fenced for its own session with `SessionRecoveryUnresolved`. `SessionSpec` r
 fence is taken and asserts that refusal (the focused `AuthoritySpec` and `SessionSpec` selection passed 708 of 708). The full `cabal test all` suite from
 `core/` passed all 5,709 tests on linux-cpu (1,793 s).
 
+SessionSpec checks foreign and later manifests, duplicate decoded identities, a vanished session,
+and retained terminal foreign operations. The compile-fail cases check entry and plan provenance.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
 #### Remaining Work
 
-- Index `VerifiedSessionManifest`, `OldPermitsFenced`, and `InterpretedRecovery` by the `ProtectedSession`
-  parameter (`Session.hs`); their nominal scope and plan roles are already in place, and a compile-fail
-  fixture returning a manifest out of its entry and one `coerce`-ing an `OldPermitsFenced` to another plan are
-  still owed.
-- Add the `SessionSpec` and `CompileFailSpec` cases named in Validation, retain the checked setup in
-  "a settled operation holds no authority", and make the plan-mismatch setup fail on refusal.
+None.
 
 ### Sprint 18.25: Every sole-producer lifecycle witness has a forge fixture [Done]
 
@@ -1898,18 +3458,59 @@ governed documentation validation of the Phase 18 row counts.
 
 None.
 
-### Sprint 18.26: Attribute legacy rooted settlements [Planned]
+### Sprint 18.26: Attribute legacy rooted release checkpoints [Done]
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/test/AuthoritySpec.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/durable_state.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
-Recover an existing unscoped rooted settlement only when retained authority proves its exact attempt.
+Recover an existing unscoped rooted release only when the exact physical resource successor independently
+confirms it.
+
+#### Deliverables
+
+- Bind the legacy checkpoint to the recorded frame attachment, operation session, and fence, then require
+  the exact released resource at its recorded physical address.
+- Check the legacy evidence before rotating the broker or changing the lease.
+
+#### Validation
+
+AuthoritySpec settles a legacy child checkpoint with its independently retained successor and
+refuses one without that successor before protected publication.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.26a: Attribute a prior rooted attempt before retry [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/TeardownSpec.hs`,
+`core/hostbootstrap-core/test/CoverageManifest.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Admit a retry of an operation with an unscoped rooted settlement only when retained authority proves the
+completed prior attempt.
 
 #### Deliverables
 
@@ -1918,19 +3519,57 @@ Recover an existing unscoped rooted settlement only when retained authority prov
 
 #### Validation
 
-Exercise matching legacy replay, a proven completed failure followed by a distinct retry, and ambiguous
-or unknown-effect refusals with unchanged protected images; run the host static gate.
+RecursiveLifecycleSpec exercises a separately addressed retry after a proven completed legacy
+failure. TeardownSpec refuses an attached attempt whose legacy settlement is unattributed.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
 
 #### Remaining Work
 
-Construct the attribution from retained session and journal evidence, add the named store-backed and
-process-boundary cases, and run the declared gate.
+None.
 
-### Sprint 18.27: Attribute legacy recovered session generations [Planned]
+### Sprint 18.26b: Refuse ambiguous legacy attempts before reverse execution [Done]
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/durable_state.md`
+
+#### Objective
+
+Refuse an ambiguous or unknown-effect legacy checkpoint before the Production reverse command opens a
+replacement frame session or transport grant.
+
+#### Deliverables
+
+- Check the catalog's exact legacy attempts before observing or recovering child sessions.
+- Recheck closure and exact attribution before retaining the evidence that permits a distinct retry.
+- Leave the protected store and native operations untouched when an old attempt cannot be attributed.
+
+#### Validation
+
+RecursiveLifecycleSpec compares the protected store and backend attempt sequence when legacy
+settlement attribution is ambiguous. ProjectPlanSpec checks the shared preflight runs before
+observation or reverse execution.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
+
+#### Remaining Work
+
+None.
+
+### Sprint 18.27: Attribute legacy recovered session generations [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/durable_state.md`
 
@@ -1946,18 +3585,20 @@ broker generation and exact session identity.
 
 #### Validation
 
-Exercise proven attribution and refusal of ambiguous or missing generation evidence with store-image checks;
-run the host static gate.
+CLISpec attributes a legacy recovered session only with its exact terminal receipt and checks the
+protected image on missing or foreign evidence.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
 
 #### Remaining Work
 
-Construct the attribution and migration, add the named cases, and run the declared gate.
+None.
 
-### Sprint 18.28: Attribute legacy reverse-source commitments [Planned]
+### Sprint 18.28: Attribute legacy reverse-source commitments [Done]
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/durable_state.md`
 
@@ -1973,17 +3614,22 @@ evidence proves its exact source session and operation records.
 
 #### Validation
 
-Cover attributable and unattributable intents, exact replay, and store-image refusals; run the host static gate.
+CLISpec restores an independently empty legacy source commitment and exercises exact replay and
+unchanged refusal for a source whose evidence cannot be attributed.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
 
 #### Remaining Work
 
-Implement the attribution, add the named cases, and run the declared gate.
+None.
 
-### Sprint 18.29: Attribute legacy root outcome details [Planned]
+### Sprint 18.29: Attribute legacy root outcome details [Done]
 
-**Status**: Planned
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/durable_state.md`
 
@@ -1999,31 +3645,18 @@ detail; the old terminal phase alone does not distinguish failure from refusal o
 
 #### Validation
 
-Cover attributable and unattributable outcomes, exact replay, and unchanged-store refusals; run the host
-static gate.
+CLISpec restores attributable legacy root release details. The successor reuses the terminal outcome
+and leaves ambiguous or missing evidence unresolved.
+
+The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
 
 #### Remaining Work
 
-Implement attribution, add the named cases, and run the declared gate.
+None.
 
 ## Remaining Work
 
-- Sprint 18.26: attribute legacy unscoped rooted settlements before admitting a distinct retry.
-- Sprint 18.27: attribute legacy recovered-session generations without guessing.
-- Sprint 18.28: attribute legacy reverse-source commitments without guessing.
-- Sprint 18.29: attribute legacy root outcome details without guessing.
-- Sprint 18.14c: the step algebra admits sibling descents.
-- Sprint 18.15: receiver consumes the recovered-frame adapter wire; exact-wire and verified round-trip cases.
-- Sprint 18.16: production executor replaces `refusingRecoveredResourceExecutor`, the executor seam leaves the
-  public API, recovery failures are reported as they occur, and rooted release checkpoints are reconciled.
-- Sprint 18.19: rooted release checkpoints, the real migration brackets, in-flight kill points, and race-free
-  sentinels for the remaining boundaries.
-- Sprint 18.20: Production `up` carries a differing plan through the migration barrier.
-- Sprint 18.21: `withDurableFrozenMigration` re-mints the frozen capability from durable state, and Production
-  recovery dispatches interrupted migrations by recorded revision kind.
-- Sprint 18.23: invocation dispositions are write-once, with journal-derived Closing epochs.
-- Sprint 18.24: entry-bound session recovery evidence and exact admission/interpreter cases.
-- Sprint 18.25: a forge fixture for each of the ten sole-producer lifecycle witnesses.
+None.
 
 ## Documentation Requirements
 

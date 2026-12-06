@@ -156,29 +156,29 @@ exposure rows a runtime dependency package renders and verifies.
 
 ## Exposure identity
 
-An exposure is how a scope is *made* reachable; it does not by itself grant reachability from another
-scope. `Exposure` is opaque and carries five indices — its network scope, then the nominal lifecycle
-scope, plan, cluster, and service — so a value minted for one plan or cluster
-generation cannot be spent against another. `exposureEndpoint`, `exposurePort`, `exposureService`,
-and `exposureRuntimeIdentity` are its readers; a `localhost` authority supplied as text cannot become
-one, because the only mints are the three below: the two local mints `resolvedHostExposure` and
-`resolvedVmExposure`, and the cluster mint `clusterServiceExposure`.
+An exposure makes a scope reachable. A client in another scope needs a reachability witness.
+`Exposure` is opaque and carries five indices: network scope, lifecycle scope, plan, cluster, and
+service. Its readers are `exposureEndpoint`, `exposurePort`, `exposureService`, and
+`exposureRuntimeIdentity`.
 
 | Mint | Produces | Retains |
 |---|---|---|
-| `resolvedHostExposure` | a `HostLocal` exposure from a `ResolvedExposure` | relay identity, cluster generation, ownership operation |
-| `resolvedVmExposure` | a `VmLocal` exposure from the same | the same three |
-| `clusterServiceExposure` | a `ClusterOnly` exposure from a service name and port | no runtime identity — a Service address needs no relay |
+| `resolvedLocalExposure` | an exposure in the network scope of the supplied `ResolvedExposure` | the typed `RuntimeIdentity` of relay, cluster generation, and ownership operation |
+| `clusterServiceExposure` | a `ClusterOnly` exposure from a service name and port | the Service's cluster authority and port |
 
 `ResolvedExposure`, declared by
 [`HostBootstrap.Cluster.Backend`](../../core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs),
-is the runtime-inspected value the two local mints consume. Its hidden constructor binds the service,
-selected loopback port, internal target and target port, relay container identity, cluster generation,
-and ownership operation. It is carried with the cluster dependency package and freshly re-inspected
-when opened. It is never serialized back into Dhall, cached as a conventional endpoint, or recreated
-from a number. Stable Kubernetes Service/NodePort values are internal targets and do not imply a
-same-number host publication. `exposureRuntimeIdentity` returns those three retained fields for a
-resolved local exposure and `Nothing` for a cluster-service one.
+binds the selected service, inspected loopback port, internal target, and runtime identity to the
+scope of the inspecting frame. A host orchestrator and direct Linux GPU project container yield
+`HostLocal`. A provider VM orchestrator and its project container yield `VmLocal`. A test harness
+uses its topology ancestry to determine whether it is in a VM. The execution package takes the
+context from the admitted configuration when its current frame matches the executing node.
+
+The producer seals the scope and complete mapping set in the cluster dependency package. A
+successor verifies its exact package and a fresh, nonce-bound inspection before opening the
+result. `withResolvedExposure` opens one service with the retained network index. The same
+index appears on the endpoint returned by `resolvedLocalExposure`. Stable Kubernetes
+Service/NodePort values describe internal targets. The relay's runtime chooses the loopback port.
 
 Scanning for a free port and then closing the probe is not supported: the gap before the real bind admits a
 race. The same rule excludes treating a launcher-specific `hostPort: 0` expansion as allocation when that
@@ -263,7 +263,7 @@ operation), and from the plan's revision. An unreadable answer is `BlobRouteUnre
 `settleBlobRoute` mints a `ReadyBlobRoute` from an observation and refuses, in order: an
 `ApiVersionProbe` rather than a `BlobHeadProbe` is `BlobRouteNotABlobProbe`, because a bare `GET /v2/`
 proves only that the registry HTTP process is serving; a revision other than the plan's is
-`BlobRouteStaleRevision`; and a different service, runtime identity, port, or delivery outcome is a
+`BlobRouteStaleRevision`; and a different network scope, service, runtime identity, port, or delivery outcome is a
 `BlobRouteMismatch`. A redirect is acceptable only for a plan whose delivery is `RedirectBlobs`, and only
 to the planned authority, whose scope follows from the plan's `Reachability` witness; a proxying plan needs a
 `2xx` status and no `Location`. The service, identity, and port comparisons carry runtime information because

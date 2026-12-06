@@ -1,21 +1,39 @@
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
 
-module RecoverySpec (tests) where
+module RecoverySpec (tests, withRecoveredDestroyBinding) where
 
+import Control.Monad (forM, forM_)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import qualified Data.Text
 import qualified Data.Text as Text
+import qualified Data.Text.Encoding as TextEncoding
+import Expect (expectRight)
+import HostBootstrap.Authority (InstalledProjectIdentity, VerbDestroy, rootAuthorityEpoch)
+import HostBootstrap.Config.Vocab (Production)
+import HostBootstrap.Digest (sha256Hex)
 import HostBootstrap.Handoff (
-    HandoffError (HandoffBindingMismatch),
+    HandoffError (HandoffBindingMismatch, HandoffRecoverySignatureInvalid),
+    RecoveryProjectionBinding,
+    RootBroker,
+    mkRecoveryProjectionBinding,
     productionHandoffScope,
     projectSigningKeyFromBytes,
+    recoveryWireGrantFromSignature,
+    recoveryWireGrantSignature,
     renderRecoveryProjectionBinding,
+    rootBrokerVerificationKey,
+    signRecoveryWireKernel,
+    verifiedRecoveryWireBytes,
+    withRecoveryProjectionBindingInput,
     withRootBroker,
+    withVerifiedRecoveryWire,
  )
+import qualified HostBootstrap.Handoff.Internal as HandoffInternal
 import HostBootstrap.Lifecycle.Mode (
     ModeError (ModeMalformedRecord, ModeOwnershipUnresolved, ModeSnapshotMismatch, ModeSnapshotMissing),
     RecoveredProjectFrame,
@@ -27,7 +45,6 @@ import HostBootstrap.Lifecycle.Mode (
     planSnapshotConfigDigest,
     planSnapshotPlanDigest,
     productionRootAuthority,
-    recordRecoveredResourceReleased,
     recoveredForestFrameOrder,
     recoveredForestOwnedCount,
     recoveredForestPlanDigest,
@@ -39,7 +56,15 @@ import HostBootstrap.Lifecycle.Mode (
     withRecoveredChildProjectionBinding,
     withRecoveredProjectFrames,
  )
-import HostBootstrap.Lift (localContext)
+import HostBootstrap.Lift (
+    ConfigDelivery (ConfigDelivery),
+    ContainerLift (..),
+    ContainerPlacement (DirectHostContainer),
+    emptyVMStack,
+    inContainer,
+    localContext,
+    terminalContainer,
+ )
 import HostBootstrap.Protected (
     Expectation (ExpectVersion),
     ProtectedRecord (protectedRecordBytes, protectedRecordVersion),
@@ -58,6 +83,7 @@ import HostBootstrap.Step (
     StepPlan,
     buildImageStep,
     copySourceStep,
+    declaresEmptyChildFrame,
     deployKindStep,
     deployVMStep,
     descendsVia,
@@ -67,9 +93,10 @@ import HostBootstrap.Step (
     projectStepId,
     reverseAdapterAt,
  )
-import ResourceRecordSpec (replaceFrame, replaceSnapshotField, withAlteredSnapshot, withRecoveryFixture, withRecoveryFixtureFor, withRecoveryRootFixtureFor, withReleasedRecoveryFixture, withReleasedRecoveryFixtureFor, wrongRecoveryMembership)
+import ResourceRecordSpec (recordFixtureRecoveredResourceReleased, allFrames, replaceFrame, replaceSnapshotField, withAlteredRecoveryFixture, withAlteredSnapshot, withRecoveryDestroyRootFixtureFor, withRecoveryFixture, withRecoveryFixtureFor, withRecoveryRootFixtureFor, withReleasedRecoveryFixture, withReleasedRecoveryFixtureFor, wrongRecoveryMembership)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import TestRootedSession (RecoveredForestDriveKernel (RecoveredForestDriveKernel))
 import qualified TestLifecyclePlan
 import Unsafe.Coerce (unsafeCoerce)
 
@@ -94,6 +121,29 @@ tests =
         , testCase "the durable descent targets recover the exact parent edge" $
             withAlteredSnapshot nestedPlan Just (\_ canonical _ -> pure (Right (TestLifecyclePlan.canonicalPlanRecoveryEdgesKernel canonical)))
                 >>= either (assertFailure . show) (@?= Right [("host", "vm")])
+        , testCase "a declared empty child retains its canonical frame and parent edge" $ do
+            let frame = StepFrame "empty" "Empty child"
+                draft = declaresEmptyChildFrame frame $ descendsVia localContext $ deployVMStep "provider" hostFrame (const (pure StepChanged))
+            plan <- expectRight (mkStepPlan [draft])
+            result <- withAlteredSnapshot plan Just $ \_ canonical _ -> pure $ Right $
+                (TestLifecyclePlan.canonicalPlanRecoveryFramesKernel canonical, TestLifecyclePlan.canonicalPlanRecoveryEdgesKernel canonical)
+            (frames, edges) <- expectRight result
+            fmap (filter (\(name, _, _, _) -> name == "empty")) frames @?= Right [("empty", [], "preserve", 0)]
+            edges @?= Right [("host", "empty")]
+        , testCase "a retained container route requires exact placement and strips config delivery" $ do
+            let container = ContainerLift "fixture/image" DirectHostContainer [] [] True (Just (ConfigDelivery "/project/config.dhall" "secret config"))
+                plan = either (error . show) id $ mkStepPlan
+                    [ descendsVia (inContainer container emptyVMStack) (buildImageStep "image" hostFrame (const (pure StepChanged)))
+                    , deployKindStep "cluster" ctrFrame (const (pure StepChanged))
+                    ]
+            result <- withAlteredSnapshot plan Just (\_ canonical _ -> pure (Right (TestLifecyclePlan.canonicalPlanRecoveryLiftRoutesKernel canonical)))
+            [(parent, child, routeWire)] <- expectRight =<< expectRight result
+            (parent, child) @?= ("host", "ctr")
+            TestLifecyclePlan.decodeCanonicalRecoveryLiftKernel Nothing routeWire
+                @?= Left "the recovered container lift has no exact retained placement"
+            route <- expectRight (TestLifecyclePlan.decodeCanonicalRecoveryLiftKernel (Just DirectHostContainer) routeWire)
+            terminalContainer route @?= Just container{clConfigDelivery = Nothing}
+            assertBool "the recorded lift retained the raw config" (not ("secret config" `ByteString.isInfixOf` routeWire))
         , testCase "a descent into the root frame refuses as cyclic" $
             alteredEdges "host" >>= assertEdgeRefusal "cyclic"
         , testCase "a descent into an undeclared frame refuses" $
@@ -141,15 +191,17 @@ tests =
         , testCase "a mixed frame drives each resource with its own operation's reverse adapter" $
             withRecoveryFixtureFor mixedAdapterPlan $ \snapshot resources -> do
                 observed <- newIORef []
-                outcome <- driveRecoveredForest snapshot resources $ \frame adapter revision _handle _receipt -> do
+                outcome <- driveRecoveredForest RecoveredForestDriveKernel snapshot resources $ \frame adapter revision _handle _receipt -> do
                     modifyIORef' observed (<> [(frame, adapter, revision)])
                     pure (Right ())
                 case outcome of
                     Left failure -> assertFailure (show failure)
-                    Right settled -> recoveredForestOwnedCount settled @?= 2
+                    Right settled -> do
+                        recoveredForestOwnedCount settled @?= 2
+                        recoveredForestPlanDigest settled @?= planSnapshotPlanDigest snapshot
                 readIORef observed >>= (@?= [("host", "core-managed", 1), ("host", "project-managed", 1)])
         , testCase "the root derives the exact nested recovery projection and set-bound adapter wire" $
-            withRecoveryRootFixtureFor nestedPlan $ \store project root snapshot resources -> do
+            withRecoveryDestroyRootFixtureFor nestedPlan $ \store project root snapshot setDigest resources -> do
                 signing <- either (assertFailure . show) pure (projectSigningKeyFromBytes (ByteString.replicate 32 73))
                 brokered <- withRootBroker (productionHandoffScope project) store signing (productionRootAuthority root) $ \broker ->
                     case withRecoveredProjectFrames snapshot resources (\frame frames -> SomeRecoveredFrame frame : frames) [] of
@@ -158,13 +210,51 @@ tests =
                             case withRecoveredChildProjectionBinding broker parent child (\wire binding -> (wire, renderRecoveryProjectionBinding binding)) of
                                 Left failure -> assertFailure (show failure)
                                 Right (wire, bindingBytes) -> do
-                                    ByteString.null wire @?= False
-                                    ByteString.null bindingBytes @?= False
+                                    let field bytes = word64Bytes (ByteString.length bytes) <> bytes
+                                    wire @?=
+                                        ByteString.concat
+                                            ( map
+                                                field
+                                                [ "hostbootstrap/recovered-frame-adapter"
+                                                , "1"
+                                                , TextEncoding.encodeUtf8 setDigest
+                                                , "vm"
+                                                , "core-managed"
+                                                , word64Bytes 1
+                                                ]
+                                            )
+                                    fields <- either (assertFailure . show) pure (allFrames bindingBytes)
+                                    case fields of
+                                        [_, _, _, _, verb, plan, parentFrame, childFrame, wireDigest] ->
+                                            (verb, plan, parentFrame, childFrame, wireDigest)
+                                                @?= ("destroy", TextEncoding.encodeUtf8 (planSnapshotPlanDigest snapshot), "host", "vm", TextEncoding.encodeUtf8 (sha256Hex wire))
+                                        _ -> assertFailure "the rendered recovery projection does not contain nine fields"
                             case withRecoveredChildProjectionBinding broker child parent (\_ _ -> ()) of
                                 Left _ -> pure ()
                                 Right _ -> assertFailure "the reversed recovered edge was admitted"
                         Right _ -> assertFailure "the nested recovery fixture did not yield exactly two frames"
                 either (assertFailure . show) pure brokered
+        , testCase "a Destroy broker signs the recovered adapter and rejects signed-coordinate substitutions" $
+            withRecoveredDestroyBinding $ \_ plan broker wire binding -> do
+                grant <-
+                    signRecoveryWireKernel HandoffInternal.recoverySigningKernel broker
+                        (pure (Right wire :: Either Text.Text ByteString.ByteString)) binding wire
+                        >>= expectRight >>= expectRight
+                let key = rootBrokerVerificationKey broker
+                    signature = recoveryWireGrantSignature grant
+                withVerifiedRecoveryWire key binding wire grant verifiedRecoveryWireBytes @?= Right wire
+                let otherSet = TextEncoding.encodeUtf8 (sha256Hex "another complete resource set")
+                forM_
+                    [ (sha256Hex "another plan", "vm", wire)
+                    , (plan, "vm", replaceFrame 2 otherSet wire)
+                    , (plan, "another-child", replaceFrame 3 "another-child" wire)
+                    ] $ \(candidatePlan, candidateChild, candidateWire) -> do
+                        action <- expectRight $ withRecoveryProjectionBindingInput candidatePlan "host" candidateChild $ \input ->
+                            mkRecoveryProjectionBinding broker input candidateWire $ \replacement -> do
+                                replayed <- expectRight (recoveryWireGrantFromSignature replacement signature)
+                                withVerifiedRecoveryWire key replacement candidateWire replayed (const ())
+                                    @?= Left HandoffRecoverySignatureInvalid
+                        expectRight action >>= id
         , testCase "the root's recovered-frame adapter wire decodes to the child frame, adapter, and revision" $
             withRecoveryRootFixtureFor nestedPlan $ \store project root snapshot resources -> do
                 signing <- either (assertFailure . show) pure (projectSigningKeyFromBytes (ByteString.replicate 32 73))
@@ -204,7 +294,7 @@ tests =
         , testCase "the recovered forest drives owned resources child-first" $
             withRecoveryFixtureFor nestedPlan $ \snapshot resources -> do
                 observed <- newIORef []
-                outcome <- driveRecoveredForest snapshot resources $ \frame _adapter _revision _handle _receipt -> do
+                outcome <- driveRecoveredForest RecoveredForestDriveKernel snapshot resources $ \frame _adapter _revision _handle _receipt -> do
                     modifyIORef' observed (<> [frame])
                     pure (Right ())
                 case outcome of
@@ -213,11 +303,23 @@ tests =
                         recoveredForestFrameOrder settled @?= ["vm", "host"]
                         recoveredForestOwnedCount settled @?= 2
                         recoveredForestReleasedCount settled @?= 0
+                        recoveredForestPlanDigest settled @?= planSnapshotPlanDigest snapshot
                 readIORef observed >>= (@?= ["vm", "host"])
+        , testCase "the recovered forest settles children before parents that follow them in the snapshot" $
+            withAlteredRecoveryFixture siblingPlan parentAfterChildSnapshot $ \snapshot resources -> do
+                observed <- newIORef []
+                outcome <- driveRecoveredForest RecoveredForestDriveKernel snapshot resources $ \frame _adapter _revision _handle _receipt -> do
+                    modifyIORef' observed (<> [frame])
+                    pure (Right ())
+                settled <- expectRight outcome
+                recoveredForestFrameOrder settled @?= ["vmx", "ctr", "host"]
+                recoveredForestOwnedCount settled @?= 4
+                recoveredForestPlanDigest settled @?= planSnapshotPlanDigest snapshot
+                readIORef observed >>= (@?= ["vmx", "ctr", "ctr", "host"])
         , testCase "released recovered resources settle without a backend call" $
             withReleasedRecoveryFixtureFor nestedPlan $ \snapshot resources -> do
                 calls <- newIORef (0 :: Int)
-                outcome <- driveRecoveredForest snapshot resources $ \_ _ _ _ _ -> do
+                outcome <- driveRecoveredForest RecoveredForestDriveKernel snapshot resources $ \_ _ _ _ _ -> do
                     modifyIORef' calls (+ 1)
                     pure (Right ())
                 case outcome of
@@ -225,11 +327,12 @@ tests =
                     Right settled -> do
                         recoveredForestOwnedCount settled @?= 0
                         recoveredForestReleasedCount settled @?= 2
+                        recoveredForestPlanDigest settled @?= planSnapshotPlanDigest snapshot
                 readIORef calls >>= (@?= 0)
         , testCase "a recovered backend refusal stops before its parent" $
             withRecoveryFixtureFor nestedPlan $ \snapshot resources -> do
                 observed <- newIORef []
-                outcome <- driveRecoveredForest snapshot resources $ \frame _ _ _ _ -> do
+                outcome <- driveRecoveredForest RecoveredForestDriveKernel snapshot resources $ \frame _ _ _ _ -> do
                     modifyIORef' observed (<> [frame])
                     pure (Left "seeded child refusal")
                 case outcome of
@@ -241,7 +344,7 @@ tests =
             withRecoveryFixture $ \_ resources ->
                 withRecoveryFixtureFor nestedPlan $ \foreignSnapshot _ -> do
                     calls <- newIORef (0 :: Int)
-                    outcome <- driveRecoveredForest foreignSnapshot (unsafeCoerce resources) $ \_ _ _ _ _ -> do
+                    outcome <- driveRecoveredForest RecoveredForestDriveKernel foreignSnapshot (unsafeCoerce resources) $ \_ _ _ _ _ -> do
                         modifyIORef' calls (+ 1)
                         pure (Right ())
                     assertUnresolved "belongs to another plan" outcome
@@ -249,41 +352,50 @@ tests =
         , testCase "driving an adapter outside the closed table refuses before any callback" $
             withRecoveryFixtureFor unknownAdapterPlan $ \snapshot resources -> do
                 calls <- newIORef (0 :: Int)
-                outcome <- driveRecoveredForest snapshot resources $ \_ _ _ _ _ -> do
+                outcome <- driveRecoveredForest RecoveredForestDriveKernel snapshot resources $ \_ _ _ _ _ -> do
                     modifyIORef' calls (+ 1)
                     pure (Right ())
                 assertUnresolved "closed table" outcome
                 readIORef calls >>= (@?= 0)
         , testCase "successful recovered release records converge before parent settlement" $
-            withRecoveryRootFixtureFor nestedPlan $ \store _project _root snapshot resources -> do
-                releasedBefore <- releasedRecordCount store
-                releasedBefore @?= 0
-                counts <- newIORef []
-                outcome <- driveRecoveredForest snapshot resources $ \_ _ _ handle receipt -> do
-                    first <- recordRecoveredResourceReleased store handle receipt
-                    afterFirst <- releasedRecordCount store
-                    second <- recordRecoveredResourceReleased store handle receipt
-                    afterSecond <- releasedRecordCount store
-                    modifyIORef' counts (<> [(afterFirst, afterSecond)])
-                    pure $ case (first, second) of
-                        (Right (), Right ()) -> Right ()
-                        (Left failure, _) -> Left (showText failure)
-                        (_, Left failure) -> Left (showText failure)
+            withRecoveryRootFixtureFor nestedPlan $ \store _project root snapshot resources -> do
+                initial <- resourceRecordImage store
+                members <- forM initial $ \(key, bytes) -> do
+                    fields <- expectRight (allFrames bytes)
+                    case fields of
+                        ["hostbootstrap/resource-record-bundle", "1", _, frame, _, _, _, _, _, _, "owned"] ->
+                            pure (key, TextEncoding.decodeUtf8 frame, bytes)
+                        _ -> assertFailure "the recovery fixture did not start with canonical owned records"
+                length members @?= 2
+                let releasedImage frames =
+                        [ (key, if frame `elem` frames then replaceFrame 10 "released" bytes else bytes)
+                        | (key, frame, bytes) <- members
+                        ]
+                visited <- newIORef []
+                outcome <- driveRecoveredForest RecoveredForestDriveKernel snapshot resources $ \frame _ _ handle receipt -> do
+                    prior <- readIORef visited
+                    resourceRecordImage store >>= (@?= releasedImage prior)
+                    let settled = prior <> [frame]
+                    expectRight =<< recordFixtureRecoveredResourceReleased store (rootAuthorityEpoch (productionRootAuthority root)) handle receipt
+                    resourceRecordImage store >>= (@?= releasedImage settled)
+                    expectRight =<< recordFixtureRecoveredResourceReleased store (rootAuthorityEpoch (productionRootAuthority root)) handle receipt
+                    resourceRecordImage store >>= (@?= releasedImage settled)
+                    modifyIORef' visited (<> [frame])
+                    pure (Right ())
                 case outcome of
                     Left failure -> assertFailure (show failure)
                     Right settled -> do
                         recoveredForestOwnedCount settled @?= 2
                         recoveredForestPlanDigest settled @?= planSnapshotPlanDigest snapshot
-                -- Each member's first record already holds its released bytes, so the second call is an idempotent retry.
-                readIORef counts >>= (@?= [(1, 1), (2, 2)])
-                releasedRecordCount store >>= (@?= 2)
+                readIORef visited >>= (@?= ["vm", "host"])
+                resourceRecordImage store >>= (@?= releasedImage ["vm", "host"])
         , testCase "a recorded release refuses a record rewritten to a higher generation" $
-            withRecoveryRootFixtureFor nestedPlan $ \store _project _root snapshot resources -> do
-                outcome <- driveRecoveredForest snapshot resources $ \_ _ _ handle receipt -> do
+            withRecoveryRootFixtureFor nestedPlan $ \store _project root snapshot resources -> do
+                outcome <- driveRecoveredForest RecoveredForestDriveKernel snapshot resources $ \_ _ _ handle receipt -> do
                     before <- resourceRecordImage store
                     rewriteResourceRecords store (replaceFrame 5 "99")
                     altered <- resourceRecordImage store
-                    refused <- recordRecoveredResourceReleased store handle receipt
+                    refused <- recordFixtureRecoveredResourceReleased store (rootAuthorityEpoch (productionRootAuthority root)) handle receipt
                     after <- resourceRecordImage store
                     pure $ case refused of
                         Left (ModeSnapshotMismatch "owned recovery resource record" _)
@@ -291,10 +403,10 @@ tests =
                         other -> Left ("UNEXPECTED " <> showText other)
                 assertUnresolved "refused-as-expected" outcome
         , testCase "a recorded release refuses a record deleted first" $
-            withRecoveryRootFixtureFor nestedPlan $ \store _project _root snapshot resources -> do
-                outcome <- driveRecoveredForest snapshot resources $ \_ _ _ handle receipt -> do
+            withRecoveryRootFixtureFor nestedPlan $ \store _project root snapshot resources -> do
+                outcome <- driveRecoveredForest RecoveredForestDriveKernel snapshot resources $ \_ _ _ handle receipt -> do
                     deleteResourceRecords store
-                    refused <- recordRecoveredResourceReleased store handle receipt
+                    refused <- recordFixtureRecoveredResourceReleased store (rootAuthorityEpoch (productionRootAuthority root)) handle receipt
                     pure $ case refused of
                         Left (ModeSnapshotMissing _) -> Left "refused-as-expected"
                         other -> Left ("UNEXPECTED " <> showText other)
@@ -312,6 +424,27 @@ tests =
 
 data SomeRecoveredFrame scope planId brokerGeneration where
     SomeRecoveredFrame :: RecoveredProjectFrame scope planId brokerGeneration frame -> SomeRecoveredFrame scope planId brokerGeneration
+
+withRecoveredDestroyBinding ::
+    ( forall projectId generation planDigest parentFrame childFrame wireDigest.
+      InstalledProjectIdentity projectId ->
+      Text.Text ->
+      RootBroker (Production projectId) generation VerbDestroy ->
+      ByteString.ByteString ->
+      RecoveryProjectionBinding (Production projectId) generation VerbDestroy planDigest parentFrame childFrame wireDigest ->
+      IO result
+    ) ->
+    IO result
+withRecoveredDestroyBinding use =
+    withRecoveryDestroyRootFixtureFor nestedPlan $ \store project root snapshot _ resources -> do
+        signing <- expectRight (projectSigningKeyFromBytes (ByteString.replicate 32 110))
+        brokered <- withRootBroker (productionHandoffScope project) store signing (productionRootAuthority root) $ \broker -> do
+            frames <- expectRight (withRecoveredProjectFrames snapshot resources (\frame rest -> SomeRecoveredFrame frame : rest) [])
+            case frames of
+                [SomeRecoveredFrame child, SomeRecoveredFrame parent] ->
+                    expectRight (withRecoveredChildProjectionBinding broker parent child (use project (planSnapshotPlanDigest snapshot) broker)) >>= id
+                _ -> assertFailure "the nested recovery fixture did not yield exactly two frames"
+        expectRight brokered
 
 showText :: (Show value) => value -> Data.Text.Text
 showText = Data.Text.pack . show
@@ -364,6 +497,16 @@ siblingSnapshot :: ByteString.ByteString -> Maybe ByteString.ByteString
 siblingSnapshot bytes =
     replaceSnapshotField "id" "vmx" "zz" bytes
         >>= replaceSnapshotField "id" "vmx" "host"
+        >>= replaceSnapshotField "id" "zz" "vmx"
+
+-- | Record the chain host → ctr → vmx while the steps still list vmx before ctr.
+parentAfterChildSnapshot :: ByteString.ByteString -> Maybe ByteString.ByteString
+parentAfterChildSnapshot bytes =
+    replaceSnapshotField "destination" "vmx" "zz" bytes
+        >>= replaceSnapshotField "destination" "ctr" "vmx"
+        >>= replaceSnapshotField "destination" "zz" "ctr"
+        >>= replaceSnapshotField "id" "vmx" "zz"
+        >>= replaceSnapshotField "id" "vmx" "ctr"
         >>= replaceSnapshotField "id" "zz" "vmx"
 
 word64Bytes :: Int -> ByteString.ByteString
@@ -464,10 +607,6 @@ resourceRecordImage store = do
         records <- mapM (\key -> (,) (recordKeyText key) . fmap protectedRecordBytes . either (error . show) id <$> readProtectedRecord session key) (filter (Text.isPrefixOf "resource." . recordKeyText) keys)
         pure (Right [(key, bytes) | (key, Just bytes) <- records])
     either (error . show) pure observed
-
--- | How many resource records already hold the released disposition.
-releasedRecordCount :: ProtectedStore -> IO Int
-releasedRecordCount store = length . filter (ByteString.isSuffixOf "released" . snd) <$> resourceRecordImage store
 
 -- | Compare-and-swap every resource record to the rewritten bytes.
 rewriteResourceRecords :: ProtectedStore -> (ByteString.ByteString -> ByteString.ByteString) -> IO ()

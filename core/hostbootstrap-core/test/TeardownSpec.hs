@@ -19,10 +19,11 @@ import qualified CompileFailSpec
 import Control.Concurrent (forkFinally, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Concurrent.MVar (newMVar, readMVar)
 import qualified Control.Exception as Exception
-import Control.Monad (forM_)
+import Control.Monad (forM_, when)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LazyByteString
+import Data.Either (isLeft)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, sort)
 import qualified Data.List.NonEmpty as NonEmpty
@@ -1384,7 +1385,7 @@ tests =
                                     pure (Right ())
                         expectRight brokered >>= expectRight
             , testCase "reverse resource settlement validates the gate and exact owned successor" $
-                forM_ ["released", "response-interrupted", "interrupted", "interrupted-conflict", "checkpoint-conflict", "foreign", "tampered", "malformed", "foreign-plan", "foreign-frame", "foreign-resource", "wrong-plan", "wrong-frame", "wrong-resource", "wrong-generation", "wrong-operation", "wrong-version", "wrong-phase", "wrong-adapter", "stale-predecessor", "stale-gate"] $ \mode ->
+                forM_ ["released", "response-interrupted", "interrupted", "interrupted-conflict", "checkpoint-absent", "checkpoint-conflict", "checkpoint-other-key", "checkpoint-other-session", "checkpoint-other-transition", "foreign", "tampered", "malformed", "foreign-plan", "foreign-frame", "foreign-resource", "wrong-plan", "wrong-frame", "wrong-resource", "wrong-generation", "wrong-operation", "wrong-version", "wrong-phase", "wrong-adapter", "stale-predecessor", "stale-gate"] $ \mode ->
                     withPreparedKernelFixture $ \store project root _authority _cursor catalog _prepare _probe _ -> do
                         signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 36))
                         brokered <- Handoff.withRootBroker (Handoff.productionHandoffScope project) store signing root $ \broker -> do
@@ -1412,10 +1413,16 @@ tests =
                                         (lineage, catalogIdentity, attachedFrame, framePath, token, stage, ordinal, framePrior) <- readIORef coordinatesRef >>= maybe (assertFailure "frame coordinates unavailable") pure
                                         settlementToken <- maybe (assertFailure "attachment identity unavailable") pure (TestRootedSession.rootedSettlementSessionTokenKernel attached)
                                         checkpointKey <- expectRight (Session.rootedSettlementKeyKernel lineage catalogIdentity attachedFrame settlementToken "resource" ordinal)
+                                        otherCheckpointKey <- expectRight (Session.rootedSettlementKeyKernel lineage catalogIdentity attachedFrame "another-session" "resource" ordinal)
                                         releaseBody <- expectTeardownRight (renderTeardownObservations [("resource", TeardownReleased)])
-                                        observation <- expectRight (Rooted.renderRootedReverseObservationKernel (Rooted.RootedReverseObservation "resource" releaseBody [Rooted.RootedReverseResource attachedFrame "resource" previous successor]))
+                                        let observedPrevious = if mode == "checkpoint-other-transition" then record "2" "owned" else previous
+                                            observedSuccessor = if mode == "checkpoint-other-transition" then record "2" "released" else successor
+                                        observation <- expectRight (Rooted.renderRootedReverseObservationKernel (Rooted.RootedReverseObservation "resource" releaseBody [Rooted.RootedReverseResource attachedFrame "resource" observedPrevious observedSuccessor]))
                                         let word value = LazyByteString.toStrict (Builder.toLazyByteString (Builder.word64BE value))
-                                            checkpointRow = ByteString.concat (map frameWire ["hostbootstrap/rooted-node-settlement", word 1, "settled", TextEncoding.encodeUtf8 lineage, TextEncoding.encodeUtf8 catalogIdentity, TextEncoding.encodeUtf8 attachedFrame, TextEncoding.encodeUtf8 settlementToken, "resource", word ordinal, observation])
+                                            submittedToken = if mode == "checkpoint-other-session" then "another-session" else settlementToken
+                                            submittedKey = if mode == "checkpoint-other-key" then otherCheckpointKey else checkpointKey
+                                            checkpointRow = ByteString.concat (map frameWire ["hostbootstrap/rooted-node-settlement", word 1, "settled", TextEncoding.encodeUtf8 lineage, TextEncoding.encodeUtf8 catalogIdentity, TextEncoding.encodeUtf8 attachedFrame, TextEncoding.encodeUtf8 submittedToken, "resource", word ordinal, observation])
+                                            submittedCheckpoint = if mode == "checkpoint-absent" then Nothing else Just (submittedKey, checkpointRow)
                                         if mode == "checkpoint-conflict"
                                             then do
                                                 _ <- expectRight =<< withProtectedEntry store (\protected -> compareAndSwapProtectedRecord protected checkpointKey ExpectAbsent "foreign checkpoint")
@@ -1486,7 +1493,7 @@ tests =
                                                             (\_ -> pure (Left "response interrupted"))
                                                     interrupted @?= Left "response interrupted"
                                                     pure (Right ())
-                                                else TestRootedSession.settleRootedReverseResourceJournalKernel journal attached (Just (checkpointKey, checkpointRow)) "resource" outcome old new
+                                                else TestRootedSession.settleRootedReverseResourceJournalKernel journal attached submittedCheckpoint "resource" outcome old new
                                         if mode `elem` ["released", "response-interrupted", "interrupted"]
                                             then do
                                                 result @?= Right ()
@@ -1502,7 +1509,12 @@ tests =
                                                         protectedImage store >>= (@?= afterAcknowledgement)
                                                     else pure ()
                                             else do
-                                                assertBool ("refused " <> mode) (case result of Left _ -> True; Right () -> False)
+                                                case mode of
+                                                    "checkpoint-absent" -> result @?= Left "rooted operation journal: the release has no settlement checkpoint"
+                                                    "checkpoint-other-key" -> result @?= Left "the settlement checkpoint names another key"
+                                                    "checkpoint-other-session" -> result @?= Left "the settlement checkpoint has different coordinates"
+                                                    "checkpoint-other-transition" -> result @?= Left "rooted frame session: the settlement checkpoint names a different resource transition"
+                                                    _ -> assertBool ("refused " <> mode) (case result of Left _ -> True; Right () -> False)
                                                 protectedImage store >>= (@?= before)
                                         pure (Left "interrupted" :: Either Text ())
                                     tested @?= Left "interrupted"
@@ -1540,21 +1552,30 @@ tests =
                                 protectedImage store >>= (@?= before)
                                 pure (Right ())
                     expectRight brokered >>= expectRight
-            , testCase "legacy settlement address replays only exact bytes" $
-                withPreparedKernelFixture $ \store _project _root _authority _cursor _catalog _prepare _probe _ -> do
-                    oldKey <- expectRight (mkRecordKey "legacy-settlement-test")
-                    newKey <- expectRight (mkRecordKey "scoped-settlement-test")
-                    empty <- protectedImage store
-                    TestRootedSession.selectRootedSettlementAddressKernel store oldKey "old" newKey "new"
-                        >>= (@?= Right (newKey, "new"))
-                    protectedImage store >>= (@?= empty)
-                    _ <- expectRight =<< withProtectedEntry store (\entry -> compareAndSwapProtectedRecord entry oldKey ExpectAbsent "old")
-                    before <- protectedImage store
-                    TestRootedSession.selectRootedSettlementAddressKernel store oldKey "old" newKey "new"
-                        >>= (@?= Right (oldKey, "old"))
-                    refused <- TestRootedSession.selectRootedSettlementAddressKernel store oldKey "different" newKey "new"
-                    refused @?= Left "the legacy durable settlement row conflicts"
-                    protectedImage store >>= (@?= before)
+            , testCase "an attached attempt cannot replay an unattributed legacy settlement" $
+                withPreparedKernelFixture $ \store project root _authority _cursor catalog _prepare _probe _ -> do
+                    signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 41))
+                    brokered <- Handoff.withRootBroker (Handoff.productionHandoffScope project) store signing root $ \broker -> do
+                        runtime <- expectRight (TestHandoffRuntime.rootRecursiveHandoffRuntimeKernel broker (Handoff.productionHandoffScope project) (Handoff.rootBrokerRoute broker) root Authority.ProjectUp)
+                        opening <- expectRight (Rooted.rootedOpenFrameRequestKernel (ByteString.replicate 32 10))
+                        let wire = Rooted.renderRootedLifecycleRequestKernel opening
+                            sign unsigned = do
+                                response <- expectRight =<< Handoff.signRootedLifecycleResponseKernel HandoffInternal.recoverySigningKernel broker wire unsigned
+                                pure (Right (Handoff.renderRootedLifecycleResponse response))
+                        TestRootedSession.withRootOpenedFrameSessionKernel runtime catalog store Authority.ProjectUp "vm-orchestrator-1" $ \session ->
+                            TestRootedSession.withRootedFrameOpeningKernel runtime session store ["vm-orchestrator-1"] wire sign $ \attached _ -> do
+                                oldKey <- expectRight (mkRecordKey "legacy-settlement-test")
+                                newKey <- expectRight (mkRecordKey "scoped-settlement-test")
+                                empty <- protectedImage store
+                                let select = TestRootedSession.selectRootedSettlementAddressKernel store attached oldKey "old" newKey "new"
+                                select >>= (@?= Right (newKey, "new"))
+                                protectedImage store >>= (@?= empty)
+                                _ <- expectRight =<< withProtectedEntry store (\entry -> compareAndSwapProtectedRecord entry oldKey ExpectAbsent "old")
+                                before <- protectedImage store
+                                select >>= (@?= Left "the legacy rooted settlement has no attributed attempt")
+                                protectedImage store >>= (@?= before)
+                                pure (Right ())
+                    expectRight brokered >>= expectRight
             , testCase "settlement binds signed response and replays only the exact observation" $
                 withPreparedKernelFixture $ \store project root _authority _cursor catalog _prepare _probe _ -> do
                     signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 41))
@@ -2195,9 +2216,118 @@ tests =
         , testGroup "the forest" forestTests
         , testGroup "the observation codec" observationCodecTests
         , testGroup "settlement" settlementTests
+        , testGroup "abandoned rooted release checkpoint" $
+            map (\variant -> testCase variant (abandonedRootedReleaseCase variant))
+                ["owned predecessor", "published successor", "missing checkpoint", "conflicting resource", "foreign checkpoint key", "contradictory checkpoints"]
+        , testCase "the recorded catalog preserves exact child plan digests and rooted paths" $
+            withNestedRootedCatalog $ \store project root catalog -> do
+                manifest <- expectRight (TestRootedPlan.rootedPlanCatalogManifestKernel catalog)
+                let projectName = Authority.installedProjectName project
+                    generation = Authority.brokerEpochWord (Authority.rootAuthorityEpoch root)
+                    storeName = protectedStoreIdentityText (protectedStoreIdentity store)
+                    parse name observedGeneration observedStore raw =
+                        TestRootedPlan.withRootedPlanCatalogRootKernel catalog $ \_ _ plan current _ ->
+                            let snapshot = renderSnapshot plan
+                             in TestRootedPlan.recordedRootedPlanCatalogFramesKernel
+                                    name (TestLifecyclePlan.projectPlanProfileNameKernel plan) observedGeneration observedStore
+                                    (ProjectPlan.stablePlanSnapshotSpecDigest snapshot) (stablePlanSnapshotDigest snapshot) (currentFrameId current) raw
+                    expectedRoot = TestRootedPlan.withRootedPlanCatalogRootKernel catalog $ \_ _ plan current _ ->
+                        (currentFrameId current, stablePlanSnapshotDigest (renderSnapshot plan), [])
+                    children = TestRootedPlan.withRootedPlanCatalogEntriesKernel catalog $ \plan _ _ _ (TestRootedPlan.ChildFrameId name) _ _ _ _ _ _ ->
+                        (name, stablePlanSnapshotDigest (renderSnapshot plan))
+                case children of
+                    [(first, firstPlan), (second, secondPlan)] ->
+                        parse projectName generation storeName manifest @?= Right [expectedRoot, (first, firstPlan, [first]), (second, secondPlan, [first, second])]
+                    other -> assertFailure ("expected a catalog with two descendant frames: " <> show other)
+                assertBool "the exact recorded catalog rejects a different project" (isLeft (parse "foreign" generation storeName manifest))
+                assertBool "the exact recorded catalog rejects a different generation" (isLeft (parse projectName (generation + 1) storeName manifest))
+                assertBool "the exact recorded catalog rejects a different store" (isLeft (parse projectName generation "foreign" manifest))
+                assertBool "the exact recorded catalog rejects a trailing field" (isLeft (parse projectName generation storeName (manifest <> "trailing")))
         , testGroup "the production driver" driverTests
         , testGroup "source shape" sourceShapeTests
         ]
+
+abandonedRootedReleaseCase :: String -> IO ()
+abandonedRootedReleaseCase variant =
+    Fixture.withFixtureInstalledProject $ \project ->
+        withSystemTempDirectory "hostbootstrap-abandoned-rooted-release" $ \directory -> do
+            store <- expectRight =<< openProtectedStore (directory </> "authority")
+            let lineage = "spec:root"
+                catalog = "catalog/fixture/harness:run-1/1"
+                plan = "spec:child"
+                frame = "vm"
+                operation = "resource"
+                text = frameWire . TextEncoding.encodeUtf8
+                number = frameWire . LazyByteString.toStrict . Builder.toLazyByteString . Builder.word64BE
+                token = Handoff.childConfigDigest (ByteString.concat [text "hostbootstrap/rooted-frame-session-token", number 2, text "direct", text lineage, text catalog, text frame, text "destroy", number 1, text frame])
+                opening = ByteString.concat [text "hostbootstrap/rooted-frame-session", number 1, text "opened", text lineage, text catalog, text frame, text "destroy", text token, text "open", number 1, number 1, text frame]
+                nonce = ByteString.replicate 32 31
+                attached = ByteString.concat [text "hostbootstrap/rooted-frame-session", number 1, text "attached", frameWire opening, text lineage, text catalog, number 1, text frame, frameWire nonce, text (Text.replicate 64 "f")]
+                scoped = token <> "-" <> Handoff.childConfigDigest nonce
+                record generation disposition = ByteString.concat $
+                    map text ["hostbootstrap/resource-record-bundle", "1", plan, frame, operation, generation, operation, "3", "running", "fixture", disposition]
+                predecessor = record "7" "owned"
+                successor = record "7" "released"
+                initialResource = case variant of
+                    "published successor" -> successor
+                    "conflicting resource" -> record "8" "owned"
+                    _ -> predecessor
+            frameKey <- expectRight (Session.rootedDirectFrameSessionKeyKernel lineage catalog frame)
+            checkpoint <- expectRight (Session.rootedSettlementKeyKernel lineage catalog frame scoped operation 3)
+            secondCheckpoint <- expectRight (Session.rootedSettlementKeyKernel lineage catalog frame scoped operation 4)
+            foreignCheckpoint <- expectRight (Session.rootedSettlementKeyKernel lineage catalog frame "another-attempt" operation 3)
+            resourceKey <- expectRight (Reconcile.resourceRecordKey plan frame operation) >>= expectRight . mkRecordKey
+            report <- expectTeardownRight (renderTeardownObservations [(operation, TeardownReleased)])
+            observation <- expectRight (Rooted.renderRootedReverseObservationKernel (Rooted.RootedReverseObservation operation report [Rooted.RootedReverseResource frame operation predecessor successor]))
+            let checkpointRow ordinal = TestRootedSession.rootedSettlementHeaderKernel lineage catalog frame scoped operation ordinal <> frameWire observation
+            started <- expectRight =<< withProtectedEntry store (\session -> Right <$> AuthorityFixture.withFreshBrokerEpochKernel session project (\epoch -> do
+                permit <- expectRight =<< Session.openProjectJournal session plan
+                fence <- expectRight =<< Session.establishInitialFence session permit 1
+                (oldSession, opened) <- expectRight =<< Session.openOperationSession session epoch plan (token <> "-f1") permit
+                intent <- expectRight =<< Session.registerOperationIntent session oldSession operation Session.NoHistory opened
+                expectRight =<< Session.withPreparedGate session oldSession epoch fence operation "EffectOutcomeUnknown" intent (\_ _ -> pure (Right ()))
+                openingVersion <- expectRight =<< compareAndSwapProtectedRecord session frameKey ExpectAbsent opening
+                _ <- expectRight =<< compareAndSwapProtectedRecord session frameKey (ExpectVersion openingVersion) attached
+                _ <- expectRight =<< compareAndSwapProtectedRecord session resourceKey ExpectAbsent initialResource
+                when (variant /= "missing checkpoint") $ do
+                    let address = if variant == "foreign checkpoint key" then foreignCheckpoint else checkpoint
+                    _ <- expectRight =<< compareAndSwapProtectedRecord session address ExpectAbsent (checkpointRow 3)
+                    pure ()
+                when (variant == "contradictory checkpoints") $ do
+                    _ <- expectRight =<< compareAndSwapProtectedRecord session secondCheckpoint ExpectAbsent (checkpointRow 4)
+                    pure ()
+                pure (Right ())))
+            expectRight started
+            tested <- expectRight =<< withProtectedEntry store (\session -> Right <$> AuthorityFixture.withFreshBrokerEpochKernel session project (\epoch -> do
+                [pending] <- expectRight =<< Session.findUnresolvedSessionOperations session plan
+                let (_, sid, _, _, _, _) = Session.unresolvedOperationFields pending
+                    readCheckpoint = TestRootedSession.readAbandonedRootedReleaseCheckpointKernel session lineage catalog plan frame [frame] sid operation
+                before <- mapM (fmap (fmap (fmap protectedRecordBytes)) . readProtectedRecord session) [frameKey, checkpoint, secondCheckpoint, foreignCheckpoint]
+                result <- Session.reconcileAbandonedRootedReleaseKernel session epoch pending readCheckpoint
+                resource <- expectRight =<< readProtectedRecord session resourceKey
+                phase <- expectRight =<< Session.readManifestOperationPhase session plan sid operation
+                if variant `elem` ["owned predecessor", "published successor"]
+                    then do
+                        result @?= Right ()
+                        phase @?= Just "Released"
+                        fmap protectedRecordBytes resource @?= Just successor
+                        fmap (recordVersionWord . protectedRecordVersion) resource @?= Just (if variant == "owned predecessor" then 2 else 1)
+                        replayed <- Session.reconcileAbandonedRootedReleaseKernel session epoch pending readCheckpoint
+                        case replayed of
+                            Left Session.SessionStaleJournalVersion{} -> pure ()
+                            _ -> assertFailure ("the spent journal row was accepted again: " <> show replayed)
+                    else do
+                        case (variant, result) of
+                            ("missing checkpoint", Right ()) -> pure ()
+                            (_, Left Session.SessionRecordCorrupt{}) -> pure ()
+                            _ -> assertFailure ("unexpected checkpoint result: " <> show result)
+                        fmap protectedRecordBytes resource @?= Just initialResource
+                        fmap (recordVersionWord . protectedRecordVersion) resource @?= Just 1
+                        phase @?= Just "EffectOutcomeUnknown"
+                after <- mapM (fmap (fmap (fmap protectedRecordBytes)) . readProtectedRecord session) [frameKey, checkpoint, secondCheckpoint, foreignCheckpoint]
+                after @?= before
+                pure (Right ())))
+            expectRight tested
 
 -- Build the same two-level catalog used by the recursive process fixture.
 withNestedRootedCatalog ::
@@ -3165,13 +3295,13 @@ sourceShapeTests =
                     ("missing canonical ProjectVerb behavior: " ++ Text.unpack required)
                     (required `has` normalized)
             )
-            [ "= TeardownPlan (ProjectVerb verb) Bool Text Text [Text] [[ReverseStep]]"
+            [ "= TeardownPlan (ProjectVerb verb) Bool Text Text [(Text, Text)] [[ReverseStep]]"
             , "= TeardownForest (TeardownPlan scope planId frame verb) [Node]"
             , "= CompletedTeardownForest (ProjectVerb verb) Text Text [(OperationKey, TeardownOutcome)]"
             , "actionFor ProjectUp _ = Nothing"
             , "actionFor ProjectDown (CoreStepIdentity DeployVMId) = Just StopFrame"
             , "actionFor ProjectDestroy (CoreStepIdentity DeployVMId) = Just DeleteFrame"
-            , "openTeardownForest projection@(TeardownPlan verb failedUp _ _ _ levels) | ProjectUp <- verb, not failedUp = Left TeardownProjectUpHasNoReverse"
+            , "openTeardownForest projection@(TeardownPlan verb failedUp _ opening edges levels) | ProjectUp <- verb, not failedUp = Left TeardownProjectUpHasNoReverse"
             , "ProjectUp -> Nothing ProjectDown -> Nothing ProjectDestroy -> Just (verifyDestroySettled plan current settled)"
             ]
         assertBool
