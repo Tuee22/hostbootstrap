@@ -200,16 +200,12 @@ A digest is still useful to identify the exact artifact just pulled and to bind 
 against a registry result rather than a stale local tag. That use does not make the digest a permanent
 consumer pin and does not turn dynamic inputs into reproducibility evidence.
 
-The compatibility smoke is a synthesized derived consumer: a package with its own name, version,
-dependency list and source, and no `cabal.project`. It needs only the selected base reference and none of
-the demo's separate authenticated build authority. It checks that the toolchain, the warm-store project
-directory, and the style tools are present, then runs `cabal build --dry-run all` on the consumer, which
-passes when Cabal resolves a complete build plan; the plan may list builds and downloads. Every
-dependency the consumer names is already in the store's closure, so the step shows only that such a
-consumer's plan resolves on the publication, not that one reaching past the store does. It compiles and links nothing, so it does
-not prove that dependencies compile or link against the store and the pinned compiler, that the warm store
-is complete, or that the build is offline. See [base image](base_image.md#republishing) for what each step
-checks.
+The compatibility smoke writes a separate Cabal consumer that needs only the selected base reference.
+It starts the toolchain as root and as uid 65534, checks for packages registered against the image's
+compiler, and starts the style tools. The consumer's `cabal build --dry-run all` must resolve a complete
+plan, including dependencies that reach beyond the warm store. Downloads and builds may appear in the
+plan. The smoke checks resolution without compiling or linking the consumer. See
+[base image](base_image.md#republishing) for the checks.
 
 ## Local inspection versus publication
 

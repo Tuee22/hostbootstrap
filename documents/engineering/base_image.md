@@ -11,15 +11,11 @@
 
 ## Current Status
 
-This page describes the published base and smoke as they stand. The
-[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
-owes three changes to them: a smoke whose store step is separate from its toolchain step and requires a
-store keyed to the image's own compiler, with a consumer whose dependencies reach past the store; a GHCup
-toolchain installed outside `/root` so a non-root uid starts the same `ghc` and `cabal`; and a base
-Dockerfile whose version probes compare a captured value instead of piping into `grep`, with a header that
-names its host-resolved, build-time-rolling, and pinned inputs. Until they land, the image's toolchain is
-on `PATH` under `/root/.ghcup/bin`, and the rules below describe the current smoke steps and the `grep`
-version-assertion exception.
+The base Dockerfile installs GHCup under `/opt/ghcup`, with `ghc` and `cabal` on `PATH` for both root
+and non-root users. The compatibility smoke checks access as both users, checks the warm store against
+the selected compiler, and resolves a consumer with a dependency beyond the store. Publication status
+and pulled digests are recorded in the
+[base-image-publication-and-opportunistic-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md).
 
 ## Tags and architecture
 
@@ -107,26 +103,18 @@ workflow pulls the tag and builds
 [`docker/compatibility-smoke.Dockerfile`](../../docker/compatibility-smoke.Dockerfile) as a compatibility
 smoke. It may pass the pulled digest to prevent a local-tag race within that one workflow.
 
-The smoke checks three things, each as a separate `RUN` step and therefore a separate failure:
+The smoke checks five things in separate `RUN` steps. Each step can fail independently.
 
-1. **The toolchain.** `ghc` and `cabal` start, `CABAL_DIR` is set and names a directory, and the warm-store
-   project directory `/opt/basecontainer/haskell-deps` is present.
-2. **The style tools.** `fourmolu` and `hlint` start. The code-check doctrine treats their presence as
-   part of what the base guarantees, and an image missing either would fail every derived project's
-   `check-code` at build time rather than here.
-3. **A consumer's build plan.** The smoke writes a **separate consumer package**, with its own name,
-   version and dependency list and no `cabal.project`, then runs `cabal build --dry-run all` on it. The
-   step passes when Cabal resolves a complete build plan.
+1. **Toolchain startup.** `ghc` and `cabal` start as root.
+2. **Non-root access.** Both tools start with uid and gid 65534.
+3. **Warm-store contents.** `CABAL_DIR` contains a store keyed to the selected GHC version with at
+   least one registered package.
+4. **Style tools.** `fourmolu` and `hlint` start, supplying the tools that derived `check-code` uses.
+5. **Consumer resolution.** The smoke writes a separate package and `cabal.project`, includes
+   `edit-distance` to exercise resolution beyond the warm store, and runs `cabal build --dry-run all`.
 
-The consumer is a separate package rather than `/opt/basecontainer/haskell-deps` itself, but its
-dependency closure still sits inside the store: every package it names (`base`, `bytestring`,
-`containers`, `dhall`, `filepath`, `optparse-applicative`, `text`) is a GHC boot package or a member of
-the core warm-store manifest's closure. Re-resolving a closure the store already holds is close to
-tautological, so the step shows only that a consumer whose closure the store holds gets a plan; it does
-not show that a derived project whose dependencies reach past the store can resolve one (see
-[Current Status](#current-status) for the owed consumer). A plan that names downloads or builds is still
-a pass — the warm store is an opportunistic cache rather than a lock — and a plan that cannot be produced
-at all is the failure this catches.
+Cabal must resolve a complete consumer build plan. The plan may include downloads and builds because
+the warm store is an opportunistic cache.
 
 The smoke compiles and links nothing, so it does not prove that the store's artifacts or the C toolchain
 can build a consumer, and it does not prove offline behavior, complete cache reuse, or reproducible
@@ -194,10 +182,9 @@ lanes use separate host-native toolchains.
 ## Dockerfile rules
 
 - Use the default POSIX `/bin/sh`; do not add a Bash `SHELL` directive.
-- Avoid pipelines in `RUN` commands: `/bin/sh` has no `pipefail`, so a pipeline's status is only its last
-  command's. The one exception is a version assertion that pipes a tool's version output into
-  `grep -F` or `grep -Fx` against the expected version; the `grep` fails whenever the left side prints
-  nothing or the wrong version, so the assertion still fails directly.
+- Avoid pipelines in `RUN` commands. `/bin/sh` reports the status of the last command in a pipeline.
+  Capture version output in an assignment and compare it separately so `set -e` catches a failing
+  version command before the comparison.
 - Use plain single-architecture `docker build`; do not use buildx, emulation, or manifest lists.
 - Resolve architecture-specific URLs on the host and pass them as build arguments.
 - Keep the one documented CUDA filesystem conditional that adds `/usr/local/cuda/lib64` to `ldconfig`

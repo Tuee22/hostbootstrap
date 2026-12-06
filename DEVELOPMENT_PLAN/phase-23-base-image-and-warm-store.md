@@ -330,18 +330,17 @@ On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --seque
 
 None.
 
-### Sprint 23.6: The repository's Haskell sources meet the committed style [Done]
+### Sprint 23.6: The repository's Haskell sources meet the committed style [Active]
 
-**Status**: Done
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core`, `demo`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/code_check_doctrine.md`
 
 #### Objective
 
-Bring the existing Haskell sources to the committed style. The reformat is formatting apart from three
-named changes it forces, and naming them is what lets a reviewer separate the semantic content from the
-reformatted files: no import change and no export change beyond them.
+Keep the core and demo sources aligned with the committed Haskell style. The source preflight checks
+that style before the publisher builds either image flavor.
 
 #### Deliverables
 
@@ -355,14 +354,11 @@ reformatted files: no import change and no export change beyond them.
 
 #### Validation
 
-The host static gate, unchanged in every total. An identical set of passing cases before and after is
-the evidence that the change is formatting.
+The formatter and linter check the roots named by the publisher. The host static gate verifies that
+style changes preserve behavior and that updates to source-byte guards preserve their assertions.
 
-#### Remaining Work
-
-None. On 2026-09-13 the formatter was applied in place to 375 files across both Cabal projects, and the
-case total is unchanged at 2,536 core and 150 demo. Three things a reformat of this size surfaces are
-worth recording rather than leaving for a reader to rediscover.
+On 2026-09-13 the formatter was applied in place to 375 files across both Cabal projects, and the
+case total was unchanged at 2,536 core and 150 demo.
 
 **Seven modules the formatter cannot read.** fourmolu parses Haskell, not CPP, and in seven modules an
 `#if`/`#else` splits a declaration. Those seven are excluded by name from the gate Sprint 23.7 adds,
@@ -381,6 +377,23 @@ fields across two constructors, which `-Wpartial-fields` refuses — and the pac
 as an error. It had never failed because the module had not been recompiled since, and a cold build of
 the original file reproduces the same three errors. The constructors are now eliminated positionally,
 which is what the package's own warning policy says a sum's fields are for; no selector was in use.
+
+On 2026-12-06 on native arm64 macOS 27.2.1, Fourmolu 0.21.0.0 failed the publisher's first formatter
+leg. Fourmolu 0.19.0.1, the formatter used in the recorded publications, independently reported
+differences in 60 files across the publisher's configured roots. The affected files include
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs` and
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`, which the host-provider
+phase covers. Applying those formatting changes expires that phase's evidence under § C. Its Incus
+confirmation requires native Linux/x86_64 with KVM and Incus, which the arm64 session cannot provide.
+The Haskell source bytes did not change during this validation attempt.
+
+Separately, HLint 3.10 reported one finding in core `src` and four in core `internal`. The core `app`
+and both demo linter roots passed.
+
+#### Remaining Work
+
+- Resolve the formatter and linter findings under the committed style contract and run the host static
+  gate. Refresh the evidence of any phases whose declared gates the source changes re-owe.
 
 ### Sprint 23.7: The source gate runs the formatter and the linter [Done]
 
@@ -670,18 +683,17 @@ On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --seque
 
 None.
 
-### Sprint 23.12: The arm64 base tags are republished on a native Apple host [Active]
+### Sprint 23.12: The CPU/arm64 base tag is republished on a native Apple host [Active]
 
 **Status**: Active
-**Implementation**: none; this sprint republishes the arm64 tags from the committed base inputs
+**Implementation**: none (publication from the repository's base inputs)
 **Substrates**: linux-cpu
 **Docs to update**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
-Sprints 23.3, 23.5, 23.8, and 23.11 changed base inputs (the Dockerfile and the warm-store manifests) and were
-republished for amd64 on 2026-12-03. The arm64 tags need a native arm64 host and no such host exists in the session
-that did the amd64 work, so they are reported outstanding rather than emulated.
+Publish the rolling CPU/arm64 base from the current Dockerfile and warm-store manifests through a
+native arm64 Docker engine. Validate a consumer against the fresh local image and the pulled digest.
 
 #### Deliverables
 
@@ -690,8 +702,11 @@ that did the amd64 work, so they are reported outstanding rather than emulated.
 
 #### Validation
 
-On 2026-12-06 the session had an x86_64 Ubuntu 24.04.5 LTS host. The native arm64 publication
-gate and pulled-image compatibility smoke are pending access to an Apple Silicon host.
+On 2026-12-06, `poetry run hostbootstrap base build-and-push --flavor cpu --arch arm64` passed the
+architecture check on an Apple Silicon MacBook Pro, macOS 27.2.1 (build 26B131), with Colima 0.10.3
+and Docker engine 29.5.2 reporting Linux/arm64. The dedicated Colima profile used 4 vCPUs, 14 GiB RAM,
+and a 120 GiB disk. Ruff, Black, and mypy passed, and all 384 Python tests passed. The first Fourmolu
+check failed on existing source differences and exited before the Docker build. No rolling tag changed.
 
 #### Remaining Work
 
@@ -699,7 +714,8 @@ gate and pulled-image compatibility smoke are pending access to an Apple Silicon
 
 ## Remaining Work
 
-- Sprint 23.12: republish the arm64 base tags on a native arm64 host and record the pulled digest.
+- Sprint 23.6: bring the current Haskell sources into the committed style and verify the change.
+- Sprint 23.12: run the CPU/arm64 publication gate and record the pulled digest.
 
 ## Documentation Requirements
 

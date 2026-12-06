@@ -13,8 +13,8 @@
   `fourmolu` and `hlint` over the Haskell roots, then the core and demo Cabal builds and tests.
 - Derived images invoke the project binary's project-owned `check-code` body.
 - The style contract is committed: [`fourmolu.yaml`](../../fourmolu.yaml) and
-  [`.hlint.yaml`](../../.hlint.yaml) at the repository root. The host source gate and a derived
-  `check-code` whose build context carries them read them; the base image's in-build smoke does not.
+  [`.hlint.yaml`](../../.hlint.yaml) at the repository root. The host source gate, the base image's
+  in-build smoke, and the demo's derived `check-code` read them.
 - This page is the canonical home for where `fourmolu` and `hlint` run:
   [Where the style tools run](#where-the-style-tools-run). The host static gate runs neither.
 
@@ -60,23 +60,18 @@ publication's [compatibility smoke](base_image.md#republishing) also starts both
 
 | Where | Driven by | Sources read | Style files read |
 |---|---|---|---|
-| Repository source gate, on the maintainer's host, before any Docker build | `base build` / `base build-and-push`, through `_style_gates` in [`hostbootstrap/cli.py`](../../hostbootstrap/cli.py) | formatter: `src`, `internal`, `app`, and `test` of `core/hostbootstrap-core`, and `src`, `app`, and `test` of `demo`, less the seven modules below; linter: the same roots without the two `test` roots. The core `provider-live` suite root is in neither list (see [Current Status](#current-status)) | yes: the committed root files |
-| Derived image build | the `RUN` step that invokes `<project> check-code`; for the worked consumer, `demoCheckCode` checks `app` and `src` and then runs a warning-clean Cabal build | the project's own roots, as its `check-code` body names them | only when the build context places them at or above the `check-code` process's working directory, which is also where the relative roots it passes start; the [demo Dockerfile](../../demo/docker/Dockerfile) copies both to `/workspace` and runs `check-code` from `/workspace/demo` |
-| Base image build | the smoke `RUN` step in [`docker/basecontainer.Dockerfile`](../../docker/basecontainer.Dockerfile), run from `/opt/basecontainer/haskell-deps` | the warm-store samples `core/app` and `daemon/app` | no: the warm-store copy carries neither file, so the tools run on their installed defaults |
+| Repository source gate, on the maintainer's host, before any Docker build | `base build` or `base build-and-push` through `_style_gates` in [`hostbootstrap/cli.py`](../../hostbootstrap/cli.py) | Formatter covers every Cabal source root, including `provider-live`, with the named CPP exceptions below. Linter covers the libraries and apps. | Committed root files |
+| Derived image build | the `RUN` step that invokes `<project> check-code` | The project's own roots. The demo checks `app` and `src` before a warning-clean build. | The [demo Dockerfile](../../demo/docker/Dockerfile) copies both files to `/workspace` and runs `check-code` from `/workspace/demo`. |
+| Base image build | the smoke `RUN` step in [`docker/basecontainer.Dockerfile`](../../docker/basecontainer.Dockerfile) | Warm-store samples `core/app` and `daemon/app` | The Dockerfile copies both files to `/opt/basecontainer/haskell-deps` before the smoke. |
 
 The repository source gate needs both tools on the maintainer's `PATH`, at versions compatible with the
 pinned GHC. Its style gates run after the Python checks and tests and before the Cabal legs, so a style
 regression fails before any full Haskell build, and each gate names the root it read.
 
-One limit is written into the gate rather than left implicit: fourmolu parses Haskell, not CPP. In seven
-modules an `#if`/`#else` splits a declaration and the formatter cannot read the file at all. Those seven
-are named one by one in `_FORMATTER_UNREADABLE` in [`hostbootstrap/cli.py`](../../hostbootstrap/cli.py),
-so adding to the list is a decision somebody made rather than a file that quietly stopped being checked.
-Five of the seven are library modules, and the linter reads them, because hlint does not need to parse the
-preprocessor to run — though it does not evaluate it either, which is why `.hlint.yaml` refuses its
-duplicate-import finding in the six modules where only a preprocessor branch keeps the two imports apart.
-The other two, `LifecycleSpec` and `LiftSpec`, are suite modules outside the linter roots, so neither
-tool reads them; that is the deliberate consequence of the named exclusion, not an open gap.
+The formatter cannot read modules where a CPP branch splits a declaration. The gate names those
+modules individually in `_FORMATTER_UNREADABLE` in [`hostbootstrap/cli.py`](../../hostbootstrap/cli.py).
+HLint still reads library modules under its source roots. The committed lint config accounts for
+duplicate imports that appear in mutually exclusive CPP branches.
 
 ## The rule
 
@@ -106,8 +101,7 @@ The base image has two complementary checks:
   regressions) and runs them against the warm-store sample sources at
   [`core/warm-deps/core/app/`](../../core/warm-deps/core/app/) and
   [`core/warm-deps/daemon/app/`](../../core/warm-deps/daemon/app/)
-  (catching sample drift). The committed style files are not in that copy, so the smoke runs on the
-  tools' installed defaults (see [Current Status](#current-status)).
+  (catching sample drift). It reads both committed style files from the warm-store project root.
 
 The in-Dockerfile smoke cannot substitute for testing the repository's Haskell sources; both layers are
 required. See [build and release](build_release.md).
@@ -153,20 +147,9 @@ source gate precedes the Docker build.
 
 ## Current Status
 
-Derived project Dockerfiles carry the project-binary `check-code` gate. The base publisher runs the
-repository source gate described above, including its style gates, and the Dockerfile retains the
-Haskell-tool/sample smoke. Two gaps separate the tree from the committed-style contract; the
-[base-image-and-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md) owns
-them:
-
-- **The base smoke runs on tool defaults.** The warm-store copy carries neither `fourmolu.yaml` nor
-  `.hlint.yaml`, so a rolling change to either tool's defaults can change whether the base build passes
-  with no repository change.
-- **The provider-live suite is not formatted.** `core/hostbootstrap-core/provider-live`, the source
-  root of the core package's second test suite, is in neither root list of the source gate, so no tool
-  reads its modules.
-
-Live publication evidence and implementation status remain in the development plan.
+The repository preflight reports style differences in current core and demo sources. The
+[base-image-and-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md) records
+the outstanding formatting work and publication evidence.
 
 ## Validation
 
