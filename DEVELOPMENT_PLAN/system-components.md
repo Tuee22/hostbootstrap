@@ -188,6 +188,9 @@ The [base image and warm store phase](phase-23-base-image-and-warm-store.md) own
 published rolling base tags are the source of truth for derived images. The base supplies the pinned
 compiler and compatible warmed dependencies. Core and demo have their own host-compatible Cabal projects;
 consumers do not swap projects or import a container-only freeze. Warm-store misses resolve normally.
+Publication owns its Python and core source preflight and compatibility consumer. The worked demo owns
+its own style, build, and live checks. The [code-check doctrine](../documents/engineering/code_check_doctrine.md)
+states the current implementation gap.
 Changing base inputs requires the directed rebuild/republish/pull workflow described by the
 [base image guide](../documents/engineering/base_image.md).
 

@@ -1,6 +1,6 @@
 # Phase 2 — Haskell core scaffolding
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 1 (Python pre-binary floor)
 **Substrates**: none (static)
 **Gate**: `cabal build all` and `cabal test all` from `core/`, on the gate host
@@ -15,7 +15,7 @@ cross-family confirmation belongs to the
 
 ## Phase Objective
 
-Create the library that owns everything after the pre-binary floor: one Cabal package, one pinned GHC, one
+Extend the governance workspace into the project library: one Cabal package, one pinned GHC, one
 warm-store-compatible optimisation level, and one entrypoint a project binary calls to inherit the fixed
 command tree. Nothing here knows about hosts, providers, or lifecycles — it is the shell the rest is built
 inside.
@@ -25,6 +25,11 @@ this phase also owns the harness foundation that lets the host static gate run h
 supported outer host realization (§ JJ): the fixture-path constructor, the separator-neutral
 repo-relative path helper, the suite driver's locale, the coverage manifest that makes an unrun case say
 so, and the absence guards that keep a host-specific shape out of a host-portable suite.
+
+The first project Haskell sources establish the committed source style (§ R). Each phase applies that
+contract to the declarations and fixtures it contributes. The style tools can check those files directly
+on the gate host with the repository configuration. The image publisher and consumers later apply the
+same contract to their own inputs.
 
 It owns § NN's evidence contract in the same way it owns § JJ's rules — as the shared foundation, plus
 the guards for the shapes that are the harness's own. A guard against a shape in *production* is shipped
@@ -48,14 +53,11 @@ One self-contained Haskell workspace with a pinned toolchain.
 #### Deliverables
 
 - `core/cabal.project` names the single package and pins `with-compiler: ghc-9.12.4`.
-- `optimization: 2` matches the warm Cabal store baked into the base image, so derived builds reuse the
-  pre-built dependency unfoldings.
-- The package declares the main library and private sublibraries, including `effect-internal`,
-  `harness-lifecycle-internal`, `ownership-internal`, `colima-backend-internal`,
-  `lifecycle-transaction-internal`, `network-port-internal`, and `lifecycle-dependency-internal`, one
-  executable (`hostbootstrap`), and two test suites: `hostbootstrap-core-test` and the live-provider suite
-  `hostbootstrap-provider-live-linux-cpu`. `documents/engineering/cabal_layout.md` carries the full
-  component list.
+- `optimization: 2` establishes the core workspace's optimization policy. A future warm store can
+  reuse compatible artifacts under Cabal's normal matching rules.
+- The package declares the main library, executable (`hostbootstrap`), and `hostbootstrap-core-test`
+  runner. Later phases add modules, private components, and opt-in live suites when they introduce
+  their subjects. `documents/engineering/cabal_layout.md` inventories the complete checkout.
 - Every component that imports `crypton` carries the shared `crypton <1.1` compatibility ceiling. The
   project currently targets the 1.0 API; an unconstrained current-index solve otherwise selects the
   source-incompatible 1.1 series and makes a clean host build depend on stale store contents.
@@ -359,27 +361,27 @@ alias ownership row: 5 cases" and which carries no cluster row.
 
 None.
 
-### Sprint 2.6: The build description carries the warnings the gate asserts [Done]
+### Sprint 2.6: The build description carries the warnings the gate asserts [Active]
 
-**Status**: Done
-**Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`, `demo/hostbootstrap-demo.cabal`, `core/hostbootstrap-core/test/PortabilitySpec.hs`
+**Status**: Active
+**Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/PortabilitySpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/cabal_layout.md`, `documents/engineering/code_check_doctrine.md`
 
 #### Objective
 
-The warning policy the project holds is a property of the packages that describe the build, not of a
-flag each caller supplies. A plain `cabal build` refuses exactly what the gate refuses, so a warning
+The warning policy is a property of the build description. The [worked demo](phase-24-worked-demo.md)
+applies the same rule to its own package. A plain `cabal build` refuses exactly what the gate refuses, so a warning
 cannot land and sit until whoever runs the gate next happens to remember the flag — and
 `-Wpartial-fields` is in the policy because a record selector on a multi-constructor type throws at the
 call site rather than failing to compile.
 
 #### Deliverables
 
-- The `common warnings` stanza of both Cabal packages carries `-Werror`, so the build description asserts the policy every gate asserts, and every component of each package imports that stanza.
-- `-Wpartial-fields` joins it, and the library, the bare executable, both suites, and the worked consumer compile clean under it.
+- The `common warnings` stanza of the core package carries `-Werror`, so the build description asserts the policy every gate asserts, and every component imports that stanza.
+- `-Wpartial-fields` joins it, and the library, bare executable, and its declared test components compile clean under it.
 - The gate command in every document reduces to `cabal test all` with no remembered flag, and § JJ's spelling is the one that survives.
-- No module of either suite or of the library carries an `OPTIONS_GHC` (or legacy `OPTIONS`) suppression pragma, in any spelling GHC accepts.
+- No module of a core suite or library carries an `OPTIONS_GHC` (or legacy `OPTIONS`) suppression pragma, in any spelling GHC accepts.
 - `PortabilitySpec` holds the policy as absence guards: the stanza's `ghc-options` carry `-Werror` and `-Wpartial-fields` as whole flags; every `library`, `executable`, and `test-suite` stanza carries `import: warnings`; no component `ghc-options` line carries `-Wwarn`, `-Wno-error`, or a `-Wno-` form of a policy flag; and no module under `src`, `app`, `internal`, `test` (excluding `test/compile-fail`), or `provider-live` opts out through a pragma.
 
 #### Validation
@@ -387,18 +389,17 @@ call site rather than failing to compile.
 `core/hostbootstrap-core/test/PortabilitySpec.hs` contains:
 
 - "the build description carries the warning policy the gate asserts", checking whole required tokens
-  in both packages' shared warning stanzas.
+  in the core package's shared warning stanza.
 - "every component imports the warning stanza and none overrides it", checking every component and
   its own option fields.
 - "no module suppresses a warning the policy asserts", reading every effective component source root
-  in the core and demo, including test and provider-live modules, excluding compile-fail inputs.
+  in the core package, including its test modules and excluding compile-fail inputs.
 - "warning pragma detection handles both accepted pragma names", covering case variants of
   `OPTIONS_GHC` and legacy `OPTIONS` while exempting string content.
 - "warning overrides are matched as whole policy flags", covering weakening flags without treating a
   stricter unrelated flag as a weakening.
 
-`ClusterWorkloadSpec.hs` supplies signatures for its top-level helpers and carries no suppression
-pragma. Plain `cabal build all` and `cabal test all` use the policy from package metadata; no remembered
+Plain `cabal build all` and `cabal test all` use the policy from package metadata; no remembered
 warning flag is needed. The focused native-Windows 25/25 `PortabilitySpec` result is recorded in Sprint
 2.3. Full build and suite evidence is recorded against the complete phase gate.
 
@@ -407,7 +408,8 @@ the commands, gate host, case totals, and observed conditional completions.
 
 #### Remaining Work
 
-None.
+- Restrict the core portability inventory to the core Cabal project. Verify warnings, component
+  ownership, and source shape with no consumer checkout.
 
 ### Sprint 2.7: One source-introspection toolkit for the suites [Done]
 
@@ -507,9 +509,42 @@ the commands, gate host, case totals, and observed conditional completions.
 
 None.
 
-## Remaining Work
+### Sprint 2.9: The committed Haskell source style [Done]
+
+**Status**: Done
+**Implementation**: `fourmolu.yaml`, `.hlint.yaml`, `core/hostbootstrap-core/app/Main.hs`
+**Substrates**: none
+**Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/languages/haskell.md`
+
+#### Objective
+
+Give the first Haskell package an explicit style contract that applies as sources are authored.
+
+#### Deliverables
+
+- The repository root carries the formatter options and the justified lint hint policy.
+- From the repository root, Fourmolu reads the committed options for formatter-readable Haskell paths.
+  HLint reads the committed policy for library and app sources. Each owning phase checks its sources
+  and names any module whose CPP prevents parsing.
+- Tool versions are recorded as evidence. A project can run both tools against its own files before
+  any container is built or published.
+
+#### Validation
+
+Run Fourmolu and HLint on the core app entrypoint from the repository root to prove that the tools
+read the committed configuration on project sources. The package gate remains the Cabal build and
+suite declared above.
+
+On 2026-12-06 on native arm64 macOS, Fourmolu 0.19.0.1 loaded the repository configuration and
+accepted `core/hostbootstrap-core/app/Main.hs`. HLint 3.10 checked the same file and reported no hints.
+
+#### Remaining Work
 
 None.
+
+## Remaining Work
+
+- Sprint 2.6 scopes the core package proofs to the core project.
 
 ## Documentation Requirements
 
@@ -518,6 +553,7 @@ None.
   entrypoints.
 
 **Engineering docs to create/update:**
+- `documents/engineering/code_check_doctrine.md` — the committed Haskell source style and its scope.
 - `documents/engineering/cabal_layout.md` — the workspace layout, compiler pin, and optimisation level.
 - `documents/engineering/testing.md` — the gate kinds and the harness portability rules.
 

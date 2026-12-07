@@ -1,6 +1,6 @@
 # Phase 14 — The four ownership clauses and host-local reservations
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 3 (host tools and the closed effect vocabulary), Phase 4 (protected store),
 Phase 11 (prepared operations and preconditions)
 **Substrates**: linux-cpu
@@ -1856,7 +1856,7 @@ Derive the production wall only from a non-empty absolute USERPROFILE under Wind
 Retain all wall cases. WslGlobalWallWindowsSpec adds unset, empty and relative profile refusals for both
 entry points, plus the exact publication/repeated-restore/restored-identity/same-payload assertions above.
 Every case stays on non-Windows hosts and asserts the declared refusal. CoverageManifest pins the actual
-complete family. Run native wall coverage and all four host-static commands before closure.
+complete family. Run native wall coverage and the phase’s applicable static checks (§ G) before closure.
 
 Dated 2026-11-03 baseline 03:52:56.787541 UTC captures 101 texts, 980 Haskell paths and 686
 compiler fixtures. Sprint 14.13 is Done on all four static commands; the wall split passes all
@@ -1934,15 +1934,12 @@ The scoped plan/README diff check passes.
 
 None.
 
-### Sprint 14.15: Demo teardown observes wall presence without raw location access [Done]
+### Sprint 14.15: A read-only wall-presence projection [Active]
 
-**Status**: Done
-**Production budget**: at most 400 changed nonempty lines in three modules; one read-only observation contract with its demo adoption
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Host.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
 `core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`demo/test/CommandsSpec.hs`
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/wsl2.md`,
 `documents/architecture/ownership_seam.md`
@@ -1950,26 +1947,21 @@ None.
 #### Objective
 
 Let teardown observe whether the wall's canonical active record remains without disclosing a location,
-store or record key through that observation.
+store or record key through that observation. The [worked demo](phase-24-worked-demo.md) proves
+its own teardown adoption.
 
 #### Deliverables
 
 - A read-only hostWallOwnershipPresent projection reads the one canonical active key inside the caller's
   live ProtectedSession, returning only presence or the actual protected-store fault.
-- Demo teardown opens its known existing protected store and uses that projection under its existing
-  nonblocking entry. Retained ownership, held entry and failed store opening still refuse teardown.
-- Demo fixtures use real generic protected-store opening and an independent canonical-key fixture,
-  retaining all existing teardown cases and record values; production no longer imports the three raw helpers.
 - Real-store core cases prove absent/present observation and exact record retention. The reviewed
   export inventory pins the one added read-only function. No mutation or receipt authority is returned.
 
 #### Validation
 
-Retain all prior core wall and demo teardown cases. New core cases read absence and a retained active
-record through hostWallOwnershipPresent, asserting the stored version/bytes are unchanged. Demo's
-existing held-entry, retained-record, released-record, never-used-store and invalid-store cases drive
-the actual generic store and unchanged nonblocking teardown path. A source guard holds the demo's raw
-helper imports absent. Run native/Linux selections and all four host-static commands before closure.
+Use `WslGlobalWallHostSpec` to read absence and a retained active record through the projection
+and assert the stored version and bytes are unchanged. The read-only source guard checks the
+core projection. Run the declared core suite with the consumer tree absent.
 
 Dated 2026-11-03 observer baseline 04:14:27.363448 UTC captures 101 texts, 980 Haskell
 paths and 686 compiler fixtures after the prepared private extraction was archived and withdrawn.
@@ -2048,7 +2040,8 @@ The scoped plan/README diff check passes.
 
 #### Remaining Work
 
-None.
+- Remove the consumer file read and raw-helper assertion from the core projection case. Retain
+  the real-store and core source checks and run the declared phase gate.
 
 ### Sprint 14.16: The host-wall location boundary is private [Done]
 
@@ -2088,7 +2081,7 @@ Keep raw target/store construction and active-record access inside the package i
 Retain every wall case. Exercise the location opener against a real regular-file state path and assert
 HostWallJournalFailure. Compile the public raw-opener/store/key import fixture for its exact diagnostic.
 The public export inventory and source guard prevent re-exposure. Run native/Linux wall selections and
-all four host-static commands before closure.
+the phase’s applicable static checks (§ G) before closure.
 
 An initial 2026-11-03 extraction preparation passed native core Main at 04:07:54.430167 to
 04:08:28.845332 UTC and Linux build-all with tests at 04:07:54.505075 to 04:09:00.510229 UTC.
@@ -2533,7 +2526,7 @@ and backend group names in the selection. No assertion is weakened.
 
 OwnershipSpec's tape cases and ProviderSpec pass. The provider source names carryClauseFault and no
 carryStore. Only the carrier names and bounded re-entry path change; the forwarding name adds no
-second implementation. Run all four host-static commands and record actual results.
+second implementation. Run the phase’s applicable static checks (§ G) and record actual results.
 
 Dated 2026-11-03 implementation after 14.18 closes: provider re-entry now reads its durable
 record through the tape, checks its exact reported claim, absent origin and bound identity, and
@@ -2641,7 +2634,7 @@ re-entry preserves the record bytes and version. Include the actual lower-case c
 and backend group names in the selection. No assertion is weakened.
 
 ClusterOwnershipSpec, ClusterReconcileSpec and OwnershipSpec pass. The cluster source names no
-carryStore and all other operations remain exact. Run all four host-static commands.
+carryStore and all other operations remain exact. Run the phase’s applicable static checks (§ G).
 
 Dated 2026-11-03 implementation after 14.19 closes: cluster re-entry reads the stored record
 through its tape, requires the exact claim, absent origin and bound node identity, then projects it
@@ -4057,9 +4050,9 @@ The scoped plan/README diff check passes.
 
 None.
 
-### Sprint 14.34: Re-entry accepts only evidence read from the protected store [Done]
+### Sprint 14.34: Re-entry accepts only evidence read from the protected store [Active]
 
-**Status**: Done
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Primitive.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
@@ -4151,7 +4144,8 @@ The scoped plan/README diff check passes.
 
 #### Remaining Work
 
-None.
+- Scope the exact stored-evidence source case to the core package. Verify the protected-store re-entry
+  behavior and existing core boundary cases without a consumer tree.
 
 ### Sprint 14.35: Windows admits stable identity only on NTFS and ReFS [Done]
 
@@ -5236,8 +5230,8 @@ None.
 
 ## Remaining Work
 
-None.
-
+- Sprint 14.15 validates the core wall-presence projection without a consumer source input.
+- Sprint 14.34 verifies core re-entry with the exact protected-store evidence.
 
 ## Documentation Requirements
 

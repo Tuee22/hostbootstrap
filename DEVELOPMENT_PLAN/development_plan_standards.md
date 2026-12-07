@@ -16,16 +16,27 @@ canonical for `hostbootstrap`'s own plan; each consuming project keeps its own p
 
 ## Core Principles
 
-### A. One Continuous Constructive Narrative
+### A. Well-Ordered Construction
 
 The plan is a **build recipe, not a repair log**. It reads as one continuous narrative that
 constructs the Haskell `hostbootstrap-core` library plus thin Python bootstrapper from nothing, and
 **phase numbers are the execution order**. Following phases 0..N in order, with only the artifacts of
 phases ≤ *n* available at phase *n*, must produce the current architecture.
 
+- **The completed prefix is sufficient.** Phase *n* supplies a gate that builds and runs with only
+  the implementation and fixtures of phases 0 through *n*. This applies transitively to commands,
+  cases, source scans, package and tool setup, generated inputs, and live fixtures. A later artifact
+  being present, incomplete, or absent does not change the earlier verdict. Review the gate with only
+  its prefix and in the full checkout. A reusable contract brings its own representative fixture.
 - **Numerical order is executable order.** A phase declares `Depends on` naming only **strictly
   lower-numbered** phases. There is no separate landing-order graph, and a later phase never gates an
   earlier one.
+- **Adoption is validated where it first exists.** A provider of a contract proves it with its own
+  fixtures. A later consumer proves its adoption through its own package tests and live gate. Shared
+  runners can acquire cases as the plan grows. A case in an earlier gate has no later consumer inputs.
+  The complete-checkout aggregate gate starts once its final project exists. When a shared runner has
+  additional groups in a newer checkout, validate the earlier phase against its coherent prefix or its
+  declared owned selection. A run over the full checkout has a broader claim.
 - **A `Remaining Work` section never cites a later phase.** The `Depends on` field is not the only place
   the forbidden claim can be made: "this closes when phase 15 lands", written in `Remaining Work`, is the
   same claim in prose. A `Remaining Work` section therefore states only what *this* phase owes. Saying who
@@ -36,9 +47,11 @@ phases ≤ *n* available at phase *n*, must produce the current architecture.
   a surface an earlier phase introduced. *Extending* an earlier phase's contract is expected;
   *contradicting* it is not. If work would delete or replace something an earlier phase built, that
   earlier phase is wrong.
-- **A discovered design error rewrites the phase that introduced it**, in place, so the wrong surface
-  is never introduced at all. Validation then resumes from that phase forward. A design error is never
-  recorded as a later corrective sprint, a reopening, or a follow-on cleanup.
+- **A discovered design error rewrites the owning phase in place.** Rewrite the objective, deliverables,
+  and gate as a constructive recipe. When a gate reaches upward, give the reusable proof to its own
+  phase and the adoption proof to the first phase that has its inputs. Track the coupling still in the
+  implementation in the legacy ledger (§ I). Mark a rewritten phase with implementation or evidence
+  still owed `Active` (§ C), then resume from the lowest open phase.
 - **Renumbering is required whenever dependency order changes.** Durable identity comes from a phase's
   **name**, not its number. Documents outside `DEVELOPMENT_PLAN/` therefore cite phases by name and
   link — never by number — which is what keeps renumbering cheap enough to be routine.
@@ -95,8 +108,11 @@ Rules:
 - **A deferred phase whose evidence expires is `Active`.** When the digest over its `**Evidence covers**`
   paths no longer matches (§ G), the phase is set `Active` in the same change that edits the covered path
   — `checkGateEvidence` refuses a `Done` deferred phase whose digest does not match — and its
-  `## Remaining Work` names the sprint that owes the re-run. That is evidence expiry, not the design-error
-  reopening § A forbids: nothing in the phase is wrong, its claim is simply no longer about the current tree.
+  `## Remaining Work` names the sprint that owes the re-run.
+- **Evidence expiry does not add a dependency.** An edit to a shared input can re-owe an earlier phase's
+  own gate. That gate still needs only its completed prefix and declared host or substrate. Keep the
+  digest scoped to the inputs the gate exercises. Extra checks reported in dated full-checkout evidence
+  do not become earlier-phase acceptance criteria.
 - **A phase closes on its own gate.** A phase never carries a closure obligation that needs a substrate
   or accelerator it does not declare in `**Substrates**`. Gate hosts are not substrates (§ II): a phase
   that needs particular gate hosts — an operating system or architecture its static gate must run on —
@@ -332,8 +348,9 @@ contract/type, or one call-site adoption**, and stays within:
 
 - ≤ 8 deliverable bullets;
 - ≤ ~400 lines of production Haskell across ≤ 3 source modules, plus their specs;
-- closable by the **host static gate** alone — all four commands of
-  [§ JJ](#jj-host-portable-static-gate-and-test-harness).
+- closable by static checks over the phase's completed prefix. Use the applicable legs of
+  [§ JJ](#jj-host-portable-static-gate-and-test-harness) and the sprint's focused proof. The four-leg
+  aggregate applies from the worked demo onward, when both Cabal projects exist.
 
 A live confirmation is never in the same sprint as the change it confirms. A live `linux-cpu`
 confirmation — a run on a realized `linux-cpu` host or a live provider, cluster, or service run there — is a
@@ -528,13 +545,11 @@ in one realization of that substrate or is pure-static; a phase whose gate is pu
 - An acceptance phase lists what it confirms, so a baseline phase closing on its static gate does not
   silently drop live coverage.
 
-Three limits are recorded here because they are easy to assume away. `fourmolu` and `hlint` run in the
-repository source gate that `base build` and `base build-and-push` run on the maintainer's host before any
-Docker build, in a derived image's `check-code`, and in the base image's tool smoke, but not in the host
-static gate, so the host static gate is not the complete quality gate — the
-[base-image-and-warm-store phase](phase-23-base-image-and-warm-store.md) (Phase 23) owns those two (§ R),
-and [code_check_doctrine.md](../documents/engineering/code_check_doctrine.md#where-the-style-tools-run) is
-canonical for where they run. The long demo gate brings up real provider and cluster state under
+The host static gate checks behavior and source shape. Fourmolu and HLint are separate source checks
+(§ R). The [code-check doctrine](../documents/engineering/code_check_doctrine.md) names the
+source-authoring checks, base preflight and sample smoke, and derived-image checks.
+
+The long demo gate brings up real provider and cluster state under
 the project's own identity, so it runs on a disposable host: one carrying no production demo state, so
 that every provider, cluster, and data root the run touches is its own (the
 [demo runbook](../documents/operations/demo_runbook.md) names the state that must be absent).
@@ -1156,7 +1171,7 @@ names the Production codec it ran.
 
 ### R. Quality Gate Contract
 
-**Owning phase**: [the base-image-and-warm-store phase](phase-23-base-image-and-warm-store.md)
+**Owning phase**: [the Haskell-core-scaffolding phase](phase-2-haskell-core-scaffolding.md)
 
 Static quality is a first-class requirement. The Haskell formatter is `ormolu`/`fourmolu` and
 `hlint` runs against supported source roots, both installed in the base image from current compatible
@@ -1166,16 +1181,18 @@ derived image gates on the project's canonical `check-code` — a single in-Dock
 so no `check-code`: it gates on its warm-store build succeeding and on a `fourmolu --mode check` and
 `hlint` pass over the warm-store sample sources (`core/warm-deps`). The standardized test harness's
 `<project> test` report card is the project-level validation gate. The mechanical documentation
-validator (`HostBootstrap.DocValidator`) runs through the code-check. The plan
+validator (`HostBootstrap.DocValidator`) runs through the core Cabal suite. The plan
 distinguishes mechanically enforced gates from editor-only guidance, and § II from § JJ: the container
 `check-code` owns the formatter and linter for a derived project, while the host static gate owns the
 behavioural and source-shape suites on every supported outer host.
 
-**This repository's own Haskell sources are inside that contract, not beside it.** The formatter check
-and the linter run against `core/hostbootstrap-core` and `demo/` source roots in the repository's
-canonical source gate, on the same footing as the Python `check_code`. A source root that no formatter
-reads is a source root with no style contract at all, however carefully the doctrine is written — and
-the library is the largest root the family builds on.
+**Haskell source conforms when its owning phase introduces or extends it.** Check the affected sources
+with the committed configuration and compatible host tools. Record tool versions and applicable CPP
+exclusions. This check is independently runnable before base publication. The
+[base-image phase](phase-23-base-image-and-warm-store.md) applies the style contract in its Python and
+core Haskell preflight and supplies its own compatibility consumer. The
+[worked-demo phase](phase-24-worked-demo.md) checks the consumer's sources, Cabal components, and
+derived image.
 
 **The style contract is committed, not defaulted.** `fourmolu.yaml` and `.hlint.yaml` live in the
 repository. Without them the contract is whatever the tools happened to default to on the day the
@@ -3357,7 +3374,8 @@ poetry run python -m hostbootstrap.check_code
 poetry run python -m hostbootstrap.test_all
 ```
 
-All four legs, in the spelling above. There is no `-Werror` flag to remember: both Cabal packages carry
+All four legs, in the spelling above, define the complete-checkout host static gate (§ A). Earlier
+phases use the declared legs over their own prefix. Both Cabal packages carry
 the warning policy in their `common warnings` stanza, so it is a property of the source tree rather than
 of whoever typed the command. Dropping the `demo/` leg leaves the only real consumer ungated; dropping
 `check_code` leaves the Python layer's types and formatting unchecked. A paraphrase that omits either is

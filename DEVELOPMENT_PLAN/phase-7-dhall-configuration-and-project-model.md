@@ -34,6 +34,9 @@ Configuration-facing budget conversion also lives here: the facade adapts `Resou
 Phase 6's opaque provider-neutral `ResourceBudget` without pulling configuration imports into that lower
 foundation. Phase 12 separately owns plan-indexed workload/fit/partition/slice evidence.
 
+The [worked demo](phase-24-worked-demo.md) owns the consumer adoption of this phase’s configuration and service registries.
+This phase’s gate exercises the reusable contracts in core.
+
 ## Sprints
 
 ### Sprint 7.1: The scope vocabulary and scoped codecs [Done]
@@ -270,8 +273,7 @@ None.
 ### Sprint 7.5: Config-family service registry [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
 **Substrates**: none
 **Docs to update**: `documents/architecture/generic_project_model.md`
 
@@ -286,11 +288,11 @@ Let one statically validated service registry instantiate under the runtime-sele
 - `ServiceRegistry cfg` stores those definitions without an impredicative list or partial runtime merge.
 - `withFinalizedServiceRegistry` instantiates the registry only after the exact scope codec is selected and
   retains that scope and final `specDigest` in every finalized definition.
-- Core fixtures and the demo declare one config-family registry and no identity-selected registry.
+- Core fixtures declare one config-family registry and no identity-selected registry.
 
 #### Validation
 
-`CLISpec`, the service role-schema cases, and demo `CommandsSpec` cover duplicate validation, selection, and
+`CLISpec` and the service role-schema cases cover duplicate validation, selection, and
 finalization under the runtime Production scope.
 
 #### Remaining Work

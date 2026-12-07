@@ -94,7 +94,7 @@ real constructor child rather than importing only the abstract type. Successful 
 retain every reader, Show precedence and canonical field/commitment byte result.
 
 Run those focused compiler/runtime controls, sealed inventory and DocValidatorSpec on both hosts,
-then the unfiltered core gate and all four host-static commands of section JJ. Record actual results
+then the unfiltered core gate and the phase’s applicable static checks (§ G). Record actual results
 before closure; this sprint introduces no codec, fixture-address or producer-admission behavior.
 
 2026-10-29: Native Windows x86_64 and the native Linux x86_64 gate container, both GHC 9.12.4 /
@@ -382,7 +382,7 @@ ForgePreparedGate and MismatchPreparedPairRoles compiler boundaries. These asser
 journal prerequisite independently of the pure pair constructor.
 
 Run focused ReconcileSpec/ProviderReconcileSpec/ColimaSpec, SessionSpec, sealed inventory and
-DocValidatorSpec, then all four host-static commands of section JJ on both hosts. Record actual source
+DocValidatorSpec, then the phase’s applicable static checks (§ G) on both hosts. Record actual source
 size and results before closing this one-contract stage; no live provider is required.
 
 Dated evidence, 2026-10-29, native Windows 11 x86_64, GHC 9.12.4 and Cabal 3.16.1.0:
@@ -810,7 +810,7 @@ subjects, with only the private precondition-set subject and its expectation abs
 binding must still fail for its own complete diagnostic.
 
 Run these focused controls, SessionSpec, compiler boundaries, sealed inventory, PortabilitySpec and
-DocValidatorSpec, then all four host-static commands on both hosts. Finally rerun Phase 11's own
+DocValidatorSpec, then the phase’s applicable static checks (§ G) on both hosts. Finally rerun Phase 11's own
 exact `cabal test all` from `core/`, record fresh in-gate evidence and close the phase only when every
 sprint has no remaining work. No live provider or hardware confirmation is inferred from these runs.
 

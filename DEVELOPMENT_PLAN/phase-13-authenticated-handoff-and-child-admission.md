@@ -34,6 +34,9 @@ process ownership, and recursive command adoption. Recursive child construction,
 rooted service the root endpoint runs are that phase's too: this one validates the structure of a rooted
 request and carries whatever answer comes back.
 
+The [worked demo](phase-24-worked-demo.md) owns the consumer adoption of this phase’s handoff, signing, and build identities.
+This phase’s gate exercises the reusable contracts in core.
+
 ## Sprints
 
 ### Sprint 13.1: Public handoff binding and installed-key safety [Done]
@@ -79,7 +82,7 @@ public value-level evidence before opening a test-only route to any hidden trans
 #### Validation
 
 Run focused `HandoffSpec`, the actual public compile-fail boundary, `ProjectPlanSpec`, and `DocValidatorSpec`,
-then all four host static commands. Record actual commands, counts, outcomes, and changed production lines.
+then the phase’s applicable static checks (§ G). Record actual commands, counts, outcomes, and changed production lines.
 The phase's separate declared gate remains owed at phase closure.
 
 Closure requires all of these public controls:
@@ -209,7 +212,7 @@ private ownership change, without letting comments, string contents, or collapse
 #### Validation
 
 Run `HandoffSpec`, the public compile-fail boundary, `ProjectPlanSpec`, and `DocValidatorSpec`, followed by
-all four host static commands. Record actual results; no production behavior or public API changes here.
+the phase’s applicable static checks (§ G). Record actual results; no production behavior or public API changes here.
 
 `HandoffSpec` carries ten pure cases: `ordered fragments ignore line and nested block comments`,
 `ordered fragments distinguish identifiers from complete string tokens`, `ordered fragments retain
@@ -314,7 +317,7 @@ independent ownership expectations and the existing production component scope.
 #### Validation
 
 Run the affected source-ownership, sealed-export, Handoff, indexed project-plan, public compile-fail and
-DocValidator cases, then all four host static commands. Record the actual cases, counts, exits and consumer
+DocValidator cases, then the phase’s applicable static checks (§ G). Record the actual cases, counts, exits and consumer
 footprint. The two reexport regressions prove unchanged exports remain pinned and changed exports refuse;
 existing physical-home controls continue to reject missing or duplicate module declarations.
 
@@ -2177,15 +2180,7 @@ None.
 ### Sprint 13.23: Handoff tests share the real private implementation [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`,
-`core/hostbootstrap-core/test/HandoffSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
-`core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/ReconcileSpec.hs`,
-`core/hostbootstrap-core/test/SessionSpec.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`,
-`core/hostbootstrap-core/test/LiftContextSpec.hs`, `core/hostbootstrap-core/test/CordonSpec.hs`,
-`core/hostbootstrap-core/test/SpecIndexSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/SourceGuard.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/compile-fail/`, `core/cabal.project`, `demo/cabal.project`
+**Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/HandoffSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/SessionSpec.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`, `core/hostbootstrap-core/test/LiftContextSpec.hs`, `core/hostbootstrap-core/test/CordonSpec.hs`, `core/hostbootstrap-core/test/SpecIndexSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/SourceGuard.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/`, `core/cabal.project`
 **Source ownership scope**: the 57 byte-identical modules relocated by Sprints 13.4 through 13.22
 **Production budget**: no planned production Haskell edits or file relocations; any necessary source change
 is limited to 400 changed nonempty lines across three modules and is recut before implementation if it cannot fit
@@ -2300,7 +2295,7 @@ new access to a production identity.
 
 #### Validation
 
-Plain gates from both core and demo enable Cabal's actual component build information for
+The core gate enables Cabal's actual component build information for
 `hostbootstrap-core` with the pinned package-specific `build-info: True` project option. Resolve the
 running core-test binary to its current plan row and that row's generated build-info JSON. Validate the
 component/unit/compiler/package identities, then consume its exact compiler-argument array for test-context
@@ -3832,7 +3827,7 @@ the separate private Internal signing-capability bundle unchanged. Do not resurr
 whole-Handoff hash or count the separate capability bundle as a sixth Handoff wrapper bundle.
 
 Run these runtime and source/metadata boundaries, the real official private-import compiler subject,
-ProjectPlanSpec and DocValidatorSpec, then all four host static commands on the coherent final tree.
+ProjectPlanSpec and DocValidatorSpec, then the phase’s applicable static checks (§ G) on the coherent final tree.
 Record actual counts, platform behavior and precise diagnostics; the phase's own declared Gate remains
 required at phase closure.
 
@@ -6119,7 +6114,7 @@ After building the real changed test component, the same file compiles in its ac
 and still refuses in the ordinary Main-only context. Measure all five selected module origins, all remaining
 withheld origins and the DATA distinction using the existing resolver, not hand-added package flags.
 Run the typed identity/value positives, component/import/source controls, full focused HandoffSpec/public
-compile-fail/ProjectPlanSpec/DocValidatorSpec and all four host static commands before the next sprint.
+compile-fail/ProjectPlanSpec/DocValidatorSpec and the phase’s applicable static checks (§ G) before the next sprint.
 Record actual commands, counts, compiler argument provenance, outcomes and preserved production hashes.
 The phase's separately declared gate remains owed at phase closure.
 
@@ -6579,7 +6574,7 @@ The new child-config table refuses empty, 63/65-character, uppercase and nonhex 
 role-specific swap/coerce/forge diagnostics and matching typed positives; its resolver, runner, matcher,
 strict fixture-import grammar and existing Main-only private-import controls remain unchanged.
 Run the actual focused HandoffSpec/public compile-fail/indexed project-plan foundation/DocValidatorSpec
-selection, then all four host static commands from their declared roots. Record measured production scope,
+selection, then the phase’s applicable static checks (§ G) from their declared roots. Record measured production scope,
 constructor boundaries and actual results. The phase's separate gate remains due at phase closure.
 
 Dated 2026-11-02 pre-edit baseline, 06:44:18.135225 UTC: 35 text snapshots, 913 Haskell files and
@@ -6799,7 +6794,7 @@ controls and the fixed positively named preservation subjects. CompileFailSpec a
 context to raw Text, the existing wrong PayloadDigest role, constructor forgery and coercion at the declared
 boundaries, with matching typed positives. Main-only privacy, resolver/runner, complete diagnostic matcher and
 strict import grammar remain unchanged. Run the actual focused HandoffSpec/public compile-fail/indexed
-project-plan foundation/DocValidatorSpec selection, then all four host static commands; record actual scope,
+project-plan foundation/DocValidatorSpec selection, then the phase’s applicable static checks (§ G); record actual scope,
 constructor boundaries and results. The phase's separate gate remains due at phase closure.
 
 Dated 2026-11-02 pre-edit baseline at 13:04:32.992555 UTC captures 35 texts, 916 Haskell files and
@@ -7010,7 +7005,7 @@ adopted RequestDigest positives; it remeasures the unchanged old request negativ
 reasons. No stage swap is claimed before Sprint 13.47 supplies that type. Main-only privacy, compiler
 resolver/runner, complete diagnostic matcher and strict import grammar remain unchanged. Run the actual
 focused HandoffSpec/public compile-fail/indexed project-plan foundation/DocValidatorSpec selection, then
-all four host static commands. Record actual scope, constructor/caller boundaries and results; the phase's
+the phase’s applicable static checks (§ G). Record actual scope, constructor/caller boundaries and results; the phase's
 separate gate remains due at phase closure.
 
 Dated 2026-11-02 pre-edit baseline at 13:41:50.657853 UTC captures 35 texts, 920 Haskell files and
@@ -7214,7 +7209,7 @@ CompileFailSpec uses actual selected-five arguments for a genuine two-role sessi
 argument, coercion and constructor forgery, matching positives and three explicitly adopted current API
 controls. Reprobe the unchanged old request/session negatives for their original named reasons. Main-only
 privacy and every generic compiler/inventory control remain exact. Run actual focused HandoffSpec/public
-compile-fail/indexed project-plan foundation/DocValidatorSpec, then all four host static commands; record
+compile-fail/indexed project-plan foundation/DocValidatorSpec, then the phase’s applicable static checks (§ G); record
 actual scope/results. The phase's separate gate remains due at phase closure.
 
 Dated 2026-11-02 pre-edit baseline at 14:07:17.766557 UTC captures 35 texts, 923 Haskell files and
@@ -7422,7 +7417,7 @@ validation/fallback ordering without inventing live authority fixtures. CompileF
 arguments for rawWord64/coerce/forge, matching positive and the five explicitly adopted current API controls;
 reprobe six earlier named reasons in their own blocks. Main-only privacy and generic compiler/matcher/import
 controls remain exact. Run actual focused HandoffSpec/public compile-fail/indexed project-plan foundation/
-DocValidatorSpec, then all four host static commands; record actual scope and results. The phase's separate
+DocValidatorSpec, then the phase’s applicable static checks (§ G); record actual scope and results. The phase's separate
 gate remains due at phase closure.
 
 Dated 2026-11-02 pre-edit baseline at 14:34:26.071690 UTC captures 35 texts, 927 Haskell files and
@@ -7635,7 +7630,7 @@ ReceiptConfirm wire/codec/pairing and the unchanged other-family/crypto/preserva
 uses actual selected-five arguments for raw Text, wrong RequestDigest role, coercion and constructor access,
 with matching positives and unchanged Main-only privacy. Existing positives, compiler resolver/runner,
 complete per-block matcher and strict import grammar remain exact. Run actual focused HandoffSpec/public
-compile-fail/indexed project-plan foundation/DocValidatorSpec then all four host static commands; record
+compile-fail/indexed project-plan foundation/DocValidatorSpec then the phase’s applicable static checks (§ G); record
 actual scope/results. The phase's separate gate remains due at phase closure.
 
 Dated 2026-11-02 pre-edit baseline at 15:07:22.442153 UTC captures 35 texts, 930 Haskell files and
@@ -8214,101 +8209,6 @@ The scoped plan/README diff check passes.
 
 None.
 
-### Sprint 13.53: The demo constructs activation manifests through the checked producer [Done]
-
-**Status**: Done
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
-`demo/test/CommandsSpec.hs`
-**Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
-**Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
-
-#### Objective
-
-Adopt the real producer at the sole external production manifest construction site. This is one
-caller adoption and no library representation or verifier change.
-
-#### Deliverables
-
-- Use ActivationManifestInput and activationManifest at the actual demo construction boundary.
-  Propagate refusal through the existing command result before signing/launch; no error,fromRight,
-  default candidate or raw compatibility producer.
-- Remove its now-unused constructor-bearing manifest import; import only ActivationManifestInput(..)
-  and activationManifest alongside the six existing used functions. No manifest type/getter is used
-  after adoption,so do not add an unused abstract type or getter import.
-- Preserve all field values/order,secret measurement,revision,broker route and canonical bytes.
-  Adopt only actual demo controls; keep core/compiler/privacy controls unchanged.
-
-#### Validation
-
-Dated2026-11-02 CommandsSpec adds two checked activation DATA cases. The actual private For source
-slice holds the complete contiguous12-expression record/order,single factory,forced Either/die before
-render/sign/install,and no raw fallback. Genuine finalized registry/config web and daemon DATA
-exercises public factory success/roundtrip and exact empty-rollout refusal. This is DATA plus source-
-join proof,not private command runtime execution: no StepExecution forgery,sidecar seam or copied lexer.
-Earlier caller daemon-stop/binary-install/measurement and preexisting execution order remain unchanged.
-
-The baseline at17:35:57.504812 UTC captures41 texts,934 Haskell files and640 fixtures; unchanged
-demo Cabal is added at17:36:36.659066 UTC,42 texts total,af23af0f48f91cc1f474f5e861266d91f9ef25c675d117f7723013c7a45a1ebd.
-Production Commands6e6dbd3a155fd8285575e3682b7b9d56099e6e63bf5327f31e3b2997a120be7a is37/37
-changed lines in one module,no new type. Full reversal and all twelve expressions/order pass.
-SIX old Activation functions remain exact(import totals7 to8); correcting the external seven-functions
-assertion changes no source. All role/key/measurement/sign/install/caller bodies remain raw-exact.
-CommandsSpec90003380ec4017f332f9411c6d6d59d15d171d0a816d124bc34b72a0d406dedc is118/119 lines;
-eleven spans restore its whole baseline. All80 old literal labels/165 cases/helpers stay exact.
-Doc8183639b6877c102a04064c0ebc04ea5e62c1ba2ecba836a903bea01cd2ab27b adds only6/7 lines.
-
-| Native Windows build/selection | UTC start to end,2026-11-02 | Wall seconds | Actual result |
-|---|---|---:|---|
-| demo/:cabal build all |17:38:24.101056 to17:39:53.677279|89.576785|parent0,frozen production/metadata;only Cabal index-age advisory,no GHC diagnostic|
-| demo/:cabal build hostbootstrap-demo:test:hostbootstrap-demo-test |17:42:19.390238 to17:42:39.938929|20.548818|parent0,empty stderr,rts_thr,frozen source/metadata|
-| two new DATA/source cases |17:44:21.489482 to17:44:21.624070|0.134573|All2 passed,0.11 reported seconds,parent0/empty stderr|
-| complete native demo suite |17:44:21.764680 to17:44:26.942732|5.178067|All167 passed,5.15 reported seconds,parent0,frozen source/binary/plan|
-
-The initial runner stopped before catalogue/execution because the optional plan-reported demo
-build-info path is absent. The corrected runner explicitly freezes existing demo/cache/plan.json plus
-actual binary and claims no missing artifact. Captured old host-teardown refusal diagnostics are from
-existing negative tests catching ExitFailure1. No relevant processes survive the completed suite.
-
-| Host-static command on retained Linux | UTC start to end,2026-11-02 | Command seconds | Actual result |
-|---|---|---:|---|
-| core/:cabal test all --test-show-details=direct --test-options=--hide-successes |17:48:03.779356 to17:53:16.847605|313.070204|All3935 passed,307.58 reported seconds,Cabal PASS,parent0|
-| demo/:cabal test all --test-show-details=direct --test-options=--hide-successes |17:48:03.779219 to17:53:17.087335|313.310074|All167 demo passed,1.59 seconds;All3935 core passed,308.75 seconds;both Cabal PASS,parent0|
-| root/:poetry run python -m hostbootstrap.check_code |17:48:03.778989 to17:48:04.651720|0.872714|Ruff/Black/mypy pass,parent0|
-| root/:poetry run python -m hostbootstrap.test_all |17:48:03.793627 to17:48:10.970116|7.176516|376 passed,6.01 reported seconds;100% coverage,1585 statements/460 branches,zero misses/partials;parent0|
-
-Every frozen-after check passes. Expected negative-fixture stderr is retained; actual suites/parents
-pass. Provider-live explicitly reports Unsupported/not requested,no live claim. Both core captures
-account for28 families,64 supported/26 refusals,root(1,0),POSIX(2,0),Windows jobs(0,5).
-Final5-file sync passes17:47:25.221280 to17:47:25.317556 UTC in0.096255 seconds.
-Root equality passes1060 files/exact934 Haskell paths17:47:25.712197 to17:47:25.989065 UTC in
-0.276851 seconds,parent0; extra metadata is the positively captured unchanged demo Cabal file.
-Independent initial audit17:51:29.809914 to17:51:49.136132 UTC passes in19.326346 wrapper/
-19.254226 body seconds. Final postgate source audit17:59:11.386031 to17:59:36.504421 UTC passes
-in25.118553 wrapper/25.036081 body seconds,parent0,first run. Held snapshot digests match:
-all934940c0223e0fcb102c1f2cbe956691ac6edaf406a427b5784ae71736198932b0c,
-unchanged core909bf8b9df0aced12e1734b582b44fc772ec10325df362cf04d1487599053fb997f,
-docs951721872c19fef21e4e0fb8ff53618a8084b15e40aaaf4a96a758df0f286e811d.
-Both demo modules/one doc completely reverse; all932 other Haskell files,entire core,ActivationSpec43,
-compiler spec/eight positives/640 fixtures/97 pins,Rooted/Handoff/Recovery a6/Relay4292/capability/
-path/response/readers,18 hashes/helper suffix,57 homes/109 paths,Main104/selected-five,core metadata,
-demo Cabal/actual native plan+binary and HEAD pass.
-
-Compiled Phase1 digest remains0d111e033fc7e7ed6ed0161f4021889092eb9fecb68c1ff73ee8d08badd905b7;
-query17:59:11.347649 to17:59:11.865188 UTC passes in0.222822 GHC/0.478187 wrapper seconds,0/
-empty stderr. Linux process/metadata17:59:27.082350 to17:59:27.491403 UTC passes in0.409057
-seconds,0:original StartedAt/init/two RW mounts,idle/four metadata exact. Native process audit
-17:59:27.013472 to17:59:27.077496 UTC passes in0.060578 seconds,0:no test/GHC/Cabal survivors.
-Source and prose remain frozen through gates/final audits. The phase's own gate remains due.
-
-Closed-status native DocValidatorSpec passed all 17 cases at 2026-11-02T18:05:36.671564+00:00 to 2026-11-02T18:05:42.949637+00:00,
-6.278091 wall seconds, exit 0/empty stderr, with closed status and frozen test/Cabal bytes unchanged.
-The scoped plan/README diff check passes.
-
-#### Remaining Work
-
-None.
-
 ### Sprint 13.54: Activation manifests are sealed behind checked construction and decoding [Done]
 
 **Status**: Done
@@ -8357,7 +8257,7 @@ Command.LifecycleEntry are the entire three-module production closure.
 ActivationSpec covers producer/decoder refusals,framing priority,selected-before-received Service
 admission and unchanged valid wire/signature/mismatch vectors. ConstructActivationManifest.hs and
 a real record-update subject fail for their named reasons. CLISpec/HandoffSpec use genuine producers.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the phase’s applicable static checks (§ G) and record actual cases,hosts,results and preservation evidence.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 pre-edit baseline at18:06:14.324736 UTC captures46 texts,934 Haskell files and640
@@ -8486,7 +8386,7 @@ ActivationSpec checks both empty refusals,restart0/long-nonce admission and tota
 RoleLifecycleSpec retains its real collision/length/long-nonce reservation controls and adds independent
 literal framed instance-key vectors; the prior suite did not contain fixed SHA goldens. Measure
 constructor diagnostics.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the phase’s applicable static checks (§ G) and record actual cases,hosts,results and preservation evidence.
 The phase's separate declared gate remains due at phase closure. CLISpec observes actual service
 command raw-empty UID/nonce refusals with scoped environment restoration,exact diagnostics and no handler
 callback. The existing reader is retained: pinned Windows ordinary lookupEnv observes a present blank
@@ -8616,7 +8516,7 @@ This is one new named DATA type; role assignment does not mint verified activati
 
 ActivationSpec retains actual verifier behavior. Measure real public-context positives/negatives and
 all seven old escape blocks before registration.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the phase’s applicable static checks (§ G) and record actual cases,hosts,results and preservation evidence.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline19:35:08.268295 UTC captures49 texts,938 Haskell files and644 fixtures,
@@ -8731,7 +8631,7 @@ This is one new named DATA type; role assignment does not mint verified activati
 ActivationSpec retains actual verifier behavior. Measure real public-context positives/negatives and
 all seven old escape blocks before registration.
 The two-role swap must fail at the actual verifier inputs.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the phase’s applicable static checks (§ G) and record actual cases,hosts,results and preservation evidence.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline19:53:17.475387 UTC captures50 texts,941 Haskell files and647 fixtures,
@@ -8816,14 +8716,7 @@ None.
 ### Sprint 13.58: BuildProjectName is a distinct build coordinate [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/BuildAuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/build_release.md`,
@@ -8861,7 +8754,7 @@ at their existing admission boundary.
 BuildAuthoritySpec checks the owned input/field,independent binding/source vectors,signatures,
 ordered mismatches and unchanged genuine signed malformed-channel refusals. CommandsSpec follows
 only the actual coordinator adoption.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the declared core gate and record the exercised cases and host.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline20:08:46.376479 UTC captures55 texts,945 Haskell files and651 fixtures.
@@ -8963,14 +8856,7 @@ None.
 ### Sprint 13.59: BuildSpecDigest is a distinct build coordinate [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/BuildAuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/build_release.md`,
@@ -9010,7 +8896,7 @@ at their existing admission boundary.
 BuildAuthoritySpec checks the owned input/field,independent binding/source vectors,signatures,
 ordered mismatches and unchanged genuine signed malformed-channel refusals. CommandsSpec follows
 only the actual coordinator adoption.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the declared core gate and record the exercised cases and host.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline20:34:31.301413 UTC captures56 texts,948 Haskell files and654 fixtures.
@@ -9101,14 +8987,7 @@ None.
 ### Sprint 13.60: BuildConfigDigest is a distinct build coordinate [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/BuildAuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/build_release.md`,
@@ -9150,7 +9029,7 @@ ordered mismatches and unchanged genuine signed malformed-channel refusals. Comm
 only the actual coordinator adoption.
 Add SwapBuildDigests.hs using both real spec/config types at actual slots with a matching positive
 and complete independently named transposition blocks.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the declared core gate and record the exercised cases and host.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline20:48:40.620155 UTC captures57 texts,951 Haskell files and657 fixtures.
@@ -9246,13 +9125,7 @@ None.
 ### Sprint 13.61: BuildIdentifier is a distinct build coordinate [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/BuildAuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/build_release.md`,
@@ -9292,7 +9165,7 @@ at their existing admission boundary.
 BuildAuthoritySpec checks the owned input/field,independent binding/source vectors,signatures,
 ordered mismatches and unchanged genuine signed malformed-channel refusals. CommandsSpec follows
 only the actual coordinator adoption.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the declared core gate and record the exercised cases and host.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline21:01:48.020449 UTC captures57 texts,955 Haskell files and661 fixtures.
@@ -9395,13 +9268,7 @@ None.
 ### Sprint 13.62: BuildSourceDigest is a distinct build coordinate [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/BuildAuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/build_release.md`,
@@ -9439,7 +9306,7 @@ at their existing admission boundary.
 BuildAuthoritySpec checks the owned input/field,independent binding/source vectors,signatures,
 ordered mismatches and unchanged genuine signed malformed-channel refusals. CommandsSpec follows
 only the actual coordinator adoption.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the declared core gate and record the exercised cases and host.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline21:18:08.939305 UTC captures57 texts,958 Haskell files and664 fixtures.
@@ -9570,14 +9437,7 @@ None.
 ### Sprint 13.63: CoordinatorDigest is a distinct build coordinate [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/BuildAuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/build_release.md`,
@@ -9615,7 +9475,7 @@ at their existing admission boundary.
 BuildAuthoritySpec checks the owned input/field,independent binding/source vectors,signatures,
 ordered mismatches and unchanged genuine signed malformed-channel refusals. CommandsSpec follows
 only the actual coordinator adoption.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the declared core gate and record the exercised cases and host.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline21:29:41.480947 UTC captures59 texts,961 Haskell files and667 fixtures.
@@ -9766,13 +9626,7 @@ None.
 ### Sprint 13.64: BuilderDigest is a distinct build coordinate [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/BuildAuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/build_release.md`,
@@ -9810,7 +9664,7 @@ at their existing admission boundary.
 BuildAuthoritySpec checks the owned input/field,independent binding/source vectors,signatures,
 ordered mismatches and unchanged genuine signed malformed-channel refusals. CommandsSpec follows
 only the actual coordinator adoption.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the declared core gate and record the exercised cases and host.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline21:45:38.158065 UTC captures59 texts,964 Haskell files and670 fixtures.
@@ -9944,13 +9798,7 @@ None.
 ### Sprint 13.65: BuildFrameName is a distinct build coordinate [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/BuildAuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/build_release.md`,
@@ -9989,7 +9837,7 @@ at their existing admission boundary.
 BuildAuthoritySpec checks the owned input/field,independent binding/source vectors,signatures,
 ordered mismatches and unchanged genuine signed malformed-channel refusals. CommandsSpec follows
 only the actual coordinator adoption.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the declared core gate and record the exercised cases and host.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline21:58:15.654400 UTC captures59 texts,967 Haskell files and673 fixtures.
@@ -10135,13 +9983,7 @@ None.
 ### Sprint 13.66: BuildSourceRoot is a distinct build coordinate [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
-`core/hostbootstrap-core/test/BuildAuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/build_release.md`,
@@ -10182,7 +10024,7 @@ at their existing admission boundary.
 BuildAuthoritySpec checks the owned input/field,independent binding/source vectors,signatures,
 ordered mismatches and unchanged genuine signed malformed-channel refusals. CommandsSpec follows
 only the actual coordinator adoption.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the declared core gate and record the exercised cases and host.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline22:13:11.313701 UTC captures60 texts,970 Haskell files and676 fixtures.
@@ -10330,13 +10172,7 @@ None.
 ### Sprint 13.67: BuilderPath is a distinct build coordinate [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
-`core/hostbootstrap-core/test/BuildAuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/build_release.md`,
@@ -10379,7 +10215,7 @@ ordered mismatches and unchanged genuine signed malformed-channel refusals. Comm
 only the actual coordinator adoption.
 Add SwapBuildPaths.hs using both real path roles at actual verifier inputs,matching positive and
 both complete transposition blocks.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the declared core gate and record the exercised cases and host.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline22:29:36.961324 UTC captures61 texts,973 Haskell files and679 fixtures.
@@ -10556,7 +10392,7 @@ with unchanged bytes and no new contract/type.
 
 BuildAuthoritySpec,HandoffSpec and ActivationSpec retain independent byte/signature controls and
 positively named subjects. Remove only this owner's now-gone legacy row after actual validation.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the phase’s applicable static checks (§ G) and record actual cases,hosts,results and preservation evidence.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline22:47:28.693594 UTC captures63 texts,977 Haskell files and683 fixtures.
@@ -10701,7 +10537,7 @@ with unchanged bytes and no new contract/type.
 
 BuildAuthoritySpec,HandoffSpec and ActivationSpec retain independent byte/signature controls and
 positively named subjects. Remove only this owner's now-gone legacy row after actual validation.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the phase’s applicable static checks (§ G) and record actual cases,hosts,results and preservation evidence.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline23:07:23.823129 UTC captures63 texts,977 Haskell files and683 fixtures.
@@ -10867,7 +10703,7 @@ with unchanged bytes and no new contract/type.
 
 BuildAuthoritySpec,HandoffSpec and ActivationSpec retain independent byte/signature controls and
 positively named subjects. Remove only this owner's now-gone legacy row after actual validation.
-Run all four host-static commands and record actual cases,hosts,results and preservation evidence.
+Run the phase’s applicable static checks (§ G) and record actual cases,hosts,results and preservation evidence.
 The phase's separate declared gate remains due at phase closure.
 
 Dated2026-11-02 baseline23:32:40.461312 UTC captures63 texts,977 Haskell files and683 fixtures.

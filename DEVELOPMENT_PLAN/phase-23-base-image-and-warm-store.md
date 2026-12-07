@@ -3,26 +3,11 @@
 **Status**: Active
 **Depends on**: Phase 22 (service runtime)
 **Substrates**: linux-cpu
-**Gate**: current-compatible resolution → native build → complete quality gate → publish rolling tag → pull →
-real-consumer compatibility smoke, on linux-cpu
+**Gate**: `poetry run hostbootstrap base build-and-push` for the affected native rolling tags on
+`linux-cpu`. Complete the Python and core Haskell source preflight, current-compatible resolution,
+native build, local compatibility consumer smoke, push, pull, and smoke against the pulled digest.
 **Gate kind**: deferred
-**Gate evidence**: 2026-09-13 ; x86_64 Ubuntu 24.04.4 LTS, Linux 7.0.0-28-generic,
-Docker 29.7.1, GHC 9.12.4, Cabal 3.16.1.0, fourmolu 0.19.0.1, HLint 3.10, Poetry 2.4.1,
-Python 3.12.3 ; repository-local Python-bootstrapper `poetry run hostbootstrap base build-and-push
---flavor cpu --arch amd64` then the same command `--flavor cuda`, publishing
-`basecontainer-cpu-amd64@sha256:64ccb7f28c96c8c4810bae44719118bf49fbed4700f93919d4d5b06cb22a36d8` and
-`basecontainer-cuda-amd64@sha256:e4faab53cfaf88898c4e7c5c838396daa08f82cf4cb387906b8d35d181fdfa7a` ;
-pass ; covers 01f1270d3cbc657325290f425e77e9492fa6ceef4e577a69891a2d1450e065b0
-**Gate evidence**: 2026-10-16 ; `MacBookPro`, native arm64 macOS 26.6.2 (build 25G83),
-Apple M1 Max, Colima 0.10.3, Docker client 29.3.0 / engine 29.2.1, GHC 9.12.4,
-Cabal 3.16.1.0, Fourmolu 0.19.0.1, HLint 3.10, Poetry 2.3.2, Python 3.14.3 ;
-repository Python-bootstrapper `poetry run hostbootstrap base build-and-push --flavor cpu --arch arm64`,
-including complete source preflight, native build, local-image real-consumer smoke, rolling-tag
-publication, explicit pull, and pulled-image real-consumer smoke,
-`docker.io/tuee22/hostbootstrap:basecontainer-cpu-arm64` pulled as
-`docker.io/tuee22/hostbootstrap@sha256:c5bedce2f8cc9bcdc82d46eedfda9bb10bbb2837b64d59258a777a18988590cf` ;
-pass ; covers 01f1270d3cbc657325290f425e77e9492fa6ceef4e577a69891a2d1450e065b0
-**Evidence covers**: `.dockerignore` `docker/basecontainer.Dockerfile` `docker/compatibility-smoke.Dockerfile`
+**Evidence covers**: `fourmolu.yaml` `.hlint.yaml` `.dockerignore` `docker/basecontainer.Dockerfile` `docker/compatibility-smoke.Dockerfile`
 `core/warm-deps` `hostbootstrap/base_image.py` `hostbootstrap/cli.py`
 `hostbootstrap/docker_ops.py`
 
@@ -34,7 +19,9 @@ pass ; covers 01f1270d3cbc657325290f425e77e9492fa6ceef4e577a69891a2d1450e065b0
 Derived projects build `FROM` a published rolling tag, so that tag is the source of truth and the repository
 must not drift from it. Publication is therefore a full pipeline rather than a build: discover the current
 compatible upstream versions, build host-native for the publishing architecture, pass the complete gate, push
-the rolling tag, pull it back, and smoke a real consumer against the pulled image.
+the rolling tag, pull it back, and smoke the publication-owned compatibility consumer against the pulled image. The
+required inputs are available at this phase. The worked demo owns its adoption of the published base
+and its own source, build, and live checks.
 
 The warm Cabal store inside the image is a cache and nothing more. A miss resolves and builds normally — see
 [rationale.md](rationale.md).
@@ -78,8 +65,7 @@ One command, host-native, fully gated.
 evidence: a published rolling tag pulled and smoked against the real consumer on linux-cpu.
 
 The sprint closes when these cases exist and pass under `poetry run python -m hostbootstrap.check_code` and
-`poetry run python -m hostbootstrap.test_all` (coverage at 100%), and the `demo/` leg `cabal test all` still
-passes, because `demo/test/CommandsSpec.hs` reads the root `.dockerignore`:
+`poetry run python -m hostbootstrap.test_all` (coverage at 100%):
 
 - `tests/test_cli.py::test_native_architecture_requires_request_host_and_engine_match` also asserts that
   requested = host = `Arch.AMD64` with the engine stubbed to `Arch.ARM64` raises `click.ClickException`
@@ -138,9 +124,7 @@ Prove the published tag is the one consumers get.
   string entry of the expected repository whose digest is `sha256:` followed by exactly 64 lowercase hex
   characters. `docker.io/` and `index.docker.io/` prefixes are elided before the repository comparison, and
   a reference with no `:tag` part (`localhost:5000/repo`) names its whole self as the repository.
-- The compatibility consumer is not the demo: no module under `hostbootstrap/` names a `demo` path segment in
-  any spelling, except the quality-gate roots `hostbootstrap/cli.py` names explicitly (`_FORMATTER_ROOTS`,
-  `_LINTER_ROOTS`, and the demo legs of `_quality_gates`).
+- The compatibility consumer uses the base and its own synthesized package.
 
 #### Validation
 
@@ -154,10 +138,6 @@ The sprint closes when these cases exist and pass under `poetry run python -m ho
   non-string entry beside the expected one (`[5, "<expected>"]`) returns the expected reference; an
   `index.docker.io/tuee22/hostbootstrap@sha256:<64 hex>` entry normalizes to the `docker.io/` reference; and the
   tag `localhost:5000/repo` with the entry `localhost:5000/repo@sha256:<64 hex>` returns that entry.
-- `tests/test_base_image.py::test_python_owns_no_demo_path` parses each `hostbootstrap/*.py` module with `ast`
-  and fails on any string constant that is `"demo"`, starts with `demo/` or `demo\\`, or contains `/demo/`,
-  unless it sits inside the allow-listed `cli.py` assignments `_FORMATTER_ROOTS`, `_LINTER_ROOTS` or the body of
-  `_quality_gates`; a fixture module containing `context / "demo" / "docker" / "Dockerfile"` is refused.
 
 Closing evidence, 2026-11-09, native Windows 11 Pro 10.0.26300 (Python 3.14.3, Poetry 2.4.1):
 `parse_digest_reference` now requires `re.fullmatch(r"[0-9a-f]{64}", ...)` on the digest part, and
@@ -208,13 +188,14 @@ Broad best-effort population, graceful misses.
 
 #### Validation
 
-A derived build with a deliberately absent dependency resolves and builds. `cabal build all` from `demo/`
-succeeds against both a warm and a cold store.
+The publication's compatibility consumer resolves with a dependency absent from the warm store.
+Its dry-run plan may name packages that need a download or build. The worked demo owns its own
+build against the published base.
 
 The sprint closes when a `tests/test_base_image.py` case parses every `build-depends` of
 `core/hostbootstrap-core/hostbootstrap-core.cabal`, drops boot packages, `Win32` and `hostbootstrap-core`
-internal libraries, and asserts each remaining package name appears in the core manifest's `build-depends`
-(it fails today on `crypton`); `poetry run python -m hostbootstrap.check_code` and
+internal libraries, and asserts each remaining package name appears in the core manifest's `build-depends`;
+`poetry run python -m hostbootstrap.check_code` and
 `poetry run python -m hostbootstrap.test_all` pass; and, because the manifest is a warm-store input, the
 affected base tags are rebuilt, republished and pulled through this phase's gate.
 
@@ -264,191 +245,105 @@ Cabal 3.16.1.0, the warm store, and an `Up to date` inherited-store resolution.
 
 None.
 
-### Sprint 23.5: A committed style contract [Done]
+### Sprint 23.5: The base sample uses the committed style contract [Done]
 
 **Status**: Done
-**Implementation**: `fourmolu.yaml`, `.hlint.yaml`, `core/hostbootstrap-core/hostbootstrap-core.cabal`,
-`documents/engineering/code_check_doctrine.md`, `docker/basecontainer.Dockerfile`, `tests/test_base_image.py`
+**Implementation**: `docker/basecontainer.Dockerfile`, `tests/test_base_image.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/languages/haskell.md`
+**Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/base_image.md`
 
 #### Objective
 
-§ R says the style contract is committed rather than defaulted. A committed configuration fixes every
-option the formatter and the linter expose, so a base rebuild cannot change what passes through a changed
-default. It does not fix the tool versions: the rolling base installs the current compatible `fourmolu` and
-`hlint` (§ FF), and a newer release can add a default hint or change output under identical options. The
-configuration removes option drift, not tool-version drift.
+Check the warm-store samples with the style contract from the
+[Haskell core scaffolding phase](phase-2-haskell-core-scaffolding.md).
 
 #### Deliverables
 
-- `fourmolu.yaml` and `.hlint.yaml` are committed at the repository root.
-- Their settings are chosen to match the existing sources as closely as possible, so the reformat that follows is as small as it can be.
-- The code-check doctrine names them as the contract and stops describing style as a property of the installed tool.
-- No source is reformatted in this sprint. The only source edits are the two defect families the linter names
-  and the configuration does not decline: eight unused `LANGUAGE` pragmas and twelve duplicate imports of one
-  module in one scope.
-- Each file's header comment states what the file fixes and what it does not: it fixes the configurable options,
-  the tool versions roll with the base, and `.hlint.yaml` is read for `demo/` sources too (by the host source
-  gate's linter legs over `demo/src` and `demo/app`, and by the derived image's `check-code`), so its declined
-  families apply to the consumer as well. Adoption-time measurements are stated with their date.
-- The base build's style sample check reads the committed contract: `docker/basecontainer.Dockerfile` copies
-  `fourmolu.yaml` and `.hlint.yaml` into `/opt/basecontainer/haskell-deps/` before the `RUN` step that runs
-  `fourmolu --mode check core/app daemon/app` and `hlint core/app daemon/app` there, so both tools find the
-  committed options by searching upward rather than running on their installed defaults.
+- The Dockerfile copies both style files to the warm-store project root before running Fourmolu
+  and HLint on the two warm-store samples.
+- The image build checks the rolling tool installations and the sample sources together.
 
 #### Validation
 
-The two configuration files are committed at the repository root. `fourmolu` finds its file by searching
-upward from the directory of the first path it is given; `hlint` searches its working directory and that
-directory's ancestors, then the home directory, and never looks at where the paths it is given sit. The
-repository source gate runs both with the repository root as working directory on root-relative paths, so both
-read the committed files. The formatter settings are written out in full and are the measured best
-match on 2026-09-13: of the 190 library, sublibrary and consumer modules then present, 74 were already
-byte-identical under them, against 0 for 2-space indentation with leading module headers, 6 for single-line
-Haddock, 20 for leading function arrows and 10 for leading import/export lists. The linter configuration keeps
-hlint's default rule set and names 51 hint families the library's conventions decline, grouped by the reason.
-Six duplicate-import findings are declined in configuration rather than in source, because hlint does not
-evaluate CPP and reads the two halves of an `#if`/`#else` as one scope; merging them would import a
-Windows-absent name on Windows.
-
-On 2026-09-13 `hlint` over the library, its sublibraries, its application and the worked consumer reported
-`No hints`. The source corrections (the pragmas and the duplicate imports) are covered by the host static gate
-run Sprint 23.6 records on the same date, at 2,536 core and 150 demo cases.
-
-The sprint closes when the two header comments below are rewritten and the host static gate (§ JJ) passes;
-the comments carry no behavioural test, and they are reviewed against `_LINTER_ROOTS` in `hostbootstrap/cli.py`
-and the `HASKELL_STYLE_TOOLS_DIR` install step in `docker/basecontainer.Dockerfile`. It also needs a
-`tests/test_base_image.py` case that reads `docker/basecontainer.Dockerfile` and asserts a `COPY` of each of
-`fourmolu.yaml` and `.hlint.yaml` into `/opt/basecontainer/haskell-deps/` precedes the line running
-`fourmolu --mode check`, and, because the Dockerfile is a base input, this phase's gate rebuilding,
-republishing and pulling the affected tags with that sample check passing.
-
-On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` passed its complete source preflight (core suite 5,863 tests, formatter, linter) and republished the amd64 tags, pulled as `docker.io/tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f` (cpu) and `docker.io/tuee22/hostbootstrap@sha256:57a0985e004b02ee0f55b7afcb4e65917cd82c1187b8a5d9127848d43658f342` (cuda). The arm64 tags have no native host in this session and stay outstanding under Sprint 23.12. The base build's style sample check ran in that build with the committed `fourmolu.yaml` and `.hlint.yaml` copied beside it and passed, and the pulled image reports `fourmolu 0.19.0.1` and `HLint v3.10`.
+`tests/test_base_image.py` checks that both style files are copied into the warm-store root before
+the sample formatter check. On 2026-12-03 both amd64 publications passed that check with
+Fourmolu 0.19.0.1 and HLint 3.10.
 
 #### Remaining Work
 
 None.
 
-### Sprint 23.6: The repository's Haskell sources meet the committed style [Active]
+### Sprint 23.6: The publisher checks the core Haskell sources [Active]
 
 **Status**: Active
-**Implementation**: `core/hostbootstrap-core`, `demo`
-**Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/code_check_doctrine.md`
-
-#### Objective
-
-Keep the core and demo sources aligned with the committed Haskell style. The source preflight checks
-that style before the publisher builds either image flavor.
-
-#### Deliverables
-
-- The formatter is applied in place to the core package's `src`, `internal`, `app` and `test` roots and to the
-  worked consumer's `src`, `app` and `test` roots. The `provider-live` suite root is brought to the style by
-  Sprint 23.7, which owns the formatter's root set.
-- The change is formatting except for the three non-formatting edits recorded below: the re-frozen source-guard
-  constants, the re-expressed rooted-transport baseline, and positional elimination of `MeasuredInstance`.
-- The reformat is not isolated in a commit of its own; those three named edits are the content a reviewer
-  separates from it.
-
-#### Validation
-
-The formatter and linter check the roots named by the publisher. The host static gate verifies that
-style changes preserve behavior and that updates to source-byte guards preserve their assertions.
-
-On 2026-09-13 the formatter was applied in place to 375 files across both Cabal projects, and the
-case total was unchanged at 2,536 core and 150 demo.
-
-**Seven modules the formatter cannot read.** fourmolu parses Haskell, not CPP, and in seven modules an
-`#if`/`#else` splits a declaration. Those seven are excluded by name from the gate Sprint 23.7 adds,
-never by pattern.
-
-**Frozen guards were re-frozen, and the deltas kept.** Fourteen source-guard constants measure bytes or
-significant lines of a module: four digests, several line counts, and two section markers whose text the
-formatter rewrote. Each was re-frozen to the reformatted measurement. One needed more than that: the
-rooted-transport budget compares a measured file against a pre-reformat baseline constant, and the
-reformat inflated the measured side by 62 lines. The baseline was re-expressed by the same amount, so the
-48-line sprint increment the budget is about is preserved rather than re-derived — the spec now says so
-at the constant. Every budget assertion still holds on its own terms; none was widened.
-
-**A latent `-Werror` defect surfaced.** `MeasuredInstance` in `HostBootstrap.Activation` declared record
-fields across two constructors, which `-Wpartial-fields` refuses — and the package carries that warning
-as an error. It had never failed because the module had not been recompiled since, and a cold build of
-the original file reproduces the same three errors. The constructors are now eliminated positionally,
-which is what the package's own warning policy says a sum's fields are for; no selector was in use.
-
-On 2026-12-06 on native arm64 macOS 27.2.1, Fourmolu 0.21.0.0 failed the publisher's first formatter
-leg. Fourmolu 0.19.0.1, the formatter used in the recorded publications, independently reported
-differences in 60 files across the publisher's configured roots. The affected files include
-`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs` and
-`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`, which the host-provider
-phase covers. Applying those formatting changes expires that phase's evidence under § C. Its Incus
-confirmation requires native Linux/x86_64 with KVM and Incus, which the arm64 session cannot provide.
-The Haskell source bytes did not change during this validation attempt.
-
-Separately, HLint 3.10 reported one finding in core `src` and four in core `internal`. The core `app`
-and both demo linter roots passed.
-
-#### Remaining Work
-
-- Resolve the formatter and linter findings under the committed style contract and run the host static
-  gate. Refresh the evidence of any phases whose declared gates the source changes re-owe.
-
-### Sprint 23.7: The source gate runs the formatter and the linter [Done]
-
-**Status**: Done
-**Implementation**: `hostbootstrap/cli.py`, `tests/test_cli.py`
-**Substrates**: linux-cpu
+**Implementation**: `hostbootstrap/cli.py`, `tests/test_cli.py`, `tests/test_base_image.py`
+**Substrates**: none
 **Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/build_release.md`
 
 #### Objective
 
-§ R places the library and the consumer inside the style contract, and the repository's source gate is what
-makes that mechanical: it runs the formatter and the linter over the Haskell roots both Cabal projects
-declare, ahead of the warning-clean Cabal legs.
+Apply the committed Haskell style contract to the core inputs of the base publisher.
 
 #### Deliverables
 
-- The source gate runs a formatter check over every Haskell source root the two Cabal projects declare — the
-  core package's `src`, `internal`, `app`, `test` and `provider-live` roots and the consumer's `src`, `app` and
-  `test` roots — and a linter step over the library and consumer source roots (`_FORMATTER_ROOTS` and
-  `_LINTER_ROOTS` in `hostbootstrap/cli.py`).
-- They run before the expensive Cabal legs, so a style regression fails in seconds rather than after a full build.
-- Linter findings are triaged into accepted hints and justified configuration entries — never a per-module compiler suppression, of which the library currently has none.
-- The gate's failure message names which check failed and over which root.
-- A test derives the root set from the `hs-source-dirs` of `core/hostbootstrap-core/hostbootstrap-core.cabal`
-  and `demo/hostbootstrap-demo.cabal`, so a suite root a Cabal file declares and the formatter does not read
-  fails the Python suite.
+- Fourmolu checks each core Cabal source root, including `provider-live`, with named exclusions
+  for modules the formatter cannot parse. HLint checks core library and application roots.
+- The source checks report the failing tool and core root before any image build.
+- The tests derive formatter coverage from the core Cabal source directories and check that the
+  publisher's style selection is the same with a later consumer present or absent.
 
 #### Validation
 
-`_style_gates` contributes one formatter gate per root in `_FORMATTER_ROOTS` and five linter gates over the
-library, its sublibraries, its application and the consumer's sources. Each gate's label names the check and the
-root it read. They are placed ahead of the four Cabal legs in `_quality_gates`, and a test pins that ordering
-rather than trusting the literal order of the tuple. On 2026-09-13 every gate exited 0 against the clean tree
-over 797 files in seven roots, and appending a misformatted declaration to `core/hostbootstrap-core/app/Main.hs`
-made the formatter gate for that root exit 100 until it was removed.
+`tests/test_cli.py` checks core root coverage, named CPP exclusions, and ordering before Cabal.
+Exercise both a fixture with only core Haskell inputs and one with an unrelated consumer containing
+a formatter error. The publisher schedules the same core checks in both runs, and a core
+formatting failure still stops the workflow. Run the Python checks and full Python suite.
 
-The sprint closes when a `tests/test_cli.py` case reads every `hs-source-dirs` entry of both Cabal files, maps
-each to its top-level directory under the package (`internal/effect` to `internal`), and asserts each is covered
-by a `_FORMATTER_ROOTS` entry (it fails today on `provider-live`); `fourmolu --mode check` exits 0 over the four
-`core/hostbootstrap-core/provider-live/*.hs` modules; and the host static gate (§ JJ) passes.
-
-On 2026-11-10, `("core", "hostbootstrap-core", "provider-live")` joined `_FORMATTER_ROOTS`, and
-`test_formatter_roots_cover_every_cabal_source_directory` reads every `hs-source-dirs` entry of both Cabal files
-and asserts its top-level directory is a formatter root. The four `provider-live` modules were formatted in place
-by the published base image's `fourmolu` 0.19.0.1 (run in the dedicated `hostbootstrap-linux-d` WSL2 distribution
-with Docker started as root and stopped afterwards), and `fourmolu --mode check` then exited 0 over all four. No
-guard constant measures those modules, so none was re-frozen. `poetry run python -m hostbootstrap.check_code`
-passed and `test_all` passed 380 cases. Native Windows `cabal test all` from `core/` ran 5336 cases in 820.83
-seconds with the one `DocValidatorSpec` failure that this change's evidence expiry caused: phase 1's digest was
-re-recorded and phase 15, whose `**Evidence covers**` set contains `provider-live`, is `Active` with Sprint 15.50t
-owing its re-run (§ C evidence expiry).
+On 2026-12-06 the complete-checkout publisher stopped at its core formatter check. Fourmolu 0.19.0.1
+also found source differences. HLint 3.10 reported findings in the core Registry, Handoff Receiver,
+Lifecycle Mode, and Lifecycle Recovery modules. These findings identify source-owner work under § R.
+The check reported differences without editing the source.
 
 #### Remaining Work
 
-None.
+- Remove the demo style roots from the publisher and the corresponding path exception from its
+  Python source guard. Validate the core-only style selection and failure cases above.
+
+### Sprint 23.7: The publication preflight runs with its own inputs [Active]
+
+**Status**: Active
+**Implementation**: `hostbootstrap/cli.py`, `tests/test_cli.py`, `tests/test_base_image.py`,
+`tests/test_packaging.py`
+**Substrates**: none
+**Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/build_release.md`
+
+#### Objective
+
+Complete the publication source preflight from the Python bootstrapper, the core package, and
+the publisher's own fixtures.
+
+#### Deliverables
+
+- Both maintainer publication commands run Python checks and tests, core style checks, and the
+  core Cabal build and tests before contacting Docker for a build.
+- The Python compiler agreement case checks the bootstrapper pin, the core Cabal pin, and the
+  image build argument. Provider source guards exercised by the publisher read the core boundary.
+- The full publication preflight has a regression fixture for its input boundary. Its outcome is
+  independent of an unrelated consumer's presence or readiness.
+
+#### Validation
+
+`tests/test_cli.py` exercises the real gate enumeration and prerequisite failure handling in a
+checkout fixture without a demo. Add a second fixture with a failing later consumer and assert
+the same commands and results. Run the supported Python and core commands with no demo tree in
+the fixture, including the core governance tests on the corresponding plan state. A failing core
+check must still stop both build and publication before any Docker build.
+
+#### Remaining Work
+
+- Remove the publisher's demo Cabal legs and the demo reads and assertions in the Python preflight
+  tests. Keep compiler-pin and provider assertions over the inputs this preflight owns.
+- Run both input-boundary fixtures and the preflight's declared checks.
 
 ### Sprint 23.8: The compatibility smoke asks a consumer's question [Done]
 
@@ -553,7 +448,7 @@ reloads package modules in-process; the runner's own coverage report is the 100%
 
 None.
 
-### Sprint 23.10: The publication gate against the styled tree [Done]
+### Sprint 23.10: Native publication and pulled-consumer evidence [Done]
 
 **Status**: Done
 **Implementation**: none — this sprint records a run
@@ -562,10 +457,7 @@ None.
 
 #### Objective
 
-This phase's gate is the whole publication pipeline, and five of its six inputs have just changed: the
-Dockerfile's consumer smoke, the bootstrapper's image surface, the source gate that runs before Docker,
-and the committed style contract both new gate legs read. The published rolling tag no longer matches the
-repository that describes it until the pipeline is re-run end to end.
+Record the native publication pipeline and the compatibility consumer's result against the pulled tag.
 
 #### Deliverables
 
@@ -585,8 +477,7 @@ upstream versions, passed the complete source gate — now including the seven f
 legs ahead of the four Cabal legs — cold-built the rolling tag with the classic builder under the host's
 measured caps, proved the consumer smoke against the immutable local image ID, pushed, pulled the tag
 back, and proved the smoke again against the pulled digest. Those 2026-09-13 digests are not recorded: Sprint
-23.11's pinned republication replaced both tags the next day, and the amd64 gate-evidence row above names GHC
-9.12.4 and the digests of that republication.
+23.11's pinned republication replaced both tags the next day, and Sprint 23.11 records the GHC 9.12.4 republication.
 
 **The first attempt failed, and the failure was the point.** `dl.min.io` answered `410 Gone` for the
 MinIO client: the open-source server, client and KES projects were archived and every community release
@@ -622,9 +513,8 @@ exists to ship is one a core-pinned consumer cannot read. And `hostbootstrap-cor
 different compilers depending on where it builds, only one of which the host static gate exercises.
 
 § FF is about *discovering* what consumers will resolve against, which is right for every other input
-here and is what caught the MinIO archival in Sprint 23.10. The compiler is not that kind of input: it
-keys what the base ships rather than being discovered by it, and this repository already pins it twice —
-for the host and for the VM guest. § FF is amended to say so.
+here, as Sprint 23.10’s dated evidence illustrates. The compiler keys the warm store and follows the
+bootstrapper and core workspace pin under § FF.
 
 #### Deliverables
 
@@ -653,8 +543,12 @@ The phase's own gate: the full publication pipeline for both flavors. The Docker
 check fails the build in place if GHCup hands back another version. The published image is then observed to
 carry the pinned compiler and a store keyed to it.
 
-On 2026-09-14 both amd64 flavors are rebuilt and republished from the pinned tree; the amd64 gate-evidence row
-above names their digests. The published images carry GHC 9.12.4 and a store at
+The 2026-09-13/14 amd64 publication evidence records the CPU and CUDA tags being republished through the canonical
+Python-bootstrapper commands on native Ubuntu 24.04.4 with Docker 29.7.1 and GHC 9.12.4.
+The pulled tag digests were `sha256:64ccb7f28c96c8c4810bae44719118bf49fbed4700f93919d4d5b06cb22a36d8` (CPU)
+and `sha256:e4faab53cfaf88898c4e7c5c838396daa08f82cf4cb387906b8d35d181fdfa7a` (CUDA). The run covered
+`01f1270d3cbc657325290f425e77e9492fa6ceef4e577a69891a2d1450e065b0`.
+The published images carry GHC 9.12.4 and a store at
 `/opt/cache/cabal/store/ghc-9.12.4-5301`, the same ABI directory the host's own store uses, and a
 `cabal build all --dry-run` from `core/` in a container from the CPU base resolves a complete plan on the
 image's own compiler. The acceptance that follows this publication takes 51m27s against a 53m25s pre-pin
@@ -662,12 +556,13 @@ baseline: `demo/cabal.project` pins no compiler, so the demo's in-image build al
 compiler; the pin's value is that `core/` configures in the image at all.
 
 On 2026-10-16, the native Apple visit republishes the CPU/arm64 rolling tag as the prerequisite for
-Sprint 26.7. The canonical command above exits 0 at 15:14 UTC after its complete source preflight,
+Sprint 26.7. The canonical CPU/arm64 command exits 0 at 15:14 UTC after its complete source preflight,
 native Docker build, local-image consumer smoke, push, explicit pull, and published-image consumer
-smoke. The pulled image is Linux/arm64, supplies GHC 9.12.4 and Cabal 3.16.1.0, and selects
+smoke. The tag resolves to `sha256:c5bedce2f8cc9bcdc82d46eedfda9bb10bbb2837b64d59258a777a18988590cf`.
+The pulled image is Linux/arm64, supplies GHC 9.12.4 and Cabal 3.16.1.0, and selects
 Fourmolu 0.19.0.1 and HLint 3.10. Its warm store uses the image's `ghc-9.12.4-bc61` ABI directory.
 Only `basecontainer-cpu-arm64` is republished during this visit; the historical amd64 CPU/CUDA
-publication above is retained. The unchanged 13-file publication scope independently remeasures to
+publication remains dated Sprint 23.11 evidence. The unchanged 13-file publication scope independently remeasures to
 `01f1270d3cbc657325290f425e77e9492fa6ceef4e577a69891a2d1450e065b0`.
 
 The sprint closes when a `docker/compatibility-smoke.Dockerfile` step runs
@@ -702,11 +597,12 @@ native arm64 Docker engine. Validate a consumer against the fresh local image an
 
 #### Validation
 
-On 2026-12-06, `poetry run hostbootstrap base build-and-push --flavor cpu --arch arm64` passed the
-architecture check on an Apple Silicon MacBook Pro, macOS 27.2.1 (build 26B131), with Colima 0.10.3
-and Docker engine 29.5.2 reporting Linux/arm64. The dedicated Colima profile used 4 vCPUs, 14 GiB RAM,
-and a 120 GiB disk. Ruff, Black, and mypy passed, and all 384 Python tests passed. The first Fourmolu
-check failed on existing source differences and exited before the Docker build. No rolling tag changed.
+On 2026-12-06, `DOCKER_CONTEXT=colima-hostbootstrap-publish poetry run hostbootstrap base build-and-push
+--flavor cpu --arch arm64` passed the architecture check on an Apple Silicon MacBook Pro, macOS 27.2.1
+(build 26B131), with Colima 0.10.3 and Docker engine 29.5.2 reporting Linux/arm64. The dedicated Colima
+profile used 4 vCPUs, 14 GiB RAM, and a 120 GiB disk. Ruff, Black, and mypy passed, and all 384 Python
+tests passed with 100% coverage. Fourmolu 0.21.0.0 failed the first formatter leg, ending the publisher
+preflight before the Docker build and push.
 
 #### Remaining Work
 
@@ -714,8 +610,9 @@ check failed on existing source differences and exited before the Docker build. 
 
 ## Remaining Work
 
-- Sprint 23.6: bring the current Haskell sources into the committed style and verify the change.
-- Sprint 23.12: run the CPU/arm64 publication gate and record the pulled digest.
+- Sprint 23.6 scopes the publisher style checks to core Haskell.
+- Sprint 23.7 closes the Python and core publication preflight over its declared inputs.
+- Sprint 23.12 runs the native publication gate and records current pulled evidence.
 
 ## Documentation Requirements
 

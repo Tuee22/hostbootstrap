@@ -1,6 +1,6 @@
 # Phase 3 — Host tools and substrate detection
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 2 (Haskell core scaffolding)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
@@ -161,9 +161,9 @@ line and branch coverage. The closing phase evidence below records the commands 
 
 None.
 
-### Sprint 3.3: Host prerequisites after the binary exists [Done]
+### Sprint 3.3: Host prerequisites after the binary exists [Active]
 
-**Status**: Done
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`,
 `core/hostbootstrap-core/test/HostToolSpec.hs`
 **Substrates**: linux-cpu
@@ -190,7 +190,7 @@ plan is a § L `ensure` reconciler. The binary therefore carries no second copy 
 
 The sprint closes when, under `cabal test all` from `core/`, an absence case asserts that no Haskell
 source under `core/hostbootstrap-core/src`, `core/hostbootstrap-core/internal`,
-`core/hostbootstrap-core/app`, or `demo/src` defines `checkHostMinimums` or declares
+or `core/hostbootstrap-core/app` defines `checkHostMinimums` or declares
 `module HostBootstrap.HostPrereqs`, and the Python suite's `tests/test_prereqs.py` still covers the
 Ubuntu 24.04, sudo, Xcode CLT, Homebrew, winget, and PowerShell floor.
 
@@ -202,13 +202,13 @@ line and branch coverage. The closing phase evidence below records the commands 
 
 #### Remaining Work
 
-None.
+- Remove the consumer source root from the core pre-binary-floor absence guard. Verify the core
+  tree and the Python-owned prerequisite cases independently.
 
-### Sprint 3.4: The invocation-shape boundary [Done]
+### Sprint 3.4: The invocation-shape boundary [Active]
 
-**Status**: Done
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Detached.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
 `core/hostbootstrap-core/test/DetachedSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeDetachedLaunch.hs`
 **Substrates**: linux-cpu
@@ -216,8 +216,8 @@ None.
 
 #### Objective
 
-Close the second axis: the stdio disposition, descriptor inheritance, session, environment, and working
-directory of every launched child.
+Close the stdio, descriptor, session, environment, and working-directory boundary for detached
+children. The [worked demo](phase-24-worked-demo.md) proves its adoption in its own tests.
 
 #### Deliverables
 
@@ -262,8 +262,8 @@ sprint closes when these cases also exist and pass under `cabal test all` from `
 - A real lingering child stops appending after a body exception, and that exception reaches the caller
   unchanged. On POSIX the child ignores `SIGTERM`, proving hard-termination escalation; Windows termination
   is already hard.
-- The drift guard scans `core/hostbootstrap-core/internal` as well, fails when any listed source root is
-  absent or holds no `.hs` file, and admits exactly the transitional entry named in Remaining Work.
+- The drift guard scans the declared core roots and fails when an owned source root is absent or holds
+  no Haskell modules. A fixture with unrelated consumer source proves the core verdict remains scoped.
 - `CompileFailSpec`: a registered fixture `core/hostbootstrap-core/test/compile-fail/EscapeDetachedChild.hs` that returns
   `terminateDetachedChild child` out of the body is rejected with
   "Couldn't match type 'child' with 'escaped'". `CoerceDetachedChildRole.hs` and `CoerceDetachedIORole.hs`
@@ -277,7 +277,8 @@ line and branch coverage. The closing phase evidence below records the commands 
 
 #### Remaining Work
 
-None.
+- Remove demo source roots from the core detached-process guard. Verify the core launch and
+  source-boundary cases using the core package alone.
 
 ### Sprint 3.5: The canonical project root [Done]
 
@@ -436,9 +437,9 @@ line and branch coverage. The closing phase evidence below records the commands 
 
 None.
 
-### Sprint 3.7: The one process runner [Done]
+### Sprint 3.7: The one process runner [Active]
 
-**Status**: Done
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Run.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Effect.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/CLI.hs`,
@@ -497,9 +498,8 @@ teardown decision is made once rather than at every spawn site.
 - `EffectSpec` holds the absence guards: exactly one definition site for the captured primitive and for
   the bounded runner; process-group signalling confined to the three group owners (this runner, the
   Colima shipped command transaction with its parent-death watchdog, and the handoff transports' shared
-  `Effect.ChildGroup`); and an explicit list of the six launch boundaries (this runner, the Colima
-  shipped command transaction, `HostBootstrap.Detached`, `Handoff.Process`, `Handoff.Transaction`, and
-  the demo accelerator daemon). The launch-boundary guard recognises every spawning spelling of
+  `Effect.ChildGroup`); and the core launch-site inventory. The inventory covers the runner, detached launch and the
+  core provider and handoff boundaries available in its package. The launch-boundary guard recognises every spawning spelling of
   `System.Process`, `System.Process.Typed`, and `System.Posix.Process`, not only `createProcess` and
   `withCreateProcess`.
 
@@ -529,7 +529,8 @@ in both workspaces. Dated artifacts: `D:\CodexScratch\hostbootstrap-test-temp\ho
 
 #### Remaining Work
 
-None.
+- Scope the core spawn-site and command-quoter guards to core sources. Run the existing process
+  probes and source guards in the core project without consumer sources.
 
 ### Sprint 3.8: The closed vocabulary and its one interpreter [Done]
 
@@ -703,7 +704,7 @@ bootstrapper's source stating the same seven spellings. Dated evidence: on 2026-
 from `core/`) passed with `SubstrateSpec` at 24 cases; the demo and Python legs are not recorded for
 that run.
 
-The sprint closes when these cases also exist and pass under the full host static gate (§ JJ's four
+The sprint closes when these cases also exist and pass under the phase’s applicable static checks (§ G) (§ JJ's four
 commands):
 
 - `parseStatedHost (Just "apple-silicon") (Just "amd64")` is `Just (Left ...)` carrying the Intel-Mac
@@ -764,7 +765,9 @@ None.
 
 ## Remaining Work
 
-None.
+- Sprint 3.3 scopes the core pre-binary-floor absence guard.
+- Sprint 3.4 makes the detached-process proof independent of consumer source.
+- Sprint 3.7 scopes launch-site and quoter checks to the core runner boundary.
 
 ## Closing validation
 

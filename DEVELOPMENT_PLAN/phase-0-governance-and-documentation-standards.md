@@ -12,10 +12,14 @@
 
 ## Phase Objective
 
-Before any code is written, fix how the repository describes itself: one metadata block on every governed
+Before application code is written, fix how the repository describes itself: one metadata block on every governed
 document, one authoritative plan tree, one taxonomy for `documents/`, and one validator that fails the
 build when a document drifts from the standard. Governance precedes construction because a standard that
 is not enforced is a preference.
+
+The governance prefix includes a minimal Cabal workspace and test runner for the documentation validator.
+It can read the plan tree while future implementation is still declared `Planned`. Project entrypoints,
+other library components, and consumer tests join the workspace only when their own phases build them.
 
 ## Sprints
 
@@ -86,7 +90,8 @@ None.
 
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
-`core/hostbootstrap-core/test/DocValidatorSpec.hs`
+`core/hostbootstrap-core/test/DocValidatorSpec.hs`, `core/cabal.project`,
+`core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: none
 **Docs to update**: `documents/documentation_standards.md`
 
@@ -108,6 +113,8 @@ Make the standard mechanical rather than aspirational.
   lives in prose rather than in a field is Sprint 0.4's.
 - A negative fixture proves every check is non-vacuous: each refusal fires on a miniature repository built
   to trip it, and the fenced-code exemption is proved by an asserted absence.
+- The workspace builds and invokes the documentation validator and its fixtures on its own. The suite
+  runner acquires additional test groups when the phases that own them are built.
 
 #### Validation
 

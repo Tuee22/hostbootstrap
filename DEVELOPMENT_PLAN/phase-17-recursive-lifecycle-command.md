@@ -50,6 +50,9 @@ refusals. The
 [worked-demo phase](phase-24-worked-demo.md) separately owns the live linux-cpu Production sequence and demo
 Harness confirmation.
 
+The [worked demo](phase-24-worked-demo.md) owns the consumer adoption of this phase’s recursive execution and exact resource declarations.
+This phase’s gate exercises the reusable contracts in core.
+
 ## Sprints
 
 ### Sprint 17.1: Independent root gate for the three verbs [Done]
@@ -1319,7 +1322,7 @@ The sprint closes when `ProjectPlanSpec` pins `admitRoot`'s epoch refusal after 
 before `descendRootedPlanCatalogKernel`, the owner's export list omits
 `withRootedPlanCatalogEntryKernel`, and the catalog owner's significant-line guard asserts the 400-line split
 boundary rather than 425, `directContainerRebase` compares placement, and the per-row projection and Direct
-rebase cases in Remaining Work pass; then `cabal test all` from `core/` and `demo/`,
+rebase cases in Remaining Work pass; then `cabal test all` from `core/` ,
 `poetry run python -m hostbootstrap.check_code`, and `poetry run python -m hostbootstrap.test_all` pass.
 
 2026-11-12: The root catalog rejects a foreign broker epoch after store identity validation, and its unused
@@ -1731,7 +1734,7 @@ The sprint closes when `ProjectPlanSpec` pins `withRootOpenedFrameSessionKernel`
 `withRootedPlanCatalogRootKernel`-to-`stablePlanSnapshotDigest` derivation inside the opening, the module's
 token Haddock names the requester path, and `RecursiveLifecycleSpec`'s public `up`, `down`, and `destroy`
 cases still open, attach, and progress every remote frame session across real process boundaries. Then the
-four host static gate commands pass: `cabal test all` from `core/` and `demo/`,
+four host static gate commands pass: `cabal test all` from `core/` ,
 `poetry run python -m hostbootstrap.check_code`, and `poetry run python -m hostbootstrap.test_all`. It also
 requires the behavioural cases named in Remaining Work: direct and canonical session openings, a direct
 opening of an unadmitted or root frame, a faulty-signer opening, the two advance refusals, the attach
@@ -4521,79 +4524,6 @@ declared gate also passed, including the installed bare live cluster leg (1/1).
 
 None.
 
-### Sprint 17.42e1b1a: Bind the demo VM provider plan to its backend description [Done]
-
-**Status**: Done
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
-**Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
-
-#### Objective
-
-Have the demo VM provider node declare the same target inputs from which its backend is built.
-
-#### Deliverables
-
-- Bind Incus, Lima, and WSL2 provider descriptions to their corresponding backend construction without
-  independently drifting copies of the inputs.
-
-#### Validation
-
-Exercise exact target binding and changed target refusal in `CommandsSpec`, then run the host static gate.
-
-On 2026-11-16 the call-site audit found that `demoChainFor` receives the canonical root, while the
-VM-stack helpers and independently reconstructed child plans do not retain the original host root.
-The implementation must preserve child-local plan reconstruction as well as bind the root plan's
-provider description to the exact backend inputs; a runtime current-directory lookup alone is not
-evidence of the admitted root. Implementation and validation remain open.
-The immediate-target projection validates frame labels, ancestry and lift routes; it admits the
-child-local plan independently. The root-only provider declaration can therefore stay on the root
-plan, while nested reconstructions retain their local plans. Tests must cover that projection as well
-as the three root provider descriptions.
-The root plan now constructs a description and the VM action compares it with its runtime inputs
-before provisioning; backend construction consumes the retained description. The demo executable built
-successfully. The first demo test run passed 169 of 170 cases; its source guard expected the prior
-VM action signature. After updating the guard, all 170 demo tests passed, including the three provider
-descriptions, changed-root and missing-description refusals, and the existing child projection cases.
-The Python checks and all 384 tests passed. Both full Cabal gate legs passed: 5,536 core
-cases in 1,277.14 seconds from `core/`, and 170 demo cases plus 5,536 core cases in 1,270.71
-seconds from `demo/` on dedicated SSD-backed WSL2.
-
-#### Remaining Work
-
-None.
-
-### Sprint 17.42e1b1b: Bind the demo Direct provider plan to its backend description [Done]
-
-**Status**: Done
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
-**Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
-
-#### Objective
-
-Have the demo Direct provider node declare the same target inputs from which its backend is built.
-
-#### Deliverables
-
-- Bind the Direct provider description to the backend construction without independently drifting inputs.
-
-#### Validation
-
-Exercise exact target binding and changed target refusal in `CommandsSpec`, then run the host static gate.
-
-On 2026-11-16 the root Direct plan was changed to declare its canonical root and configured base
-image, and the reservation passes that description to backend construction after checking the host
-image. Child-local plans omit the host-only description. All 171 demo tests passed, including exact
-root and image binding and refusal of a changed or missing image declaration. Python checks and all
-384 Python tests passed. The complete host static gate passed on 2026-11-16: the core leg ran
-5,536 tests in 1,255.50 seconds; the demo leg ran 171 demo tests and 5,536 core tests in
-1,255.88 seconds on dedicated SSD-backed WSL2.
-
-#### Remaining Work
-
-None.
-
 ### Sprint 17.42e1b2: Declare the durable-share probe target [Done]
 
 **Status**: Done
@@ -4679,13 +4609,7 @@ None.
 ### Sprint 17.42e1b2a1: Observe the durable share independently [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/GuestVm.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Report.hs`,
-`core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/ProviderReportSpec.hs`,
-`core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`, `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`, `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/GuestVm.hs`, `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Report.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/ProviderReportSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -4719,9 +4643,7 @@ for the Direct, Incus, and Lima realizations.
   a malformed entry; inadmissible paths that refuse correspondence but keep the instance observable.
 - `SealedExportInventory`: the public provider exports.
 
-- `demo/test/CommandsSpec.hs`: an Apple Silicon plan built over a Windows temporary root names a non-POSIX Lima
-  guest path, which plan admission refuses as an invalid VM provider probe. The three cases that build that
-  plan accept exactly that refusal on a Windows gate host and assert the plan's contents on POSIX hosts.
+
 
 2026-11-18, native Windows 11 Pro 10.0.26300 x86_64, GHC 9.12.4: the focused selection (`native Lima mounts`,
 `native Lima instance reports`, `recorded guest VM transaction`, sealed exports) passed 162 cases; `cabal test all`
@@ -4792,44 +4714,6 @@ passed 211 cases. The complete host static gate passed on the same host: `cabal 
 
 None. Sprint 15.59 re-runs the phase 15 gate this provider change expired; native WSL2 confirmation belongs to
 the Windows and WSL2 acceptance phase.
-
-### Sprint 17.42e1b2b: Bind the demo share declaration [Done]
-
-**Status**: Done
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
-**Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
-
-#### Objective
-
-Bind the demo's share plan declaration to the exact share used by its backend.
-
-#### Deliverables
-
-- One shared declaration supplies the canonical host and guest paths to the root plan and share consumer:
-  `demoPlannedShare` derives the share, `demoShareProbeDescription` declares it on the copy-source node, and
-  `admitDemoShareDescription` recomputes it in `runCopySource` from the canonical root and refuses any other
-  declaration.
-
-#### Validation
-
-- `demo/test/CommandsSpec.hs` "the copy-source share declaration binds the backend's exact share": for each VM
-  substrate the copy-source node declares exactly the planned host durable root and guest target, which the
-  executor admits; another project root, a changed guest target, and a missing declaration are refused.
-- Incus and Lima keep the host path as the guest path, so a Linux CPU or Apple Silicon plan built over a Windows
-  temporary root names a non-POSIX guest path and plan admission refuses its share probe. `admitPlanOnHost`
-  accepts exactly that refusal on a Windows gate host, and the cases that build those plans assert their
-  contents on POSIX gate hosts.
-
-2026-11-19, native Windows 11 Pro 10.0.26300 x86_64, GHC 9.12.4: the complete host static gate passed —
-`cabal test all` from `core/` passed 5,586 core tests in 838.78 seconds; `cabal test all` from `demo/` passed 172
-demo and 5,586 core tests; `check_code` passed and `test_all` passed 384 tests. On the dedicated Linux VM
-(Ubuntu 24.04.5 x86_64, GHC 9.12.4) the demo suite passed all 172 cases, including the Incus and Lima plan
-assertions.
-
-#### Remaining Work
-
-None.
 
 ### Sprint 17.42e1b2c: Integrate root share observation [Done]
 
@@ -4915,11 +4799,7 @@ None.
 ### Sprint 17.42e1b3b: Declare the guest-alias probe target [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
-`core/hostbootstrap-core/test/LifecycleSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/LifecycleSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -4933,8 +4813,7 @@ Carry the exact guest-alias path and link target in the admitted plan, as the sh
   absolute paths, a link target equal to the share's guest path, and at most one declaration.
 - The canonical step record carries the `alias-probes` list, and `withRootAliasProbeDescriptionKernel`
   recovers the declaration only from the exact alias probe identity of the one step projecting it.
-- The demo declares the alias from the same values its alias backend uses, and `runCopySource` refuses any
-  other declaration through `admitDemoAliasDescription`.
+
 
 #### Validation
 
@@ -4944,9 +4823,7 @@ Carry the exact guest-alias path and link target in the admitted plan, as the sh
   its share, an alias linking elsewhere, a relative alias path, and a duplicate alias are refused.
 - `ProjectPlanSpec` "fixed admitted input has golden canonical bytes under its exact root" and the
   `LifecycleSpec` canonical-mutation cases pin the 17-field step record.
-- `demo/test/CommandsSpec.hs` "the copy-source alias declaration binds the backend's exact alias": each VM
-  substrate declares the stable alias path linked to its share's guest path; another root, a changed alias
-  path, and a missing declaration are refused.
+
 
 2026-11-19, native Windows 11 Pro 10.0.26300 x86_64, GHC 9.12.4: the `alias probe descriptions`, `probe`,
 `snapshot`, `canonical`, `golden` and sealed export selection passed 508 cases, and the complete host static
@@ -5128,11 +5005,7 @@ None. Sprint 16.88 re-runs the phase 16 gate this cluster change expired.
 ### Sprint 17.42e1b5b: Declare plan-owned object-store targets [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
-`core/hostbootstrap-core/test/LifecycleSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/LifecycleSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -5146,10 +5019,7 @@ Carry the exact cluster state, namespace, kind and name of the object-store work
   an absolute POSIX state directory, DNS-label cluster, namespace and name, a closed kind, and one declaration.
   The canonical step record carries the `cluster-object-probes` list, and
   `withRootClusterObjectProbeDescriptionKernel` recovers it only from the exact object-store or registry identity.
-- The demo declares its `object-store` Deployment in the default namespace of the container cluster, at that
-  cluster's runtime state directory joined as a guest POSIX path, from the same frame-invariant inputs as its
-  container cluster plan; `deployObjectStoreAction` refuses a cluster other than the declared one. Sprint
-  17.42e1b5c moved the declared path to the one the provider guest sees.
+
 
 #### Validation
 
@@ -5158,9 +5028,7 @@ Carry the exact cluster state, namespace, kind and name of the object-store work
   one does not; a cluster object on another node, invalid paths, names and kinds, and a duplicate are refused.
 - `ProjectPlanSpec` "fixed admitted input has golden canonical bytes under its exact root" and the
   `LifecycleSpec` canonical-mutation cases pin the 18-field step record.
-- `demo/test/CommandsSpec.hs` "the object-store node declares the container cluster's exact object-store
-  Deployment" for the Direct GPU, WSL2 and Incus chains. Its first run found the state directory joined with the
-  Windows host's separator; the declaration now joins the guest path POSIX-style.
+
 
 2026-11-20, native Windows 11 Pro 10.0.26300 x86_64, GHC 9.12.4: the core probe, snapshot, canonical, golden and
 sealed export selection passed 510 cases, and the demo suite passed 174. The first complete `core/` run failed one
@@ -5176,10 +5044,7 @@ None.
 ### Sprint 17.42e1b5c: Observe object stores at the root [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -5198,9 +5063,7 @@ Independently observe the exact plan-owned object store and its native condition
   cluster, or read in the root's own frame. No child data selects the object, route or result. An undeclared store
   behind a guest frame is refused; the Direct chain's store is in the root's own frame, declares no object and
   is left to the node's own readiness probe.
-- The demo's VM chains declare the object at the cluster state directory the provider guest sees,
-  `/var/tmp/hostbootstrap-demo-data/cluster/kind/state`, the path its cluster exposure observation already reads;
-  the Direct chain declares none. Sprint 17.42e1b5b's container-side path was not the frame the root reads.
+
 
 #### Validation
 
@@ -5211,9 +5074,7 @@ Independently observe the exact plan-owned object store and its native condition
   refuses; a record replaced during the native query refuses, and the stale observation fails its recheck.
 - `ProjectPlanSpec` "an exhausted forward frame is told to close" pins that each child grant first runs
   `nodeResourceGate` over the node's dependencies.
-- `demo/test/CommandsSpec.hs` "the object-store node declares the container cluster's exact object-store
-  Deployment": the WSL2 and Incus chains declare the guest-side state directory and the container cluster's
-  name, and the Direct GPU chain declares none.
+
 
 2026-11-20, native Windows 11 Pro 10.0.26300 x86_64, GHC 9.12.4: the two focused cases passed, the guard, import
 audit and document validator selection passed 171 cases, and the demo suite passed 174. The first complete
@@ -5232,9 +5093,7 @@ None.
 ### Sprint 17.42e1b6: Observe registries at the root [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -5247,9 +5106,7 @@ Independently observe the exact plan-owned registry and its native conditional v
 - The root grant gate observes each object store and registry the granted node depends on through Sprint
   17.42e1b5c's kernel and closed route, which already admit only an object-store or registry identity; no child
   data selects the object, route or result, and an undeclared registry behind a guest frame is refused.
-- The demo's VM chains declare the `registry` Deployment in the default namespace of the container's Kind cluster
-  at the guest-side state directory, through the same `demoClusterObjectDescription` as the object store, and
-  `deployRegistryAction` refuses a cluster other than the declared one; the Direct chain declares none.
+
 
 #### Validation
 
@@ -5257,8 +5114,7 @@ Independently observe the exact plan-owned registry and its native conditional v
   foreign, stale and unready identities" now also observes a registry: a missing record refuses, the exact
   identity hands the query only the registry's description, the object store's identity refuses in the registry's
   plan, and the recheck refuses a changed resource version.
-- `demo/test/CommandsSpec.hs` "the registry node declares the container cluster's exact registry Deployment":
-  the WSL2 and Incus chains declare it and the Direct GPU chain does not.
+
 
 2026-11-20, native Windows 11 Pro 10.0.26300 x86_64, GHC 9.12.4: the rooted, guard and document validator
 selection passed 25 cases and the demo suite passed 175. The complete `core/` leg passed all 5,600 tests in
@@ -5273,13 +5129,7 @@ None.
 ### Sprint 17.42e1b7: Observe clusters at the root [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Shipped.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`, `demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/ClusterShippedSpec.hs`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Shipped.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/ClusterShippedSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -5297,9 +5147,7 @@ Independently observe the exact plan-owned cluster and its native conditional ve
   namespace field, and a workload node's only as a Deployment or StatefulSet.
   `withRootClusterObjectProbeDescriptionKernel` and `observeRootedClusterObjectKernel` accept the exact cluster
   identity, and the root grant gate observes the cluster as well as each workload a granted node depends on.
-- The demo's VM chains declare the Kind cluster's `kube-system` namespace at the guest-side state directory; the
-  Direct chain declares none. The namespace kind edits phase 16's covered cluster code, and Sprint 16.89 owes
-  its re-run.
+
 
 #### Validation
 
@@ -5310,7 +5158,7 @@ Independently observe the exact plan-owned cluster and its native conditional ve
   and a namespace on a workload node are refused at admission.
 - `ClusterShippedSpec` "a cluster's namespace identity request round-trips exactly", and the object query case
   now refuses an absent namespace and reads a present one with the fake kubectl.
-- `demo/test/CommandsSpec.hs` "the cluster node declares its Kind cluster's kube-system namespace identity".
+
 
 2026-11-20, native Windows 11 Pro 10.0.26300 x86_64, GHC 9.12.4: the rooted, cluster object and guard selection
 passed and the demo suite passed 176. The complete `core/` leg passed all 5,601 tests in 776.39 seconds and the
@@ -5326,11 +5174,7 @@ None.
 ### Sprint 17.42e1b8: Observe chart workloads at the root [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`, `demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -5347,8 +5191,7 @@ Independently observe the exact plan-owned chart workload and its native conditi
   `withRootChartProbeResourceKernel` binds it to the admitted chart, its plan and frame;
   `observeRootedClusterObjectKernel` accepts that identity, and the root grant gate observes the chart workload a
   granted node depends on, with its UID and resource version as the native conditional version.
-- The demo's VM chains declare the chart's `hostbootstrap-demo-web` Deployment in `default`, which its chart lists
-  as `deployment:hostbootstrap-demo-web`; the Direct chain declares none. No covered cluster code changed.
+
 
 #### Validation
 
@@ -5357,7 +5200,7 @@ Independently observe the exact plan-owned chart workload and its native conditi
   only the declared workload; the recheck passes unchanged and refuses a changed resource version; the plan's
   undeclared cluster identity recovers nothing; and a workload in another namespace, outside the chart's effects
   or of another kind, and an object on a chart node without an admitted chart, are refused at admission.
-- `demo/test/CommandsSpec.hs` "the chart node declares its own web Deployment".
+
 
 2026-11-21, native Windows 11 Pro 10.0.26300 x86_64, GHC 9.12.4: the rooted, cluster object and document validator
 selection passed apart from the pinned `Rooted.hs` digest, which was then re-pinned, and the demo suite passed 177.
@@ -7721,7 +7564,7 @@ On 2026-08-24 the warning-clean build, protected command-level same-run fixture,
 gate, and complete 2,454/2,454 core host-static gate passed.
 
 The sprint closes when the focused Harness, closure, and snapshot cases pass, followed by the warning-clean
-core gate and all four host-static commands.
+core gate and the phase’s applicable static checks (§ G).
 
 On 2026-11-15 the callerless rotation wrapper was removed. Settled closure evidence now retains its source
 broker epoch and bound-lease version; fresh Up checks those coordinates before writes. Both rotation paths
@@ -8339,10 +8182,7 @@ None.
 ### Sprint 17.65: The forward-child projector takes typed frame roles [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Construct/Internal.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Projection/Internal.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Construct/Internal.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Projection/Internal.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/generic_project_model.md`,
 `documents/engineering/authoring_project_binaries.md`
@@ -8362,7 +8202,6 @@ edge. Each coordinate role gets its own type (§ HH).
   Sprint 17.62 introduces, re-exported from `HostBootstrap.CLI` with their unwrapping accessors.
 - The hidden kernel (`ProjectPlan/Construct/Internal.hs`) and its caller (`ProjectPlan/Projection/Internal.hs`)
   wrap each role once at the topology edge; no consumer re-wraps a bare `Text`.
-- The worked demo's `demoForwardChildPlan` binds the typed roles.
 - Runtime behaviour, durable bytes, and the projected plans are unchanged; no other named type is added.
 
 #### Validation
@@ -9006,8 +8845,7 @@ None.
 ### Sprint 17.71i1: Adopt initial provider preflight at the step constructors [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -9018,7 +8856,7 @@ the shipped and project provider adapters. Refuse the proposal when exact runtim
 
 #### Deliverables
 
-- Bare and demo provider steps declare their exact initial provision proposal.
+- The bare provider steps declare their exact initial provision proposal.
 - The preflight and the adapter reuse their backend construction and digest calculation.
 
 #### Validation
@@ -9333,9 +9171,7 @@ None.
 ### Sprint 17.71k6a: Adopt separately prepared readiness in the provider steps [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`, `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -9346,7 +9182,7 @@ exact predecessor.
 
 #### Deliverables
 
-- Bare and demo prepare the exact readiness call after carrying the provider's provision settlement.
+- The bare steps prepare the exact readiness call after carrying the provider's provision settlement.
 - Running dependencies and resource records name the readiness gate and the settled transition.
 
 #### Validation
@@ -9804,15 +9640,13 @@ None.
 ### Sprint 17.74d4: Bind the cluster acquisition call [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`, `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
-Bind the exact configured cluster call for the bare harness and demo before cluster creation.
+Bind the exact configured cluster call for the bare harness before cluster creation.
 
 #### Deliverables
 
@@ -9820,7 +9654,7 @@ Bind the exact configured cluster call for the bare harness and demo before clus
 
 #### Validation
 
-Run the cluster reconciliation fixtures, demo suite and renewed live cluster gate.
+Run the core cluster reconciliation fixtures and this phase’s declared gate.
 
 2026-11-25: The cluster reconciliation, indexed project-plan and documentation selection passed
 all 204 cases in 127.57 seconds on native Ubuntu 24.04.5 x86_64. Sprint 16.100 records the bare
@@ -9834,9 +9668,7 @@ None.
 ### Sprint 17.74d5: Bind the chart workload call [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs`, `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -9850,7 +9682,7 @@ Bind the admitted chart inputs and activation revision before the workload backe
 
 #### Validation
 
-Run workload preparation and command fixtures, the demo suite and the renewed covered gate.
+Run the core workload preparation and command fixtures.
 
 2026-11-25: The workload, command, reconciliation and documentation selection passed all 190
 cases in 198.96 seconds on native Ubuntu 24.04.5 x86_64. Sprint 16.101 records the bare
@@ -9865,9 +9697,7 @@ None.
 ### Sprint 17.74d6: Bind the provider share and alias calls [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`, `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/lifecycle_state_model.md`
 
@@ -9881,43 +9711,13 @@ Bind the share call from the provider realization and the alias call from the se
 
 #### Validation
 
-Run provider share and alias fixtures, the demo suite and the renewed provider and cluster gates.
+Run the core provider share and alias fixtures. A covered-source edit re-owes the independently declared provider and cluster runs under § C.
 
 2026-11-25: ProviderAliasSpec, ProviderReconcileSpec, the indexed project-plan cases and the
 documentation checks passed all 241 selected cases in 73.94 seconds on native Ubuntu 24.04.5
 x86_64. Sprint 15.68 records both 5,649-case core runs and live Incus and Direct evidence.
 Sprint 16.102 records the rebuilt bare cluster pass in `run-1388b01857` and its renewed digest.
 The GHC 9.12.4 demo suite passed all 177 cases in 1.59 seconds.
-
-#### Remaining Work
-
-None.
-
-### Sprint 17.74d7: Bind WSL2 provider and share preparation [Done]
-
-**Status**: Done
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`
-**Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
-`documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
-
-#### Objective
-
-Keep the global WSL2 wall on its own host authority and run registration, readiness, share and
-alias through the checked provider effects.
-
-#### Deliverables
-
-- The provider provision gate is declared from the admitted WSL2 backend before wall application.
-- The strong backend owns registration and requests the exact readiness successor. The share and
-  alias bind their concrete calls from the retained provider and share.
-
-#### Validation
-
-2026-11-25, native Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0:
-the core WSL2, WSL disk, WSL global wall, provider backend, provider reconcile, and documentation
-fixtures passed 512 cases in 128.70 seconds. The demo suite passed 178 cases in 1.61 seconds,
-including the single-route share and alias regression. Native WSL2 evidence belongs to Phase 28.
 
 #### Remaining Work
 

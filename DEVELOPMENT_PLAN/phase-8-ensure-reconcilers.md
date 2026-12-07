@@ -28,6 +28,9 @@ self-reference command through any nested stack. That fold in `HostBootstrap.Lif
 of a frame crossing (§ LL), and this phase owns it; the provider rows it crosses, provider lifecycle
 realization, and registry-aware leaf extensions are later additive consumers that derive from it.
 
+The [worked demo](phase-24-worked-demo.md) owns the consumer adoption of this phase’s guest toolchain and file delivery.
+This phase’s gate exercises the reusable contracts in core.
+
 ## Sprints
 
 ### Sprint 8.1: The reconciler contract [Done]
@@ -1056,10 +1059,7 @@ None.
 ### Sprint 8.19: The guest source root has its own role [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/compile-fail/RepointGuestBootstrapTarget.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/RepointGuestBootstrapTarget.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/build_and_run_model.md`
@@ -1073,8 +1073,6 @@ that role from the real target argument to the bootstrapper's source payload.
 
 - Add only `GuestSourceRoot`, with construction from validated `GuestPath` and an ordinary path view.
   Type target argument one, its reader, and `InstallGuestBootstrapper`'s source payload with that role.
-- Adopt the actual demo `vmRepoRoot` argument immediately through guest-path admission and the role
-  builder. Render its original spelling into the bootstrapper label and `pipx install --force` argv.
 - Update `RepointGuestBootstrapTarget` to provide a valid `GuestSourceRoot` replacement; its rejection
   must remain the absent record-field boundary. Update the exact export pin and ordinary-reader tests.
 - Add one alternate source-root control proving that only the source-dependent label/argv positions
@@ -1105,9 +1103,7 @@ None.
 ### Sprint 8.20: The guest project directory has its own role [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/ensure_reconcilers.md`
 
@@ -1120,8 +1116,6 @@ the real target and build step.
 
 - Add only `GuestProjectDir`, with construction from `GuestPath` and an ordinary path view. Type target
   argument two, its reader, and the build step's project-directory payload with that role.
-- Adopt the actual demo `vmDemoRoot` argument immediately. Preserve the original path in the build
-  label and `env -C` argv; retain source-root typing and the remaining factory admission checks.
 - Update the exact export pin and reader controls. An alternate project-directory control changes
   only its declared label/working-directory positions, preserving other argv, order, journals and `Show`.
 
@@ -1151,9 +1145,7 @@ None.
 ### Sprint 8.21: The guest toolchain home has its own role [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/ensure_reconcilers.md`
 
@@ -1166,8 +1158,6 @@ carried by both toolchain installation and project build.
 
 - Add only `GuestToolchainHome`, with construction from `GuestPath` and an ordinary path view. Type
   target argument three, its reader, and the toolchain/build home payloads with that role.
-- Adopt the demo's `/root/.ghcup` argument immediately. Keep pinned-toolchain and `.ghcup` validation
-  in the target with the existing order and refusals; preserve the installer parent's prefix and paths.
 - Update the exact export pin and reader controls. An alternate admitted home changes its toolchain
   probes, installer location/base prefix and build PATH, preserving other argv, order, journals and `Show`.
 
@@ -1198,9 +1188,7 @@ None.
 ### Sprint 8.22: The guest bootstrapper executable has its own role [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/ensure_reconcilers.md`
 
@@ -1213,8 +1201,6 @@ retained by the bootstrapper and build steps.
 
 - Add only `GuestBootstrapperExe`, with construction from `GuestPath` and an ordinary path view. Type
   target argument four, its reader, and the bootstrapper/build executable payloads with that role.
-- Adopt the demo's `/root/.local/bin/hostbootstrap` argument immediately. Preserve its executable probe,
-  build executable and PATH parent, with existing target admission and earlier role types.
 - Update the exact export pin and reader controls. An alternate executable changes only those probe
   and build positions, preserving other literal argv, order, journals and `Show` output.
 
@@ -1244,10 +1230,7 @@ None.
 ### Sprint 8.23: The guest built binary has its own role [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/compile-fail/ForgeGuestBootstrapStep.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/ForgeGuestBootstrapStep.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/ensure_reconcilers.md`
 
@@ -1260,8 +1243,6 @@ the build result and the binary-installation source.
 
 - Add only `GuestBuiltBinary`, with construction from `GuestPath` and an ordinary path view. Type
   target argument five, its reader, the build-output payload and the install-source payload with that role.
-- Adopt the actual demo build-output path immediately. Preserve its executable probe, comparison source
-  and install source without changing the installed-binary coordinate or earlier role types.
 - Update `ForgeGuestBootstrapStep` with a valid built-role payload so it still rejects only the hidden
   step constructor. Update the exact export pin and reader controls.
 - An alternate built path changes only its declared probe/comparison/install positions. Preserve other
@@ -1294,11 +1275,7 @@ None.
 ### Sprint 8.24: The guest installed binary has its own role [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/ForgeGuestBootstrapStep.hs`,
-`core/hostbootstrap-core/test/compile-fail/TransposeGuestBinaryRoles.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/ForgeGuestBootstrapStep.hs`, `core/hostbootstrap-core/test/compile-fail/TransposeGuestBinaryRoles.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/build_and_run_model.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`,
@@ -1314,8 +1291,6 @@ the built-source and installed-destination distinction.
 
 - Add only `GuestInstalledBinary`, with construction from `GuestPath` and an ordinary path view. Type
   target argument six, its reader and the install-destination payload with that role.
-- Adopt the actual demo installed-binary argument immediately. Preserve the install label, comparison
-  destination and install destination, and retain pin/`.ghcup` validation in the target.
 - Update `ForgeGuestBootstrapStep` to supply valid built and installed roles. Register genuine
   `TransposeGuestBinaryRoles`: all other inputs are well-typed, and an installed role in the built slot
   fails for that specific role mismatch under the actual public compiler.
@@ -1431,12 +1406,7 @@ None.
 ### Sprint 8.26: Container delivery describes only its filesystem projection [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lift/Context.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/LiftSpec.hs`,
-`core/hostbootstrap-core/test/LiftContextSpec.hs`, `core/hostbootstrap-core/test/ReconcileSpec.hs`,
-`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
-`core/hostbootstrap-core/test/HandoffSpec.hs`
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lift/Context.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`, `core/hostbootstrap-core/test/LiftSpec.hs`, `core/hostbootstrap-core/test/LiftContextSpec.hs`, `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/composition_methodology.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`, `DEVELOPMENT_PLAN/rationale.md`
@@ -1455,7 +1425,7 @@ belongs to the image entry point, so delivery carries no executable coordinate.
   reject version 7 rather than reinterpret it. Update the actual accessor/header/golden pins and test the
   intentional binding-byte change.
 - Remove the ledger row only after no production definition, constructor argument or binding member remains.
-  Keep this adoption to Context, Lifecycle.Plan and the one demo call site with no new named contract.
+  Keep this adoption to the core Context and Lifecycle.Plan modules with no new named contract.
 
 #### Validation
 
@@ -2158,25 +2128,7 @@ None.
 ### Sprint 8.39: A container closes the lift context by type [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lift/Context.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Lift.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/LiftContextSpec.hs`,
-`core/hostbootstrap-core/test/LiftSpec.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/compile-fail/VMLayerAfterContainer.hs`,
-`core/hostbootstrap-core/test/compile-fail/RecordUpdateLiftLayers.hs`,
-`core/hostbootstrap-core/test/compile-fail/ForgeLiftContext.hs`,
-`core/hostbootstrap-core/test/AuthoritySpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/EffectSpec.hs`,
-`core/hostbootstrap-core/test/ChainSpec.hs`,
-`core/hostbootstrap-core/test/HandoffSpec.hs`,
-`core/hostbootstrap-core/test/ReconcileSpec.hs`,
-`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
-`core/hostbootstrap-core/test/RegistrySpec.hs`,
-`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lift/Context.hs`, `core/hostbootstrap-core/src/HostBootstrap/Lift.hs`, `core/hostbootstrap-core/test/LiftContextSpec.hs`, `core/hostbootstrap-core/test/LiftSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/VMLayerAfterContainer.hs`, `core/hostbootstrap-core/test/compile-fail/RecordUpdateLiftLayers.hs`, `core/hostbootstrap-core/test/compile-fail/ForgeLiftContext.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/EffectSpec.hs`, `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`, `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/RegistrySpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/hostbootstrap_core_library.md`,
@@ -2202,8 +2154,6 @@ requested stdin, landed frame and delivery workflow consume that same structure.
   staged dispatch, stdin, frame and delivery. Remove malformed raw-context guards and the impossible
   missing-projection branch after sealing. Preserve all actual delivery argv, explicit input, archive,
   failure, cancellation and cleanup behavior without partial parsing, fallback or raw reconstruction.
-- Adapt the actual three demo container constructions and two remaining patterns. Production work
-  occupies only Context, Lift and demo; earlier consumer adoptions already use the final shared views.
 - Adapt every declared test caller and retain all reachable literal argv, frame and delivery controls.
   Reconcile malformed raw-context assertions with exact checked-list refusals and the type proof;
   do not counterfeit an opaque context or claim an unreachable runtime branch was executed. Add a
@@ -2342,81 +2292,12 @@ tests passed with 100% coverage. Provider-live suites reported their declared no
 The full Windows demo workspace failed in its demo driver while Tasty printed an existing section
 sign in a case name: stdout commitBuffer could not encode U+00A7. Its dependency core suite passed
 3,315 cases. This is an independently scoped test-driver encoding defect; the VM-renderer contract
-and its full core gate passed. Sprint 8.41 records the repaired driver and completed rerun of the identical full phase and
-four-command host-static gates below. The initial demo run remains explicitly failed; no test name
-or test output was suppressed to obtain the repaired passing result.
+and its full core gate passed. The [worked demo](phase-24-worked-demo.md) records the separate
+test-driver locale proof and the subsequent full-checkout run.
 
 #### Remaining Work
 
 None.
-
-### Sprint 8.41: The demo suite establishes UTF-8 before running [Done]
-
-**Status**: Done
-**Implementation**: `demo/test/Spec.hs`
-**Production modules**: none (test driver only)
-**Sprint budget**: no production Haskell or new type contract; one driver entry and one runtime assertion.
-**Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/development_plan_standards.md`,
-`DEVELOPMENT_PLAN/phase-24-worked-demo.md`, `documents/engineering/testing.md`,
-`documents/languages/haskell.md`
-
-#### Objective
-
-The demo test driver establishes UTF-8 before locale-dependent source reads or the first demand of
-its standard handles, so the same complete host-static gate passes on Windows and Linux.
-
-#### Deliverables
-
-- Import setLocaleEncoding and utf8 from GHC.IO.Encoding and make setLocaleEncoding utf8 the first
-  IO action in main, before the unchanged defaultMain tree. Retain the threaded-RTS component check
-  and every existing case, including the Unicode ConfigSpec case name that exposed this failure.
-- Add the runtime locale assertion already specified by the demo plan: textEncodingName from
-  getLocaleEncoding is UTF-8 inside the suite. No source-token mirror, process wrapper, output
-  suppression, case renaming or platform-specific skip replaces the actual reporter regression.
-- Own only the locale-initialization/assertion obligation from the later demo test sprint. Leave its
-  declaration-scoping, pure-extraction and unrelated test work Planned there; remove duplicate
-  locale ownership and align the current encoding claims in standards, testing and Haskell docs.
-- Run the complete phase gate and every canonical host-static command in its original spelling.
-  The repaired plain cabal test all from demo/ must print and pass the existing Unicode case on
-  native Windows; full core/demo gates run on both available hosts and Python checks/tests run
-  from the native repository root. Record actual results before Phase 8 closes.
-
-#### Validation
-
-On 2026-10-28, the driver repair passed the same complete, unfiltered host-static routes with
-GHC 9.12.4/Cabal 3.16.1.0:
-
-- Native Windows 11 x86_64: cabal test all from core/ passed 3,315 cases in 488.14 seconds in the
-  final serial run; the provider-live suite reported its declared not-requested Unsupported result.
-- Native Windows demo workspace: plain cabal test all passed all 165 demo cases in 6.21 seconds
-  and its dependency core suite's 3,315 cases in 589.18 seconds. The original ConfigSpec case
-  "an orchestrator cannot be given a service role at all (§ 15.9)" printed and passed, and the new
-  actual locale-state case passed. The threaded-RTS component contract is unchanged.
-- Native-filesystem Ubuntu 24.04.4 x86_64 CPU container: core/ passed 3,317 cases in 606.75 seconds;
-  the demo workspace passed 165 demo cases in 4.39 seconds and 3,317 dependency core cases in
-  607.49 seconds. Provider-live suites reported their declared not-requested result.
-- Native repository root: poetry run python -m hostbootstrap.check_code passed Ruff, Black and
-  Mypy; poetry run python -m hostbootstrap.test_all passed all 376 tests with 100% coverage.
-
-The test-driver change is 11 added/2 removed lines, with zero production modules. setLocaleEncoding
-utf8 is the first main IO action; exactly one runtime locale assertion is added. Independent review
-confirms the original test tree, Unicode title and complete RTS check remain. No skip, name change,
-quiet test option, handle/console mutation or extra process entrypoint was introduced in the suite.
-The moved locale task is removed from 24.57; its seven unrelated planned deliverables remain.
-JJ, testing and Haskell encoding claims match both actual drivers.
-
-A concurrent standalone Windows core run reported one failure out of 3,315, with the case detail
-lost in tool and harness output truncation. The unchanged tree passed the same dependency core
-suite in demo/ and then the exact standalone cabal test all command serially. The serial observer
-retained failure context in memory and reported none; it supplied no selector or test option.
-No cause or code correction is claimed for that isolated earlier core result. The final successful
-unfiltered gates above establish this completion evidence; the earlier failed runs remain failed.
-
-#### Remaining Work
-
-None.
-
 
 ## Remaining Work
 

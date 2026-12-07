@@ -187,6 +187,11 @@ it. Ask the question; do not expect the validator to ask it for you.
 
 ## Update Rules
 
+- when a gate or test changes ownership, describe the supported input boundary in its canonical page
+  and update the owning phase in the same change. Put a later consumer's adoption proof in that
+  consumer's phase. Record any dependency still present in code in the legacy ledger and link the
+  owning sprint from the page's `## Current Status`. The plan standard defines the
+  [well-ordering rule](../DEVELOPMENT_PLAN/development_plan_standards.md#a-well-ordered-construction).
 - when the `hostbootstrap-core` library surface (host-tool resolution, `ensure` reconcilers,
   substrate detection, cluster-lifecycle semantics, the command tree projects extend) changes,
   update the relevant `documents/architecture/*.md` and `documents/engineering/*.md` files and the
@@ -319,6 +324,7 @@ These rules of this standard are not read by any check. A green validator says n
 | The `**Status**:` value is one of the metadata-block values, and `**Supersedes**:` takes one of its three forms | `checkGovernedMeta` reads presence only |
 | A broad page outside `documents/architecture/` carries a summary section | convention there; `checkBroadDoctrine` reads only `documents/architecture/` |
 | A page mixing current and target behaviour carries `## Current Status`; a gated contract carries `## Validation` | needs a judgement about the page's content |
+| An earlier phase's gate is independent of later implementation and every gate input belongs to its completed prefix | inspect the actual commands, test subjects, and fixtures, including transitive inputs |
 | Each governed page links at least one other governed source | not implemented; reviewed |
 | `**Referenced by**:` is reciprocal | deliberately not a rule (above) |
 | One canonical home per topic, declarative present tense, no chronology, a narrower sense of a glossary term is declared | needs a judgement about the prose |

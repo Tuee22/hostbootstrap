@@ -48,16 +48,15 @@ Before any build or push:
 
 ```text
 Python code check
-Python tests (hostbootstrap.test_all; the coverage threshold is not checked here)
-Haskell formatter over the formatter roots of both Cabal projects (core provider-live excluded)
-Haskell linter over the library and consumer sources
+Python tests (hostbootstrap.test_all, including its coverage threshold)
+Haskell formatter over core Cabal source roots, including provider-live
+Haskell linter over core library and application sources
 core Cabal build/test with -Werror
-demo Cabal build/test with -Werror
 ```
 
 The style legs run before the Cabal legs, so a style regression fails in seconds rather than after a
-full build, and each names the root it read. The roots, the modules the formatter cannot read, and the
-core `provider-live` suite root that neither leg reads are canonical in
+full build, and each names the root it read. The formatter roots, linter roots, and named CPP exclusions
+are canonical in
 [where the style tools run](code_check_doctrine.md#where-the-style-tools-run). Both legs read the
 committed [`fourmolu.yaml`](../../fourmolu.yaml) and [`.hlint.yaml`](../../.hlint.yaml), which fix the
 tools' configurable options and so remove option drift. They do not fix the tools: `fourmolu` and
@@ -67,6 +66,17 @@ the verdict with no repository change; see
 
 Any failure stops before registry mutation. The in-image Fourmolu/HLint sample check verifies the
 rolling tools themselves and does not replace source preflight.
+
+The preflight and its Python and Cabal test inputs are independent of the worked demo. The cold-build
+compatibility consumer comes from the publication workflow itself. The demo's Cabal, style, and live
+checks run under the worked-demo gate.
+
+## Current Status
+
+The publisher currently schedules demo style and Cabal jobs. Some of its tests also read demo files.
+The [base-image and warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
+owns the core-only preflight and the boundary fixture. The
+[worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns the consumer checks.
 
 ## Authenticated derived-image gates
 

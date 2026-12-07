@@ -21,6 +21,9 @@ cannot resolve — and a redirect is only delivered once there is a proof the cl
 second is the role phase machine: a long-running workload's lifecycle is an opaque cursor rather than a bag of
 callbacks a caller can skip.
 
+The [worked demo](phase-24-worked-demo.md) owns the consumer adoption of this phase’s registry, exposure, and reachability proofs.
+This phase’s gate exercises the reusable contracts in core.
+
 ## Sprints
 
 ### Sprint 21.1: Scope-indexed endpoints and resolved reachability [Done]
@@ -563,20 +566,7 @@ None.
 ### Sprint 21.7c: Consume the inspected network scope in the demo [Done]
 
 **Status**: Done
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
-`core/hostbootstrap-core/test/ChainSpec.hs`,
-`core/hostbootstrap-core/test/ClusterReconcileSpec.hs`,
-`core/hostbootstrap-core/test/HandoffSpec.hs`,
-`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
-`core/hostbootstrap-core/test/ClusterWorkloadSpec.hs`,
-`core/hostbootstrap-core/test/SessionSpec.hs`,
-`core/hostbootstrap-core/test/RegistryPlanSpec.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/compile-fail/CoerceResolvedExposureRoles.hs`,
-`core/hostbootstrap-core/test/compile-fail/RelabelVmExposureAsHost.hs`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/test/ClusterBackendSpec.hs`, `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/ClusterWorkloadSpec.hs`, `core/hostbootstrap-core/test/SessionSpec.hs`, `core/hostbootstrap-core/test/RegistryPlanSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/CoerceResolvedExposureRoles.hs`, `core/hostbootstrap-core/test/compile-fail/RelabelVmExposureAsHost.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/network_reachability.md`
 
@@ -586,7 +576,6 @@ Use the inspecting frame's local projection in the worked registry, port exposur
 
 #### Deliverables
 
-- Carry the network index through the demo registry and exposure call sites.
 - Test a host-frame inspection and the independently inspected runtime identity. Reject both a
   relabelled VM endpoint and a transposed runtime coordinate at compile time.
 
@@ -614,9 +603,7 @@ None.
 ### Sprint 21.8: The blob-route observation is minted from an inspection and an answer [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`,
-`core/hostbootstrap-core/test/RegistryPlanSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`, `core/hostbootstrap-core/test/RegistryPlanSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/network_reachability.md`,
 `documents/engineering/in_cluster_registry.md`
@@ -647,7 +634,7 @@ makes the observation a value only a probe result can produce.
 
 `RegistryPlanSpec` builds every observation through the producer from runtime-exposure fixtures and literal
 answers, and a compile-fail fixture rejects a hand-built observation. The sprint closes when the cases below
-exist and pass under `cabal test all` from `core/` and from `demo/`.
+exist and pass under `cabal test all` from `core/`.
 
 #### Progress
 
@@ -762,14 +749,13 @@ None.
 ### Sprint 21.10a: Build and pull through the installed provider binary [Done]
 
 **Status**: Done
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Ensure.hs`, `demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/registry_credentials.md`
 
 #### Objective
 
-Use the typed Registry operation for the demo's VM build and published-base pull.
+Use the typed Registry operation for the core build and pull contract.
 
 #### Deliverables
 
@@ -900,8 +886,7 @@ None.
 ### Sprint 21.12: A route witness names the plan it was settled for [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`,
-`core/hostbootstrap-core/test/RegistryPlanSpec.hs`, `demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`, `core/hostbootstrap-core/test/RegistryPlanSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/network_reachability.md`
 
@@ -929,7 +914,7 @@ binds the witness to the plan it was settled for.
 #### Validation
 
 `RegistryPlanSpec` settles a route against one plan and checks it against same-revision replacements. The
-sprint closes when the cases below exist and pass under `cabal test all` from `core/` and from `demo/`.
+sprint closes when the cases below exist and pass under `cabal test all` from `core/`.
 
 #### Progress
 

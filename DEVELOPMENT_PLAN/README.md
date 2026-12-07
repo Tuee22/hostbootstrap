@@ -40,9 +40,9 @@ its row here.
 | # | Phase | Status | Substrate | Open |
 |---|-------|--------|-----------|------|
 | 0 | [Governance and documentation standards](phase-0-governance-and-documentation-standards.md) | Done | — | — |
-| 1 | [Python pre-binary floor](phase-1-python-pre-binary-floor.md) | Done | linux-cpu | — |
-| 2 | [Haskell core scaffolding](phase-2-haskell-core-scaffolding.md) | Done | — | — |
-| 3 | [Host tools and substrate detection](phase-3-host-tools-and-substrate-detection.md) | Done | linux-cpu | — |
+| 1 | [Python pre-binary floor](phase-1-python-pre-binary-floor.md) | Active | linux-cpu | Sprint 1.9; 1 Active |
+| 2 | [Haskell core scaffolding](phase-2-haskell-core-scaffolding.md) | Active | — | Sprint 2.6; 1 Active |
+| 3 | [Host tools and substrate detection](phase-3-host-tools-and-substrate-detection.md) | Active | linux-cpu | Sprint 3.3; 3 Active |
 | 4 | [Protected store](phase-4-protected-store.md) | Done | linux-cpu | — |
 | 5 | [Installed identity, operator verification, and authority kernels](phase-5-installed-identity-and-authority-kernels.md) | Done | — | — |
 | 6 | [Canonical quantities and reconcile results](phase-6-canonical-quantities-and-reconcile-results.md) | Done | — | — |
@@ -53,17 +53,17 @@ its row here.
 | 11 | [Prepared operations](phase-11-prepared-operations.md) | Done | linux-cpu | — |
 | 12 | [Step algebra and the project plan](phase-12-step-algebra-and-project-plan.md) | Done | linux-cpu | — |
 | 13 | [Authenticated handoff and child admission](phase-13-authenticated-handoff-and-child-admission.md) | Done | linux-cpu | — |
-| 14 | [Ownership clauses and reservations](phase-14-ownership-clauses-and-reservations.md) | Done | linux-cpu | — |
-| 15 | [Host providers and the lift](phase-15-host-providers-and-the-lift.md) | Done | linux-cpu | — |
+| 14 | [Ownership clauses and reservations](phase-14-ownership-clauses-and-reservations.md) | Active | linux-cpu | Sprint 14.15; 2 Active |
+| 15 | [Host providers and the lift](phase-15-host-providers-and-the-lift.md) | Active | linux-cpu | Sprint 15.66; 1 Active, 1 Planned |
 | 16 | [Cluster lifecycle, budgets, and cordoning](phase-16-cluster-lifecycle-and-cordoning.md) | Done | linux-cpu | — |
 | 17 | [Recursive lifecycle command](phase-17-recursive-lifecycle-command.md) | Done | linux-cpu | — |
-| 18 | [Recovery and migration](phase-18-recovery-and-migration.md) | Done | linux-cpu | — |
-| 19 | [Test harness and run ownership](phase-19-test-harness-and-run-ownership.md) | Done | linux-cpu | — |
+| 18 | [Recovery and migration](phase-18-recovery-and-migration.md) | Active | linux-cpu | Sprint 18.21bc; 2 Active |
+| 19 | [Test harness and run ownership](phase-19-test-harness-and-run-ownership.md) | Active | linux-cpu | Sprint 19.10; 1 Active |
 | 20 | [`test` and `context` commands](phase-20-test-and-context-commands.md) | Done | linux-cpu | — |
 | 21 | [Composition and network algebra](phase-21-composition-and-network-algebra.md) | Done | linux-cpu | — |
 | 22 | [Service runtime](phase-22-service-runtime.md) | Done | linux-cpu | — |
-| 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Active | linux-cpu | Sprint 23.6; 2 Active |
-| 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.1; 24 Active, 22 Planned |
+| 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Active | linux-cpu | Sprint 23.6; 3 Active |
+| 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.1; 26 Active, 22 Planned |
 | 25 | [Documentation reconciliation](phase-25-documentation-reconciliation.md) | Active | — | Sprint 25.25; 1 Active, 1 Planned |
 | 26 | [Apple Silicon substrate](phase-26-apple-silicon-substrate.md) | Active | **apple-silicon** | Sprint 26.8; 1 Active |
 | 27 | [NVIDIA GPU substrate](phase-27-nvidia-gpu-substrate.md) | Active | **nvidia** | Sprint 27.11; 1 Active |
@@ -80,6 +80,16 @@ Each Active baseline phase owes code changes and behavioural tests that its own 
 the case that proves it, and its `#### Validation` names the cases that close it. Work resumes at the lowest
 Active phase and proceeds in numerical order. Inside a phase, the Active sprints come before the Planned ones.
 
+The Python floor validates with its own fixtures. Core gates test core sources and owned fixtures.
+The base publisher uses those inputs and its own compatibility consumer. The worked demo owns
+consumer adoption and runs the complete-checkout host static gate. The
+[well-ordering rule](development_plan_standards.md#a-well-ordered-construction) applies to every
+transitive gate input. The table names the lowest open phase.
+
+A covered-source edit can re-owe an earlier run. The [Incus gate](phase-15-host-providers-and-the-lift.md)
+remains a proof of the provider on its declared Linux/x86_64 KVM host, and the
+[ARM64 publication](phase-23-base-image-and-warm-store.md) remains a proof of the native rolling image
+and the publisher's fixture. Each runs with its own prefix.
 
 Phases 26 and 28 each owe the live accelerator-daemon kill-and-restart that the worked demo hands to
 hardware it cannot reach, at the next visit to an Apple Silicon host and to a native Windows host

@@ -31,16 +31,16 @@ type.
 ## Why the order is what it is
 
 The order is a **dependency layering**, not a subject-matter grouping. That distinction is the whole reason the
-plan is executable in numerical order: a plan cut by subject spreads one vertical feature across several
-subjects, and its dependencies then criss-cross. Cut by layer, every phase needs only what is beneath it.
+plan is executable in [numerical order](development_plan_standards.md#a-well-ordered-construction).
+Each phase specifies its own validation inputs from the completed prefix. Consumer adoption is proved
+with the consumer's gate.
 
 The layering, bottom to top:
 
-**Governance (0).** The metadata standard, the plan tree, and the validator that enforces both. It precedes
-code because an unenforced standard is a preference.
+**Governance (0).** The metadata standard, the plan tree, and the validator's minimal test workspace.
 
-**Bootstrapping (1–2).** Something must run before the binary exists (1), and the binary needs a package and an
-entrypoint to be (2).
+**Bootstrapping (1–2).** The Python floor runs before the binary exists (1). The core package adds the
+entrypoint, warning policy, and committed Haskell source style (2).
 
 **The host (3).** Which executable a call names, the shape the call takes, what substrate this is, and where
 durable state lives. Everything above invokes host tools, so both invocation axes close here.
@@ -109,8 +109,8 @@ recovering an interrupted run means resuming or reversing an interpretation.
 **Reusable algebras and the service surface (21–22).** Scope-indexed reachability, proof-gated delivery, and
 the opaque role phase machine (21); then the fixed `service` command that adopts them (22).
 
-**Publication (23).** The rolling native base image and the opportunistic warm store, published only behind
-the complete gate and proved by pulling the tag and smoking a real consumer.
+**Publication (23).** The rolling native base image and the opportunistic warm store. The Python and core
+preflight and the publisher's compatibility consumer prove the native publication and pull.
 
 **The consumer (24).** The worked demo — the real application that proves the library composes, including
 delivery of the reusable build-authority protocol to its actual command/Dockerfile gate and the terminal live

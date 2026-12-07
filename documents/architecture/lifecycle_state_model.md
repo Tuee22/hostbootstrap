@@ -1258,6 +1258,11 @@ Down releases the cluster and stops the retained provider while keeping its clai
 owned provider and publishes its release. After terminal migration Destroy, fresh Up verifies the retired
 intent, closed lease, and exact journal before allocating a fresh broker.
 
+The recovery interpreter verifies the retained snapshot, operation, and predecessor before it requests
+the provider transaction. The provider owns the native entry, exact claim validation, and conditional
+stop or release. The provider's gate can prove that transaction using its own fixture. The current
+adapter placement and its work to reach that boundary are recorded in the [Incus guide](../engineering/incus.md#current-status).
+
 Configless frame recovery selects each owned member's reverse adapter by the
 operation and frame recorded in the verified snapshot, including projected
 operations. The ownership receipt must name that plan operation or one of

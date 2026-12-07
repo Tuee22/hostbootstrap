@@ -1,6 +1,6 @@
 # Phase 19 — Test harness and exclusive run ownership
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 18 (recovery and migration)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, plus on a realized linux-cpu host
@@ -32,6 +32,9 @@ post-reverse absence assertion; it receives no lifecycle callback or Production 
 is retained through lifecycle interpretation, while the demo's cluster profile, durable root, and port terms
 still enter through its independently derived run profile. Making those terms exact plan projections belongs
 to the [worked-demo phase](phase-24-worked-demo.md).
+
+The [worked demo](phase-24-worked-demo.md) owns the consumer adoption of this phase’s Harness registration and assertion verdicts.
+This phase’s gate exercises the reusable contracts in core.
 
 ## Sprints
 
@@ -184,7 +187,7 @@ lifecycle generations for a single passing case. The public-signature/source gua
 cannot invoke project lifecycle operations or obtain a Production plan.
 
 The sprint closes when the `HarnessSpec` and `CLISpec` cases named in Remaining Work exist and pass under
-`cabal test all` from `core/` and from `demo/`.
+`cabal test all` from `core/` .
 
 On 2026-08-24 the focused 45-case Harness gate and complete 2,454/2,454 core host-static gate passed;
 the real command-level fixture separately passed both variants across two forward/reverse generations while
@@ -565,13 +568,13 @@ gate passed all 5,731 tests (1,801 s), the demo workspace the same 5,731 (1,801 
 
 None.
 
-### Sprint 19.10: Harness module contracts state what the code does [Done]
+### Sprint 19.10: Harness module contracts state what the code does [Active]
 
-**Status**: Done
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`,
+`core/hostbootstrap-core/test/HarnessSpec.hs`,
 `core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/ContextSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
@@ -581,7 +584,8 @@ None.
 #### Objective
 
 The Haddock and module headers of the harness engine and its ownership bracket describe the behaviour the
-code has, and the `Case` record carries no field that nothing reads.
+code has, and the `Case` record carries its ID and lifecycle. The
+[worked demo](phase-24-worked-demo.md) holds its own config and test registration to these interfaces.
 
 #### Deliverables
 
@@ -596,8 +600,8 @@ code has, and the `Case` record carries no field that nothing reads.
 #### Validation
 
 A `HarnessSpec` source guard asserts `caseWeight` and `caseIndivisible` are absent from `Harness.hs`, and
-`cabal test all` from `core/` and from `demo/` passes with the bare suite, the core fixtures, and the demo's
-case matrix rebuilt on the narrowed `Case`.
+`cabal test all` from `core/` passes with the bare suite and the core fixtures. The source guards
+check the pure variant and lifecycle boundaries with the generic fixtures.
 
 Closing evidence, 2026-11-09, native Windows 11 Pro 10.0.26300 (GHC 9.12.4, Cabal 3.16.1.0): the
 `HostBootstrap.Harness.Ownership` header lists the five resolved sweep branches and says only the executor's refusal or
@@ -616,7 +620,8 @@ The core gate then passed all 5,731 tests (1,789 s), the demo workspace the same
 
 #### Remaining Work
 
-None.
+- Remove the demo config and command reads from the two core source guards. Keep the generic
+  fixture and core ownership assertions, then run the declared static and realized recovery legs.
 
 ### Sprint 19.11: A multi-frame Harness test run crosses the authenticated child boundary [Done]
 
@@ -770,11 +775,7 @@ None.
 ### Sprint 19.14: Project assertions return a pass/fail verdict [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`, `demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/HarnessSpec.hs`, `core/hostbootstrap-core/test/CLISpec.hs`,
-`core/hostbootstrap-core/test/ContextSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs`, `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`, `core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/ContextSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Production modules**: `HostBootstrap.Harness`, `HostBootstrap.CLI.Bare`, `HostBootstrapDemo.Commands` (3; cap 3)
 **Sprint budget**: one new named type and one engine mapping, with every assertion call site retyped; at most
 120 production Haskell lines.
@@ -804,7 +805,7 @@ Haddock's claim that "a project assertion cannot label itself a refusal or a tea
 #### Validation
 
 The `CompileFailSpec` fixture and the `HarnessSpec` cases named in Remaining Work exist and pass, and
-`cabal test all` from `core/` and from `demo/` passes with every suite retyped.
+`cabal test all` from `core/` proves the contract with the generic fixtures.
 
 On 2026-11-27, `AssertionVerdict` (`AssertionPass`, `AssertionFail String`) was added to `HostBootstrap.Harness`; the
 `TestSuite` assertion field has type `env -> Case -> IO AssertionVerdict` and `assertSeams` maps the verdict to `Pass`
@@ -915,7 +916,7 @@ None.
 
 ## Remaining Work
 
-None.
+- Sprint 19.10 validates the harness engine with its own source and fixtures.
 
 ## Documentation Requirements
 

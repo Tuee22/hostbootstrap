@@ -5,8 +5,8 @@
 recursive lifecycle command), Phase 22 (service-runtime activation and `service run` semantics), Phase 23
 (base image publication and the opportunistic warm store)
 **Substrates**: linux-cpu
-**Gate**: `cabal build all` and `cabal test hostbootstrap-demo-test` from `demo/`, the
-core host-static gate from `core/`, plus live
+**Gate**: demo source style checks under § R, `cabal build all` and `cabal test hostbootstrap-demo-test`
+from `demo/`, the complete host static gate (§ JJ), and live
 `hostbootstrap run -- project up`, `hostbootstrap run -- project down`,
 `hostbootstrap run -- project destroy`, and `hostbootstrap run -- test run all` reporting `10/10 passed`
 inside the universal `linux-cpu` realization on any supported outer host
@@ -43,12 +43,12 @@ matrix generated from decoded configuration.
 
 It is also where the universal-realization contract becomes live: the host-native binary must establish
 native Linux, Lima/Colima, or WSL2 as appropriate and re-enter this same project in `linux-cpu`; a native
-macOS or Windows execution of the commands is not equivalent. The derived-image quality gate lives here: the
-demo's build #3 runs `fourmolu` and `hlint` through its in-container `check-code`, the one place a derived
-project runs them. They are not a leg of the host static gate; the repository source gate (`base build` and
-`base build-and-push`) also runs both on the maintainer's host — see [rationale.md](rationale.md) and
-[code_check_doctrine.md](../documents/engineering/code_check_doctrine.md). Sprints 24.30 and 24.41 are the worked-demo Production and
-Harness live confirmations of the host-static recursive lifecycle command completed by Phase 17.
+macOS or Windows execution of the commands is not equivalent. The worked demo owns its source style,
+warning-clean build, and consumer assertions. Its derived build uses the published base and invokes
+the demo's `check-code` inside the image. The base publisher has its own compatibility consumer.
+Sprints 24.30 and 24.41 are the worked-demo Production and Harness live confirmations of the
+host-static recursive lifecycle command completed by Phase 17. The
+[code-check doctrine](../documents/engineering/code_check_doctrine.md) defines the checks by owner.
 
 ## Sprints
 
@@ -118,6 +118,394 @@ the compile-fail fixture and the `ConfigSpec` and `CommandsSpec` cases named und
   that draft's message and identified by `variantName`; remove the "selectable suites" claim from `TestConfig`
   and the default `test.dhall` Haddocks (the type holds `testResources` and `testVariants`); and move the
   orphaned `ProjectConfig` and `defaultTestConfig` Haddock blocks onto their declarations.
+
+### Sprint 24.1a: The demo suite establishes UTF-8 before running [Done]
+
+**Status**: Done
+**Implementation**: `demo/test/Spec.hs`
+**Production modules**: none (test driver only)
+**Sprint budget**: no production Haskell or new type contract; one driver entry and one runtime assertion.
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/development_plan_standards.md`,
+`documents/engineering/testing.md`,
+`documents/languages/haskell.md`
+
+#### Objective
+
+The demo test driver establishes UTF-8 before locale-dependent source reads or the first demand of
+its standard handles, so the same complete host-static gate passes on Windows and Linux.
+
+#### Deliverables
+
+- The demo initializes the test driver's locale to UTF-8 before its first source read, runner
+  dispatch, or standard-handle use.
+- The runtime case checks that the locale is UTF-8. The existing Unicode case name exercises the
+  real reporter.
+
+#### Validation
+
+Run the native demo suite, including the Unicode case and the actual locale assertion. The
+complete-checkout static gate retains both Cabal projects and the Python checks.
+
+
+
+On 2026-10-28, the driver repair passed the same complete, unfiltered host-static routes with
+GHC 9.12.4/Cabal 3.16.1.0:
+
+- Native Windows 11 x86_64: cabal test all from core/ passed 3,315 cases in 488.14 seconds in the
+  final serial run; the provider-live suite reported its declared not-requested Unsupported result.
+- Native Windows demo workspace: plain cabal test all passed all 165 demo cases in 6.21 seconds
+  and its dependency core suite's 3,315 cases in 589.18 seconds. The original ConfigSpec case
+  "an orchestrator cannot be given a service role at all (§ 15.9)" printed and passed, and the new
+  actual locale-state case passed. The threaded-RTS component contract is unchanged.
+- Native-filesystem Ubuntu 24.04.4 x86_64 CPU container: core/ passed 3,317 cases in 606.75 seconds;
+  the demo workspace passed 165 demo cases in 4.39 seconds and 3,317 dependency core cases in
+  607.49 seconds. Provider-live suites reported their declared not-requested result.
+- Native repository root: poetry run python -m hostbootstrap.check_code passed Ruff, Black and
+  Mypy; poetry run python -m hostbootstrap.test_all passed all 376 tests with 100% coverage.
+
+The test-driver change is 11 added/2 removed lines, with zero production modules. setLocaleEncoding
+utf8 is the first main IO action; exactly one runtime locale assertion is added. Independent review
+confirms the original test tree, Unicode title and complete RTS check remain. No skip, name change,
+quiet test option, handle/console mutation or extra process entrypoint was introduced in the suite.
+The moved locale task is removed from 24.57; its seven unrelated planned deliverables remain.
+JJ, testing and Haskell encoding claims match both actual drivers.
+
+A concurrent standalone Windows core run reported one failure out of 3,315, with the case detail
+lost in tool and harness output truncation. The unchanged tree passed the same dependency core
+suite in demo/ and then the exact standalone cabal test all command serially. The serial observer
+retained failure context in memory and reported none; it supplied no selector or test option.
+No cause or code correction is claimed for that isolated earlier core result. The final successful
+unfiltered gates above establish this completion evidence; the earlier failed runs remain failed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.1b: The demo constructs activation manifests through the checked producer [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
+`demo/test/CommandsSpec.hs`
+**Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/unrepresentable_state.md`
+
+#### Objective
+
+Adopt the real producer at the sole external production manifest construction site. This is one
+caller adoption and no library representation or verifier change.
+
+#### Deliverables
+
+- Use ActivationManifestInput and activationManifest at the actual demo construction boundary.
+  Propagate refusal through the existing command result before signing/launch; no error,fromRight,
+  default candidate or raw compatibility producer.
+- Remove its now-unused constructor-bearing manifest import; import only ActivationManifestInput(..)
+  and activationManifest alongside the six existing used functions. No manifest type/getter is used
+  after adoption,so do not add an unused abstract type or getter import.
+- Preserve all field values/order,secret measurement,revision,broker route and canonical bytes.
+  Adopt only actual demo controls; keep core/compiler/privacy controls unchanged.
+
+#### Validation
+
+Dated2026-11-02 CommandsSpec adds two checked activation DATA cases. The actual private For source
+slice holds the complete contiguous12-expression record/order,single factory,forced Either/die before
+render/sign/install,and no raw fallback. Genuine finalized registry/config web and daemon DATA
+exercises public factory success/roundtrip and exact empty-rollout refusal. This is DATA plus source-
+join proof,not private command runtime execution: no StepExecution forgery,sidecar seam or copied lexer.
+Earlier caller daemon-stop/binary-install/measurement and preexisting execution order remain unchanged.
+
+The baseline at17:35:57.504812 UTC captures41 texts,934 Haskell files and640 fixtures; unchanged
+demo Cabal is added at17:36:36.659066 UTC,42 texts total,af23af0f48f91cc1f474f5e861266d91f9ef25c675d117f7723013c7a45a1ebd.
+Production Commands6e6dbd3a155fd8285575e3682b7b9d56099e6e63bf5327f31e3b2997a120be7a is37/37
+changed lines in one module,no new type. Full reversal and all twelve expressions/order pass.
+SIX old Activation functions remain exact(import totals7 to8); correcting the external seven-functions
+assertion changes no source. All role/key/measurement/sign/install/caller bodies remain raw-exact.
+CommandsSpec90003380ec4017f332f9411c6d6d59d15d171d0a816d124bc34b72a0d406dedc is118/119 lines;
+eleven spans restore its whole baseline. All80 old literal labels/165 cases/helpers stay exact.
+Doc8183639b6877c102a04064c0ebc04ea5e62c1ba2ecba836a903bea01cd2ab27b adds only6/7 lines.
+
+| Native Windows build/selection | UTC start to end,2026-11-02 | Wall seconds | Actual result |
+|---|---|---:|---|
+| demo/:cabal build all |17:38:24.101056 to17:39:53.677279|89.576785|parent0,frozen production/metadata;only Cabal index-age advisory,no GHC diagnostic|
+| demo/:cabal build hostbootstrap-demo:test:hostbootstrap-demo-test |17:42:19.390238 to17:42:39.938929|20.548818|parent0,empty stderr,rts_thr,frozen source/metadata|
+| two new DATA/source cases |17:44:21.489482 to17:44:21.624070|0.134573|All2 passed,0.11 reported seconds,parent0/empty stderr|
+| complete native demo suite |17:44:21.764680 to17:44:26.942732|5.178067|All167 passed,5.15 reported seconds,parent0,frozen source/binary/plan|
+
+The initial runner stopped before catalogue/execution because the optional plan-reported demo
+build-info path is absent. The corrected runner explicitly freezes existing demo/cache/plan.json plus
+actual binary and claims no missing artifact. Captured old host-teardown refusal diagnostics are from
+existing negative tests catching ExitFailure1. No relevant processes survive the completed suite.
+
+| Host-static command on retained Linux | UTC start to end,2026-11-02 | Command seconds | Actual result |
+|---|---|---:|---|
+| core/:cabal test all --test-show-details=direct --test-options=--hide-successes |17:48:03.779356 to17:53:16.847605|313.070204|All3935 passed,307.58 reported seconds,Cabal PASS,parent0|
+| demo/:cabal test all --test-show-details=direct --test-options=--hide-successes |17:48:03.779219 to17:53:17.087335|313.310074|All167 demo passed,1.59 seconds;All3935 core passed,308.75 seconds;both Cabal PASS,parent0|
+| root/:poetry run python -m hostbootstrap.check_code |17:48:03.778989 to17:48:04.651720|0.872714|Ruff/Black/mypy pass,parent0|
+| root/:poetry run python -m hostbootstrap.test_all |17:48:03.793627 to17:48:10.970116|7.176516|376 passed,6.01 reported seconds;100% coverage,1585 statements/460 branches,zero misses/partials;parent0|
+
+Every frozen-after check passes. Expected negative-fixture stderr is retained; actual suites/parents
+pass. Provider-live explicitly reports Unsupported/not requested,no live claim. Both core captures
+account for28 families,64 supported/26 refusals,root(1,0),POSIX(2,0),Windows jobs(0,5).
+Final5-file sync passes17:47:25.221280 to17:47:25.317556 UTC in0.096255 seconds.
+Root equality passes1060 files/exact934 Haskell paths17:47:25.712197 to17:47:25.989065 UTC in
+0.276851 seconds,parent0; extra metadata is the positively captured unchanged demo Cabal file.
+Independent initial audit17:51:29.809914 to17:51:49.136132 UTC passes in19.326346 wrapper/
+19.254226 body seconds. Final postgate source audit17:59:11.386031 to17:59:36.504421 UTC passes
+in25.118553 wrapper/25.036081 body seconds,parent0,first run. Held snapshot digests match:
+all934940c0223e0fcb102c1f2cbe956691ac6edaf406a427b5784ae71736198932b0c,
+unchanged core909bf8b9df0aced12e1734b582b44fc772ec10325df362cf04d1487599053fb997f,
+docs951721872c19fef21e4e0fb8ff53618a8084b15e40aaaf4a96a758df0f286e811d.
+Both demo modules/one doc completely reverse; all932 other Haskell files,entire core,ActivationSpec43,
+compiler spec/eight positives/640 fixtures/97 pins,Rooted/Handoff/Recovery a6/Relay4292/capability/
+path/response/readers,18 hashes/helper suffix,57 homes/109 paths,Main104/selected-five,core metadata,
+demo Cabal/actual native plan+binary and HEAD pass.
+
+Compiled Phase1 digest remains0d111e033fc7e7ed6ed0161f4021889092eb9fecb68c1ff73ee8d08badd905b7;
+query17:59:11.347649 to17:59:11.865188 UTC passes in0.222822 GHC/0.478187 wrapper seconds,0/
+empty stderr. Linux process/metadata17:59:27.082350 to17:59:27.491403 UTC passes in0.409057
+seconds,0:original StartedAt/init/two RW mounts,idle/four metadata exact. Native process audit
+17:59:27.013472 to17:59:27.077496 UTC passes in0.060578 seconds,0:no test/GHC/Cabal survivors.
+Source and prose remain frozen through gates/final audits. The phase's own gate remains due.
+
+Closed-status native DocValidatorSpec passed all 17 cases at 2026-11-02T18:05:36.671564+00:00 to 2026-11-02T18:05:42.949637+00:00,
+6.278091 wall seconds, exit 0/empty stderr, with closed status and frozen test/Cabal bytes unchanged.
+The scoped plan/README diff check passes.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.1c: Refine demo Harness run keys [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Config.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+
+#### Objective
+
+Make demo Harness run keys validated values while preserving their Dhall representation.
+
+#### Deliverables
+
+- Refine decoded and programmatically constructed run keys through `mkTestCaseProfile`.
+- Project the retained valid cluster profile without a partial conversion.
+- Reject invalid keys at config decoding and exercise the public smart constructor.
+
+#### Validation
+
+On 2026-11-08, all 168 demo cases pass on the x86_64 `hostbootstrap-linux-d` WSL2 host.
+Demo Harness run keys are refined through the core's constructor during Dhall decoding and
+programmatic assembly; invalid names are refused and a valid Harness configuration round-trips
+through its unchanged text representation. The value retains its validated profile for total
+projection. Demo command constructor matches remain for the following sprint.
+
+Both workspaces build warning-clean on Linux and native Windows; Windows establishes compilation
+only. The host uses Ubuntu 24.04.5, Linux 6.18.54.1-microsoft-standard-WSL2, GHC 9.12.4 and Cabal
+3.16.1.0. Each command verifies the same frozen 1194-file manifest before and after execution in both
+source trees; suite temporaries use `/hbt`.
+
+| Command | Start UTC | End UTC | Seconds | Result |
+|---|---|---|---:|---|
+| `cabal test all` from `core/` | 2026-11-08T08:22:01.720985+00:00 | 2026-11-08T08:33:43.691624+00:00 | 701.975200 | 5245 core cases; exit 0 |
+| `cabal test all` from `demo/` | 2026-11-08T08:22:01.720999+00:00 | 2026-11-08T08:32:41.076465+00:00 | 639.359621 | 5245 core and 168 demo cases; exit 0 |
+| `poetry run python -m hostbootstrap.check_code` | 2026-11-08T08:22:01.721133+00:00 | 2026-11-08T08:22:02.516976+00:00 | 0.795850 | ruff, Black and mypy pass; exit 0 |
+| `poetry run python -m hostbootstrap.test_all` | 2026-11-08T08:22:01.720939+00:00 | 2026-11-08T08:22:07.498046+00:00 | 5.777140 | 376 Python cases; 100% coverage; exit 0 |
+
+Artifacts: `hostbootstrap-16-55ba-demo-focused-o5erhvc9` and the
+`hostbootstrap-16-55ba-{linuxcore,linuxdemo-build,windowscore,windowsdemo}-*`, and `hostbootstrap-16-55ba-gate-*`
+result directories under `D:/CodexScratch/hostbootstrap-test-temp/`. The complete composed phase gate
+remains owed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.1d: Adopt profile accessors in demo commands [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+
+#### Objective
+
+Use the refined profile accessors in the demo command routes.
+
+#### Deliverables
+
+- Replace profile constructor matches with the pattern-free accessor.
+
+#### Validation
+
+On 2026-11-08, all 168 demo cases pass on the x86_64 `hostbootstrap-linux-d` WSL2 host.
+Demo commands now use `clusterProfileRunKey` for scope labels and Harness-only branches; existing
+routing, teardown, and profile cases remain green. The unchecked constructor is sealed in the
+following sprint.
+
+Both workspaces build warning-clean on Linux and native Windows; Windows establishes compilation
+only. The host uses Ubuntu 24.04.5, Linux 6.18.54.1-microsoft-standard-WSL2, GHC 9.12.4 and Cabal
+3.16.1.0. Each command verifies the same frozen 1194-file manifest before and after execution in both
+source trees; suite temporaries use `/hbt`.
+
+| Command | Start UTC | End UTC | Seconds | Result |
+|---|---|---|---:|---|
+| `cabal test all` from `core/` | 2026-11-08T08:36:50.238880+00:00 | 2026-11-08T08:48:23.761940+00:00 | 693.527569 | 5245 core cases; exit 0 |
+| `cabal test all` from `demo/` | 2026-11-08T08:36:50.238876+00:00 | 2026-11-08T08:47:32.104407+00:00 | 641.869700 | 5245 core and 168 demo cases; exit 0 |
+| `poetry run python -m hostbootstrap.check_code` | 2026-11-08T08:36:50.239090+00:00 | 2026-11-08T08:36:51.023540+00:00 | 0.784458 | ruff, Black and mypy pass; exit 0 |
+| `poetry run python -m hostbootstrap.test_all` | 2026-11-08T08:36:50.245761+00:00 | 2026-11-08T08:36:57.153814+00:00 | 6.908101 | 376 Python cases; 100% coverage; exit 0 |
+
+Artifacts: `hostbootstrap-16-55bb-demo-focused-863usi7g` and the
+`hostbootstrap-16-55bb-{linuxcore,linuxdemo-build,windowscore,windowsdemo}-*`, and `hostbootstrap-16-55bb-gate-*`
+result directories under `D:/CodexScratch/hostbootstrap-test-temp/`. The complete composed phase gate
+remains owed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.1e: Bind the demo VM provider plan to its backend description [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Have the demo VM provider node declare the same target inputs from which its backend is built.
+
+#### Deliverables
+
+- Bind Incus, Lima, and WSL2 provider descriptions to their corresponding backend construction without
+  independently drifting copies of the inputs.
+
+#### Validation
+
+Exercise exact target binding and changed target refusal in `CommandsSpec`, then run the host static gate.
+
+On 2026-11-16 the call-site audit found that `demoChainFor` receives the canonical root, while the
+VM-stack helpers and independently reconstructed child plans do not retain the original host root.
+The implementation must preserve child-local plan reconstruction as well as bind the root plan's
+provider description to the exact backend inputs; a runtime current-directory lookup alone is not
+evidence of the admitted root. Implementation and validation remain open.
+The immediate-target projection validates frame labels, ancestry and lift routes; it admits the
+child-local plan independently. The root-only provider declaration can therefore stay on the root
+plan, while nested reconstructions retain their local plans. Tests must cover that projection as well
+as the three root provider descriptions.
+The root plan now constructs a description and the VM action compares it with its runtime inputs
+before provisioning; backend construction consumes the retained description. The demo executable built
+successfully. The first demo test run passed 169 of 170 cases; its source guard expected the prior
+VM action signature. After updating the guard, all 170 demo tests passed, including the three provider
+descriptions, changed-root and missing-description refusals, and the existing child projection cases.
+The Python checks and all 384 tests passed. Both full Cabal gate legs passed: 5,536 core
+cases in 1,277.14 seconds from `core/`, and 170 demo cases plus 5,536 core cases in 1,270.71
+seconds from `demo/` on dedicated SSD-backed WSL2.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.1f: Bind the demo Direct provider plan to its backend description [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Have the demo Direct provider node declare the same target inputs from which its backend is built.
+
+#### Deliverables
+
+- Bind the Direct provider description to the backend construction without independently drifting inputs.
+
+#### Validation
+
+Exercise exact target binding and changed target refusal in `CommandsSpec`, then run the host static gate.
+
+On 2026-11-16 the root Direct plan was changed to declare its canonical root and configured base
+image, and the reservation passes that description to backend construction after checking the host
+image. Child-local plans omit the host-only description. All 171 demo tests passed, including exact
+root and image binding and refusal of a changed or missing image declaration. Python checks and all
+384 Python tests passed. The complete host static gate passed on 2026-11-16: the core leg ran
+5,536 tests in 1,255.50 seconds; the demo leg ran 171 demo tests and 5,536 core tests in
+1,255.88 seconds on dedicated SSD-backed WSL2.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.1g: Bind the demo share declaration [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Bind the demo's share plan declaration to the exact share used by its backend.
+
+#### Deliverables
+
+- One shared declaration supplies the canonical host and guest paths to the root plan and share consumer:
+  `demoPlannedShare` derives the share, `demoShareProbeDescription` declares it on the copy-source node, and
+  `admitDemoShareDescription` recomputes it in `runCopySource` from the canonical root and refuses any other
+  declaration.
+
+#### Validation
+
+- `demo/test/CommandsSpec.hs` "the copy-source share declaration binds the backend's exact share": for each VM
+  substrate the copy-source node declares exactly the planned host durable root and guest target, which the
+  executor admits; another project root, a changed guest target, and a missing declaration are refused.
+- Incus and Lima keep the host path as the guest path, so a Linux CPU or Apple Silicon plan built over a Windows
+  temporary root names a non-POSIX guest path and plan admission refuses its share probe. `admitPlanOnHost`
+  accepts exactly that refusal on a Windows gate host, and the cases that build those plans assert their
+  contents on POSIX gate hosts.
+
+2026-11-19, native Windows 11 Pro 10.0.26300 x86_64, GHC 9.12.4: the complete host static gate passed —
+`cabal test all` from `core/` passed 5,586 core tests in 838.78 seconds; `cabal test all` from `demo/` passed 172
+demo and 5,586 core tests; `check_code` passed and `test_all` passed 384 tests. On the dedicated Linux VM
+(Ubuntu 24.04.5 x86_64, GHC 9.12.4) the demo suite passed all 172 cases, including the Incus and Lima plan
+assertions.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.1h: Bind WSL2 provider and share preparation [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+`documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
+
+#### Objective
+
+Keep the global WSL2 wall on its own host authority and run registration, readiness, share and
+alias through the checked provider effects.
+
+#### Deliverables
+
+- The provider provision gate is declared from the admitted WSL2 backend before wall application.
+- The strong backend owns registration and requests the exact readiness successor. The share and
+  alias bind their concrete calls from the retained provider and share.
+
+#### Validation
+
+2026-11-25, native Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0:
+the core WSL2, WSL disk, WSL global wall, provider backend, provider reconcile, and documentation
+fixtures passed 512 cases in 128.70 seconds. The demo suite passed 178 cases in 1.61 seconds,
+including the single-route share and alias regression. Native WSL2 evidence belongs to Phase 28.
+
+#### Remaining Work
+
+None.
 
 ### Sprint 24.2: The application, registry, and accelerator daemon [Active]
 
@@ -4591,21 +4979,16 @@ None.
 ### Sprint 24.49a: Meet the compatible Haskell formatter contract [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`,
-`core/hostbootstrap-core/test/TeardownSpec.hs`
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/languages/haskell.md`, `documents/engineering/testing.md`
 
 #### Objective
 
-Let the base-publication source preflight pass the compatible formatter without changing runtime
-behavior. This sprint owns three production source modules and their affected specs.
+Apply the committed Haskell style to the demo's typed values and source checks.
 
 #### Deliverables
 
-- Apply Fourmolu 0.19.0.1 import ordering and indentation to the affected core source and specs.
 - Express the demo chart values through local `valueLines`, preserving the exact generated text and
   satisfying both Fourmolu 0.19.0.1 and 0.21.
 - Validate the source-only change with the host static gate; Sprint 24.50 separately owns live confirmation.
@@ -6694,6 +7077,66 @@ recorded generation 1`) although no cluster, container or data root had been cre
 its mode cleanly, which is a defect for the failed-Up deliverable to repair. The defect reproduces deterministically: a second run on 2026-12-04 reported `broker generation 5 does not match the recorded generation 4`, so the presented generation is always one ahead of the recorded one when the unbound close follows a refused bring-up. Reading `verifyHarnessShortClose` in `Lifecycle/Mode.hs`, the message's "presented" value is the epoch on the stored run lease and its "recorded" value is the harness mode lease's epoch, and `withHarnessRoot` writes both from one `withFreshEpoch`; so something between acquisition and the short close rewrote the stored lease under a newer epoch. The leading suspect is the project-up child frame that the bring-up launched before the refusal, which takes its own fresh epoch; this is unconfirmed and needs the read of the lease record at close time over the live route. The generated `demo/.build/hostbootstrap-demo.test.dhall` can be edited to a smaller `testResources.storage`, but this host's `/` is 97% full (30 GiB free) and shares Docker with another project's running container, so the base image pull, the kind node image and the demo builds could fill it; the live leg was not attempted on that budget. Run and record the live cases and the declared gate on a
 host with the storage, repairing any failures they reveal.
 
+### Sprint 24.81: Demo source checks use the demo project [Planned]
+
+**Status**: Planned
+**Implementation**: `demo/test/Spec.hs`, `demo/test/CommandsSpec.hs`, `demo/hostbootstrap-demo.cabal`
+**Substrates**: none
+**Docs to update**: `documents/engineering/testing.md`, `documents/engineering/code_check_doctrine.md`
+
+#### Objective
+
+Prove the consumer's conformance to the shared Haskell source, package, and launch rules.
+
+#### Deliverables
+
+- The demo suite verifies its declared Cabal sources and components, warning policy, and suite
+  conventions. Its formatter covers the demo's `src`, `app`, and `test` roots. Its linter covers the
+  demo library and app.
+- Its source guard verifies the launch boundaries, the sealed detached launch, and the absence of
+  duplicate pre-binary checks or command quoters in demo production code.
+- The demo runs these checks and its Cabal tests from its own project. The authenticated derived
+  build continues to run the demo's in-image `check-code`.
+
+#### Validation
+
+Run the targeted demo source guards, the demo style checks, and the complete host static gate.
+Exercise a deliberately invalid consumer source in a test fixture to verify the consumer guard.
+
+#### Remaining Work
+
+- Add the consumer-owned package and detached-process guards. Check the demo formatter roots and
+  run the demo package checks.
+
+### Sprint 24.82: Demo adoption checks exercise the published interfaces [Planned]
+
+**Status**: Planned
+**Implementation**: `demo/test/CommandsSpec.hs`, `demo/test/ConfigSpec.hs`
+**Substrates**: none
+**Docs to update**: `documents/engineering/testing.md`, `documents/engineering/build_release.md`
+
+#### Objective
+
+Validate the worked application's use of reusable provider, toolchain, and harness contracts.
+
+#### Deliverables
+
+- `CommandsSpec` verifies that the demo's guest compiler pin agrees with the family pin and that its
+  provider commands adopt the owned provider interfaces. The wall teardown uses the read-only
+  presence projection, and release call sites use exact stored ownership evidence.
+- Demo tests prove the consumer's test-config and case-registration shape through its own modules.
+
+#### Validation
+
+The demo suite requires its actual command and config sources. Run the pin, provider call,
+wall projection, and harness adoption cases with the core package and the demo present, then run
+the demo phase's declared gate for closure.
+
+#### Remaining Work
+
+- Place the demo-specific pin, wall, provider, and harness assertions in the demo suite. Run those
+  cases and record their evidence in this phase.
+
 ## Remaining Work
 
 - Sprint 24.1: export getters instead of the refined config record fields (with a compile-fail fixture), typed
@@ -6781,6 +7224,8 @@ host with the storage, repairing any failures they reveal.
 - Sprint 24.79: the whole-module interpreter-argv guard over `Commands.hs`, scoped to argument vectors, and
   the core `powerShellQuoteArg` deleted.
 - Sprint 24.80: verify prepared root cluster and chart cleanup against real tools on an owned Linux cluster.
+- Sprint 24.81: validate the demo's Cabal sources, style, warnings, and detached launch.
+- Sprint 24.82: validate the demo's compiler pin, provider, wall, and harness adoption in its own suite.
 
 ## Documentation Requirements
 

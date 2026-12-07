@@ -129,8 +129,8 @@ The command surface is summarized in [Command Surface](#command-surface).
   one canonical parser, the implemented typed scalar/capacity boundaries, the topology-derived
   workload fit, and the explicit bare-Linux unsupported-storage policy.
 - [engineering/incus.md](engineering/incus.md) — the opaque provider descriptor's Incus path, its
-  prepared four-clause VM/share backend, closed raw discovery, VM/share/exec lifecycle, and sizing limits;
-  its static gate and native Linux/x86_64 KVM/Incus gate are closed.
+  prepared four-clause VM/share backend, closed raw discovery, VM/share/exec lifecycle, sizing limits,
+  and native Linux/x86_64 KVM/Incus proof boundary.
 - [engineering/lima.md](engineering/lima.md) — the Lima VM provider used by the worked demo on Apple
   Silicon for a real pristine Linux VM, with the same deploy/stop/destroy VM lifecycle steps.
 - [engineering/wsl2.md](engineering/wsl2.md) — the Windows WSL2 host-provider VM, the peer of

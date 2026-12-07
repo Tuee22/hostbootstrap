@@ -39,6 +39,9 @@ driver's *static* coverage closes on any POSIX gate host once its classification
 waits on Apple hardware; only the live confirmation does, and the
 [Apple-Silicon-substrate phase](phase-26-apple-silicon-substrate.md) lists it among what it confirms.
 
+The [worked demo](phase-24-worked-demo.md) owns the consumer adoption of this phase’s cluster preparation and resource budgeting.
+This phase’s gate exercises the reusable contracts in core.
+
 ## Sprints
 
 ### Sprint 16.1: Closed cluster execution backend [Done]
@@ -590,10 +593,7 @@ None.
 ### Sprint 16.5: Exact plan-owned cluster consumer [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs`,
-`core/hostbootstrap-core/test/ClusterReconcileSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
-`core/hostbootstrap-core/test/compile-fail/CrossPlanClusterConsumer.hs`,
-`demo/src/HostBootstrapDemo/ClusterConfig.hs`, `demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs`, `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/CrossPlanClusterConsumer.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/lifecycle_state_model.md`,
@@ -8283,95 +8283,6 @@ remains owed.
 
 None.
 
-### Sprint 16.55ba: Refine demo Harness run keys [Done]
-
-**Status**: Done
-**Implementation**: `demo/src/HostBootstrapDemo/Config.hs`
-**Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
-
-#### Objective
-
-Make demo Harness run keys validated values while preserving their Dhall representation.
-
-#### Deliverables
-
-- Refine decoded and programmatically constructed run keys through `mkTestCaseProfile`.
-- Project the retained valid cluster profile without a partial conversion.
-- Reject invalid keys at config decoding and exercise the public smart constructor.
-
-#### Validation
-
-On 2026-11-08, all 168 demo cases pass on the x86_64 `hostbootstrap-linux-d` WSL2 host.
-Demo Harness run keys are refined through the core's constructor during Dhall decoding and
-programmatic assembly; invalid names are refused and a valid Harness configuration round-trips
-through its unchanged text representation. The value retains its validated profile for total
-projection. Demo command constructor matches remain for the following sprint.
-
-Both workspaces build warning-clean on Linux and native Windows; Windows establishes compilation
-only. The host uses Ubuntu 24.04.5, Linux 6.18.54.1-microsoft-standard-WSL2, GHC 9.12.4 and Cabal
-3.16.1.0. Each command verifies the same frozen 1194-file manifest before and after execution in both
-source trees; suite temporaries use `/hbt`.
-
-| Command | Start UTC | End UTC | Seconds | Result |
-|---|---|---|---:|---|
-| `cabal test all` from `core/` | 2026-11-08T08:22:01.720985+00:00 | 2026-11-08T08:33:43.691624+00:00 | 701.975200 | 5245 core cases; exit 0 |
-| `cabal test all` from `demo/` | 2026-11-08T08:22:01.720999+00:00 | 2026-11-08T08:32:41.076465+00:00 | 639.359621 | 5245 core and 168 demo cases; exit 0 |
-| `poetry run python -m hostbootstrap.check_code` | 2026-11-08T08:22:01.721133+00:00 | 2026-11-08T08:22:02.516976+00:00 | 0.795850 | ruff, Black and mypy pass; exit 0 |
-| `poetry run python -m hostbootstrap.test_all` | 2026-11-08T08:22:01.720939+00:00 | 2026-11-08T08:22:07.498046+00:00 | 5.777140 | 376 Python cases; 100% coverage; exit 0 |
-
-Artifacts: `hostbootstrap-16-55ba-demo-focused-o5erhvc9` and the
-`hostbootstrap-16-55ba-{linuxcore,linuxdemo-build,windowscore,windowsdemo}-*`, and `hostbootstrap-16-55ba-gate-*`
-result directories under `D:/CodexScratch/hostbootstrap-test-temp/`. The complete composed phase gate
-remains owed.
-
-#### Remaining Work
-
-None.
-
-### Sprint 16.55bb: Adopt profile accessors in demo commands [Done]
-
-**Status**: Done
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`
-**Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
-
-#### Objective
-
-Remove demo command dependencies on the unchecked profile constructor.
-
-#### Deliverables
-
-- Replace profile constructor matches with the pattern-free accessor.
-
-#### Validation
-
-On 2026-11-08, all 168 demo cases pass on the x86_64 `hostbootstrap-linux-d` WSL2 host.
-Demo commands now use `clusterProfileRunKey` for scope labels and Harness-only branches; existing
-routing, teardown, and profile cases remain green. The unchecked constructor is sealed in the
-following sprint.
-
-Both workspaces build warning-clean on Linux and native Windows; Windows establishes compilation
-only. The host uses Ubuntu 24.04.5, Linux 6.18.54.1-microsoft-standard-WSL2, GHC 9.12.4 and Cabal
-3.16.1.0. Each command verifies the same frozen 1194-file manifest before and after execution in both
-source trees; suite temporaries use `/hbt`.
-
-| Command | Start UTC | End UTC | Seconds | Result |
-|---|---|---|---:|---|
-| `cabal test all` from `core/` | 2026-11-08T08:36:50.238880+00:00 | 2026-11-08T08:48:23.761940+00:00 | 693.527569 | 5245 core cases; exit 0 |
-| `cabal test all` from `demo/` | 2026-11-08T08:36:50.238876+00:00 | 2026-11-08T08:47:32.104407+00:00 | 641.869700 | 5245 core and 168 demo cases; exit 0 |
-| `poetry run python -m hostbootstrap.check_code` | 2026-11-08T08:36:50.239090+00:00 | 2026-11-08T08:36:51.023540+00:00 | 0.784458 | ruff, Black and mypy pass; exit 0 |
-| `poetry run python -m hostbootstrap.test_all` | 2026-11-08T08:36:50.245761+00:00 | 2026-11-08T08:36:57.153814+00:00 | 6.908101 | 376 Python cases; 100% coverage; exit 0 |
-
-Artifacts: `hostbootstrap-16-55bb-demo-focused-863usi7g` and the
-`hostbootstrap-16-55bb-{linuxcore,linuxdemo-build,windowscore,windowsdemo}-*`, and `hostbootstrap-16-55bb-gate-*`
-result directories under `D:/CodexScratch/hostbootstrap-test-temp/`. The complete composed phase gate
-remains owed.
-
-#### Remaining Work
-
-None.
-
 ### Sprint 16.55c: Seal Harness profile construction [Done]
 
 **Status**: Done
@@ -9032,9 +8943,7 @@ None.
 ### Sprint 16.62: The direct Linux GPU host answers its budget with a typed decision [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`,
-`core/hostbootstrap-core/test/ProviderSpec.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`, `core/hostbootstrap-core/test/ProviderSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/resource_budgeting.md`,
 `documents/engineering/applied_cordon.md`
@@ -9054,9 +8963,7 @@ bare-Linux unsupported-storage decision.
   `RealizeDirectHost` effect, a typed unsupported-wall decision naming the CPU, memory, and storage
   dimensions the direct host does not cap; it is never an untyped success and never a `ProviderUnsupported`
   refusal of the GPU route.
-- The demo's direct reservation step (`runDirectProviderReservation` in `demoLinuxGpuChainAt`) receives
-  that decision and reports it, so the plan report states that the outer build and project container run
-  uncapped.
+
 
 #### Validation
 
@@ -9226,8 +9133,7 @@ None.
 ### Sprint 16.64b: Running-provider callbacks carry an opaque probe [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/readiness.md`
 
@@ -9240,7 +9146,7 @@ consumer does not wrap or replace the backend's raw reprobe action.
 
 - The public fresh-running-provider callback receives an opaque dependency probe made by the
   provider adapter. The raw action stays behind the adapter's private helper.
-- The demo passes that probe directly into provider-share preparation.
+
 
 #### Validation
 
@@ -9739,8 +9645,7 @@ None.
 ### Sprint 16.64n: Prepare guest aliases from opaque share dependencies [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/readiness.md`
 
@@ -9752,7 +9657,6 @@ callback, while retaining the demo's bidirectional host/guest share identity obs
 #### Deliverables
 
 - Verify the dependency's managed identity and use its fresh durable-share probe at alias preparation.
-- The demo obtains the dependency from its exact settled share and retains its bidirectional check.
 - Existing refusing node routes remain effect-free and cannot take an arbitrary caller probe.
 
 #### Validation

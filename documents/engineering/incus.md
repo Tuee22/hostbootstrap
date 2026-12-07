@@ -26,8 +26,12 @@
 ## Current Status
 
 The prepared delete checks each bound share against the current device and checks the VM's identity
-again immediately before and after deletion. The phase document tracks the
-[current native gate evidence](../../DEVELOPMENT_PLAN/phase-15-host-providers-and-the-lift.md).
+again immediately before and after deletion. The provider backend currently also interprets the
+recovery snapshot and predecessor wire. The
+[host-provider phase](../../DEVELOPMENT_PLAN/phase-15-host-providers-and-the-lift.md) owns the native
+retained-generation transaction and its KVM/Incus gate. The
+[recovery and migration phase](../../DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md) owns the
+adapter that admits the recovery wire and calls that provider transaction.
 
 ## Provider route
 
@@ -185,8 +189,8 @@ Stopped successor authority. Two consequences of that shape:
   the same name between the last re-observation and the delete can still be removed. A replacement
   observed before or after the command is preserved and reported.
 
-An abandoned Harness release reads the provider coordinates from its retained canonical plan and the
-generation from the owned resource row. The backend checks both against the native origin claim while
+The lifecycle interpreter admits the provider coordinates and generation from the retained plan and
+owned resource row. The provider checks the admitted identities against the native origin claim while
 holding the same lock through conditional stop and deletion. A matching claim can finish when the
 instance is already absent, and a foreign claim refuses before any stop or delete command.
 Configless Production migration Down uses the same retained provider coordinates and prepared gate to stop

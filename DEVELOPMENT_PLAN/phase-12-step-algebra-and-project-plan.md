@@ -448,6 +448,9 @@ This phase supplies the exact current-frame evidence and generic root reservatio
 recursive operator/descent authorization gate, authenticated child admission, and complete forward/reverse
 state-machine traversal.
 
+The [worked demo](phase-24-worked-demo.md) owns the consumer adoption of this phase’s typed project plans and config projection.
+This phase’s gate exercises the reusable contracts in core.
+
 ## Sprints
 
 ### Sprint 12.1: Step identity and node-definition validation [Done]
@@ -3922,10 +3925,7 @@ None.
 ### Sprint 12.39: The framework envelope codec reads its scope tag from the codec's index [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Fields.hs`,
-`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs`,
-`core/hostbootstrap-core/test/SchemaSpec.hs`,
-`demo/test/CommandsSpec.hs`
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Fields.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs`, `core/hostbootstrap-core/test/SchemaSpec.hs`
 **Substrates**: none
 **Docs to update**: `documents/architecture/generic_project_model.md`, `DEVELOPMENT_PLAN/rationale.md`
 
@@ -3945,14 +3945,9 @@ is called from the demo's `CommandsSpec`, which exists from this phase, so dropp
 
 #### Validation
 
-The sprint closes when these pass under `cabal test all` from `core/` and from `demo/`:
+The sprint closes when the core codec cases pass under `cabal test all` from `core/`:
 
-- demo `CommandsSpec`: `inspectFullConfig (frameworkEnvelopeCodec codec)` reports `ProductionScope` under
-  the Production codec, and a core `SchemaSpec` case reports `HarnessScope` under a fixture Harness codec.
-- demo `CommandsSpec`: a `FullProjectWire` framework validation rendered into a role wire is refused with
-  exactly `Left "role wire declares a non-service wire kind"`; the changed-digest wire with exactly
-  `Left "role wire specification digest disagrees with its selected codec"`; the changed-scope wire with
-  exactly `Left "role wire scope kind disagrees with its selected codec"`.
+
 
 2026-10-31: The production adoption measures 16 nonempty/physical lines across two declared source
 modules against the saved baseline with autojunk disabled. Core and demo consumer specs measure

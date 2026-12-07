@@ -39,10 +39,11 @@ frames through real same-process pipes. A blocking write must leave the peer rea
 timeout schedulable; a nonthreaded RTS can block both. This test runtime requirement changes no
 production interpreter or authority boundary.
 
-The Python packaging guard requires production consumers for live Haskell builders. Retired Incus
-lifecycle builders are asserted absent; shared start/stop names remain required for Lima. A deliberate
-API removal updates that guard and revalidates the covered Python evidence through the
-[Python pre-binary-floor phase](../../DEVELOPMENT_PLAN/phase-1-python-pre-binary-floor.md).
+The complete-checkout Python suite includes packaging checks. The Python floor uses Python fixtures
+for toolchain and handoff behavior. Checks of Haskell provider surfaces or of a consumer's adoption
+belong with the provider or consumer they exercise. The
+[Python pre-binary-floor phase](../../DEVELOPMENT_PLAN/phase-1-python-pre-binary-floor.md) owns the
+Python-only test selection while the existing suite still mixes those cases.
 
 ## Gate Kinds
 
@@ -98,9 +99,15 @@ stores, and an out-of-process contender, so the in-process and kernel exclusion 
 
 The host static gate is not the complete quality gate: it runs neither `fourmolu` nor `hlint`. Those run
 in the repository source gate that `base build` and `base build-and-push` run on the host before Docker,
-in a derived image's `check-code`, and in the base image's tool smoke;
+in a derived image's `check-code`, and in the base image's tool smoke. Authors can also run them directly
+on their own phase's source before either image exists.
 [code-check doctrine](code_check_doctrine.md#where-the-style-tools-run) is canonical for which sources
 each reads.
+
+The four-leg host static gate applies to the complete checkout. A phase gate uses only the subjects
+and fixtures available at that phase. A core case proves the reusable contract over core fixtures.
+A consumer case proves the consumer's use of that contract in its own suite. The plan standard defines
+this [well-ordered boundary](../../DEVELOPMENT_PLAN/development_plan_standards.md#a-well-ordered-construction).
 
 A host static gate run is evidence for its **gate host**: the operating system, architecture, and toolchain
 of the process running the gate. Bare metal, a virtual machine, a container, and a WSL2 distribution each
@@ -470,6 +477,13 @@ redirection files. The exhausting helper's owned calls marker and the recording 
 are explicit fixture state. A test-tree source guard prevents the unused refusing helper from returning.
 
 ## Current Status
+
+Some core source guards still open demo files. Their owning gates are tracked in the
+[core scaffolding](../../DEVELOPMENT_PLAN/phase-2-haskell-core-scaffolding.md),
+[host tools](../../DEVELOPMENT_PLAN/phase-3-host-tools-and-substrate-detection.md),
+[ownership](../../DEVELOPMENT_PLAN/phase-14-ownership-clauses-and-reservations.md), and
+[test harness](../../DEVELOPMENT_PLAN/phase-19-test-harness-and-run-ownership.md) phases. The
+[worked demo](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns the corresponding adoption checks.
 
 The reusable engine runs a compiled, five-field `TestSuite` and aggregates `CaseResult`s into a report.
 Those fields are the safety precondition, assertion-environment opener, case matrix, per-case assertion,

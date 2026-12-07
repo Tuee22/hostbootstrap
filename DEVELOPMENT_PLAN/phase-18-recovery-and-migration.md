@@ -1,6 +1,6 @@
 # Phase 18 — Recovery and migration
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 17 (the recursive lifecycle command)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
@@ -2786,12 +2786,45 @@ The complete workspace results are recorded in this phase's gate evidence and Sp
 
 None.
 
-### Sprint 18.21c: Run configless Production root teardown from the operator entry [Done]
+### Sprint 18.21bc: Interpret provider recovery at the lifecycle boundary [Active]
 
-**Status**: Done
+**Status**: Active
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Substrates**: none
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
+
+#### Objective
+
+Translate the admitted recovery gate, snapshot, and predecessor to a provider transaction from a
+private recovery module outside the provider's source scope.
+
+#### Deliverables
+
+- The recovery module verifies the exact plan, operation, generation, and predecessor before
+  requesting provider stop or conditional release. The native entry owns claim validation.
+- Core provider modules depend on provider identities and operation proofs. The recovery module owns
+  recovery wire parsing and migration authority.
+
+#### Validation
+
+Exercise foreign predecessor, retained stop, and conditional removal. Source and export guards hold
+the dependency direction. Check the recovery declarations with the committed style tools and run the
+declared core suite. On 2026-12-06 Fourmolu 0.19.0.1 reported differences in the existing recovered
+provider declarations.
+
+#### Remaining Work
+
+- Extract the recovery interpretation and delete the recovery wire exports from the provider backend.
+  Update the recovery callers and preserve exact native claim validation. Split call-site adoptions
+  by owning surface if they exceed the sprint budget.
+
+### Sprint 18.21c: Run configless Production root teardown from the operator entry [Active]
+
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
@@ -2808,6 +2841,8 @@ or disappears.
 - Open and validate the installed project's existing protected store before loading mutable configuration.
 - Execute the selected root actions through their exact journal and native owner checks. Stop retained
   providers for Down, release Kind clusters for both verbs, and release retained providers for Destroy.
+- The recovery interpreter owns the binding from the recovery gate, snapshot, and predecessor wire to
+  the checked provider request. The native transaction remains behind the provider-owned interface.
 - Check that the rejected path makes no native mutation or protected write when the recorded route or an
   adapter cannot be authenticated.
 
@@ -2815,7 +2850,8 @@ or disappears.
 
 Drive the public CLI from canceled and committed migration barriers with edited or removed configuration.
 Check terminal mode, lease, exact backend operations, and the retained ownership rows through the
-`recovery-interruption` family. Run the host static gate.
+`recovery-interruption` family. Check the changed recovery declarations with the committed
+Haskell style tools and run the declared core suite.
 
 On 2026-12-06 UTC, 20 tests passed against the working tree in 162.05 seconds. The run covered
 public compatible and unchanged Up, interrupted Up and configless reverse, physical resource retention,
@@ -2827,7 +2863,7 @@ The complete workspace results are recorded in this phase's gate evidence and Sp
 
 #### Remaining Work
 
-None.
+- Use the recovery-owned checked adapter at the root entry and run the public Down and Destroy cases.
 
 ### Sprint 18.21d: Bind migration reverse signing to the pending intent [Done]
 
@@ -3656,7 +3692,8 @@ None.
 
 ## Remaining Work
 
-None.
+- Sprint 18.21bc gives recovery wire interpretation its own module and proves the boundary.
+- Sprint 18.21c verifies the recovered root entry through its checked adapter.
 
 ## Documentation Requirements
 

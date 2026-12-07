@@ -202,7 +202,7 @@ Show the composition without touching anything.
 `ContextSpec` "renderComposition renders the lift chain with the current frame highlighted" pins the
 rendering with the current frame at the project-container frame.
 
-The sprint closes when these cases exist and pass under `cabal test all` from `core/` and from `demo/`:
+The sprint closes when these cases exist and pass under `cabal test all` from `core/` :
 
 - `ContextSpec`: `renderComposition` with the current frame at `host-orchestrator-0` and at
   `vm-orchestrator-1` of the same three-frame `sampleContext` marks exactly that line with `  -> ` and every
@@ -445,7 +445,7 @@ decode failure names the Production codec it ran.
 
 #### Validation
 
-The sprint closes when these cases exist and pass under `cabal test all` from `core/` and from `demo/`:
+The sprint closes when these cases exist and pass under `cabal test all` from `core/` :
 
 - `CLISpec` "context refuses a service role wire before decoding it": the role wire built the way
   `withVerifiedServiceRuntime` builds its `roleWire` (`withProductionProjectCodec @Fixture.ProjectConfig

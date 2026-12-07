@@ -1,15 +1,15 @@
 # Phase 1 — Python pre-binary floor
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 0 (governance and documentation standards)
 **Substrates**: linux-cpu
-**Gate**: `poetry run python -m hostbootstrap.check_code` and
-`poetry run python -m hostbootstrap.test_all` from the repository root
+**Gate**: `poetry run python -m hostbootstrap.check_code --floor` and
+`poetry run python -m hostbootstrap.test_all tests/python_floor` from the repository root
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-03 ; native Ubuntu x86_64 gate host (Linux 7.0.0-44-generic), Python 3.12 and Poetry from the repository environment ;
-`poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the repository root (coverage 100%) ; pass ;
-covers 542da48355ed8fa29dd3c8f7a41c1cdd97f377a4e2bcf2bf80e0634246b98cb5
-**Evidence covers**: `hostbootstrap` `tests` `pyproject.toml`
+**Evidence covers**: `hostbootstrap/__init__.py` `hostbootstrap/bootstrap.py` `hostbootstrap/check_code.py`
+`hostbootstrap/cli.py` `hostbootstrap/prereqs.py` `hostbootstrap/process.py` `hostbootstrap/resources.py`
+`hostbootstrap/self_update.py` `hostbootstrap/substrate.py` `hostbootstrap/test_all.py`
+`tests/python_floor` `tests/conftest.py` `pyproject.toml`
 
 > **Purpose**: Assert the irreducible host floor, prepare the native Haskell toolchain, build the project
 > binary host-native, and hand control to it.
@@ -22,7 +22,9 @@ pinned toolchain, build host-native, and invoke the result. It owns no lifecycle
 and no second implementation of anything the Haskell core owns.
 
 Two operator-invoked surfaces stay in Python because they exist *before* or *outside* a project binary:
-the base-image build/publish surface and the pipx self-update surface.
+the base-image build/publish surface and the pipx self-update surface. The floor gate uses Python
+fixtures to prove its toolchain handoff. Publication and cross-language adoption add their own tests
+when their implementation exists.
 
 ## Sprints
 
@@ -497,46 +499,41 @@ The dated Python gate evidence is recorded in Sprint 1.4.
 
 None.
 
-### Sprint 1.9: The Python suite's Haskell-source guards hold what they claim [Done]
+### Sprint 1.9: Python-only floor validation [Active]
 
-**Status**: Done
-**Implementation**: `tests/test_packaging.py`
-**Substrates**: linux-cpu
+**Status**: Active
+**Implementation**: `hostbootstrap/check_code.py`, `hostbootstrap/test_all.py`, `tests/test_cli.py`, `tests/test_packaging.py`,
+`tests/test_bootstrap.py`, `tests/test_prereqs.py`
+**Substrates**: none
 **Docs to update**: `documents/engineering/testing.md`
 
 #### Objective
 
-The two guards in `tests/test_packaging.py` that read Haskell sources fail on the regressions their names
-promise: a bare-literal process target in any launch form, and a provider builder with no production call.
+Exercise the early Python bootstrapper with Python fixtures and the supported suite runner.
 
 #### Deliverables
 
-- `test_haskell_host_processes_do_not_launch_bare_literal_commands` scans each file whole after stripping
-  `--` line comments and `{- -}` block comments, with patterns that allow any whitespace (newlines
-  included) between the function name and the string literal, over `readProcessWithExitCode`,
-  `readProcess`, `readCreateProcess`, `proc`, `shell`, `callProcess`, `rawSystem`, `spawnProcess` and
-  `createProcess`.
-- `test_provider_surface_has_one_dispatch_and_no_definition_only_builders` counts a builder's occurrences
-  after excluding its module's export list and every `^name\s*::` signature and `^name\b.*=` defining
-  equation line, and requires at least one remaining occurrence.
+- The Python-floor suite owns the host floor, CLI and handoff fixtures, toolchain and process
+  behavior, Python packaging metadata, self-update, and suite-runner checks. It has an explicit test
+  directory for selection by the existing Python runner.
+- The full-checkout no-argument runner retains its coverage threshold. Each new surface adds its
+  tests when its implementation exists. Provider and consumer source assertions belong to their
+  own adoption gates.
+- The floor's code-check invocation scopes Ruff, Black, and mypy to the floor source. The unqualified
+  invocation checks the whole Python package for the complete-checkout gate.
 
 #### Validation
 
-`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/test_packaging.py`:
-
-- `test_haskell_host_processes_do_not_launch_bare_literal_commands` and
-  `test_provider_surface_has_one_dispatch_and_no_definition_only_builders` apply both guards to the tree.
-- `test_literal_process_scanner_reads_multiline_calls_and_ignores_comments` covers every launch
-  spelling, multiline literals, and nested comments;
-  `test_literal_process_scanner_keeps_comment_markers_inside_strings` protects real string content.
-- `test_provider_builder_counter_requires_an_expression_use` proves exports, imports, signatures,
-  defining equations, and string mentions contribute no production use, while an expression does.
-
-The dated Python gate evidence is recorded in Sprint 1.4.
+Run the declared Python-floor gate with governed files, Python implementation, and Python
+fixtures. Prove collection and execution with the core package and worked consumer absent.
+Keep the full-checkout coverage check independent of this focused invocation.
 
 #### Remaining Work
 
-None.
+- Group the Python-floor tests under the explicit suite directory. Remove the application and
+  provider source requirements from the floor test path, keeping the Python-owned assertions.
+- Add the floor code-check target and verify that the selected files agree with the floor scope.
+- Run the declared Python commands in the Python-only checkout fixture and record the digest.
 
 ### Sprint 1.10: The CLI help renders on a cp1252 console [Done]
 
@@ -578,58 +575,7 @@ The dated clean Python code check and test results are recorded in Sprint 1.4.
 None.
 
 
-### Sprint 1.11: Packaging follows the reduced Incus surface [Done]
-
-**Status**: Done
-**Implementation**: `tests/test_packaging.py`
-**Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
-
-#### Objective
-
-Keep the packaging guard aligned with the deliberately removed Incus lifecycle vocabulary while
-retaining the production-consumer requirement for every live builder. This test edit expires the
-deferred phase evidence; it is evidence expiry under section C, not a design-error reopening.
-
-#### Deliverables
-
-- Replace presence requirements for the four globally retired Incus builders with absence assertions.
-- Assert all six retired Incus lifecycle builders are absent from that realization. Keep the shared
-  start/stop names in the live-consumer list because Lima still uses them.
-- Re-run both declared Python gate commands and remeasure the exact Evidence covers paths.
-
-#### Validation
-
-The complete static gate for the
-[host-providers-and-self-reference-lift phase](phase-15-host-providers-and-the-lift.md) found
-375 of 376 Python cases passing; the packaging guard alone still required createVMArgs after its
-deliberate removal. The two in-flight Haskell legs were explicitly interrupted and count as unfinished.
-The corrected Python gate and canonical digest are recorded below. No production Python changes.
-
-Both declared gate commands pass on 2026-11-06 UTC in hostbootstrap-linux, Ubuntu 24.04.5
-x86_64 under WSL2, UID 1000, Python 3.12.3 and Poetry 2.4.3.
-
-| Command | Start UTC | End UTC | Wall seconds | Result |
-|---|---|---|---|---|
-| `poetry run python -m hostbootstrap.check_code` | 2026-11-06T00:23:19.433187+00:00 | 2026-11-06T00:23:20.600158+00:00 | 1.166968 | ruff, black and mypy pass; exit 0 |
-| `poetry run python -m hostbootstrap.test_all` | 2026-11-06T00:23:19.433261+00:00 | 2026-11-06T00:23:25.543944+00:00 | 6.110682 | 376 cases; 100% coverage; exit 0 |
-
-Both verify the same 1175-file Windows and Linux source copies before and after. Python covers
-all 1585 statements and 460 branches. All production Python and Haskell retain baseline bytes.
-Only the packaging guard changes: four globally removed names become required absences and all
-six retired Incus builders are absent from that realization; live Lima start/stop remain required.
-
-The actual canonical `HostBootstrap.Digest.measurePathSetDigest` implementation measures
-`hostbootstrap`, `tests` and `pyproject.toml` on the same native source tree through Cabal/runghc.
-It returns `c33f06841c3edd8851d3e6fcfc0f15ac1691ee5e9e668ffb2e088cc3614e1c96` in 4.090131 wall seconds,
-exit 0, with both source copies unchanged. No digest algorithm is reimplemented. This refresh closes
-evidence expiry and preserves the production-consumer guard.
-
-#### Remaining Work
-
-None.
-
-### Sprint 1.12: Refresh evidence after the repository-wide formatter pass [Done]
+### Sprint 1.12: Measure the Python floor inputs [Done]
 
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
@@ -638,19 +584,20 @@ None.
 
 #### Objective
 
-Restore the completion evidence that the formatter skip-list edit to `hostbootstrap/cli.py` on 2026-12-03 expired,
-a path in this phase's `**Evidence covers**` set. This is evidence expiry under § C, not a design-error reopening.
+Measure the Python bootstrapper paths used by the floor gate and record the evidence digest.
 
 #### Deliverables
 
-- Rerun `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` and
-  re-record `**Gate evidence**` with the new `**Evidence covers**` digest.
+- The phase records the measured path digest with its gate result.
 
 #### Validation
 
 On 2026-12-03 `poetry run python -m hostbootstrap.check_code` passed (ruff, black, mypy over 12 source files) and
-`poetry run python -m hostbootstrap.test_all` passed 384 tests at 100% coverage. The `**Gate evidence**` row carries the
-new `**Evidence covers**` digest.
+`poetry run python -m hostbootstrap.test_all` passed 384 tests at 100% coverage. That full-checkout run and the paths it covered are dated below.
+
+Earlier full-checkout Python gate evidence, recorded before the proof was scoped to the Python floor:
+
+2026-12-03 ; native Ubuntu x86_64 gate host (Linux 7.0.0-44-generic), Python 3.12 and Poetry from the repository environment ; `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the repository root (coverage 100%) ; pass ; covers 542da48355ed8fa29dd3c8f7a41c1cdd97f377a4e2bcf2bf80e0634246b98cb5.
 
 #### Remaining Work
 
@@ -658,7 +605,7 @@ None.
 
 ## Remaining Work
 
-None.
+- Sprint 1.9 establishes the Python-only gate and records current validation evidence.
 
 ## Documentation Requirements
 

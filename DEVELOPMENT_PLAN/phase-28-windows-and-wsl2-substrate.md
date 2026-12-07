@@ -1076,7 +1076,7 @@ Confirm on native Windows that the WSL2 provider's fully indexed backend (`mkWsl
 settles its durable share and guest alias through `runExactVmShare`. The managed share settles inside
 `withProviderShareSettlement`, then `reconcileNodeGuestAlias` probes it with
 `awaitDurableShareMounted` and reconciles the alias through the single shipped ownership row (§ W).
-[Phase 17 Sprint 17.74d7](phase-17-recursive-lifecycle-command.md)
+[Worked-demo Sprint 24.1h](phase-24-worked-demo.md)
 implements this route and its demo regression case. This sprint and Sprint 28.5 close on the same
 native Windows visit.
 

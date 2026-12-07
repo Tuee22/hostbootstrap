@@ -9,8 +9,8 @@
 
 ## TL;DR
 
-- The base publisher runs the repository source gate on the host before Docker: Python checks and tests,
-  `fourmolu` and `hlint` over the Haskell roots, then the core and demo Cabal builds and tests.
+- Base publication requires Python checks and tests, core Haskell style checks, and core Cabal
+  builds and tests before Docker. The worked demo owns its source and build checks.
 - Derived images invoke the project binary's project-owned `check-code` body.
 - The style contract is committed: [`fourmolu.yaml`](../../fourmolu.yaml) and
   [`.hlint.yaml`](../../.hlint.yaml) at the repository root. The host source gate, the base image's
@@ -23,8 +23,8 @@ produces fails its build if the applicable canonical source check fails.
 
 This is one leg of a larger picture. The **host static gate** — the four legs spelled once in
 [development_plan_standards.md § JJ](../../DEVELOPMENT_PLAN/development_plan_standards.md#jj-host-portable-static-gate-and-test-harness),
-which run host-native on every supported outer host — is the other, and the two together are what
-"the gate passed" means. See [testing](testing.md#gate-kinds).
+which run host-native on every supported outer host — is the complete-checkout behavioral gate.
+An individual phase's gate names the inputs and checks it owns. See [testing](testing.md#gate-kinds).
 
 ## The committed style contract
 
@@ -34,6 +34,11 @@ tools themselves: `fourmolu` and `hlint` are installed unpinned and roll with th
 [development_plan_standards.md § FF](../../DEVELOPMENT_PLAN/development_plan_standards.md#ff-rolling-base-selection-and-native-compatibility)), so a tool
 upgrade that changes formatting or adds a default hint can still change the verdict with no repository
 change.
+
+The [Haskell core scaffolding phase](../../DEVELOPMENT_PLAN/phase-2-haskell-core-scaffolding.md)
+establishes this contract. Authors can run both tools against their phase's source from the repository
+root with compatible host installs. This check uses the committed configuration directly and can run
+before a base image or worked consumer exists.
 
 - [`fourmolu.yaml`](../../fourmolu.yaml) writes out every formatter setting, including the ones that
   agree with the tool's current defaults, so an upgrade that changes the default of a listed setting does
@@ -53,14 +58,14 @@ check sources, whether that holds.
 
 ## Where the style tools run
 
-`fourmolu` and `hlint` check sources in exactly three places. The host static gate is not one of them:
+The table lists the automated image-build checks. The host static gate is not one of them:
 its Python `check_code` leg runs `ruff`, `black`, and `mypy`, and its Cabal legs build and test. The
 publication's [compatibility smoke](base_image.md#republishing) also starts both tools, but only with
 `--version`, and reads no sources.
 
 | Where | Driven by | Sources read | Style files read |
 |---|---|---|---|
-| Repository source gate, on the maintainer's host, before any Docker build | `base build` or `base build-and-push` through `_style_gates` in [`hostbootstrap/cli.py`](../../hostbootstrap/cli.py) | Formatter covers every Cabal source root, including `provider-live`, with the named CPP exceptions below. Linter covers the libraries and apps. | Committed root files |
+| Base source preflight on the maintainer's host | `base build` or `base build-and-push` in [`hostbootstrap/cli.py`](../../hostbootstrap/cli.py) | Formatter covers every core Cabal source root, including `provider-live`, with the named CPP exceptions below. Linter covers the core libraries and app. | Committed root files |
 | Derived image build | the `RUN` step that invokes `<project> check-code` | The project's own roots. The demo checks `app` and `src` before a warning-clean build. | The [demo Dockerfile](../../demo/docker/Dockerfile) copies both files to `/workspace` and runs `check-code` from `/workspace/demo`. |
 | Base image build | the smoke `RUN` step in [`docker/basecontainer.Dockerfile`](../../docker/basecontainer.Dockerfile) | Warm-store samples `core/app` and `daemon/app` | The Dockerfile copies both files to `/opt/basecontainer/haskell-deps` before the smoke. |
 
@@ -85,16 +90,17 @@ This applies in two places:
 
 | Image | Where the check runs | Command |
 |---|---|---|
-| Base | Host preflight + Dockerfile smoke | Python checks/tests, `fourmolu` and `hlint` over the Haskell roots, and core/demo Cabal build/tests with `-Werror`, then an in-image Haskell-tool smoke |
+| Base | Host preflight + Dockerfile smoke | Python checks/tests, core `fourmolu` and `hlint`, and core Cabal build/tests with `-Werror`, then an in-image Haskell-tool smoke |
 | Derived | Dockerfile RUN step | `<project> check-code` — the inherited core verb whose body is project-defined |
 
 ## Base image
 
 The base image has two complementary checks:
 
-* **Host pre-flight.** Building a base tag runs Python checks/tests, then `fourmolu` and `hlint` over the
-  Haskell roots, then core/demo Cabal build/tests with `-Werror`, all before `docker build`; the Haskell
-  tests include governed documentation validation. A failing gate aborts with no image built or pushed.
+* **Host preflight.** Building a base tag runs Python checks/tests, core Haskell style checks, and the
+  core Cabal build and tests with `-Werror` before Docker. The Haskell tests include governed
+  documentation validation. The publication workflow supplies a separate compatibility consumer.
+  The worked-demo gate runs the demo source checks and Cabal tests.
 * **In-Dockerfile smoke.** After the warm Cabal store is built (the base bakes
   **no** `hostbootstrap` binary — see [base_image.md](base_image.md)), a single
   `RUN` step verifies that `fourmolu` and `hlint` actually start (catching install
@@ -147,9 +153,11 @@ source gate precedes the Docker build.
 
 ## Current Status
 
-The repository preflight reports style differences in current core and demo sources. The
-[base-image-and-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md) records
-the outstanding formatting work and publication evidence.
+The publisher currently includes demo style and Cabal jobs in its preflight. It also reports core
+style findings. The [base-image and warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
+owns the preflight boundary and publication evidence. Source conformance belongs to the phases that
+own the checked declarations, including the
+[worked demo](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) for its own files.
 
 ## Validation
 
@@ -157,11 +165,10 @@ the outstanding formatting work and publication evidence.
   warning overrides and module options pragmas, including suite and provider-live sources. These
   structural checks run in the host static gate; the formatter and linter retain the execution sites
   listed above.
-- `tests/test_cli.py` pins the repository source gate:
-  `test_quality_gates_run_all_python_core_and_demo_commands` (the non-style gates and their working
-  directories), `test_style_gates_enumerate_sources_and_skip_the_modules_fourmolu_cannot_read`,
-  `test_style_gates_run_before_the_cabal_legs`, and the cases asserting that a failing or unlaunchable
-  gate raises before any Docker call.
+- The publication boundary cases belong in `tests/test_cli.py`. Exercise the preflight in a fixture
+  with only Python and core sources and in one with a failing unrelated demo. Core formatting and
+  Cabal failures still stop publication before Docker in both fixtures. The worked demo exercises
+  its own Cabal and derived-image checks.
 - `demo/test/CommandsSpec.hs` case "the Direct derived build uses only the authenticated BuildKit
   channel" pins the derived Dockerfile's stage order: the style-file copies, the authenticated builder
   install, the authenticated `check-code`, then the source build and the final materialization.

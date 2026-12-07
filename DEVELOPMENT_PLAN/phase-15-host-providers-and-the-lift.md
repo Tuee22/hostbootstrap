@@ -1,6 +1,6 @@
 # Phase 15 — Host providers and the self-reference lift
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 8 (ensure reconcilers), Phase 12 (step algebra and plan-owned resource
 projections), Phase 13 (authenticated handoff and the frame-child entry), Phase 14 (the four ownership
 clauses and host-local reservations)
@@ -48,6 +48,14 @@ Colima drivers belong to the
 [cluster-lifecycle, budgets, and cordoning phase](phase-16-cluster-lifecycle-and-cordoning.md), and the
 guest alias driver to the [worked-demo phase](phase-24-worked-demo.md), because replacing it needs the
 project binary established inside the guest and § N forbids copying one in.
+
+The [worked demo](phase-24-worked-demo.md) owns the consumer adoption of this phase’s provider readiness and platform capabilities.
+This phase’s gate exercises the reusable contracts in core.
+
+The provider owns its native transaction over an exact retained generation. The
+[recovery phase](phase-18-recovery-and-migration.md) owns interpreting a recovery journal and
+authorizing the call. The provider-live gate exercises the provider transaction through its own
+fixture and declared Incus host.
 
 ## Sprints
 
@@ -723,11 +731,7 @@ None.
 ### Sprint 15.11: Prepared provider readiness [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/ProviderReconcileSpec.hs`,
-`core/hostbootstrap-core/test/ProviderBackendSpec.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`, `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`, `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/readiness.md`
 
@@ -1719,7 +1723,7 @@ every vmName-dot entry, including share records and their staging.
 The ProviderSpec source guard rejects raw lifecycle planners, opaque provider-authority constructor
 imports, an independent guest executor, and any Direct delete path after prepared stop refusal.
 Compile the component with `cabal build all --enable-tests` on Windows and Linux; the package's
-common warnings hold -Werror. Run the source guards and all four host-static commands.
+common warnings hold -Werror. Run the source guards and the phase’s applicable static checks (§ G).
 
 The full confirmed command below passed on the native Linux/x86_64 KVM/Incus gate host and is
 recorded in the phase-level baseline acceptance. An unrequested Unsupported result establishes no
@@ -1949,7 +1953,7 @@ guest answers one.
 
 The authority producer rejects empty, relative, NUL and surrogate-escape paths. Hand-built transaction wires with an empty or relative authority refuse as OwnershipMalformed. Native absolute Windows and POSIX examples remain codec values, while an authority in the wrong receiving-host grammar refuses before store creation. OwnershipShippedSpec exercises an empty-context native transaction against the real kernel. A registered compile-fail fixture rejects a raw FilePath as authority, and the export inventory holds the constructor boundary.
 
-Closure uses all four host-static commands of § JJ, with the named cases in the unfiltered core suite.
+Closure uses the phase’s applicable static checks (§ G), with the named cases in the unfiltered core suite.
 
 The authority-path implementation and adoption are in place on 2026-11-05. ShippedOwnership
 has a private positional constructor and descriptive functions; the alias spec retains admitted
@@ -2026,7 +2030,7 @@ Give the object target its own opaque path role, distinct from the authority tha
 OwnershipShippedSpec covers empty, relative, NUL and surrogate target inputs and malformed target wires, plus the retained codec round-trips and real empty-context transactions. - a compile-fail fixture under `test/compile-fail/` registered in `CompileFailSpec` that passes a target path
   where the authority root is expected and is rejected;
 
-Closure uses all four host-static commands of § JJ, with the named cases in the unfiltered core suite.
+Closure uses the phase’s applicable static checks (§ G), with the named cases in the unfiltered core suite.
 
 The object-target role and its retained clients are implemented on 2026-11-05. The authority
 and object-target producers share one scalar/NUL/absolute-path admission function, and the receiver
@@ -2082,14 +2086,7 @@ None.
 ### Sprint 15.25b: The shipped symbolic-link target path [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/test/OwnershipShippedSpec.hs`,
-`core/hostbootstrap-core/test/ProviderAliasSpec.hs`,
-`core/hostbootstrap-core/test/ProviderBackendSpec.hs`,
-`core/hostbootstrap-core/test/CompileFailSpec.hs`,
-`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs`, `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`, `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`, `core/hostbootstrap-core/test/ProviderAliasSpec.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
 
@@ -2107,7 +2104,7 @@ Keep a symbolic link's target distinct from both the object being owned and the 
 
 OwnershipShippedSpec applies all six acts to real codec values and refuses empty/relative link-target wires and surrogate producer inputs. Registered compile-fail fixtures reject authority/object/link-target transposition. ProviderAliasSpec and ProviderBackendSpec keep their real-kernel symbolic-link cases, including the Windows Unsupported row.
 
-Closure uses all four host-static commands of § JJ, with the named cases in the unfiltered core suite.
+Closure uses the phase’s applicable static checks (§ G), with the named cases in the unfiltered core suite.
 
 The symbolic-link target role and retained clients are implemented on 2026-11-05. Its producer
 uses the shared scalar/NUL/absolute-path admission, and both link acts check their receiving-host
@@ -2214,7 +2211,7 @@ Preserve whether a transaction failed to cross, returned an undecodable outcome,
   `decodeShippedOutcome` and asserts `ShippedRefused (OwnershipMalformed _)`. Its existing
   cluster-exposure protocol refusal case stays unchanged;
 
-The pure classifier distinguishes an undecodable answer from a frame refusal. Closure uses all four host-static commands of § JJ, with the named cases in the unfiltered core suite.
+The pure classifier distinguishes an undecodable answer from a frame refusal. Closure uses the phase’s applicable static checks (§ G), with the named cases in the unfiltered core suite.
 
 The closed ShippedFailure sum, pure classifyShippedOutcome and both alias mappings are implemented
 on 2026-11-05. The transport module continues to carry opaque bytes without an ownership dependency.
@@ -2366,7 +2363,7 @@ These runs exit 0/empty stderr and preserve all 1164 source/build/document files
 | Linux focused: 556 cases | 2026-11-05T06:05:44.335800+00:00 | 2026-11-05T06:06:15.881168+00:00 | 31.545363 |
 | Windows focused: 556 cases | 2026-11-05T06:05:26.898472+00:00 | 2026-11-05T06:06:43.506350+00:00 | 76.607876 |
 
-Closure uses all four host-static commands of § JJ, with the named cases in the unfiltered core suite.
+Closure uses the phase’s applicable static checks (§ G), with the named cases in the unfiltered core suite.
 
 The complete host-static gate passes on 2026-11-05 in the dedicated hostbootstrap-linux
 WSL2 distribution, Ubuntu 24.04.5 x86_64, as hostbootstrap (UID 1000), with
@@ -2449,7 +2446,7 @@ Each run exits 0 and verifies all 1164 source/build/document files before and af
 The builds and focused runs have empty stderr, except for the demo's expected
 negative-fixture diagnostics. The complete host-static gate is recorded below.
 
-Closure uses all four host-static commands of § JJ, with the named cases in the unfiltered core suite.
+Closure uses the phase’s applicable static checks (§ G), with the named cases in the unfiltered core suite.
 
 The complete host-static gate passes on 2026-11-05 in the dedicated hostbootstrap-linux
 WSL2 distribution, Ubuntu 24.04.5 x86_64, as hostbootstrap (UID 1000), with
@@ -2529,7 +2526,7 @@ before and after.
 The builds and focused runs have empty stderr, except for the demo's expected
 negative-fixture diagnostics. The complete host-static gate is recorded below.
 
-Closure uses all four host-static commands of § JJ, with the named cases in the unfiltered core suite.
+Closure uses the phase’s applicable static checks (§ G), with the named cases in the unfiltered core suite.
 
 The complete host-static gate passes on 2026-11-05 in the dedicated hostbootstrap-linux
 WSL2 distribution, Ubuntu 24.04.5 x86_64, as hostbootstrap (UID 1000), with
@@ -2613,7 +2610,7 @@ before and after.
 The builds and focused runs have empty stderr, except for the demo's expected
 negative-fixture diagnostics. The complete host-static gate is recorded below.
 
-Closure uses all four host-static commands of § JJ, with the named cases in the unfiltered core suite.
+Closure uses the phase’s applicable static checks (§ G), with the named cases in the unfiltered core suite.
 
 The complete host-static gate passes on 2026-11-05 in the dedicated hostbootstrap-linux
 WSL2 distribution, Ubuntu 24.04.5 x86_64, as hostbootstrap (UID 1000), with
@@ -2729,7 +2726,7 @@ before and after.
 The builds and focused runs have empty stderr, except for the demo's expected
 negative-fixture diagnostics. The complete host-static gate is recorded below.
 
-Closure uses all four host-static commands of § JJ, with the named cases in the unfiltered core suite.
+Closure uses the phase’s applicable static checks (§ G), with the named cases in the unfiltered core suite.
 
 The first complete demo command on 2026-11-05 exits 1 at 07:21:24.884364 UTC
 after 447.387797 wall seconds: its 167 demo cases pass, while 94 of 4357 core cases
@@ -2931,7 +2928,7 @@ all 1165 source/build/document files before and after.
 The builds, constructor case and focused runs have empty stderr, except for the demo's
 expected negative-fixture diagnostics. The complete host-static gate is recorded below.
 
-Closure uses all four host-static commands of § JJ, including the named cases and
+Closure uses the phase’s applicable static checks (§ G), including the named cases and
 the public compile-fail boundary in the unfiltered core suite.
 
 The complete host-static gate passes on 2026-11-05 in the dedicated hostbootstrap-linux
@@ -3043,7 +3040,7 @@ all 1165 source/build/document files before and after.
 
 The complete host-static gate is recorded below.
 
-Closure uses all four host-static commands of § JJ, with the named cases in the
+Closure uses the phase’s applicable static checks (§ G), with the named cases in the
 unfiltered core suite.
 
 The complete host-static gate passes on 2026-11-05 in the dedicated hostbootstrap-linux
@@ -3190,7 +3187,7 @@ versions in the dedicated hostbootstrap-linux WSL2 distribution.
 | Linux focused resumption and documentation | 2026-11-05T08:34:53.005260+00:00 | 2026-11-05T08:34:59.027772+00:00 | 6.022515 | 33 cases pass; exit 0 |
 | Windows focused resumption and documentation | 2026-11-05T08:34:28.686721+00:00 | 2026-11-05T08:34:36.336188+00:00 | 7.649465 | 33 cases pass; exit 0 |
 
-Closure uses all four host-static commands of § JJ, including the named resumption
+Closure uses the phase’s applicable static checks (§ G), including the named resumption
 cases in the unfiltered core suite.
 
 The complete host-static gate passes on 2026-11-05 in the dedicated hostbootstrap-linux
@@ -4698,7 +4695,7 @@ Real-kernel/store cases with compiled CLI clients cover fresh, retained, foreign
 instances, launch failure, missing or changed claims, interrupted origin/binding windows,
 parent replacement and dependent-use refusal. Native registration remains a real Windows subject;
 no fixture prints an authoritative GUID or plants a WSL registration. Pure recovery cases hold the
-shared standing vocabulary. Run the focused selections and all four host-static commands.
+shared standing vocabulary. Run the focused selections and the phase’s applicable static checks (§ G).
 Split the implementation further before exceeding the production module or line budget.
 
 The driver, compiled Lima fixture and 22 transaction cases are implemented. On 2026-11-05, plain
@@ -4767,7 +4764,7 @@ Compiled-client backend cases cover fresh/retained/foreign ownership, failed lau
 start counts, bounded timeout, share source/target mismatch, report refusals and same-name or parent
 replacement. Exact command histories prove pre-launch refusal. Forward stop/delete assert their
 structured Unsupported results. Adapt earlier report fixtures to valid owned setup without weakening
-native identity admission. Run focused Linux and Windows selections and all four host-static commands.
+native identity admission. Run focused Linux and Windows selections and the phase’s applicable static checks (§ G).
 
 Implemented on 2026-11-05. Backend provisioning, readiness, share probes,
 bound guest work and the fixed daemon probe now enter the recorded guest-VM transaction.
@@ -5057,7 +5054,7 @@ declared/observed quantities and the remedy. Every pair asserts no second launch
 unchanged origin bytes. Cases also retain claim/identity replacement and malformed-report refusals.
 The stand-in supplies raw protocol values; native Incus behavior is confirmed by Sprint 15.50.
 
-Closure requires all four host-static commands: cabal test all from core and demo, and the Poetry
+Closure requires the phase’s applicable static checks (§ G): cabal test all from core and demo, and the Poetry
 check_code and test_all modules from the repository root.
 
 Implemented on 2026-11-05. Report carries ordinary native-budget versus recorded-WSL-cap
@@ -5150,7 +5147,7 @@ ProviderReportSpec covers native numeric fields, malformed/missing limits and eq
 quantities. ProviderBackendSpec exercises the owned Lima equal/changed pair through the actual
 GuestVm transaction and prepared backend, asserting exact typed conflicts, no second create/start
 and unchanged origin bytes. Retain the native Windows Unsupported row in the same named cases.
-Run all four host-static commands before closing.
+Run the phase’s applicable static checks (§ G) before closing.
 
 Implemented on 2026-11-05. The native report admits bounded integral cpus/memory/disk
 fields into the canonical budget; creation config supplies no missing field. GuestVm re-enters the
@@ -5246,7 +5243,7 @@ ProviderBackendSpec retains real native unsupported rows and confirms cap public
 failed/no-registration install cases on Windows. Sprint 28.8 owns integration of the live case into
 Windows acceptance, and Sprint 28.5 owns the live owned-distro equal/changed
 provision pair, no-reinstallation/mutation assertion, and original VHD-cap confirmation.
-Run all four host-static commands before closing.
+Run the phase’s applicable static checks (§ G) before closing.
 
 Implemented on 2026-11-05. WslDisk stores an owner-bound, fixed-version, bounded binary cap through
 the real protected entry and existing little-endian decoder. GuestVm validates whole-GiB WSL sizing
@@ -5682,7 +5679,7 @@ x86_64 under WSL2, UID 1000, GHC 9.12.4, Cabal 3.16.1.0 and Poetry 2.4.3.
 All four commands verify both 1175-file source copies before and after. The three production modules
 change by 290 non-empty lines: Backend 211, Reconcile 50 and Report 29. The other 197 production
 modules and all 708 compile-fail fixtures retain baseline bytes. Changed files retain LF endings.
-Sprint 1.11 records the packaging guard and its refreshed deferred evidence before this complete run.
+The dated aggregate Python run also exercised the packaging guard over provider builder ownership.
 Sprint 15.49 owns nonce retention across exact service registration; Sprint 15.50 owns the final
 confirmed Linux/KVM/Incus run.
 
@@ -7134,9 +7131,66 @@ cases in 2,160.61 seconds. The ordinary provider-live driver also completed.
 
 None.
 
+### Sprint 15.66: The provider owns an exact retained-generation transaction [Active]
+
+**Status**: Active
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
+`core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/provider-live`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/incus.md`
+
+#### Objective
+
+Offer a provider-owned stop and conditional release for the exact retained generation. The
+provider admission and native transaction share the same owned object and held entry.
+
+#### Deliverables
+
+- The lower operation consumes the checked provider identity and retained generation. It checks the
+  actual claim under the held provider entry and preserves identity-conditional release.
+- The provider API works with its own checked values and fixtures. The recovery interpreter builds
+  its request through that interface after verifying its own journal and wire.
+
+#### Validation
+
+Core provider tests exercise exact-generation stop, foreign-claim refusal, and identity-conditional
+release on the provider boundary. Prove the provider test subject can build and run from the provider
+prefix and run the core static leg.
+
+#### Remaining Work
+
+- Define the retained-generation operation at the provider boundary and test it with provider-owned
+  fixtures.
+
+### Sprint 15.67: Confirm the retained-generation provider transaction live [Planned]
+
+**Status**: Planned
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/incus.md`
+
+#### Objective
+
+Prove the provider transaction using the provider's own live fixture on the native Incus host.
+
+#### Deliverables
+
+- Record the live stop and conditional release outcome, gate host, and covered-source digest.
+
+#### Validation
+
+Run both legs of the declared gate. The live Incus suite exercises the transaction on native
+Linux/x86_64 with KVM. The provider fixture supplies the retained-generation input.
+
+#### Remaining Work
+
+- Run the static and live Incus legs and record the current evidence digest.
+
 ## Remaining Work
 
-None.
+- Sprint 15.66 proves the retained-generation provider operation in core.
+- Sprint 15.67 reruns both legs of the declared provider gate.
 
 ## Documentation Requirements
 
