@@ -619,22 +619,25 @@ rootReverseBrokerLink broker scope admits admitsRecovery retainOffer serveRooted
 rootRecoveredFrameBrokerLinkKernel ::
     RootBroker scope brokerGeneration verb ->
     HandoffScope scope ->
-    HandoffBindingInput -> Recovery.RecoveryChildPackage ->
+    HandoffBindingInput ->
+    Recovery.RecoveryChildPackage ->
     (HandoffOffer scope brokerGeneration -> IO (Either Text ())) ->
     RootedLifecycleService ->
     IO (Either RelayError (BrokerLink scope brokerGeneration))
 rootRecoveredFrameBrokerLinkKernel broker scope exact package =
     rootReverseBrokerLink broker scope admitOpen admitRecovery
   where
-    admitOpen input = pure $
-        if requestedPayloadKind exact `elem` [RecoveredFrameAdapterWire, ProductionMigrationFrameWire] && renderHandoffBindingInput input == renderHandoffBindingInput exact
-            then Right ()
-            else Left "the recovery broker admits only its prepared resource batch"
-    admitRecovery input = pure $
-        if (requestedRecoveryPlanDigest input, requestedRecoveryParentFrame input, requestedRecoveryChildFrame input)
-            == (requestedPlanRevision exact, requestedParentFrame exact, requestedChildFrame exact)
-            then Recovery.withRecoveryChildPackageKernel package (\_ descriptor -> Right descriptor)
-            else Left "the recovered batch signing request names another frame or plan"
+    admitOpen input =
+        pure $
+            if requestedPayloadKind exact `elem` [RecoveredFrameAdapterWire, ProductionMigrationFrameWire] && renderHandoffBindingInput input == renderHandoffBindingInput exact
+                then Right ()
+                else Left "the recovery broker admits only its prepared resource batch"
+    admitRecovery input =
+        pure $
+            if (requestedRecoveryPlanDigest input, requestedRecoveryParentFrame input, requestedRecoveryChildFrame input)
+                == (requestedPlanRevision exact, requestedParentFrame exact, requestedChildFrame exact)
+                then Recovery.withRecoveryChildPackageKernel package (\_ descriptor -> Right descriptor)
+                else Left "the recovered batch signing request names another frame or plan"
 
 -- | Root link scoped to the prepared failed-Up reverse descent.
 rootFailedUpReverseBrokerLink ::
@@ -3555,11 +3558,17 @@ splitPair raw = do
 
 -- | Send one already prepared configless batch over the existing reverse channel.
 offerRecoveredFrameBatchKernel ::
-    BrokerLink scope brokerGeneration -> HandoffChannel -> Word64 ->
-    HandoffBindingInput -> Recovery.RecoveryChildPackage ->
-    ( HandoffOffer scope brokerGeneration -> ByteString ->
-      (ByteString -> ByteString -> IO (Either Text ())) -> IO (Either Text ())
-    ) -> IO (Either RelayError ())
+    BrokerLink scope brokerGeneration ->
+    HandoffChannel ->
+    Word64 ->
+    HandoffBindingInput ->
+    Recovery.RecoveryChildPackage ->
+    ( HandoffOffer scope brokerGeneration ->
+      ByteString ->
+      (ByteString -> ByteString -> IO (Either Text ())) ->
+      IO (Either Text ())
+    ) ->
+    IO (Either RelayError ())
 offerRecoveredFrameBatchKernel _ _ 0 _ _ _ = pure (Left (RelayProtocolFailure ProtocolZeroRequestId))
 offerRecoveredFrameBatchKernel link channel request input package terminal =
     case admission of

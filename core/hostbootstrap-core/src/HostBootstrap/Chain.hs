@@ -196,7 +196,7 @@ identical at this boundary: none has yet been admitted for unwind settlement.
 -}
 runChainFromFrameWithDescentFailure ::
     forall scope specDigest planId configId cfg frame brokerGeneration.
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     HostConfig ->
     SelfRef ->
     ProtectedStore ->
@@ -226,7 +226,7 @@ runChainFromFrameWithDescentFailure cfg _self store plan authority cursor runDes
 
 runChainFromFrameWithDescentObserved ::
     forall scope specDigest planId configId cfg frame brokerGeneration.
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     HostConfig ->
     ProtectedStore ->
     ProjectPlan scope specDigest planId configId cfg ->

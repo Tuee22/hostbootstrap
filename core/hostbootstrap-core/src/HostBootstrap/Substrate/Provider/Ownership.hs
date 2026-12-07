@@ -828,8 +828,9 @@ deleteRetainedOwnedInstance cfg session key owned = do
                         identity
                         (removeInstance cfg session key owned identity)
 
--- | Recovery names the origin claim of one exact abandoned generation. Read
--- it under the entry that will hold the conditional stop and removal.
+{- | Recovery names the origin claim of one exact abandoned generation. Read
+it under the entry that will hold the conditional stop and removal.
+-}
 deleteRecoveredOwnedInstance ::
     HostConfig ->
     ProtectedSession session ->
@@ -844,8 +845,11 @@ deleteRecoveredOwnedInstance cfg session key owned = do
         Right (Just record) -> case originRecordKind record of
             ReportedObject claim
                 | claim == ownedInstanceClaim owned -> deleteRetainedOwnedInstance cfg session key owned
-                | otherwise -> pure $ Left $ ProviderOwnershipStanding $
-                    InstanceUnderAnotherClaim (ownerClaimText (ownedInstanceClaim owned)) (ownerClaimText claim)
+                | otherwise ->
+                    pure $
+                        Left $
+                            ProviderOwnershipStanding $
+                                InstanceUnderAnotherClaim (ownerClaimText (ownedInstanceClaim owned)) (ownerClaimText claim)
             _ -> pure (Left (ProviderOwnershipClause (OwnershipMalformed "the recovered provider record describes a kernel object")))
 
 -- | Bind the interrupted launch before the retained release stops and removes it.

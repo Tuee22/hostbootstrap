@@ -332,9 +332,13 @@ withPreparedReverseLifecycleChildProcess config link request targetBinary descen
 
 -- | Complete only the report already published by the recovered frame service.
 withRecoveredFrameBatchChildProcessKernel ::
-    HostConfig -> BrokerLink scope brokerGeneration ->
+    HostConfig ->
+    BrokerLink scope brokerGeneration ->
     LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
-    Word64 -> HandoffBindingInput -> RecoveryChildPackage -> IO (Maybe ByteString) ->
+    Word64 ->
+    HandoffBindingInput ->
+    RecoveryChildPackage ->
+    IO (Maybe ByteString) ->
     IO (Either Text ())
 withRecoveredFrameBatchChildProcessKernel config link route request input package readConfirmedReport =
     withLifecycleChild config route $ \channel ->

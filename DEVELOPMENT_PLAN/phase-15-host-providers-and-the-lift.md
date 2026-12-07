@@ -14,12 +14,14 @@ and
 Incus — the suite is built by the ordinary gate on every host and decides at runtime whether its
 subject is present
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-06 ; x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and dedicated
+**Gate evidence**: 2026-12-07 ; x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and dedicated
 x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0, and QEMU 8.2.2,
-both with GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/`
+both with GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct
+--test-log=/dev/null --test-machine-log=/dev/null --test-option=--hide-successes` from `core/`
 on the desktop and `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all
---test-show-details=direct` from `core/` in the CPU guest ; pass ; covers
-ce693415c8bc2f2212b43d4ec674cb6b623140d42db46ced5254159be4d4a87f
+--test-show-details=direct --test-log=/dev/null --test-machine-log=/dev/null --test-option=--hide-successes`
+from `core/` in the CPU guest ; pass ; covers
+3990f91e8a3a7472517e4186a640c5976e9139de1dc231c9813a6aea59ace3f6
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Incus.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider`
@@ -7129,6 +7131,39 @@ path 111 bytes, above the 108-byte platform limit. The corresponding coverage ch
 A focused rerun of the socket case passed in 0.11 seconds with a short temporary directory.
 The desktop rerun with a short temporary directory under `/dev/shm` passed all 5,924 core
 cases in 2,160.61 seconds. The ordinary provider-live driver also completed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 15.66: Refresh provider evidence after the Haskell style pass [Done]
+
+**Status**: Done
+**Implementation**: none. This sprint reruns the declared gate.
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Refresh this phase’s deferred gate evidence after Sprint 23.6 changed bytes within its covered source.
+
+#### Deliverables
+
+- Run the complete core suite and the opt-in Incus and Direct provider confirmation on native Linux/x86_64 with KVM and Incus.
+- Measure the covered paths and record the gate evidence.
+
+#### Validation
+
+The desktop and dedicated Linux CPU guest measured the same digest over the 18 covered files,
+`3990f91e8a3a7472517e4186a640c5976e9139de1dc231c9813a6aea59ace3f6`. On 2026-12-07 UTC,
+`HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct`
+completed on the dedicated x86_64 Ubuntu 24.04.5 guest with all 5,965 core tests passing in
+1,094.66 seconds and the provider-live suite passing. It exercised Incus lifecycle, share, alias,
+restart, and delete, plus the Direct admission and refusal path. The fixture instance and temporary
+root were absent afterward. All 1,154 tracked non-Markdown paths matched the desktop checkout.
+The desktop `cabal test all` passed all 5,965 core tests in 1,880.02 seconds and the live driver
+returned its declared no-request result. Both legs used GHC 9.12.4, Cabal 3.16.1.0, `C.UTF-8`, and
+a short temporary directory under `/dev/shm`.
 
 #### Remaining Work
 

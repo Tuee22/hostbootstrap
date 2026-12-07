@@ -34,7 +34,6 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified Dhall
-import HostBootstrap.Registry (RegistryAuth)
 import HostBootstrap.Activation (activationErrorMessage, activationGrantSignature, activationManifestFromWire)
 import HostBootstrap.Authority (
     InstalledProjectIdentity,
@@ -154,6 +153,7 @@ import HostBootstrap.Lifecycle.FrameExecutor (
     withOpenedReverseFrameExecutorKernel,
     withVerifiedFramePreparedGatesKernel,
  )
+import HostBootstrap.Lifecycle.FrameRole (ChildFrameId (ChildFrameId))
 import HostBootstrap.Lifecycle.Plan (PlannedStep, plannedStepStepKernel)
 import qualified HostBootstrap.Lifecycle.Plan as LifecyclePlan
 import HostBootstrap.Lifecycle.Prepared.Internal (
@@ -196,10 +196,10 @@ import HostBootstrap.ProjectPlan.Construct (
     withHarnessFinalizedProjectSpec,
  )
 import HostBootstrap.ProjectPlan.Frame (CurrentFrame, withCurrentFrame)
-import HostBootstrap.Lifecycle.FrameRole (ChildFrameId (ChildFrameId))
 import HostBootstrap.ProjectPlan.Projection.Internal (withImmediateTargetAtKernel)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot, withCanonicalProjectRoot)
 import HostBootstrap.Reconcile (stepExecutionFor)
+import HostBootstrap.Registry (RegistryAuth)
 import HostBootstrap.Step (
     RecoveryObservation (RecoveryEffectAbsent, RecoveryEffectForeign, RecoveryEffectPresent, RecoveryInconclusive),
     Step,
@@ -990,32 +990,33 @@ drive credential key runtime link host finalized config plan current carrier pla
 
     runNested body =
         case drop descended childFrames of
-            nextChild : _ | TextEncoding.decodeUtf8' body == Right nextChild ->
-                withImmediateTargetAtKernel
-                    (Just (ChildFrameId nextChild))
-                    finalized
-                    plan
-                    current
-                    (cfgContext (validatedConfigValue config))
-                    ( \_targetPlan _binding _targetCurrent _childContext _parent _child _raw route payload _configDigest _payloadDigest input ->
-                        withNestedForwardLifecycleProcessRouteKernel
-                            runtime
-                            route
-                            input
-                            ProjectUp
-                            (targetBinary route)
-                            credential
-                            ( \processRoute ->
-                                withCarriedProviderDependencyFromCarrierKernel
-                                    host
-                                    link
-                                    processRoute
-                                    1
-                                    input
-                                    payload
-                                    carrier
-                            )
-                    )
+            nextChild : _
+                | TextEncoding.decodeUtf8' body == Right nextChild ->
+                    withImmediateTargetAtKernel
+                        (Just (ChildFrameId nextChild))
+                        finalized
+                        plan
+                        current
+                        (cfgContext (validatedConfigValue config))
+                        ( \_targetPlan _binding _targetCurrent _childContext _parent _child _raw route payload _configDigest _payloadDigest input ->
+                            withNestedForwardLifecycleProcessRouteKernel
+                                runtime
+                                route
+                                input
+                                ProjectUp
+                                (targetBinary route)
+                                credential
+                                ( \processRoute ->
+                                    withCarriedProviderDependencyFromCarrierKernel
+                                        host
+                                        link
+                                        processRoute
+                                        1
+                                        input
+                                        payload
+                                        carrier
+                                )
+                        )
             _ -> pure (Left "forward child: Descend names another admitted child frame")
 
     targetBinary :: LiftContext -> Text

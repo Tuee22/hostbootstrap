@@ -6,10 +6,14 @@ import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (finally)
 import Control.Monad (void, when)
+import qualified Data.ByteString as BS
+import Data.ByteString.Builder (toLazyByteString, word64BE)
+import qualified Data.ByteString.Lazy as LBS
 import Data.Either (isLeft)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Maybe (isJust)
 import qualified Data.Text as T
+import GHC.Float (castDoubleToWord64)
 import HostBootstrap.HostConfig (buildHostConfig, resolveMaybe)
 import HostBootstrap.HostTool (HostTool (Clangxx, MsvcCl, Nvcc, Swiftc, Xcrun))
 import HostBootstrap.Substrate (Arch (..), Substrate (..), SubstrateName (..), detect)
@@ -44,10 +48,6 @@ import HostBootstrapDemo.Web.Api (
     AcceleratorAddRequest (..),
     AcceleratorAddResult (..),
  )
-import Data.ByteString.Builder (toLazyByteString, word64BE)
-import qualified Data.ByteString as BS
-import qualified Data.ByteString.Lazy as LBS
-import GHC.Float (castDoubleToWord64)
 import System.Directory (doesFileExist, getTemporaryDirectory, removeFile, removePathForcibly)
 import System.IO (hClose, openTempFile)
 import System.Timeout (timeout)
@@ -440,6 +440,7 @@ realWorkerCases =
 {- | The compiler(s) each lane's worker build resolves; the smoke runs only when all
 of them are present on the host (so it is a skip on a toolchain-less host).
 -}
+
 {- | A named, visible outcome for a lane the host cannot build, never a silent pass: the
 case states which lane and toolchain were unsupported. It does not fail, because a host
 without the lane's compiler (this suite also runs on hosts with none) is an unmet

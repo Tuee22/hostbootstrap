@@ -5,6 +5,7 @@ module ClusterWorkloadSpec (tests) where
 
 import qualified ClusterReconcileSpec
 import qualified Data.ByteString.Char8 as ByteString
+import Data.List (isPrefixOf)
 import qualified Data.Text as Text
 import qualified FakeCluster
 import HostBootstrap.Cluster.Backend (
@@ -33,7 +34,6 @@ import HostBootstrap.Reconcile (
     ReconcileResult,
     withReconcileResult,
  )
-import Data.List (isPrefixOf)
 import PrepareFixture (describedGateFor)
 import System.Directory (listDirectory)
 import Test.Tasty (TestTree, testGroup)

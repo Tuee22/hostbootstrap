@@ -192,7 +192,8 @@ kindCommand = hostCommand Kind
 -- | Enumerate the runtime containers carrying the requested Kind cluster label.
 listClusterNodeNamesCommand :: String -> HostCommand
 listClusterNodeNamesCommand cluster =
-    hostCommand Docker
+    hostCommand
+        Docker
         ["container", "ls", "--all", "--filter", "label=io.x-k8s.kind.cluster=" <> cluster, "--format", "{{.Names}}"]
 
 -- | Remove the exact node container and its anonymous volumes.

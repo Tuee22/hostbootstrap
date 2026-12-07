@@ -2013,10 +2013,23 @@ tests =
                                         (PreparedCodec.GateFence 1)
                                         (PreparedCodec.GateAttempt 1)
                                         (PreparedCodec.GateJournalVersion 1)
-                                bundle generation = ByteString.concat (map frameWire
-                                    ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 digest,
-                                     "host", TextEncoding.encodeUtf8 operation, generation, TextEncoding.encodeUtf8 operation,
-                                     "1", "running", "fixture", "owned"])
+                                bundle generation =
+                                    ByteString.concat
+                                        ( map
+                                            frameWire
+                                            [ "hostbootstrap/resource-record-bundle"
+                                            , "1"
+                                            , TextEncoding.encodeUtf8 digest
+                                            , "host"
+                                            , TextEncoding.encodeUtf8 operation
+                                            , generation
+                                            , TextEncoding.encodeUtf8 operation
+                                            , "1"
+                                            , "running"
+                                            , "fixture"
+                                            , "owned"
+                                            ]
+                                        )
                                 remove = ProviderBackend.runRecoveredProviderDelete host snapshot "host" gate
                             nativeStore <- expectRight =<< openProtectedStore state
                             nativeKey <- expectRight (ProviderOwnership.ownedInstanceRecordKey owned)
@@ -5238,7 +5251,7 @@ sourceBoundaryTests =
                     , "System.Process"
                     ]
                 sha256Text projectionBytes
-                    @?= "2bae9034f720042ec3e3f8af8b36c99f536d30a4641914054e8d4487ab34ef6a"
+                    @?= "fca5c066189f79d9be97f592bf160248d009d4d431e43567db67057b5b5e0c2d"
                 assertBool
                     "the immediate-target projection crossed the 400-line split boundary"
                     (significantHaskellLineCount projectionSource < 400)
@@ -5587,9 +5600,9 @@ sourceBoundaryTests =
                 importers "HostBootstrap.Lifecycle.RootedPlan.Internal"
                     @?= ["HostBootstrap.Lifecycle.Recovery", "HostBootstrap.Lifecycle.RootedPlan", "HostBootstrap.Lifecycle.RootedPlan.Testing"]
                 sha256Text representationBytes
-                    @?= "6b8e30fef4c2aff1ae9fcf6f430b31fcc7d0e78d4f4145b556d85c4865e533ee"
+                    @?= "752722cd76ae282ade523e19155fab8ea8eebd2927799e542f59a0004b199aaf"
                 sha256Text catalogBytes
-                    @?= "6597780ad0607fb46d0a26c7440a0dd7926b0a24920b78f46cfbc288698166b5"
+                    @?= "bf69eb623545e810d4118050bafdc002120e350477b23677662e4595a9450d0e"
                 assertBool
                     "the recursive catalog owner crossed the hard 400-line split boundary"
                     (catalogSignificant < 400)
@@ -5702,9 +5715,18 @@ sourceBoundaryTests =
                         , "readMigrationChildReleaseCheckpointKernel"
                         , "preflightLegacyRootedReleaseCheckpointKernel"
                         , "preflightLegacyRootedRetryCatalogKernel"
-                        , "RecoveredResourceExecutor", "(", "..", ")"
-                        , "RecoveredForestDriveKernel", "(", "RecoveredForestDriveKernel", ")"
-                        , "RecoveredRunContext", "(", "..", ")"
+                        , "RecoveredResourceExecutor"
+                        , "("
+                        , ".."
+                        , ")"
+                        , "RecoveredForestDriveKernel"
+                        , "("
+                        , "RecoveredForestDriveKernel"
+                        , ")"
+                        , "RecoveredRunContext"
+                        , "("
+                        , ".."
+                        , ")"
                         , "RecoveredResourceRequest"
                         , "recoveredFrameTargetName"
                         , "recoveredRequestAdapter"
@@ -5810,7 +5832,7 @@ sourceBoundaryTests =
                     "AttachedRootedFrameSession :: OpenedFrameFields verb -> ByteString -> Text -> RecordVersion -> ByteString -> RootedFrameSession"
                     rooted
                 sha256Text rootedBytes
-                    @?= "263db9bbaee489cb28e232a5b79afea1bc179f6825286d50efd2a3b78fe9bee2"
+                    @?= "fe9972a5d06e7155d8ea2d5993dd828764342994cea243e89955b14766c32c91"
                 let rootedImports =
                         [ if name == "qualified" then qualifiedName else name
                         | line <- lines rootedSource
@@ -6927,16 +6949,16 @@ sourceBoundaryTests =
                             , SourceGuard.importsModule moduleName source
                             ]
                 filter (/= ",") routeExports
-                    @?= [ "LifecycleProcessRoute" ]
+                    @?= ["LifecycleProcessRoute"]
                         <> SourceGuard.haskellTokens "RegistryProcessDelivery (..)"
                         <> [ "withForwardLifecycleProcessRouteKernel"
-                        , "withNestedForwardLifecycleProcessRouteKernel"
-                        , "withRecoveryLifecycleProcessRouteForKernel"
-                        , "withRecoveredFrameLifecycleProcessRouteKernel"
-                        , "withRecoveredProductionFrameLifecycleProcessRouteKernel"
-                        , "withLifecycleProcessRouteLaunchKernel"
-                        , "withLifecycleChildOpeningKernel"
-                        ]
+                           , "withNestedForwardLifecycleProcessRouteKernel"
+                           , "withRecoveryLifecycleProcessRouteForKernel"
+                           , "withRecoveredFrameLifecycleProcessRouteKernel"
+                           , "withRecoveredProductionFrameLifecycleProcessRouteKernel"
+                           , "withLifecycleProcessRouteLaunchKernel"
+                           , "withLifecycleChildOpeningKernel"
+                           ]
                 assertBool
                     "the process route stays Cabal-private"
                     ( "HostBootstrap.Handoff.Process.Route" `notElem` exposed
@@ -7512,7 +7534,7 @@ sourceBoundaryTests =
                         ]
                 significantHaskellLineCount gateSource @?= 446
                 -- The node count covers the successor grant and checked coordinates.
-                significantHaskellLineCount rootedSource @?= 566
+                significantHaskellLineCount rootedSource @?= 572
         , testCase "the terminal receipt owner joins session, report, and receipt without a store" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 receiptSource <-
@@ -7720,7 +7742,7 @@ sourceBoundaryTests =
                 assertBool
                     "the receipt owner stays inside its sprint line budget"
                     (significantHaskellLineCount receiptSource < 400)
-                significantHaskellLineCount nodeOwnerSource @?= 566
+                significantHaskellLineCount nodeOwnerSource @?= 572
         , testCase "reconciliation consumes the admitted plan without another producer" $
             -- See DEVELOPMENT_PLAN/rationale.md#reconciliation-takes-the-admitted-plan.
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
@@ -10542,7 +10564,8 @@ sourceBoundaryTests =
                 SourceGuard.countHaskellIdentifier "withActivatedRecoveredProductionMigration" recoveredAdmission @?= 1
                 SourceGuard.countHaskellIdentifier "withProjectPlan" recoveredAdmission @?= 0
                 SourceGuard.countHaskellIdentifier "withRecoveredProductionPlan" upCommand @?= 1
-                assertFragmentsInOrder "migration recovery precedes ordinary Up admission"
+                assertFragmentsInOrder
+                    "migration recovery precedes ordinary Up admission"
                     [ "withResumedProductionMigrationUp store project codec wire validated"
                     , "Right Nothing -> do"
                     , "withRecoveredProductionPlan store root wire validated ctx"

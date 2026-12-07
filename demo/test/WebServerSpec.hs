@@ -4,20 +4,19 @@ module WebServerSpec (tests) where
 
 import Control.Concurrent (MVar, ThreadId, forkFinally, forkIO, getNumCapabilities, killThread, newEmptyMVar, putMVar, rtsSupportsBoundThreads, takeMVar, threadDelay)
 import Control.Exception (SomeException, bracket, finally, fromException, try)
-import System.IO.Error (isAlreadyInUseError)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.ByteString.Lazy.Char8 as LBS8
-import Data.List (isInfixOf)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
-import HostBootstrapDemo.Accelerator (AcceleratorBackend (LinuxCpuBackend), workerSpec)
-import HostBootstrapDemo.Accelerator.Daemon (DaemonClientConfig (DaemonClientConfig), WebSocketEndpoint (WebSocketEndpoint), DaemonEvent (DaemonConnected, DaemonDisconnected), DaemonTransport (onDaemonEvent), runDaemonClientLoop, webSocketDaemonTransportWithShutdown, workerSupervisor)
-import HostBootstrapDemo.Accelerator.Protocol (AcceleratorMessage (..), decodeAcceleratorMessage, encodeAcceleratorMessage)
-import HostBootstrapDemo.Web.Api (AcceleratorAddFailure (AcceleratorAddFailure), AcceleratorAddResult (AcceleratorAddResult), addRequestId, mkAcceleratorAddRequest)
+import Data.List (isInfixOf)
 import HostBootstrap.Network (Port, mkPort)
+import HostBootstrapDemo.Accelerator (AcceleratorBackend (LinuxCpuBackend), workerSpec)
+import HostBootstrapDemo.Accelerator.Daemon (DaemonClientConfig (DaemonClientConfig), DaemonEvent (DaemonConnected, DaemonDisconnected), DaemonTransport (onDaemonEvent), WebSocketEndpoint (WebSocketEndpoint), runDaemonClientLoop, webSocketDaemonTransportWithShutdown, workerSupervisor)
+import HostBootstrapDemo.Accelerator.Protocol (AcceleratorMessage (..), decodeAcceleratorMessage, encodeAcceleratorMessage)
 import HostBootstrapDemo.Config (AcceleratorPort (..), PublicPort (..))
-import HostBootstrapDemo.Web.Server (parseAcceleratorAddRequest, acceleratorDaemonConnected, acceleratorDispatch, acceleratorIngressApp, app, appAtDurableRoot, newAcceleratorHub, runLinkedListeners)
+import HostBootstrapDemo.Web.Api (AcceleratorAddFailure (AcceleratorAddFailure), AcceleratorAddResult (AcceleratorAddResult), addRequestId, mkAcceleratorAddRequest)
+import HostBootstrapDemo.Web.Server (acceleratorDaemonConnected, acceleratorDispatch, acceleratorIngressApp, app, appAtDurableRoot, newAcceleratorHub, parseAcceleratorAddRequest, runLinkedListeners)
 import Network.HTTP.Types (Method, methodGet, methodPost, methodPut, status200, status404, status405, status503)
 import Network.Wai (Application, Response, defaultRequest, pathInfo, queryString, requestMethod, responseStatus, responseToStream)
 import Network.Wai.Handler.Warp (testWithApplication)
@@ -26,6 +25,7 @@ import qualified Network.WebSockets as WS
 import System.Directory (createDirectory, getTemporaryDirectory, removeFile, removePathForcibly)
 import System.FilePath ((</>))
 import System.IO (hClose, openTempFile)
+import System.IO.Error (isAlreadyInUseError)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -206,7 +206,7 @@ tests =
                     spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
                     supervisor = workerSupervisor spec (const (pure (Right 0)))
                     base = webSocketDaemonTransportWithShutdown endpoint (readIORef shutdown)
-                    transport = base {onDaemonEvent = \event -> modifyIORef' events (event :) >> onDaemonEvent base event}
+                    transport = base{onDaemonEvent = \event -> modifyIORef' events (event :) >> onDaemonEvent base event}
                 clientThread <-
                     forkFinally
                         -- The reconnect delay is longer than the idle window, so a connection dropped
@@ -288,8 +288,9 @@ withTemporaryDirectory = bracket create removePathForcibly
         createDirectory path
         pure path
 
--- | Run a fake daemon so that a protocol defect in it surfaces as its own failure.
--- | A listener port the OS just handed out, admitted as a role type through the one range definition.
+{- | Run a fake daemon so that a protocol defect in it surfaces as its own failure.
+| A listener port the OS just handed out, admitted as a role type through the one range definition.
+-}
 rolePort :: (Port -> listener) -> Int -> listener
 rolePort wrap number = maybe (error ("not a TCP port: " ++ show number)) wrap (mkPort number)
 

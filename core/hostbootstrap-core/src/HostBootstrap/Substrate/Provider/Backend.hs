@@ -2368,11 +2368,16 @@ runRetainedProviderDelete backend = case backend of
     StrongLimaBackend _ _ _ ->
         pure (Left (Unsupported (UnsupportedDetail "delete retained Lima provider" "Lima reverse is owned by the plan's retained step-declared adapter")))
 
--- | Release only the provider generation named by the admitted recovery
--- gate, retained plan and owned predecessor. The origin claim is checked
--- under the backend lock that also holds its conditional stop and removal.
+{- | Release only the provider generation named by the admitted recovery
+gate, retained plan and owned predecessor. The origin claim is checked
+under the backend lock that also holds its conditional stop and removal.
+-}
 runRecoveredProviderDelete ::
-    HostConfig -> CanonicalPlanSnapshot -> Text -> PreparedGate -> ByteString.ByteString ->
+    HostConfig ->
+    CanonicalPlanSnapshot ->
+    Text ->
+    PreparedGate ->
+    ByteString.ByteString ->
     IO (Either ReconcileError ())
 runRecoveredProviderDelete cfg snapshot frame gate predecessor =
     runRecoveredProvider "delete recovered provider" cfg snapshot frame gate predecessor $
@@ -2386,7 +2391,11 @@ runRecoveredProviderDelete cfg snapshot frame gate predecessor =
 
 -- | Stop the exact retained provider without relinquishing its ownership.
 runRecoveredProviderStop ::
-    HostConfig -> CanonicalPlanSnapshot -> Text -> PreparedGate -> ByteString.ByteString ->
+    HostConfig ->
+    CanonicalPlanSnapshot ->
+    Text ->
+    PreparedGate ->
+    ByteString.ByteString ->
     IO (Either ReconcileError ())
 runRecoveredProviderStop cfg snapshot frame gate predecessor =
     runRecoveredProvider "stop recovered provider" cfg snapshot frame gate predecessor $
@@ -2398,7 +2407,12 @@ runRecoveredProviderStop cfg snapshot frame gate predecessor =
     classify (StopStillRunning reason) = Left (Failure (failed "stop recovered provider" reason))
 
 runRecoveredProvider ::
-    Text -> HostConfig -> CanonicalPlanSnapshot -> Text -> PreparedGate -> ByteString.ByteString ->
+    Text ->
+    HostConfig ->
+    CanonicalPlanSnapshot ->
+    Text ->
+    PreparedGate ->
+    ByteString.ByteString ->
     (forall session. ProtectedSession session -> RecordKey -> OwnedProviderInstance -> IO (Either ProviderOwnershipFault (Either ReconcileError ()))) ->
     IO (Either ReconcileError ())
 runRecoveredProvider action cfg snapshot frame gate predecessor run = runExceptT $ do
@@ -2411,9 +2425,11 @@ runRecoveredProvider action cfg snapshot frame gate predecessor run = runExceptT
         )
         (throwE (refuse "the protected recovery gate names another provider operation"))
     record <- either (throwE . refuse) pure (verifyExactResourceRecordBundleKernel plan frame operation predecessor)
-    generation <- withVerifiedResourceRecordBundleKernel record
-        (\_ owned _ -> pure owned)
-        (\_ _ _ _ _ _ _ -> throwE (refuse "the recovered provider predecessor is already released"))
+    generation <-
+        withVerifiedResourceRecordBundleKernel
+            record
+            (\_ owned _ -> pure owned)
+            (\_ _ _ _ _ _ _ -> throwE (refuse "the recovered provider predecessor is already released"))
     description <- either (throwE . refuse) pure (canonicalPlanRecoveryProviderKernel snapshot frame operation)
     spec <- either throwE pure (rootedProviderBackendSpec cfg description)
     resolved <- lift $ discoverStrongProviderBackend cfg spec $ \backend -> case backend of

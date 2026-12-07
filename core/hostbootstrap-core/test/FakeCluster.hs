@@ -530,28 +530,28 @@ serveFakeClusterClient root argv = case argv of
                     emitLine ("Release \"" <> release <> "\" has been installed")
                 )
                 ( ifM
-                (doesFileExist malformed)
-                ( do
-                    removeFile malformed
-                    emitLine ("Release \"" <> release <> "\" does not exist. Installing it now.")
-                    emitLine ("NAME: " <> release)
-                    emitLine "STATUS: deployed"
-                    emitLine "REVISION: 1"
-                )
-                ( do
-                    alreadyInstalled <- doesFileExist installed
-                    writeFile installed "installed\n"
-                    if alreadyInstalled
-                        then emitLine ("Release \"" <> release <> "\" has been upgraded")
-                        else do
-                            emitLine ("Release \"" <> release <> "\" does not exist. Installing it now.")
-                            emitLine ("NAME: " <> release)
-                            emitLine "LAST DEPLOYED: Thu Jan  1 00:00:00 1970"
-                            emitLine "NAMESPACE: fixture"
-                            emitLine "STATUS: deployed"
-                            emitLine "REVISION: 1"
-                            emitLine "DESCRIPTION: Install complete"
-                )
+                    (doesFileExist malformed)
+                    ( do
+                        removeFile malformed
+                        emitLine ("Release \"" <> release <> "\" does not exist. Installing it now.")
+                        emitLine ("NAME: " <> release)
+                        emitLine "STATUS: deployed"
+                        emitLine "REVISION: 1"
+                    )
+                    ( do
+                        alreadyInstalled <- doesFileExist installed
+                        writeFile installed "installed\n"
+                        if alreadyInstalled
+                            then emitLine ("Release \"" <> release <> "\" has been upgraded")
+                            else do
+                                emitLine ("Release \"" <> release <> "\" does not exist. Installing it now.")
+                                emitLine ("NAME: " <> release)
+                                emitLine "LAST DEPLOYED: Thu Jan  1 00:00:00 1970"
+                                emitLine "NAMESPACE: fixture"
+                                emitLine "STATUS: deployed"
+                                emitLine "REVISION: 1"
+                                emitLine "DESCRIPTION: Install complete"
+                    )
                 )
             )
     ["--kubeconfig", _kubeconfig, "get", target, "--namespace", namespace, "-o", "jsonpath={.metadata.uid} {.metadata.resourceVersion}"] -> do
@@ -574,10 +574,10 @@ serveFakeClusterClient root argv = case argv of
                 (doesFileExist (root </> "helm-uninstall-fails"))
                 (refuse "Error: uninstall failed: the cluster is unreachable")
                 ( do
-                present <- doesFileExist installed
-                if present
-                    then removeFile installed >> emitLine ("release \"" <> release <> "\" uninstalled")
-                    else refuse ("release " <> release <> " not found")
+                    present <- doesFileExist installed
+                    if present
+                        then removeFile installed >> emitLine ("release \"" <> release <> "\" uninstalled")
+                        else refuse ("release " <> release <> " not found")
                 )
             )
     ["--kubeconfig", _kubeconfig, "status", release, "--namespace", _namespace] -> do

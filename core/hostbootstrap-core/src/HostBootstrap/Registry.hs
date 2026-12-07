@@ -99,7 +99,7 @@ import System.Directory (getTemporaryDirectory)
 import System.Environment (getEnvironment, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode, die, exitWith)
 import System.FilePath ((</>))
-import System.IO (Handle, hFlush, hPutStr, hSetBinaryMode, stderr, stdin, stdout)
+import System.IO (Handle, hFlush, hPutStr, hSetBinaryMode, stderr, stdin)
 #ifndef mingw32_HOST_OS
 import System.Posix.IO.ByteString (fdRead, stdInput)
 import System.Posix.Temp (mkdtemp)
@@ -308,7 +308,7 @@ runRegistryDockerEntry (marker : args)
             environment <- filter ((/= registryAuthEnvVar) . fst) <$> getEnvironment
             runDocker (replaceEnv "DOCKER_CONFIG" directory environment)
         CapturedRun code output diagnostic <- either die pure result
-        hPutStr stdout output
+        putStr output
         hPutStr stderr diagnostic
         exitWith code
 runRegistryDockerEntry _ = Nothing

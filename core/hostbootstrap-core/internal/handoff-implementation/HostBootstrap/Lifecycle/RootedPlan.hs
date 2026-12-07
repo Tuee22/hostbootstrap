@@ -93,10 +93,10 @@ import HostBootstrap.Lifecycle.RootedPlan.Internal (
     RecordedRootedChildSnapshot,
     RootedPlanCatalog (..),
     StrippedLiftRoute (..),
+    rebaseRecordedRootedPlanCatalogKernel,
     recordedRootedChildSnapshotKeyKernel,
     recordedRootedChildSnapshotsKernel,
     recordedRootedPlanCatalogFramesKernel,
-    rebaseRecordedRootedPlanCatalogKernel,
     rootedPlanCatalogManifestKernel,
     rootedPlanCatalogManifestMatchesKernel,
     rootedPlanCatalogRecoverySnapshotsKernel,
@@ -141,9 +141,10 @@ withRootedPlanCatalogKernel ::
     IO (Either Text ())
 withRootedPlanCatalogKernel = withRootedPlanCatalogAtKernel Nothing
 
--- | Keep the old broker's ordinary catalog address intact after activating a
--- new canonical plan under its allocation. Only the admitted acquisition
--- journal selects the migrated catalog address.
+{- | Keep the old broker's ordinary catalog address intact after activating a
+new canonical plan under its allocation. Only the admitted acquisition
+journal selects the migrated catalog address.
+-}
 withRootedPlanCatalogForAcquisitionKernel ::
     (ProjectCfg cfg) =>
     AcquisitionJournal scope rootPlanId brokerGeneration ->

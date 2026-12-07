@@ -91,13 +91,13 @@ import HostBootstrap.Lifecycle.Mode (
     productionRootAuthority,
     productionRootModeLease,
     productionRootUnboundLease,
+    settleEmptyProductionMigrationReverseKernel,
     withAcquisitionJournal,
     withExecuteLifecycleCursor,
     withLifecycleCursor,
+    withPreparedProductionMigrationReverse,
     withProductionLifecycleProfile,
     withProductionRoot,
-    withPreparedProductionMigrationReverse,
-    settleEmptyProductionMigrationReverseKernel,
  )
 import HostBootstrap.Lift.Context (ConfigDelivery (..), ContainerLift (..), ContainerPlacement (..), IncusVM (IncusVM), LimaVM (LimaVM), Wsl2VM (Wsl2VM), emptyVMStack, inContainer, inLimaVM, inVM, inWsl2VM, vmContext)
 import HostBootstrap.ProjectPlan (
@@ -181,9 +181,9 @@ import HostBootstrap.Service.Program (
     withReadyServiceHandles,
  )
 import HostBootstrap.Step (DelayedEffectGuarantee (NoDelayedEffect), ProjectStepId, RecoveryObservation (RecoveryEffectPresent), ReversePolicy (PreserveOnReverse, ProjectManagedReverse), Step, StepAction, StepFrame (..), StepObservation (..), StepPlanError (DuplicateStepIdentities, EmptyStepPlan), TeardownAction (DeleteFrame, ReleaseResource, StopFrame), TeardownOutcome (TeardownFailed, TeardownForeignRetained, TeardownRefused, TeardownReleased), declaresChartWorkloadResource, deployChartStep, deployKindStep, deployVMStep, descendsVia, mkRecoveryObserver, observesRecoveryWith, projectStep, projectStepId, reversedBy, stepLabel, stepPlanSteps)
+import PrivateFile (writePrivateFile)
 import SourceGuard (repoRelativePath)
 import qualified SourceGuard
-import PrivateFile (writePrivateFile)
 import System.Directory (Permissions (writable), createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, findExecutable, getCurrentDirectory, getFileSize, getPermissions, listDirectory, removeFile, removePathForcibly, setPermissions, withCurrentDirectory)
 import System.Environment (getEnvironment, getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import qualified System.Environment.Blank as BlankEnvironment
@@ -2979,10 +2979,14 @@ tests =
                     store <- expectRight =<< openProtectedStore (isolatedStoreRoot paths)
                     let deleteFixtureRecord (rawKey, _, _) = do
                             key <- expectRight (mkRecordKey rawKey)
-                            expectRight =<< withProtectedEntry store (\session -> do
-                                observed <- expectRight =<< readProtectedRecord session key
-                                record <- maybe (assertFailure "a fixture record disappeared") pure observed
-                                compareAndDeleteProtectedRecord session key (ExpectVersion (protectedRecordVersion record)))
+                            expectRight
+                                =<< withProtectedEntry
+                                    store
+                                    ( \session -> do
+                                        observed <- expectRight =<< readProtectedRecord session key
+                                        record <- maybe (assertFailure "a fixture record disappeared") pure observed
+                                        compareAndDeleteProtectedRecord session key (ExpectVersion (protectedRecordVersion record))
+                                    )
                     when emptySource $ do
                         acquired <- image
                         mapM_ deleteFixtureRecord (recordsWithPrefix "op." acquired <> recordsWithPrefix "session." acquired)
@@ -3077,65 +3081,65 @@ tests =
                             assertBool (T.unpack diagnostic) ("legacy recovered session" `T.isInfixOf` diagnostic)
                             readIORef calls >>= (@?= 1)
                             image >>= (@?= before)
-        , testCase "project down restores only the attributable legacy root release" $
-            forM_
+        , testCase "project down restores only the attributable legacy root release"
+            $ forM_
                 [ ("released", TeardownReleased)
                 , ("foreign", TeardownForeignRetained "fixture foreign owner")
                 , ("refused", TeardownRefused "fixture operation refused")
                 , ("failed", TeardownReleased)
                 ]
-                $ \(removedKind, firstResult) -> withIsolatedProjectConfig $ \paths -> do
-                    observed <- newIORef (0 :: Int)
-                    retried <- newIORef (0 :: Int)
-                    let chain :: FixtureFragment
-                        chain _ _ =
-                            [ reversedBy
-                                ( \_ _ -> do
-                                    attempt <- readIORef retried
-                                    modifyIORef' retried (+ 1)
-                                    pure (if attempt == 0 then TeardownFailed "fixture retained failure" else TeardownReleased)
-                                )
-                                (projectStep (fixtureProjectStepId "legacy-outcome-retry") ProjectManagedReverse "retry after definitive failure" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
-                            , reversedBy
-                                (\_ _ -> modifyIORef' observed (+ 1) >> pure firstResult)
-                                (projectStep (fixtureProjectStepId "legacy-root-outcome") ProjectManagedReverse "root outcome" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
-                            ]
-                        spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
-                        run verb = captureCLIExitStderr (withArgs ["project", verb] (runHostBootstrapCLI spec))
-                        root = isolatedStoreRoot paths
-                        image = readProtectedStoreImage root
-                        nameOf (_, _, payload) = case ByteStringChar8.split '\t' payload of
-                            "v1" : name : _ -> name
-                            _ -> ""
-                    (up, _) <- run "up"
-                    up @?= Right ()
-                    (down, _) <- run "down"
-                    down @?= Left (ExitFailure 1)
-                    readIORef observed >>= (@?= 1)
-                    readIORef retried >>= (@?= 1)
-                    old <- image
-                    original@(key, _, _) <- case filter ((== removedKind) . nameOf) (recordsWithPrefix "root-outcome." old) of
-                        [row] -> pure row
-                        rows -> assertFailure ("expected one exact outcome: " <> show rows)
-                    removeFile (root </> "records" </> T.unpack key <> ".rec")
-                    before <- image
-                    (retry, diagnostic) <- run "down"
-                    if removedKind == "released"
-                        then do
-                            assertBool (T.unpack diagnostic) (retry == Right ())
-                            readIORef observed >>= (@?= 1)
-                            readIORef retried >>= (@?= 2)
-                            committed <- image
-                            assertBool "the exact outcome was reconstructed at its original address and version" (original `elem` committed)
-                            (replayed, _) <- run "down"
-                            replayed @?= Right ()
-                            image >>= (@?= committed)
-                        else do
-                            retry @?= Left (ExitFailure 1)
-                            assertBool (T.unpack diagnostic) ("root operation outcome detail is absent" `T.isInfixOf` diagnostic)
-                            readIORef observed >>= (@?= 1)
-                            readIORef retried >>= (@?= 1)
-                            image >>= (@?= before)
+            $ \(removedKind, firstResult) -> withIsolatedProjectConfig $ \paths -> do
+                observed <- newIORef (0 :: Int)
+                retried <- newIORef (0 :: Int)
+                let chain :: FixtureFragment
+                    chain _ _ =
+                        [ reversedBy
+                            ( \_ _ -> do
+                                attempt <- readIORef retried
+                                modifyIORef' retried (+ 1)
+                                pure (if attempt == 0 then TeardownFailed "fixture retained failure" else TeardownReleased)
+                            )
+                            (projectStep (fixtureProjectStepId "legacy-outcome-retry") ProjectManagedReverse "retry after definitive failure" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                        , reversedBy
+                            (\_ _ -> modifyIORef' observed (+ 1) >> pure firstResult)
+                            (projectStep (fixtureProjectStepId "legacy-root-outcome") ProjectManagedReverse "root outcome" (StepFrame "host-orchestrator-0" "metal") (\_ -> pure StepChanged))
+                        ]
+                    spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+                    run verb = captureCLIExitStderr (withArgs ["project", verb] (runHostBootstrapCLI spec))
+                    root = isolatedStoreRoot paths
+                    image = readProtectedStoreImage root
+                    nameOf (_, _, payload) = case ByteStringChar8.split '\t' payload of
+                        "v1" : name : _ -> name
+                        _ -> ""
+                (up, _) <- run "up"
+                up @?= Right ()
+                (down, _) <- run "down"
+                down @?= Left (ExitFailure 1)
+                readIORef observed >>= (@?= 1)
+                readIORef retried >>= (@?= 1)
+                old <- image
+                original@(key, _, _) <- case filter ((== removedKind) . nameOf) (recordsWithPrefix "root-outcome." old) of
+                    [row] -> pure row
+                    rows -> assertFailure ("expected one exact outcome: " <> show rows)
+                removeFile (root </> "records" </> T.unpack key <> ".rec")
+                before <- image
+                (retry, diagnostic) <- run "down"
+                if removedKind == "released"
+                    then do
+                        assertBool (T.unpack diagnostic) (retry == Right ())
+                        readIORef observed >>= (@?= 1)
+                        readIORef retried >>= (@?= 2)
+                        committed <- image
+                        assertBool "the exact outcome was reconstructed at its original address and version" (original `elem` committed)
+                        (replayed, _) <- run "down"
+                        replayed @?= Right ()
+                        image >>= (@?= committed)
+                    else do
+                        retry @?= Left (ExitFailure 1)
+                        assertBool (T.unpack diagnostic) ("root operation outcome detail is absent" `T.isInfixOf` diagnostic)
+                        readIORef observed >>= (@?= 1)
+                        readIORef retried >>= (@?= 1)
+                        image >>= (@?= before)
         , testCase "project down retry reuses an open released root operation once" $
             withIsolatedProjectConfig $ \paths -> do
                 released <- newIORef (0 :: Int)
@@ -4139,8 +4143,10 @@ productionUpMigrationCase =
                 key @?= "production." <> oldPlan <> "." <> newPlan
                 revision @?= "completed\t" <> key
                 let encoded field = Builder.word64BE (fromIntegral (ByteString.length field)) <> Builder.byteString field
-                    sourceSet = LazyByteString.toStrict $ Builder.toLazyByteString $
-                        encoded "hostbootstrap/resource-record-set" <> encoded oldPlan
+                    sourceSet =
+                        LazyByteString.toStrict $
+                            Builder.toLazyByteString $
+                                encoded "hostbootstrap/resource-record-set" <> encoded oldPlan
                 recordSetDigest @?= TextEncoding.encodeUtf8 (digestBytes sourceSet)
             _ -> assertFailure "the second public Up must retain the migration barrier"
         up
@@ -4179,7 +4185,8 @@ productionUpMigrationRestartCase =
                 assertBool (show stopped <> ": " <> output <> diagnostic) (stopped == ExitFailure (-9))
                 before <- readImage
                 (_, _, barrier) <- expectSingleRecord "migration." before
-                assertBool "the expected migration state was not durable at interruption"
+                assertBool
+                    "the expected migration state was not durable at interruption"
                     ((revisionKind <> "\t") `ByteString.isPrefixOf` barrier)
                 when (boundary == "prefix") $ do
                     (_, _, lease) <- expectSingleRecord "lease." before
@@ -4188,7 +4195,8 @@ productionUpMigrationRestartCase =
                     then do
                         Schema.writeProjectConfigFile Fixture.projectConfigCodec (isolatedConfigPath paths) changed
                         (refused, _, reason) <- readCreateProcessWithExitCode child{env = Just clean} ""
-                        assertBool ("the changed candidate was not refused: " <> reason)
+                        assertBool
+                            ("the changed candidate was not refused: " <> reason)
                             (refused /= ExitSuccess && "expected " `isPrefixOf` reason && " but the persisted record says " `isInfixOf` reason)
                         readImage >>= (@?= before)
                     else do
@@ -4228,16 +4236,39 @@ productionMigrationReversePreparationCases =
             assertBool diagnostic (killed == ExitFailure (-9))
             removeFile (isolatedConfigPath paths)
             store <- expectRight =<< openProtectedStore (isolatedStoreRoot paths)
-            selected <- expectRight =<< withInstalledProjectIdentity (isolatedProjectName paths) (\project ->
-                if boundary /= "committed"
-                    then expectRight =<< withPreparedProductionMigrationReverse store project Authority.ProjectDown root (const (Right ())) (assertFailure "unexpected settled Down")
-                        (\authority lease snapshot _ source resources _signing finish -> do
-                            expectRight =<< settleEmptyProductionMigrationReverseKernel snapshot source resources finish
-                            pure (Authority.projectVerbName (Authority.rootAuthorityVerb authority), boundRunLeasePlanDigest lease, planSnapshotPlanDigest snapshot, planSnapshotPlanDigest source))
-                    else expectRight =<< withPreparedProductionMigrationReverse store project Authority.ProjectDestroy root (const (Right ())) (assertFailure "unexpected settled Destroy")
-                        (\authority lease snapshot _ source resources _signing finish -> do
-                            expectRight =<< settleEmptyProductionMigrationReverseKernel snapshot source resources finish
-                            pure (Authority.projectVerbName (Authority.rootAuthorityVerb authority), boundRunLeasePlanDigest lease, planSnapshotPlanDigest snapshot, planSnapshotPlanDigest source)))
+            selected <-
+                expectRight
+                    =<< withInstalledProjectIdentity
+                        (isolatedProjectName paths)
+                        ( \project ->
+                            if boundary /= "committed"
+                                then
+                                    expectRight
+                                        =<< withPreparedProductionMigrationReverse
+                                            store
+                                            project
+                                            Authority.ProjectDown
+                                            root
+                                            (const (Right ()))
+                                            (assertFailure "unexpected settled Down")
+                                            ( \authority lease snapshot _ source resources _signing finish -> do
+                                                expectRight =<< settleEmptyProductionMigrationReverseKernel snapshot source resources finish
+                                                pure (Authority.projectVerbName (Authority.rootAuthorityVerb authority), boundRunLeasePlanDigest lease, planSnapshotPlanDigest snapshot, planSnapshotPlanDigest source)
+                                            )
+                                else
+                                    expectRight
+                                        =<< withPreparedProductionMigrationReverse
+                                            store
+                                            project
+                                            Authority.ProjectDestroy
+                                            root
+                                            (const (Right ()))
+                                            (assertFailure "unexpected settled Destroy")
+                                            ( \authority lease snapshot _ source resources _signing finish -> do
+                                                expectRight =<< settleEmptyProductionMigrationReverseKernel snapshot source resources finish
+                                                pure (Authority.projectVerbName (Authority.rootAuthorityVerb authority), boundRunLeasePlanDigest lease, planSnapshotPlanDigest snapshot, planSnapshotPlanDigest source)
+                                            )
+                        )
             durable <- image
             (_, _, revised) <- expectSingleRecord "migration." durable
             (_, _, lease) <- expectSingleRecord "lease." durable
@@ -4255,12 +4286,33 @@ productionMigrationReversePreparationCases =
                     assertRecordCount "mode." 0 durable
                 other -> assertFailure ("unexpected configless migration preparation: " <> show other)
             doesFileExist (isolatedConfigPath paths) >>= (@?= False)
-            repeated <- expectRight =<< withInstalledProjectIdentity (isolatedProjectName paths) (\project ->
-                if boundary /= "committed"
-                    then expectRight =<< withPreparedProductionMigrationReverse store project Authority.ProjectDown root (const (Right ())) (pure "settled")
-                        (\_ _ _ _ _ _ _ _ -> assertFailure "terminal Down cannot rerun the forest")
-                    else expectRight =<< withPreparedProductionMigrationReverse store project Authority.ProjectDestroy root (const (Right ())) (pure "settled")
-                        (\_ _ _ _ _ _ _ _ -> assertFailure "terminal Destroy cannot rerun the forest"))
+            repeated <-
+                expectRight
+                    =<< withInstalledProjectIdentity
+                        (isolatedProjectName paths)
+                        ( \project ->
+                            if boundary /= "committed"
+                                then
+                                    expectRight
+                                        =<< withPreparedProductionMigrationReverse
+                                            store
+                                            project
+                                            Authority.ProjectDown
+                                            root
+                                            (const (Right ()))
+                                            (pure "settled")
+                                            (\_ _ _ _ _ _ _ _ -> assertFailure "terminal Down cannot rerun the forest")
+                                else
+                                    expectRight
+                                        =<< withPreparedProductionMigrationReverse
+                                            store
+                                            project
+                                            Authority.ProjectDestroy
+                                            root
+                                            (const (Right ()))
+                                            (pure "settled")
+                                            (\_ _ _ _ _ _ _ _ -> assertFailure "terminal Destroy cannot rerun the forest")
+                        )
             repeated @?= Just ("settled" :: String)
             image >>= (@?= durable)
   where
@@ -4287,15 +4339,21 @@ productionMigrationReverseCommandCases =
                     invoke verb environment =
                         readCreateProcessWithExitCode
                             (proc executable ["--hostbootstrap-production-migration-probe", verb])
-                                {Process.cwd = Just root, env = Just environment} ""
+                                { Process.cwd = Just root
+                                , env = Just environment
+                                }
+                            ""
                 (killed, _, diagnostic) <- invoke "up" (instrumentation <> clean)
                 assertBool diagnostic (killed == ExitFailure (-9))
-                edited <- if editConfig
-                    then Schema.writeProjectConfigFile Fixture.projectConfigCodec configPath different >> (Just <$> ByteString.readFile configPath)
-                    else removeFile configPath >> pure Nothing
+                edited <-
+                    if editConfig
+                        then Schema.writeProjectConfigFile Fixture.projectConfigCodec configPath different >> (Just <$> ByteString.readFile configPath)
+                        else removeFile configPath >> pure Nothing
                 let reverseBoundary = if reverseVerb == "down" then "reverse-pending" else "reverse-terminal"
-                (interrupted, _, reverseDiagnostic) <- invoke reverseVerb
-                    ([("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_MIGRATION_BOUNDARY", reverseBoundary)] <> clean)
+                (interrupted, _, reverseDiagnostic) <-
+                    invoke
+                        reverseVerb
+                        ([("LD_PRELOAD", interceptor), ("HOSTBOOTSTRAP_FIXTURE_MIGRATION_BOUNDARY", reverseBoundary)] <> clean)
                 assertBool ("the native reverse boundary was not reached: " <> reverseDiagnostic) (interrupted == ExitFailure (-9))
                 (finished, _, reason) <- invoke reverseVerb clean
                 assertBool ("public reverse recovery refused: " <> reason) (finished == ExitSuccess)
@@ -4322,43 +4380,44 @@ compileMigrationWriteInterceptor :: FilePath -> IO FilePath
 compileMigrationWriteInterceptor root = do
     let source = root </> "migration-write-interceptor.c"
         library = root </> "migration-write-interceptor.so"
-    writeFile source $ unlines
-        [ "#define _GNU_SOURCE"
-        , "#include <dlfcn.h>"
-        , "#include <fcntl.h>"
-        , "#include <signal.h>"
-        , "#include <stdlib.h>"
-        , "#include <string.h>"
-        , "#include <unistd.h>"
-        , "int rename(const char *source, const char *target) {"
-        , "  static int (*publish)(const char *, const char *);"
-        , "  if (!publish) publish = dlsym(RTLD_NEXT, \"rename\");"
-        , "  const char *stage = getenv(\"HOSTBOOTSTRAP_FIXTURE_MIGRATION_BOUNDARY\");"
-        , "  int crash = 0;"
-        , "  if (stage && strstr(target, \"/.hostbootstrap/authority/\")) {"
-        , "    int frozen = !strcmp(stage, \"frozen\");"
-        , "    int prefix = !strcmp(stage, \"prefix\");"
-        , "    int reverse_pending = !strcmp(stage, \"reverse-pending\");"
-        , "    int reverse_terminal = !strcmp(stage, \"reverse-terminal\");"
-        , "    const char *key = prefix ? \"/migration.\" : frozen || reverse_terminal ? \"/lease.\""
-        , "                     : reverse_pending ? \"/reverse-root.\" : \"/acquisition-migration.\";"
-        , "    const char *marker = prefix ? \"incomplete\\t\" : frozen ? \"frozen\\t\""
-        , "                        : reverse_pending ? \"production-migration-reverse-v1\\tpending\\t\""
-        , "                        : reverse_terminal ? \"closed\\t\" : \"acquisition-journal-v1\";"
-        , "    if (strstr(target, key)) {"
-        , "      char bytes[16384];"
-        , "      int fd = open(source, O_RDONLY);"
-        , "      if (fd >= 0) {"
-        , "        ssize_t size = read(fd, bytes, sizeof(bytes)); close(fd);"
-        , "        crash = size > 0 && memmem(bytes, size, marker, strlen(marker));"
-        , "      }"
-        , "    }"
-        , "  }"
-        , "  int result = publish(source, target);"
-        , "  if (crash && result == 0) { kill(getpid(), SIGKILL); _exit(99); }"
-        , "  return result;"
-        , "}"
-        ]
+    writeFile source $
+        unlines
+            [ "#define _GNU_SOURCE"
+            , "#include <dlfcn.h>"
+            , "#include <fcntl.h>"
+            , "#include <signal.h>"
+            , "#include <stdlib.h>"
+            , "#include <string.h>"
+            , "#include <unistd.h>"
+            , "int rename(const char *source, const char *target) {"
+            , "  static int (*publish)(const char *, const char *);"
+            , "  if (!publish) publish = dlsym(RTLD_NEXT, \"rename\");"
+            , "  const char *stage = getenv(\"HOSTBOOTSTRAP_FIXTURE_MIGRATION_BOUNDARY\");"
+            , "  int crash = 0;"
+            , "  if (stage && strstr(target, \"/.hostbootstrap/authority/\")) {"
+            , "    int frozen = !strcmp(stage, \"frozen\");"
+            , "    int prefix = !strcmp(stage, \"prefix\");"
+            , "    int reverse_pending = !strcmp(stage, \"reverse-pending\");"
+            , "    int reverse_terminal = !strcmp(stage, \"reverse-terminal\");"
+            , "    const char *key = prefix ? \"/migration.\" : frozen || reverse_terminal ? \"/lease.\""
+            , "                     : reverse_pending ? \"/reverse-root.\" : \"/acquisition-migration.\";"
+            , "    const char *marker = prefix ? \"incomplete\\t\" : frozen ? \"frozen\\t\""
+            , "                        : reverse_pending ? \"production-migration-reverse-v1\\tpending\\t\""
+            , "                        : reverse_terminal ? \"closed\\t\" : \"acquisition-journal-v1\";"
+            , "    if (strstr(target, key)) {"
+            , "      char bytes[16384];"
+            , "      int fd = open(source, O_RDONLY);"
+            , "      if (fd >= 0) {"
+            , "        ssize_t size = read(fd, bytes, sizeof(bytes)); close(fd);"
+            , "        crash = size > 0 && memmem(bytes, size, marker, strlen(marker));"
+            , "      }"
+            , "    }"
+            , "  }"
+            , "  int result = publish(source, target);"
+            , "  if (crash && result == 0) { kill(getpid(), SIGKILL); _exit(99); }"
+            , "  return result;"
+            , "}"
+            ]
     compiler <- findExecutable "gcc" >>= maybe (assertFailure "the C compiler is unavailable") pure
     (status, _, diagnostic) <- readProcessWithExitCode compiler ["-shared", "-fPIC", "-O2", "-o", library, source, "-ldl"] ""
     assertBool diagnostic (status == ExitSuccess)
@@ -4374,8 +4433,13 @@ productionRevisionSpec =
   where
     chain :: FixtureFragment
     chain _ _ =
-        [projectStep (fixtureProjectStepId "migrated-revision") PreserveOnReverse
-            "activate revision" (StepFrame "host-orchestrator-0" "Host") (const (pure StepChanged))]
+        [ projectStep
+            (fixtureProjectStepId "migrated-revision")
+            PreserveOnReverse
+            "activate revision"
+            (StepFrame "host-orchestrator-0" "Host")
+            (const (pure StepChanged))
+        ]
 
 withProductionRevisionFixture :: (IsolatedProductionPaths -> IO () -> IO ()) -> IO ()
 withProductionRevisionFixture use =

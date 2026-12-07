@@ -67,8 +67,8 @@ import HostBootstrap.Handoff (
     requestedChildFrame,
     requestedParentFrame,
     requestedPayloadKind,
-    requestedPlanRevision,
     requestedPhase,
+    requestedPlanRevision,
     withVerifiedRootedLifecycleResponse,
  )
 import HostBootstrap.Handoff.Recovery (withRecoveryChildPackageKernel)
@@ -271,30 +271,37 @@ withRecoveryLifecycleProcessRouteForKernel descent targetBinary use =
 -- | Launch only the retained root-relative route of a signed recovery batch.
 withRecoveredFrameLifecycleProcessRouteKernel ::
     RecoveredChildMaterial (Harness projectId runId) rootPlanId brokerGeneration ->
-    HandoffBindingInput -> Text ->
-    (forall catalogId parent child.
-        LifecycleProcessRoute (Harness projectId runId) rootPlanId brokerGeneration catalogId parent child VerbDestroy ->
-        IO (Either Text ())) ->
+    HandoffBindingInput ->
+    Text ->
+    ( forall catalogId parent child.
+      LifecycleProcessRoute (Harness projectId runId) rootPlanId brokerGeneration catalogId parent child VerbDestroy ->
+      IO (Either Text ())
+    ) ->
     IO (Either Text ())
 withRecoveredFrameLifecycleProcessRouteKernel = withRecoveredResourceBatchRoute RecoveredFrameAdapterWire ProjectDestroy
 
 withRecoveredProductionFrameLifecycleProcessRouteKernel ::
     ProjectVerb verb ->
     RecoveredChildMaterial (Production projectId) rootPlanId brokerGeneration ->
-    HandoffBindingInput -> Text ->
-    (forall catalogId parent child.
-        LifecycleProcessRoute (Production projectId) rootPlanId brokerGeneration catalogId parent child verb ->
-        IO (Either Text ())) ->
+    HandoffBindingInput ->
+    Text ->
+    ( forall catalogId parent child.
+      LifecycleProcessRoute (Production projectId) rootPlanId brokerGeneration catalogId parent child verb ->
+      IO (Either Text ())
+    ) ->
     IO (Either Text ())
 withRecoveredProductionFrameLifecycleProcessRouteKernel = withRecoveredResourceBatchRoute ProductionMigrationFrameWire
 
 withRecoveredResourceBatchRoute ::
-    HandoffPayloadKind -> ProjectVerb verb ->
+    HandoffPayloadKind ->
+    ProjectVerb verb ->
     RecoveredChildMaterial scope rootPlanId brokerGeneration ->
-    HandoffBindingInput -> Text ->
-    (forall catalogId parent child.
-        LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
-        IO (Either Text ())) ->
+    HandoffBindingInput ->
+    Text ->
+    ( forall catalogId parent child.
+      LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
+      IO (Either Text ())
+    ) ->
     IO (Either Text ())
 withRecoveredResourceBatchRoute kind verb material input installedBinary use =
     recoveredChildMaterialParts material $ \parent child lineage _childPlan route ->
@@ -313,8 +320,7 @@ withRecoveredResourceBatchRoute kind verb material input installedBinary use =
         derive verb "teardown" route input binary Nothing
 
 withoutConfigDelivery :: LiftContext -> LiftContext
-withoutConfigDelivery =
-    mapTerminalContainer (\container -> container{clConfigDelivery = Nothing})
+withoutConfigDelivery = mapTerminalContainer (\container -> container{clConfigDelivery = Nothing})
 
 {- | Seal one route from an already admitted edge and its plan-owned lift.
 
@@ -424,8 +430,7 @@ validateComposedLayers child layers targetBinary = go layers
         name <- sanitizedArgument "the admitted WSL distribution" (Text.pack (wsl2Distro vm))
         AdmittedLayers admitted binary interactivity <- go rest
         pure (AdmittedLayers (ViaWsl2VM vm{wsl2Distro = Text.unpack (admittedText name)} : admitted) binary interactivity)
-    go (ViaContainer _ : _) =
-        Left (routeFailure "a container layer is terminal in a composed process route")
+    go (ViaContainer _ : _) = Left (routeFailure "a container layer is terminal in a composed process route")
 
     validateTerminalVm label name layer = do
         binary <- sanitizedPath "the admitted target binary" targetBinary

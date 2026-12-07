@@ -564,8 +564,9 @@ withAlteredRecoveryFixture steps change use = do
     opened <- withAlteredSnapshotRoot steps change $ \store root plan verified -> do
         let digest = planSnapshotPlanDigest verified
             original = Fixture.canonicalSnapshotFromProjectPlan plan
-        altered <- either (assertFailure . show) pure $
-            Plan.admitPersistedCanonicalPlanSnapshotKernel (Plan.canonicalPlanSnapshotSpecDigest original) digest (planSnapshotConfigDigest verified) (planSnapshotCanonicalBytes verified)
+        altered <-
+            either (assertFailure . show) pure $
+                Plan.admitPersistedCanonicalPlanSnapshotKernel (Plan.canonicalPlanSnapshotSpecDigest original) digest (planSnapshotConfigDigest verified) (planSnapshotCanonicalBytes verified)
         alteredMembers <- either (assertFailure . show) pure (Plan.canonicalPlanResourceMembersKernel altered)
         mapM_ (writeMember store digest) alteredMembers
         Plan.withPersistedBoundPlanSnapshotKernel altered $ \bound _ ->
@@ -577,8 +578,17 @@ withAlteredRecoveryFixture steps change use = do
         key <- resourceKey digest frame resource
         let resourceBytes = TextEncoding.encodeUtf8 resource
             fields =
-                [ "hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 digest, TextEncoding.encodeUtf8 frame
-                , resourceBytes, "7", resourceBytes, "3", "running", "adapter-v1", "owned"
+                [ "hostbootstrap/resource-record-bundle"
+                , "1"
+                , TextEncoding.encodeUtf8 digest
+                , TextEncoding.encodeUtf8 frame
+                , resourceBytes
+                , "7"
+                , resourceBytes
+                , "3"
+                , "running"
+                , "adapter-v1"
+                , "owned"
                 ]
             bytes = ByteString.concat (map frameWire fields)
         writeRecord store key bytes
@@ -968,8 +978,9 @@ withRecoveryRootFixtureFor planSteps use =
                 )
         either (error . show) pure opened
 
--- | Admit the fixture's persisted snapshot under a real Destroy root so the
--- recovery wire can be signed for that invocation and its broker generation.
+{- | Admit the fixture's persisted snapshot under a real Destroy root so the
+recovery wire can be signed for that invocation and its broker generation.
+-}
 withRecoveryDestroyRootFixtureFor ::
     StepPlan ->
     ( forall projectId brokerGeneration specDigest planDigest planId.

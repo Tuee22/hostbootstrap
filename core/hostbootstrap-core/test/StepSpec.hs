@@ -646,8 +646,10 @@ validationCases =
             Right _ -> assertFailure "a step declaring two descents was validated"
     , testCase "one frame can declare two different named children" $ do
         let sibling = StepFrame "peer" "Peer"
-            author = descendsTo (frameId vmFrame) localContext $ descendsTo (frameId sibling) localContext $
-                deployVMStep "two descents" metal noop
+            author =
+                descendsTo (frameId vmFrame) localContext $
+                    descendsTo (frameId sibling) localContext $
+                        deployVMStep "two descents" metal noop
         case mkStepPlan [author, contextInitStep "child" vmFrame noop, copySourceStep "peer" sibling noop] of
             Left failure -> assertFailure (show failure)
             Right plan -> do

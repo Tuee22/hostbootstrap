@@ -131,8 +131,9 @@ data RehydratedReleasedTombstone scope planId id brokerGeneration
 
 type role RehydratedReleasedTombstone nominal nominal nominal nominal
 
--- | Exact transition admitted from an abandoned rooted session's durable
--- checkpoint, usable only inside the protected entry that verified it.
+{- | Exact transition admitted from an abandoned rooted session's durable
+checkpoint, usable only inside the protected entry that verified it.
+-}
 type role AbandonedRootedRelease nominal
 
 data AbandonedRootedRelease session = AbandonedRootedRelease
@@ -146,8 +147,9 @@ data AbandonedRootedRelease session = AbandonedRootedRelease
     , abandonedReleaseSuccessor :: ByteString
     }
 
--- | Publish the admitted transition while its operation is still checked in
--- the same protected entry.
+{- | Publish the admitted transition while its operation is still checked in
+the same protected entry.
+-}
 persistAbandonedRootedReleaseKernel :: ProtectedSession session -> AbandonedRootedRelease session -> IO (Either Text ())
 persistAbandonedRootedReleaseKernel session proof =
     persistResourceSettlementKernel
@@ -457,9 +459,11 @@ commitRecoveredResourceReleaseKernel session key released =
 the exact current predecessor. Older release evidence is inert after a
 new generation has acquired the resource.
 -}
--- | Read a pending release without publishing it. The caller must verify the
--- entire resource set before it completes any of the returned writes under
--- this same protected entry.
+
+{- | Read a pending release without publishing it. The caller must verify the
+entire resource set before it completes any of the returned writes under
+this same protected entry.
+-}
 prepareRecoveredResourceReleaseKernel ::
     ProtectedSession session ->
     Text ->
@@ -579,8 +583,9 @@ rehydratedResourceSetPlanKernel (RehydratedResourceSet plan _ _ _) = plan
 rehydratedResourceSetDigestKernel :: RehydratedResourceSet scope planId brokerGeneration -> Text
 rehydratedResourceSetDigestKernel (RehydratedResourceSet _ digest _ _) = digest
 
--- | Retain only addresses whose original record still carried ownership.
--- They distinguish later releases from tombstones which preceded recovery.
+{- | Retain only addresses whose original record still carried ownership.
+They distinguish later releases from tombstones which preceded recovery.
+-}
 recoveredResourceOwnershipAddressesKernel ::
     RehydratedResourceSet scope planId brokerGeneration -> Either Text [Text]
 recoveredResourceOwnershipAddressesKernel (RehydratedResourceSet _ _ _ members) =
@@ -589,9 +594,10 @@ recoveredResourceOwnershipAddressesKernel (RehydratedResourceSet _ _ _ members) 
     address (ResourceRecordMember plan frame operation _ _ _ _ _ _ _) =
         resourceRecordKeyKernel plan frame operation
 
--- | Join a reread resource set with the exact committed source. Once a
--- verified release has published its successor, re-rendering only its
--- ownership disposition reproduces the predecessor committed by the source.
+{- | Join a reread resource set with the exact committed source. Once a
+verified release has published its successor, re-rendering only its
+ownership disposition reproduces the predecessor committed by the source.
+-}
 verifyRecoveredResourceSetOriginKernel ::
     [Text] -> Text -> RehydratedResourceSet scope planId brokerGeneration -> Either Text ()
 verifyRecoveredResourceSetOriginKernel originallyOwned expected (RehydratedResourceSet plan _ _ members) = do

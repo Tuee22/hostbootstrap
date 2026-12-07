@@ -104,7 +104,6 @@ import HostBootstrap.Authority (
 import HostBootstrap.Cluster.Backend (runRecoveredKindDelete)
 import HostBootstrap.Command.LifecycleEntry (runRecoveredChildBatchLifecycleKernel)
 import HostBootstrap.Handoff (handoffErrorMessage, installedProjectSigningKey)
-import HostBootstrap.HostConfig (buildHostConfig)
 import HostBootstrap.Harness (
     HarnessRunAborted (..),
     HarnessRunCleanupFailure (..),
@@ -132,6 +131,7 @@ import HostBootstrap.Harness.Ownership.Internal (
     consumeOwnedHarnessClose,
     newOwnedHarnessCloseControl,
  )
+import HostBootstrap.HostConfig (buildHostConfig)
 import HostBootstrap.Lifecycle.Mode (
     AbandonedHarnessRun,
     BoundRunLease,
@@ -162,24 +162,24 @@ import HostBootstrap.Lifecycle.Mode (
     incompleteRunLeaseKind,
     incompleteRunLeaseRunText,
     modeErrorMessage,
+    openRevisionKind,
+    recoverAbandonedHarnessRuns,
+    recoveredDestroySettledClosure,
     recoveredRequestOperation,
     recoveredRequestRecordKey,
     recoveredRunId,
     recoveredRunSnapshot,
-    runLocalRecoveredRootReleaseKernel,
-    withRecoveredFrameTarget,
-    openRevisionKind,
-    recoverAbandonedHarnessRuns,
-    recoveredDestroySettledClosure,
     resumeHarnessClose,
-    settleAbandonedHarnessResources,
     runIdText,
+    runLocalRecoveredRootReleaseKernel,
+    settleAbandonedHarnessResources,
     verifyAbandonedHarnessRunHasNoResourcesAcquired,
     verifyAbandonedHarnessSessionsClosed,
     verifyBoundRunHasNoProjectResourcesAcquired,
     verifyNoProjectResourcesAcquired,
     withAbandonedHarnessRun,
     withHarnessRoot,
+    withRecoveredFrameTarget,
     withRehydratedAbandonedHarnessResourceSet,
  )
 import HostBootstrap.Lifecycle.Rooted (
@@ -379,7 +379,9 @@ protectedProjectRunOwnershipFor ::
     (ProtectedStore -> RecoveredResourceExecutor) ->
     InstalledProjectIdentity projectId ->
     CanonicalProjectRoot rootScope rootId ->
-    SiblingDirectory -> DataParent -> HarnessRunOwnership (OwnedHarnessRoot projectId)
+    SiblingDirectory ->
+    DataParent ->
+    HarnessRunOwnership (OwnedHarnessRoot projectId)
 protectedProjectRunOwnershipFor executor project stateRoot (SiblingDirectory siblingDirectory) (DataParent dataParent) =
     HarnessRunOwnership
         ( ownProjectRun

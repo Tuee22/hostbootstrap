@@ -14,8 +14,8 @@ import HostBootstrap.Handoff (
     projectSigningVerificationKey,
     verificationKeyBytes,
  )
-import PrivateFile (writePrivateFile)
 import HostBootstrap.Identity.Install (provisionInstalledIdentity, validateInstalledIdentity)
+import PrivateFile (writePrivateFile)
 import System.Directory (createDirectory, removeFile)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)

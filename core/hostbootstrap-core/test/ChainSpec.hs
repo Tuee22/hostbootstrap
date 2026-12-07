@@ -21,6 +21,7 @@ import qualified Data.Text.Encoding as TextEncoding
 import qualified Data.Text.IO as TIO
 import Data.Word (Word64)
 import qualified Fixture
+import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import HostBootstrap.Activation (
     ActivationError (..),
     ActivationManifestInput (..),
@@ -28,7 +29,6 @@ import HostBootstrap.Activation (
     activationSecretDigestFromBytes,
     selectActivationPlacementKernel,
  )
-import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import HostBootstrap.Authority (
     ExecutePhase,
     InstalledProjectIdentity,
@@ -2200,7 +2200,7 @@ sourceShapeCases =
             signatures =
                 [ "renderChain :: ProjectPlan scope specDigest planId configId cfg -> String"
                 , "nextFrameAfter :: DerivedTopology scope planId -> Text -> Maybe (Text, LiftContext)"
-                , "runChainFromFrameWithDescentFailure :: forall scope specDigest planId configId cfg frame brokerGeneration. ProjectCfg cfg => HostConfig -> SelfRef -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg -> CommandAuthority scope planId frame brokerGeneration VerbUp ExecutePhase -> LifecycleCursor scope planId frame brokerGeneration VerbUp ExecutePhase -> (ResourceCarrier scope planId -> Text -> Text -> LiftContext -> IO (Either String ())) -> IO (Either (String, [Text], [Text]) ())"
+                , "runChainFromFrameWithDescentFailure :: forall scope specDigest planId configId cfg frame brokerGeneration. (ProjectCfg cfg) => HostConfig -> SelfRef -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg -> CommandAuthority scope planId frame brokerGeneration VerbUp ExecutePhase -> LifecycleCursor scope planId frame brokerGeneration VerbUp ExecutePhase -> (ResourceCarrier scope planId -> Text -> Text -> LiftContext -> IO (Either String ())) -> IO (Either (String, [Text], [Text]) ())"
                 ]
         mapM_
             ( \signature ->

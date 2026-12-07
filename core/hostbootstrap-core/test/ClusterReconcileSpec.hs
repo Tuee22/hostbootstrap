@@ -41,6 +41,7 @@ import HostBootstrap.Cluster.Lifecycle (
  )
 import HostBootstrap.Cluster.Reconcile
 import HostBootstrap.Config.Vocab (Harness, Production)
+import qualified HostBootstrap.Context as Context
 import HostBootstrap.Handoff (childConfigDigest)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (AbsExe, HostTool (Docker, Helm, Kind, Kubectl, Nvkind), mkAbsExe)
@@ -48,7 +49,6 @@ import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import qualified HostBootstrap.Lifecycle.Execution as Execution
 import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (newResourceCarrierCore, newStepRuntimeCore, resourceCarrierCoreRefs)
 import HostBootstrap.Lifecycle.Prepared (PreparedGate)
-import qualified HostBootstrap.Context as Context
 import HostBootstrap.Lift (localContext)
 import HostBootstrap.Network.Port (portNumber)
 import qualified HostBootstrap.ProjectPlan as ProjectPlan

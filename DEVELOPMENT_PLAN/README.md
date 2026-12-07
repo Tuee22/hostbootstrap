@@ -62,7 +62,7 @@ its row here.
 | 20 | [`test` and `context` commands](phase-20-test-and-context-commands.md) | Done | linux-cpu | — |
 | 21 | [Composition and network algebra](phase-21-composition-and-network-algebra.md) | Done | linux-cpu | — |
 | 22 | [Service runtime](phase-22-service-runtime.md) | Done | linux-cpu | — |
-| 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Active | linux-cpu | Sprint 23.6; 2 Active |
+| 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Active | linux-cpu | Sprint 23.12; 1 Active |
 | 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.1; 24 Active, 22 Planned |
 | 25 | [Documentation reconciliation](phase-25-documentation-reconciliation.md) | Active | — | Sprint 25.25; 1 Active, 1 Planned |
 | 26 | [Apple Silicon substrate](phase-26-apple-silicon-substrate.md) | Active | **apple-silicon** | Sprint 26.8; 1 Active |
@@ -75,9 +75,9 @@ its row here.
 The status table identifies the current sprint for each open phase.
 A `Done` phase whose covered source a later sprint edits expires its evidence (§ C) and owes its gate again,
 so a phase 17 sprint that edits provider code reopens phase 15 and names the phase 15 sprint that re-runs it.
-Each Active baseline phase owes code changes and behavioural tests that its own contracts name. Its
-`## Remaining Work` lists the owing sprints; each owing sprint's `#### Remaining Work` names the change and
-the case that proves it, and its `#### Validation` names the cases that close it. Work resumes at the lowest
+Each Active baseline phase's `## Remaining Work` lists the sprints that owe implementation or renewed
+gate evidence. Each sprint's `#### Remaining Work` states what is due, and its `#### Validation` names
+the cases or gate that confirm the work. Work resumes at the lowest
 Active phase and proceeds in numerical order. Inside a phase, the Active sprints come before the Planned ones.
 
 

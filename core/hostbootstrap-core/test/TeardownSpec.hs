@@ -2217,7 +2217,8 @@ tests =
         , testGroup "the observation codec" observationCodecTests
         , testGroup "settlement" settlementTests
         , testGroup "abandoned rooted release checkpoint" $
-            map (\variant -> testCase variant (abandonedRootedReleaseCase variant))
+            map
+                (\variant -> testCase variant (abandonedRootedReleaseCase variant))
                 ["owned predecessor", "published successor", "missing checkpoint", "conflicting resource", "foreign checkpoint key", "contradictory checkpoints"]
         , testCase "the recorded catalog preserves exact child plan digests and rooted paths" $
             withNestedRootedCatalog $ \store project root catalog -> do
@@ -2229,8 +2230,14 @@ tests =
                         TestRootedPlan.withRootedPlanCatalogRootKernel catalog $ \_ _ plan current _ ->
                             let snapshot = renderSnapshot plan
                              in TestRootedPlan.recordedRootedPlanCatalogFramesKernel
-                                    name (TestLifecyclePlan.projectPlanProfileNameKernel plan) observedGeneration observedStore
-                                    (ProjectPlan.stablePlanSnapshotSpecDigest snapshot) (stablePlanSnapshotDigest snapshot) (currentFrameId current) raw
+                                    name
+                                    (TestLifecyclePlan.projectPlanProfileNameKernel plan)
+                                    observedGeneration
+                                    observedStore
+                                    (ProjectPlan.stablePlanSnapshotSpecDigest snapshot)
+                                    (stablePlanSnapshotDigest snapshot)
+                                    (currentFrameId current)
+                                    raw
                     expectedRoot = TestRootedPlan.withRootedPlanCatalogRootKernel catalog $ \_ _ plan current _ ->
                         (currentFrameId current, stablePlanSnapshotDigest (renderSnapshot plan), [])
                     children = TestRootedPlan.withRootedPlanCatalogEntriesKernel catalog $ \plan _ _ _ (TestRootedPlan.ChildFrameId name) _ _ _ _ _ _ ->
@@ -2264,8 +2271,9 @@ abandonedRootedReleaseCase variant =
                 nonce = ByteString.replicate 32 31
                 attached = ByteString.concat [text "hostbootstrap/rooted-frame-session", number 1, text "attached", frameWire opening, text lineage, text catalog, number 1, text frame, frameWire nonce, text (Text.replicate 64 "f")]
                 scoped = token <> "-" <> Handoff.childConfigDigest nonce
-                record generation disposition = ByteString.concat $
-                    map text ["hostbootstrap/resource-record-bundle", "1", plan, frame, operation, generation, operation, "3", "running", "fixture", disposition]
+                record generation disposition =
+                    ByteString.concat $
+                        map text ["hostbootstrap/resource-record-bundle", "1", plan, frame, operation, generation, operation, "3", "running", "fixture", disposition]
                 predecessor = record "7" "owned"
                 successor = record "7" "released"
                 initialResource = case variant of
@@ -2280,53 +2288,75 @@ abandonedRootedReleaseCase variant =
             report <- expectTeardownRight (renderTeardownObservations [(operation, TeardownReleased)])
             observation <- expectRight (Rooted.renderRootedReverseObservationKernel (Rooted.RootedReverseObservation operation report [Rooted.RootedReverseResource frame operation predecessor successor]))
             let checkpointRow ordinal = TestRootedSession.rootedSettlementHeaderKernel lineage catalog frame scoped operation ordinal <> frameWire observation
-            started <- expectRight =<< withProtectedEntry store (\session -> Right <$> AuthorityFixture.withFreshBrokerEpochKernel session project (\epoch -> do
-                permit <- expectRight =<< Session.openProjectJournal session plan
-                fence <- expectRight =<< Session.establishInitialFence session permit 1
-                (oldSession, opened) <- expectRight =<< Session.openOperationSession session epoch plan (token <> "-f1") permit
-                intent <- expectRight =<< Session.registerOperationIntent session oldSession operation Session.NoHistory opened
-                expectRight =<< Session.withPreparedGate session oldSession epoch fence operation "EffectOutcomeUnknown" intent (\_ _ -> pure (Right ()))
-                openingVersion <- expectRight =<< compareAndSwapProtectedRecord session frameKey ExpectAbsent opening
-                _ <- expectRight =<< compareAndSwapProtectedRecord session frameKey (ExpectVersion openingVersion) attached
-                _ <- expectRight =<< compareAndSwapProtectedRecord session resourceKey ExpectAbsent initialResource
-                when (variant /= "missing checkpoint") $ do
-                    let address = if variant == "foreign checkpoint key" then foreignCheckpoint else checkpoint
-                    _ <- expectRight =<< compareAndSwapProtectedRecord session address ExpectAbsent (checkpointRow 3)
-                    pure ()
-                when (variant == "contradictory checkpoints") $ do
-                    _ <- expectRight =<< compareAndSwapProtectedRecord session secondCheckpoint ExpectAbsent (checkpointRow 4)
-                    pure ()
-                pure (Right ())))
+            started <-
+                expectRight
+                    =<< withProtectedEntry
+                        store
+                        ( \session ->
+                            Right
+                                <$> AuthorityFixture.withFreshBrokerEpochKernel
+                                    session
+                                    project
+                                    ( \epoch -> do
+                                        permit <- expectRight =<< Session.openProjectJournal session plan
+                                        fence <- expectRight =<< Session.establishInitialFence session permit 1
+                                        (oldSession, opened) <- expectRight =<< Session.openOperationSession session epoch plan (token <> "-f1") permit
+                                        intent <- expectRight =<< Session.registerOperationIntent session oldSession operation Session.NoHistory opened
+                                        expectRight =<< Session.withPreparedGate session oldSession epoch fence operation "EffectOutcomeUnknown" intent (\_ _ -> pure (Right ()))
+                                        openingVersion <- expectRight =<< compareAndSwapProtectedRecord session frameKey ExpectAbsent opening
+                                        _ <- expectRight =<< compareAndSwapProtectedRecord session frameKey (ExpectVersion openingVersion) attached
+                                        _ <- expectRight =<< compareAndSwapProtectedRecord session resourceKey ExpectAbsent initialResource
+                                        when (variant /= "missing checkpoint") $ do
+                                            let address = if variant == "foreign checkpoint key" then foreignCheckpoint else checkpoint
+                                            _ <- expectRight =<< compareAndSwapProtectedRecord session address ExpectAbsent (checkpointRow 3)
+                                            pure ()
+                                        when (variant == "contradictory checkpoints") $ do
+                                            _ <- expectRight =<< compareAndSwapProtectedRecord session secondCheckpoint ExpectAbsent (checkpointRow 4)
+                                            pure ()
+                                        pure (Right ())
+                                    )
+                        )
             expectRight started
-            tested <- expectRight =<< withProtectedEntry store (\session -> Right <$> AuthorityFixture.withFreshBrokerEpochKernel session project (\epoch -> do
-                [pending] <- expectRight =<< Session.findUnresolvedSessionOperations session plan
-                let (_, sid, _, _, _, _) = Session.unresolvedOperationFields pending
-                    readCheckpoint = TestRootedSession.readAbandonedRootedReleaseCheckpointKernel session lineage catalog plan frame [frame] sid operation
-                before <- mapM (fmap (fmap (fmap protectedRecordBytes)) . readProtectedRecord session) [frameKey, checkpoint, secondCheckpoint, foreignCheckpoint]
-                result <- Session.reconcileAbandonedRootedReleaseKernel session epoch pending readCheckpoint
-                resource <- expectRight =<< readProtectedRecord session resourceKey
-                phase <- expectRight =<< Session.readManifestOperationPhase session plan sid operation
-                if variant `elem` ["owned predecessor", "published successor"]
-                    then do
-                        result @?= Right ()
-                        phase @?= Just "Released"
-                        fmap protectedRecordBytes resource @?= Just successor
-                        fmap (recordVersionWord . protectedRecordVersion) resource @?= Just (if variant == "owned predecessor" then 2 else 1)
-                        replayed <- Session.reconcileAbandonedRootedReleaseKernel session epoch pending readCheckpoint
-                        case replayed of
-                            Left Session.SessionStaleJournalVersion{} -> pure ()
-                            _ -> assertFailure ("the spent journal row was accepted again: " <> show replayed)
-                    else do
-                        case (variant, result) of
-                            ("missing checkpoint", Right ()) -> pure ()
-                            (_, Left Session.SessionRecordCorrupt{}) -> pure ()
-                            _ -> assertFailure ("unexpected checkpoint result: " <> show result)
-                        fmap protectedRecordBytes resource @?= Just initialResource
-                        fmap (recordVersionWord . protectedRecordVersion) resource @?= Just 1
-                        phase @?= Just "EffectOutcomeUnknown"
-                after <- mapM (fmap (fmap (fmap protectedRecordBytes)) . readProtectedRecord session) [frameKey, checkpoint, secondCheckpoint, foreignCheckpoint]
-                after @?= before
-                pure (Right ())))
+            tested <-
+                expectRight
+                    =<< withProtectedEntry
+                        store
+                        ( \session ->
+                            Right
+                                <$> AuthorityFixture.withFreshBrokerEpochKernel
+                                    session
+                                    project
+                                    ( \epoch -> do
+                                        [pending] <- expectRight =<< Session.findUnresolvedSessionOperations session plan
+                                        let (_, sid, _, _, _, _) = Session.unresolvedOperationFields pending
+                                            readCheckpoint = TestRootedSession.readAbandonedRootedReleaseCheckpointKernel session lineage catalog plan frame [frame] sid operation
+                                        before <- mapM (fmap (fmap (fmap protectedRecordBytes)) . readProtectedRecord session) [frameKey, checkpoint, secondCheckpoint, foreignCheckpoint]
+                                        result <- Session.reconcileAbandonedRootedReleaseKernel session epoch pending readCheckpoint
+                                        resource <- expectRight =<< readProtectedRecord session resourceKey
+                                        phase <- expectRight =<< Session.readManifestOperationPhase session plan sid operation
+                                        if variant `elem` ["owned predecessor", "published successor"]
+                                            then do
+                                                result @?= Right ()
+                                                phase @?= Just "Released"
+                                                fmap protectedRecordBytes resource @?= Just successor
+                                                fmap (recordVersionWord . protectedRecordVersion) resource @?= Just (if variant == "owned predecessor" then 2 else 1)
+                                                replayed <- Session.reconcileAbandonedRootedReleaseKernel session epoch pending readCheckpoint
+                                                case replayed of
+                                                    Left Session.SessionStaleJournalVersion{} -> pure ()
+                                                    _ -> assertFailure ("the spent journal row was accepted again: " <> show replayed)
+                                            else do
+                                                case (variant, result) of
+                                                    ("missing checkpoint", Right ()) -> pure ()
+                                                    (_, Left Session.SessionRecordCorrupt{}) -> pure ()
+                                                    _ -> assertFailure ("unexpected checkpoint result: " <> show result)
+                                                fmap protectedRecordBytes resource @?= Just initialResource
+                                                fmap (recordVersionWord . protectedRecordVersion) resource @?= Just 1
+                                                phase @?= Just "EffectOutcomeUnknown"
+                                        after <- mapM (fmap (fmap (fmap protectedRecordBytes)) . readProtectedRecord session) [frameKey, checkpoint, secondCheckpoint, foreignCheckpoint]
+                                        after @?= before
+                                        pure (Right ())
+                                    )
+                        )
             expectRight tested
 
 -- Build the same two-level catalog used by the recursive process fixture.

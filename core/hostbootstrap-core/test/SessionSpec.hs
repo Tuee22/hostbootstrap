@@ -2315,8 +2315,13 @@ rewriteRecordBytesInEntry ::
     IO Word64
 rewriteRecordBytesInEntry session key transform = do
     observed <- readRequiredRecordInEntry session key
-    written <- expect =<< compareAndSwapProtectedRecord
-        session key (ExpectVersion (protectedRecordVersion observed)) (transform (protectedRecordBytes observed))
+    written <-
+        expect
+            =<< compareAndSwapProtectedRecord
+                session
+                key
+                (ExpectVersion (protectedRecordVersion observed))
+                (transform (protectedRecordBytes observed))
     pure (recordVersionWord written)
 
 rewriteRecordFields ::
@@ -2409,8 +2414,11 @@ encodedRecordIdentityTests =
             (_, original) <- soleRecordWithPrefix store "session."
             encoded <- expect (mkRecordName plan)
             alias <- recordKeyFor ("session." <> encoded <> recordTupleSeparator <> "_")
-            _ <- expect =<< withProtectedEntry store
-                (\session -> compareAndSwapProtectedRecord session alias ExpectAbsent (protectedRecordBytes original))
+            _ <-
+                expect
+                    =<< withProtectedEntry
+                        store
+                        (\session -> compareAndSwapProtectedRecord session alias ExpectAbsent (protectedRecordBytes original))
             before <- protectedImage store
             refused <- inEntry store (\session -> (() <$) <$> verifySessionManifest session plan)
             case refused of
@@ -4030,7 +4038,7 @@ withRoutePlan ::
 withRoutePlan = Fixture.withFixtureProjectPlan routeStepPlan
 
 expectExecution ::
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     ProjectPlan scope specDigest planId configId cfg ->
     Step ->
     IO (StepExecution scope planId)
@@ -4570,7 +4578,8 @@ admissionTests =
             after <- readRequiredRecord store key
             protectedRecordBytes after @?= protectedRecordBytes before
             protectedRecordVersion after @?= protectedRecordVersion before
-    , testGroup "interrupted recorded-session rebind"
+    , testGroup
+        "interrupted recorded-session rebind"
         [ testCase (show point) $ withStore $ \store -> do
             _ <- openSessionFixture store
             (sessionKey, original) <- soleRecordWithPrefix store "session."
@@ -4778,7 +4787,7 @@ data ManifestObservation = ManifestObservation
     , observedManifestSessions :: [ManifestSession]
     , observedManifestOperationCount :: Int
     }
-    deriving Show
+    deriving (Show)
 
 observeManifest :: ProtectedSession session -> IO (Either SessionError ManifestObservation)
 observeManifest session = fmap (fmap report) (verifySessionManifest session plan)
@@ -5297,14 +5306,18 @@ withNumericRecoveryInput ::
     IO result
 withNumericRecoveryInput store use = do
     SomeOpenSession sess permit <- terminalSessionFixture store "EffectOutcomeUnknown" "EffectAbsent"
-    expect =<< inEntry store (\session -> do
-        fenced <- expect' =<< fenceOldPermits session permit
-        oldPermitsFencedFrom fenced @?= 1
-        oldPermitsFencedTo fenced @?= 2
-        manifest <- expect' =<< verifySessionManifest session plan
-        [(sessionIdText (manifestSessionId member), manifestSessionOperations member) | member <- manifestSessions manifest]
-            @?= [("session-a", ["op-1"])]
-        Right <$> use session sess fenced manifest permit)
+    expect
+        =<< inEntry
+            store
+            ( \session -> do
+                fenced <- expect' =<< fenceOldPermits session permit
+                oldPermitsFencedFrom fenced @?= 1
+                oldPermitsFencedTo fenced @?= 2
+                manifest <- expect' =<< verifySessionManifest session plan
+                [(sessionIdText (manifestSessionId member), manifestSessionOperations member) | member <- manifestSessions manifest]
+                    @?= [("session-a", ["op-1"])]
+                Right <$> use session sess fenced manifest permit
+            )
 
 seedNumericOperation :: ProtectedStore -> OperationSession scope planId -> [Text] -> IO (RecordKey, ProtectedRecord)
 seedNumericOperation store sess fields =

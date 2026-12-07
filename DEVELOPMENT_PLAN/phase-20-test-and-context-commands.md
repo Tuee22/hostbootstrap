@@ -6,13 +6,15 @@
 **Gate**: `cabal test all` from `core/`, plus the focused `CLISpec` and `ContextSpec`
 groups inside a realized linux-cpu host
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44
+**Gate evidence**: 2026-12-07 ; native x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44
 and dedicated realized linux-cpu guest with Linux 6.8.0-151, both GHC 9.12.4 and Cabal 3.16.1.0 ;
-`cabal test all --test-show-details=direct` from desktop `core/`, then focused
-`CLISpec` and `ContextSpec` in the guest with
-`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec'` and
-`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern ContextSpec'`
-from guest `core/` ; pass ; covers bb55ac900fe6931661dc877a3a42405ccaf953838b7ebd29f719d7826e708b2a
+`cabal test all --test-show-details=direct --test-log=/dev/null --test-machine-log=/dev/null
+--test-option=--hide-successes` from desktop `core/`, then focused `CLISpec` and `ContextSpec` in the guest with
+`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-show-details=direct
+--test-log=/dev/null --test-machine-log=/dev/null --test-options='--pattern CLISpec --hide-successes'` and
+`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-show-details=direct
+--test-log=/dev/null --test-machine-log=/dev/null --test-options='--pattern ContextSpec --hide-successes'`
+from guest `core/` ; pass ; covers fa99b66de28948eaacf492fec6539f54fe31f3d5ab668201788fed65e624c968
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs` `core/hostbootstrap-core/test/CLISpec.hs` `core/hostbootstrap-core/test/ContextSpec.hs`
 
 > **Purpose**: Fix the exact grammar and side-effect boundary of `test init`, `test run <case-id>|all`,
@@ -689,6 +691,33 @@ instance inventory was empty.
 The full native desktop core workspace passed all 5,945 cases in 2,035.17 seconds. All 1,117
 core and demo paths matched the gate checkout. The separate working-tree documentation case
 passed in 27.55 seconds. The covered-source digest remained the one measured in the guest.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.16: Refresh command evidence after the Haskell style pass [Done]
+
+**Status**: Done
+**Implementation**: none. This sprint reruns the declared gate.
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Refresh this phase’s deferred gate evidence after Sprint 23.6 changed bytes within its covered source.
+
+#### Deliverables
+
+- Run the complete core suite and both focused `CLISpec` and `ContextSpec` groups on a realized linux-cpu host.
+- Measure the covered paths and record the gate evidence.
+
+#### Validation
+
+On 2026-12-07 UTC, the complete desktop `cabal test all` passed all 5,965 core cases in 1,880.02
+seconds. From `core/` in the dedicated realized Linux CPU guest, `CLISpec` passed all 144 cases in
+18.12 seconds and `ContextSpec` passed all 129 cases in 2.36 seconds. Both hosts remeasured the same
+digest over the five covered files.
 
 #### Remaining Work
 

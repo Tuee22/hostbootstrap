@@ -7,12 +7,14 @@
 `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'`
 from `core/`
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and
+**Gate evidence**: 2026-12-07 ; native x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and
 dedicated realized linux-cpu guest with Linux 6.8.0-151, both GHC 9.12.4 and Cabal 3.16.1.0 ;
-`cabal test all --test-show-details=direct` from desktop `core/`, then
-`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption' --test-show-details=direct`
+`cabal test all --test-show-details=direct --test-log=/dev/null --test-machine-log=/dev/null
+--test-option=--hide-successes` from desktop `core/`, then
+`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-show-details=direct
+--test-log=/dev/null --test-machine-log=/dev/null --test-options='--pattern recovery-interruption --hide-successes'`
 from `core/` in the CPU guest ; pass ; covers
-864feceafcbed2b7712219a382024f535deaf7be98276fe3f57ac2b562741780
+3713078f56cec833dc7397c69e9cca18ccf959673dd2f3b122c7c4efae686387
 **Evidence covers**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs` `core/hostbootstrap-core/src/HostBootstrap/Harness` `core/hostbootstrap-core/internal/harness-lifecycle` `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`
 
 > **Purpose**: Make a test run an exclusively owned transaction whose failures are isolated per variant and
@@ -908,6 +910,33 @@ Both process cases passed in the three-case desktop selection recorded in Sprint
 
 Both full workspace gates passed, including the two recursive cases on the native POSIX host.
 The realized linux-cpu interruption suite passed as recorded in Sprint 19.1.
+
+#### Remaining Work
+
+None.
+
+### Sprint 19.17: Refresh harness evidence after the Haskell style pass [Done]
+
+**Status**: Done
+**Implementation**: none. This sprint reruns the declared gate.
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Refresh this phase’s deferred gate evidence after Sprint 23.6 changed bytes within its covered source.
+
+#### Deliverables
+
+- Run the complete core suite and its focused `recovery-interruption` group on a realized linux-cpu host.
+- Measure the covered paths and record the gate evidence.
+
+#### Validation
+
+On 2026-12-07 UTC, the complete desktop `cabal test all` passed 5,965 cases in 1,880.02 seconds.
+The `recovery-interruption` selection on the dedicated Linux CPU guest passed all 21 cases in
+20.80 seconds. The observed runs include recursive reversal and recovery across real process
+termination. The desktop and guest remeasured the same digest over the six covered files.
 
 #### Remaining Work
 

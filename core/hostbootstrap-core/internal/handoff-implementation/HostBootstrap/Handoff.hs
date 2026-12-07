@@ -442,7 +442,9 @@ renderReverseCompletedLifecycleReport origin observations = do
 -- | Report the completed batch for its exact authorized offer and attachment.
 renderRecoveredFrameCompletedReportKernel ::
     HandoffOffer scope brokerGeneration ->
-    Text -> [Text] -> Either HandoffError ByteString
+    Text ->
+    [Text] ->
+    Either HandoffError ByteString
 renderRecoveredFrameCompletedReportKernel offer attached operations = do
     let origin = ByteString.concat (map frameWire [recoveredFrameReportDomain, "1", renderHandoffBinding (handoffOfferBinding offer), TextEncoding.encodeUtf8 attached])
     observations <- renderLifecycleObservations [(operation, "released", "none") | operation <- operations]
@@ -606,8 +608,9 @@ recoveredFrameOrigin raw = do
             case handoffPayloadKind opened of
                 RecoveredFrameAdapterWire -> do
                     requireLifecycle (handoffVerb opened == "destroy") "the recovered frame report does not bind Harness Destroy"
-                    run <- maybe (Left (HandoffBindingMismatch "the recovered frame report does not name a Harness run")) Right $
-                        Text.stripPrefix (harnessScopeTagFor "") (handoffScope opened)
+                    run <-
+                        maybe (Left (HandoffBindingMismatch "the recovered frame report does not name a Harness run")) Right $
+                            Text.stripPrefix (harnessScopeTagFor "") (handoffScope opened)
                     validateAuthenticatedRootScopeKindRun "harness" run
                 ProductionMigrationFrameWire ->
                     requireLifecycle
@@ -1302,8 +1305,9 @@ encoding must serve both sides.
 productionScopeTag :: Text
 productionScopeTag = "Production"
 
--- | The descriptive tag a Harness binding carries for one named run.
--- | The stable mode spelling (@production@, @harness:<run>@) of a signed handoff scope tag.
+{- | The descriptive tag a Harness binding carries for one named run.
+| The stable mode spelling (@production@, @harness:<run>@) of a signed handoff scope tag.
+-}
 stableScopeFromHandoffScope :: Text -> Either Text Text
 stableScopeFromHandoffScope scope
     | scope == productionScopeTag = Right "production"
@@ -2901,9 +2905,10 @@ validateRecoveryChildPackageSigning broker offer package =
             "a recovery child package requires a recovery-adapter-wire edge"
         if Recovery.isRecoveredFrameBatchWireKernel adapter
             then requireRecoveryBatchBroker broker (handoffPayloadKind binding)
-            else requireRooted
-                (handoffPayloadKind binding /= ProductionMigrationFrameWire)
-                "a Production migration frame binding requires an exact resource batch"
+            else
+                requireRooted
+                    (handoffPayloadKind binding /= ProductionMigrationFrameWire)
+                    "a Production migration frame binding requires an exact resource batch"
         requireRooted
             (offerPayload offer == packageBytes)
             "the recovery offer does not carry the exact canonical package"

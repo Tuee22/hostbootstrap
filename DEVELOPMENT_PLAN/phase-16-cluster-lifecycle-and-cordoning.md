@@ -9,11 +9,13 @@ cross-family confirmation belongs to the
 [host-portability acceptance phase](phase-29-host-portability-acceptance.md)), composed with
 the bare core binary's `hostbootstrap test run cluster-live` on linux-cpu
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-06 ; x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and dedicated
+**Gate evidence**: 2026-12-07 ; x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and dedicated
 x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, both with GHC 9.12.4 and Cabal 3.16.1.0,
 guest Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1, and Helm 4.3.1 ;
-`cabal test all` from `core/` on the desktop and the bare `hostbootstrap test run cluster-live` in
-the CPU guest ; pass ; covers 4776f3f08df58a15e7bef7ced3be243b1984ca6c794954871fe5fd6f0a51cf60
+`cabal test all --test-show-details=direct --test-log=/dev/null --test-machine-log=/dev/null
+--test-option=--hide-successes` from `core/` on the desktop and the in-tree bare binary's
+`hostbootstrap test run cluster-live` in the CPU guest ; pass ; covers
+81d1c631ae6acd4f71e7bad955b6d5dcbffb480a3cff59790cbe008c715b8e2d
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Cluster` `core/hostbootstrap-core/internal/cluster-ownership` `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs` `core/hostbootstrap-core/internal/colima-backend` `core/hostbootstrap-core/internal/cluster-backend` `core/hostbootstrap-core/internal/cluster-exposure` `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Dependency/Internal.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs` `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs` `core/hostbootstrap-core/internal/reconcile-error` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal/effect-command` `core/hostbootstrap-core/internal/colima-ownership` `core/hostbootstrap-core/internal/wall-observation` `core/hostbootstrap-core/internal/provider-start`
 
 > **Purpose**: Bring a cluster up inside a declared resource budget, cordon what the project may consume, and
@@ -11541,6 +11543,36 @@ failures. The corrected cases passed together in 118.88 seconds. The complete
 `cabal test all` rerun from `core/` passed all 5,964 tests in 1,797.10 seconds on
 x86_64 Ubuntu 24.04.5, Linux 7.0.0-44, GHC 9.12.4, and Cabal 3.16.1.0.
 The fixture corrections preserved the live run's covered digest.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.112: Refresh cluster evidence after the Haskell style pass [Done]
+
+**Status**: Done
+**Implementation**: none. This sprint reruns the declared gate.
+**Substrates**: linux-cpu
+**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Refresh this phase’s deferred gate evidence after Sprint 23.6 changed bytes within its covered source.
+
+#### Deliverables
+
+- Run the complete core suite and the in-tree bare core binary’s `hostbootstrap test run cluster-live` on linux-cpu.
+- Measure the covered paths and record the gate evidence.
+
+#### Validation
+
+On 2026-12-07 UTC, the desktop `cabal test all` passed all 5,965 core cases in 1,880.02 seconds.
+In the dedicated Linux CPU guest, Cabal built the bare binary from this tree. Its private installed
+identity entry and `hostbootstrap test init` succeeded. `hostbootstrap test run cluster-live` passed
+1/1 with Docker 29.1.3, Kind 0.32.0, Helm 4.3.1, and Kubernetes and kubectl 1.36.1. The gate observed
+both absent and present cluster status without changing records or containers. It also verified that
+the wrong generation could obtain neither ownership nor retirement. Docker and Kind listed no
+containers or clusters after teardown. Both hosts remeasured the same 44-file digest recorded above.
 
 #### Remaining Work
 

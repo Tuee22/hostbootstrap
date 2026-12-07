@@ -237,8 +237,9 @@ mintPreparedGate
     (GateJournalVersion journalVersion) =
         PreparedGate plan operation session fence Nothing attempt journalVersion Nothing
 
--- | Retain the broker allocation alongside a locally prepared cleanup gate.
--- The caller holds the protected entry that validates the allocation and permit.
+{- | Retain the broker allocation alongside a locally prepared cleanup gate.
+The caller holds the protected entry that validates the allocation and permit.
+-}
 bindPreparedGateBrokerKernel :: GateSupersessionGeneration -> PreparedGate -> PreparedGate
 bindPreparedGateBrokerKernel (GateSupersessionGeneration generation) (PreparedGate plan operation session fence _ attempt version effect) =
     PreparedGate plan operation session fence (Just generation) attempt version effect

@@ -11,8 +11,8 @@ import HostBootstrap.DocValidator (findRepoRoot)
 import System.Directory (getCurrentDirectory)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, defaultMain, localOption, testGroup)
-import Test.Tasty.Runners (NumThreads (NumThreads))
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import Test.Tasty.Runners (NumThreads (NumThreads))
 import qualified WebServerSpec
 
 main :: IO ()

@@ -1254,20 +1254,23 @@ mkStepPlan steps@(firstStep : remainingSteps)
         (_ : (index, _, _) : _) -> Just (MisplacedEmptyChildFrame index)
     frameOrder = descentFrameIds ++ [frameId frame | (_, _, frame) <- emptyChildDeclarations]
     followingFrames = zip frameOrder (drop 1 frameOrder)
-    implicitDescentFailure = firstJust
-        [ Just (DuplicateFrameDescent (frameId (stepFrame step)) count)
-        | step <- normalSteps
-        , let count = length [() | candidate <- normalSteps, stepFrame candidate == stepFrame step, (Nothing, _) <- internalStepDescent candidate]
-        , frameId (stepFrame step) `elem` map fst followingFrames
-        , count > 1
-        ]
+    implicitDescentFailure =
+        firstJust
+            [ Just (DuplicateFrameDescent (frameId (stepFrame step)) count)
+            | step <- normalSteps
+            , let count = length [() | candidate <- normalSteps, stepFrame candidate == stepFrame step, (Nothing, _) <- internalStepDescent candidate]
+            , frameId (stepFrame step) `elem` map fst followingFrames
+            , count > 1
+            ]
     resolvedDescents = do
         maybe (Right ()) Left implicitDescentFailure
-        edges <- traverse resolveDescent
-            [ (stepIdentity step, frameId (stepFrame step), child, lift)
-            | step <- normalSteps
-            , (child, lift) <- internalStepDescent step
-            ]
+        edges <-
+            traverse
+                resolveDescent
+                [ (stepIdentity step, frameId (stepFrame step), child, lift)
+                | step <- normalSteps
+                , (child, lift) <- internalStepDescent step
+                ]
         mapM_ (requireIncoming edges) followingFrames
         mapM_ (requireProjectionEdge edges) steps
         Right edges

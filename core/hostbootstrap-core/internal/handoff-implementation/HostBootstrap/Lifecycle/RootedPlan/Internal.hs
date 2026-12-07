@@ -259,8 +259,9 @@ withRootedPlanCatalogEntriesKernel catalog use = collect catalog []
             ancestors
             (use plan binding current parent child raw route payload configDigest payloadDigest keys : collected)
 
--- | Descriptive coordinates from one exact recorded catalog entry. They
--- identify bytes to reverify and grant no authority in the recorded frame.
+{- | Descriptive coordinates from one exact recorded catalog entry. They
+identify bytes to reverify and grant no authority in the recorded frame.
+-}
 data RecordedRootedChildSnapshot = RecordedRootedChildSnapshot
     { recordedRootedChildSnapshotKeyKernel :: Text
     , recordedRootedChildSnapshotFrameKernel :: Text
@@ -279,11 +280,12 @@ data RecordedChildCatalogEntry = RecordedChildCatalogEntry
 
 recoverySnapshotKey :: Text -> Text -> Text -> Text -> Text -> Text -> Text -> Text
 recoverySnapshotKey project profile store root parent child plan =
-    "catalog-recovery-snapshot." <>
-        sha256Hex (ByteString.concat (map manifestText ["hostbootstrap/catalog-recovery-snapshot/1", project, profile, store, root, parent, child, plan]))
+    "catalog-recovery-snapshot."
+        <> sha256Hex (ByteString.concat (map manifestText ["hostbootstrap/catalog-recovery-snapshot/1", project, profile, store, root, parent, child, plan]))
 
--- | An independent placement record binds the native container mode that
--- historical canonical plan versions did not describe.
+{- | An independent placement record binds the native container mode that
+historical canonical plan versions did not describe.
+-}
 recordedRootedChildPlacementKeyKernel :: RecordedRootedChildSnapshot -> Text
 recordedRootedChildPlacementKeyKernel = placementKey . recordedRootedChildSnapshotKeyKernel
 
@@ -306,11 +308,12 @@ verifyRecordedRootedChildSnapshotKernel retained version raw = do
     if version == 1
         then Right ()
         else refusal "the recorded child snapshot is not at its initial version"
-    snapshot <- admitPersistedCanonicalPlanSnapshotKernel
-        (recordedSnapshotSpecDigest retained)
-        (recordedSnapshotPlanDigest retained)
-        (Just (recordedSnapshotConfigDigest retained))
-        (Just raw)
+    snapshot <-
+        admitPersistedCanonicalPlanSnapshotKernel
+            (recordedSnapshotSpecDigest retained)
+            (recordedSnapshotPlanDigest retained)
+            (Just (recordedSnapshotConfigDigest retained))
+            (Just raw)
     frames <- canonicalPlanRecoveryFramesKernel snapshot
     if any (\(frame, _, _, _) -> frame == recordedRootedChildSnapshotFrameKernel retained) frames
         then Right snapshot
@@ -333,13 +336,20 @@ rootedPlanCatalogRecoverySnapshotsKernel catalog =
     snapshotEntry project profile store lineage plan _binding _current (ParentFrameId parent) (ChildFrameId child) _raw (StrippedLiftRoute route) _payload _config _digest _operations =
         let snapshot = renderSnapshotKernel plan
             key = recoverySnapshotKey project profile store lineage parent child (stablePlanSnapshotDigestKernel snapshot)
-         in (key, stablePlanSnapshotBytesKernel snapshot) :
-                [ (placementKey key, renderPlacement (clPlacement container))
-                | Just container <- [terminalContainer route]
-                ]
+         in (key, stablePlanSnapshotBytesKernel snapshot)
+                : [ (placementKey key, renderPlacement (clPlacement container))
+                  | Just container <- [terminalContainer route]
+                  ]
 
 recordedRootedChildSnapshotsKernel ::
-    Text -> Text -> Word64 -> Text -> Text -> Text -> Text -> ByteString ->
+    Text ->
+    Text ->
+    Word64 ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    ByteString ->
     Either Text [RecordedRootedChildSnapshot]
 recordedRootedChildSnapshotsKernel project profile generation store spec plan root raw =
     map toSnapshot <$> readRecordedChildFrames project profile generation store spec plan root raw
@@ -358,7 +368,14 @@ The expected header comes from the verified snapshot, old generation and
 protected project scope. The result describes coordinates only.
 -}
 recordedRootedPlanCatalogFramesKernel ::
-    Text -> Text -> Word64 -> Text -> Text -> Text -> Text -> ByteString ->
+    Text ->
+    Text ->
+    Word64 ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    ByteString ->
     Either Text [(Text, Text, [Text])]
 recordedRootedPlanCatalogFramesKernel project profile generation store spec plan root raw =
     ((root, plan, []) :) . map coordinates <$> readRecordedChildFrames project profile generation store spec plan root raw
@@ -366,7 +383,14 @@ recordedRootedPlanCatalogFramesKernel project profile generation store spec plan
     coordinates entry = (recordedCatalogChild entry, recordedCatalogPlan entry, recordedCatalogPath entry)
 
 readRecordedChildFrames ::
-    Text -> Text -> Word64 -> Text -> Text -> Text -> Text -> ByteString ->
+    Text ->
+    Text ->
+    Word64 ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    ByteString ->
     Either Text [RecordedChildCatalogEntry]
 readRecordedChildFrames project profile generation store spec plan root raw
     | ByteString.length raw > rootedPlanCatalogManifestCeiling = refusal "the recorded manifest exceeds its byte ceiling"
@@ -394,10 +418,11 @@ readRecordedChildFrames project profile generation store spec plan root raw
         if Text.null childPlan || binding /= childPlan || config /= payload || not (digestText config)
             then refusal "the recorded manifest has invalid descent digests"
             else case lookup parent seen of
-                Just ancestors | not (Text.null child) && child `notElem` map fst seen ->
-                    let path = ancestors <> [child]
-                        entry = RecordedChildCatalogEntry parent child childPlan config path
-                     in readFrames (count - 1) ((child, path) : seen) (entry : children) trailing
+                Just ancestors
+                    | not (Text.null child) && child `notElem` map fst seen ->
+                        let path = ancestors <> [child]
+                            entry = RecordedChildCatalogEntry parent child childPlan config path
+                         in readFrames (count - 1) ((child, path) : seen) (entry : children) trailing
                 _ -> refusal "the recorded manifest has an invalid or duplicate descent"
 
     readKeys 0 _ trailing = Right trailing
@@ -409,9 +434,10 @@ readRecordedChildFrames project profile generation store spec plan root raw
 
     digestText value = Text.length value == 64 && Text.all (\c -> c `elem` ("0123456789abcdef" :: String)) value
 
--- | Write the old catalog's exact frame addresses under its recovery
--- generation. Future interruption recovery can then attribute a new journal
--- to the same selected snapshot and physical child plan.
+{- | Write the old catalog's exact frame addresses under its recovery
+generation. Future interruption recovery can then attribute a new journal
+to the same selected snapshot and physical child plan.
+-}
 rebaseRecordedRootedPlanCatalogKernel ::
     Text -> Text -> Word64 -> Word64 -> Text -> Text -> Text -> Text -> ByteString -> Either Text ByteString
 rebaseRecordedRootedPlanCatalogKernel project profile original successor store spec plan root raw = do
@@ -425,17 +451,18 @@ rebaseRecordedRootedPlanCatalogKernel project profile original successor store s
     pure (header <> body)
 
 recordedCatalogHeader :: Text -> Text -> Word64 -> Text -> Text -> Text -> Text -> ByteString
-recordedCatalogHeader project profile generation store spec plan root = ByteString.concat
-    [ manifestFrame "hostbootstrap/rooted-plan-catalog"
-    , manifestWord 1
-    , manifestText project
-    , manifestText profile
-    , manifestWord generation
-    , manifestText store
-    , manifestText spec
-    , manifestText plan
-    , manifestText root
-    ]
+recordedCatalogHeader project profile generation store spec plan root =
+    ByteString.concat
+        [ manifestFrame "hostbootstrap/rooted-plan-catalog"
+        , manifestWord 1
+        , manifestText project
+        , manifestText profile
+        , manifestWord generation
+        , manifestText store
+        , manifestText spec
+        , manifestText plan
+        , manifestText root
+        ]
 
 readManifestWord :: ByteString -> Either Text (Word64, ByteString)
 readManifestWord raw

@@ -31,7 +31,6 @@ import qualified Data.Text.IO as TIO
 import Expect (expectRight)
 import qualified FakeCluster
 import qualified Fixture
-import qualified RecursiveLifecycleSpec
 import qualified HostBootstrap.Authority as Authority
 import HostBootstrap.Config.Class (ProjectCfg (withHarnessProjectCodec))
 import HostBootstrap.Config.Schema (withValidatedConfig)
@@ -77,8 +76,8 @@ import HostBootstrap.Lifecycle.Mode (
     recoveredRunDestroyRoot,
     recoveredRunId,
     recoveredRunSnapshot,
-    runLocalRecoveredRootReleaseKernel,
     runIdText,
+    runLocalRecoveredRootReleaseKernel,
     verifyPlanSnapshot,
     withHarnessLifecycleProfile,
     withHarnessRoot,
@@ -131,6 +130,7 @@ import HostBootstrap.Step (
     observationDetail,
  )
 import qualified HostBootstrap.Teardown as Teardown
+import qualified RecursiveLifecycleSpec
 import ResourceRecordSpec (replaceFrame, withCanonicalReleasedResourceFixture, withCanonicalResourceFixture, withCanonicalResourceFixtureFor, writeRawOpenRevision)
 import qualified SourceGuard
 import System.Directory (
@@ -148,15 +148,15 @@ import System.Directory (
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), die, exitSuccess, exitWith)
 import System.FilePath (takeDirectory, takeExtension, (</>))
-import System.Timeout (timeout)
 import System.IO.Error (ioeGetErrorString)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (ProcessHandle, getProcessExitCode, spawnProcess, terminateProcess, waitForProcess)
 import qualified System.Process as Process
-import qualified TestLifecyclePlan as RecoveryPlan
-import TestRootedSession (RecoveredResourceExecutor (RecoveredResourceExecutor), recoveredFrameTargetName, recoveredRequestRecordKey, recoveredRequestSuccessor)
+import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase, (@?=))
+import qualified TestLifecyclePlan as RecoveryPlan
+import TestRootedSession (RecoveredResourceExecutor (RecoveredResourceExecutor), recoveredFrameTargetName, recoveredRequestRecordKey, recoveredRequestSuccessor)
 
 tests :: TestTree
 tests =
@@ -1143,8 +1143,12 @@ runHarnessConfiglessRootReleaseProbe root =
     Fixture.withFixtureInstalledProject $ \project -> do
         let config = root </> T.unpack (Authority.installedProjectName project) <> ".dhall"
         anchored <- withCanonicalProjectRoot root root $ \canonicalRoot -> do
-            let ownership = protectedProjectRunOwnership
-                    project canonicalRoot (SiblingDirectory root) (DataParent (root </> ".test_data"))
+            let ownership =
+                    protectedProjectRunOwnership
+                        project
+                        canonicalRoot
+                        (SiblingDirectory root)
+                        (DataParent (root </> ".test_data"))
             admitted <- runWithOwnedRun ownership (\_ -> doesFileExist config)
             admitted @?= Right (False, Nothing)
         either (assertFailure . show) pure anchored
@@ -1878,19 +1882,24 @@ ownershipCases =
             present <- readIORef selected
             (rawKey, expected) <- maybe (assertFailure "the local root was never released") pure present
             key <- expectRight (mkRecordKey rawKey)
-            expectRight =<< withProtectedEntry store (\session -> do
-                released <- expectRight =<< readProtectedRecord session key
-                fmap protectedRecordBytes released @?= Just expected
-                closed <- expectRight =<< readProtectedRecord session abandonedLease
-                assertBool "the exact abandoned lease did not close" (maybe False (("closed\t" `ByteString.isPrefixOf`) . protectedRecordBytes) closed)
-                retained <- expectRight =<< listProtectedRecords session
-                case filter (("recovered-root-release." `T.isPrefixOf`) . recordKeyText) retained of
-                    [checkpoint] -> do
-                        captured <- expectRight =<< readProtectedRecord session checkpoint
-                        assertBool "the exact successor is absent from the local checkpoint"
-                            (maybe False ((expected `ByteString.isInfixOf`) . protectedRecordBytes) captured)
-                    _ -> assertFailure "the root release must retain exactly one checkpoint"
-                pure (Right ()))
+            expectRight
+                =<< withProtectedEntry
+                    store
+                    ( \session -> do
+                        released <- expectRight =<< readProtectedRecord session key
+                        fmap protectedRecordBytes released @?= Just expected
+                        closed <- expectRight =<< readProtectedRecord session abandonedLease
+                        assertBool "the exact abandoned lease did not close" (maybe False (("closed\t" `ByteString.isPrefixOf`) . protectedRecordBytes) closed)
+                        retained <- expectRight =<< listProtectedRecords session
+                        case filter (("recovered-root-release." `T.isPrefixOf`) . recordKeyText) retained of
+                            [checkpoint] -> do
+                                captured <- expectRight =<< readProtectedRecord session checkpoint
+                                assertBool
+                                    "the exact successor is absent from the local checkpoint"
+                                    (maybe False ((expected `ByteString.isInfixOf`) . protectedRecordBytes) captured)
+                            _ -> assertFailure "the root release must retain exactly one checkpoint"
+                        pure (Right ())
+                    )
     , testCase "a local recovery checkpoint for another frame refuses before releasing the operation again" $
         withAbandonedResourceStore $ \store ownershipFor -> do
             pending <- newIORef Nothing
@@ -1902,8 +1911,11 @@ ownershipCases =
                             plan = RecoveryPlan.canonicalPlanSnapshotDigest (recoveredRunSnapshot context)
                             generation = T.pack (show (Authority.brokerEpochWord (Authority.rootAuthorityEpoch authority)))
                             fence = T.pack (show (preparedGateFence gate))
-                            header = ByteString.concat $ map (frameWire . TextEncoding.encodeUtf8)
-                                ["hostbootstrap/recovered-root-session/1", project, recoveredRunId context, storeName, plan, generation, preparedGateOperation gate, fence]
+                            header =
+                                ByteString.concat $
+                                    map
+                                        (frameWire . TextEncoding.encodeUtf8)
+                                        ["hostbootstrap/recovered-root-session/1", project, recoveredRunId context, storeName, plan, generation, preparedGateOperation gate, fence]
                             name = "recovered-root-release." <> T.pack (show (Hash.hash header :: Hash.Digest Hash.SHA256))
                             corrupted = header <> frameWire "another-frame" <> frameWire before <> frameWire (recoveredRequestSuccessor request)
                         writeIORef pending (Just (name, corrupted, recoveredRequestRecordKey request, before))
@@ -1923,12 +1935,16 @@ ownershipCases =
             case rejected of
                 Left reason -> assertBool reason ("root release checkpoint names another frame" `isInfixOf` reason)
                 Right _ -> assertFailure "the foreign checkpoint unexpectedly succeeded"
-            expectRight =<< withProtectedEntry store (\session -> do
-                observed <- expectRight =<< readProtectedRecord session resource
-                fmap protectedRecordBytes observed @?= Just predecessor
-                unchanged <- expectRight =<< readProtectedRecord session checkpoint
-                fmap protectedRecordBytes unchanged @?= Just bytes
-                pure (Right ()))
+            expectRight
+                =<< withProtectedEntry
+                    store
+                    ( \session -> do
+                        observed <- expectRight =<< readProtectedRecord session resource
+                        fmap protectedRecordBytes observed @?= Just predecessor
+                        unchanged <- expectRight =<< readProtectedRecord session checkpoint
+                        fmap protectedRecordBytes unchanged @?= Just bytes
+                        pure (Right ())
+                    )
     , testCase "the production ownership bracket checkpoints and closes a configless root release" $
         withSystemTempDirectory "hostbootstrap-production-root-recovery" $ \root ->
             Fixture.withFixtureInstalledProject $ \project ->
@@ -1944,28 +1960,37 @@ ownershipCases =
                         [key] -> pure key
                         _ -> assertFailure "the abandoned fixture must have one lease"
                     executable <- getExecutablePath
-                    environment <- RecursiveLifecycleSpec.fixtureToolEnvironment (takeDirectory tools)
-                        [(FakeCluster.fakeClusterVariable, cluster)]
-                    (status, output, diagnostic) <- Process.readCreateProcessWithExitCode
-                        (Process.proc executable ["--hostbootstrap-harness-configless-root-release", root]){Process.env = Just environment} ""
+                    environment <-
+                        RecursiveLifecycleSpec.fixtureToolEnvironment
+                            (takeDirectory tools)
+                            [(FakeCluster.fakeClusterVariable, cluster)]
+                    (status, output, diagnostic) <-
+                        Process.readCreateProcessWithExitCode
+                            (Process.proc executable ["--hostbootstrap-harness-configless-root-release", root]){Process.env = Just environment}
+                            ""
                     assertEqual (output <> diagnostic) ExitSuccess status
                     let readBytes session key = fmap (fmap protectedRecordBytes) <$> readProtectedRecord session key
-                    expectRight =<< withProtectedEntry store (\session -> do
-                        closed <- expectRight =<< readBytes session abandonedLease
-                        assertBool "the abandoned lease remains open"
-                            (maybe False ("closed\t" `ByteString.isPrefixOf`) closed)
-                        forM_ records $ \(rawKey, previous) -> do
-                            key <- expectRight (mkRecordKey rawKey)
-                            settled <- expectRight =<< readBytes session key
-                            settled @?= Just (replaceFrame 10 "released" previous)
-                        retained <- expectRight =<< listProtectedRecords session
-                        case filter (("recovered-root-release." `T.isPrefixOf`) . recordKeyText) retained of
-                            [checkpoint] -> do
-                                captured <- expectRight =<< readBytes session checkpoint
-                                assertBool "the exact release is missing from the local checkpoint" $
-                                    maybe False (\bytes -> all (\(_, previous) -> replaceFrame 10 "released" previous `ByteString.isInfixOf` bytes) records) captured
-                            _ -> assertFailure "the abandoned fixture must have one local release checkpoint"
-                        pure (Right ()))
+                    expectRight
+                        =<< withProtectedEntry
+                            store
+                            ( \session -> do
+                                closed <- expectRight =<< readBytes session abandonedLease
+                                assertBool
+                                    "the abandoned lease remains open"
+                                    (maybe False ("closed\t" `ByteString.isPrefixOf`) closed)
+                                forM_ records $ \(rawKey, previous) -> do
+                                    key <- expectRight (mkRecordKey rawKey)
+                                    settled <- expectRight =<< readBytes session key
+                                    settled @?= Just (replaceFrame 10 "released" previous)
+                                retained <- expectRight =<< listProtectedRecords session
+                                case filter (("recovered-root-release." `T.isPrefixOf`) . recordKeyText) retained of
+                                    [checkpoint] -> do
+                                        captured <- expectRight =<< readBytes session checkpoint
+                                        assertBool "the exact release is missing from the local checkpoint" $
+                                            maybe False (\bytes -> all (\(_, previous) -> replaceFrame 10 "released" previous `ByteString.isInfixOf` bytes) records) captured
+                                    _ -> assertFailure "the abandoned fixture must have one local release checkpoint"
+                                pure (Right ())
+                            )
     , testCase "an observed release for another frame cannot settle an abandoned resource" $
         withAbandonedResourceStore $ \store ownershipFor -> do
             selected <- newIORef Nothing
@@ -1986,10 +2011,12 @@ ownershipCases =
                         Just record -> assertBool "the owned bytes remain" ("owned" `ByteString.isSuffixOf` protectedRecordBytes record)
                         Nothing -> assertFailure "the original resource record disappeared"
     , testCase "one recovered frame entry retains each settlement before asking for the next resource" $ do
-        plan <- expectRight $ mkStepPlan
-            [ deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged))
-            , deployKindStep "cluster" (StepFrame "host" "Host") (const (pure StepChanged))
-            ]
+        plan <-
+            expectRight $
+                mkStepPlan
+                    [ deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged))
+                    , deployKindStep "cluster" (StepFrame "host" "Host") (const (pure StepChanged))
+                    ]
         withAbandonedResourceStoreFrom (withCanonicalResourceFixtureFor plan) $ \store ownershipFor -> do
             firstResource <- newIORef Nothing
             secondResource <- newIORef Nothing
@@ -2212,8 +2239,13 @@ ownershipCases =
                             [row] -> pure row
                             _ -> assertFailure "the fixture should declare one ownership record"
                         resourceKey <- expectRight (mkRecordKey rawKey)
-                        let makeOwnership executor = protectedProjectRunOwnershipWithRecovery
-                                executor project canonical (SiblingDirectory root) (DataParent parent)
+                        let makeOwnership executor =
+                                protectedProjectRunOwnershipWithRecovery
+                                    executor
+                                    project
+                                    canonical
+                                    (SiblingDirectory root)
+                                    (DataParent parent)
                             authorityPath = root </> harnessAuthorityStoreDirectory </> T.unpack (Authority.installedProjectName project)
                         store <- expectRight =<< openProtectedStore authorityPath
                         entered <- newEmptyMVar
@@ -2226,37 +2258,60 @@ ownershipCases =
                                             generation = parent </> T.unpack (runIdText (harnessRootRunId live))
                                         expectRight =<< Close.beginOwnedHarnessBinding close
                                         expectRight =<< persistCanonicalPlanSnapshot unbound 1 snapshot
-                                        expectRight =<< verifyPlanSnapshot unbound (\verified -> do
-                                            expectRight =<< bindRunLease unbound verified (\bound -> do
-                                                expectRight =<< Close.armOwnedHarnessBoundClose close (currentHarnessCloseRoot live) (harnessRootModeLease live) bound
-                                                pure (Right ())))
-                                        _ <- expectRight =<< withProtectedEntry store (\entry ->
-                                            compareAndSwapProtectedRecord entry resourceKey ExpectAbsent original)
+                                        expectRight
+                                            =<< verifyPlanSnapshot
+                                                unbound
+                                                ( \verified -> do
+                                                    expectRight
+                                                        =<< bindRunLease
+                                                            unbound
+                                                            verified
+                                                            ( \bound -> do
+                                                                expectRight =<< Close.armOwnedHarnessBoundClose close (currentHarnessCloseRoot live) (harnessRootModeLease live) bound
+                                                                pure (Right ())
+                                                            )
+                                                )
+                                        _ <-
+                                            expectRight
+                                                =<< withProtectedEntry
+                                                    store
+                                                    ( \entry ->
+                                                        compareAndSwapProtectedRecord entry resourceKey ExpectAbsent original
+                                                    )
                                         writeFile (generation </> "checkpoint") "resume"
                                         putMVar entered generation
                                         threadDelay 60000000
                             putMVar completed result
-                        generation <- timeout 30000000 (takeMVar entered) >>= maybe
-                            (do
-                                throwTo worker ThreadKilled
-                                outcome <- takeMVar completed
-                                assertFailure ("the ownership fixture did not reach the cancellation boundary: " <> show outcome))
-                            pure
+                        generation <-
+                            timeout 30000000 (takeMVar entered)
+                                >>= maybe
+                                    ( do
+                                        throwTo worker ThreadKilled
+                                        outcome <- takeMVar completed
+                                        assertFailure ("the ownership fixture did not reach the cancellation boundary: " <> show outcome)
+                                    )
+                                    pure
                         throwTo worker ThreadKilled
                         outcome <- takeMVar completed
                         case outcome of
                             Left raised -> fromException raised @?= Just ThreadKilled
                             Right other -> assertFailure ("the cancellation was not rethrown: " <> show other)
                         readFile (generation </> "checkpoint") >>= (@?= "resume")
-                        observed <- expectRight =<< withProtectedEntry store (\entry -> do
-                            keys <- expectRight =<< listProtectedRecords entry
-                            lease <- case filter (("lease." `T.isPrefixOf`) . recordKeyText) keys of
-                                [key] -> pure key
-                                _ -> assertFailure "the abandoned bound lease was not retained"
-                            row <- expectRight =<< readProtectedRecord entry lease
-                            assertBool "the abandoned lease was closed before recovery"
-                                (maybe False (("bound\t" `ByteString.isPrefixOf`) . protectedRecordBytes) row)
-                            readProtectedRecord entry resourceKey)
+                        observed <-
+                            expectRight
+                                =<< withProtectedEntry
+                                    store
+                                    ( \entry -> do
+                                        keys <- expectRight =<< listProtectedRecords entry
+                                        lease <- case filter (("lease." `T.isPrefixOf`) . recordKeyText) keys of
+                                            [key] -> pure key
+                                            _ -> assertFailure "the abandoned bound lease was not retained"
+                                        row <- expectRight =<< readProtectedRecord entry lease
+                                        assertBool
+                                            "the abandoned lease was closed before recovery"
+                                            (maybe False (("bound\t" `ByteString.isPrefixOf`) . protectedRecordBytes) row)
+                                        readProtectedRecord entry resourceKey
+                                    )
                         fmap protectedRecordBytes observed @?= Just original
                         let reverseOwned = fixtureRecoveredResourceExecutor $ \frame -> do
                                 frame @?= "host"
@@ -2265,7 +2320,8 @@ ownershipCases =
                         runWithOwnedRun (makeOwnership reverseOwned) (const (pure ())) >>= (@?= Right ((), Nothing))
                         doesDirectoryExist generation >>= (@?= False)
                         final <- expectRight =<< withProtectedEntry store (\entry -> readProtectedRecord entry resourceKey)
-                        assertBool "the exact resource was not released by the successor"
+                        assertBool
+                            "the exact resource was not released by the successor"
                             (maybe False ((frameWire "released" `ByteString.isSuffixOf`) . protectedRecordBytes) final)
                 expectRight opened
     , testCase "an asynchronous cancellation after the data root was replaced keeps the owned root and the unresolved lease" $

@@ -47,7 +47,6 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
-import HostBootstrap.Registry (discoverHostRegistryAuth)
 import HostBootstrap.Activation (
     ActivationError (..),
     ActivationGrant,
@@ -115,8 +114,8 @@ import HostBootstrap.Handoff (
     HandoffPayloadKind (NarrowedProjectConfig, RecoveryAdapterWire),
     HandoffScope,
     ProjectSigningKey,
-    RootBroker,
     RecoveryChildPackage,
+    RootBroker,
     childConfigDigest,
     eliminateLifecycleReport,
     frameWire,
@@ -189,26 +188,14 @@ import HostBootstrap.Lifecycle.Execution.Internal (
     replaceStepRuntimeActivationSigningService,
  )
 import HostBootstrap.Lifecycle.Mode (
-    RecoveredFrameTarget,
-    RecoveredResourceRequest,
-    RecoveredRunContext,
-    ProductionMigrationReverseSigning,
-    withProductionMigrationReverseSigning,
-    recoveredChildMaterialParts,
-    recoveredRequestOperation,
-    recoveredRequestPredecessor,
-    recoveredRequestRecordKey,
-    recoveredRequestSuccessor,
-    recoveredRunDestroyRoot,
-    withRecoveredChildMaterialKernel,
-    withRecoveredProductionChildMaterialKernel,
-    withRecoveredFrameBatchBindingKernel,
-    withRecoveredProductionFrameBatchBindingKernel,
-    withRecoveredRunBroker,
     AcquisitionJournal,
     BoundRunLease,
     LifecycleCursor,
     ModeError (..),
+    ProductionMigrationReverseSigning,
+    RecoveredFrameTarget,
+    RecoveredResourceRequest,
+    RecoveredRunContext,
     VerifiedPlanSnapshot,
     acquisitionJournalRecordVersion,
     authorizeProductionDestroy,
@@ -221,13 +208,25 @@ import HostBootstrap.Lifecycle.Mode (
     projectModeLeaseEpoch,
     readRootReverseOutcomeKernel,
     recordRootReverseSessionKernel,
+    recoveredChildMaterialParts,
     recoveredProductionProfileEpoch,
+    recoveredRequestOperation,
+    recoveredRequestPredecessor,
+    recoveredRequestRecordKey,
+    recoveredRequestSuccessor,
+    recoveredRunDestroyRoot,
     terminalizeExistingBoundReverseRootKernel,
     withAcquisitionJournal,
     withAcquisitionJournalPhase,
     withCurrentLifecycleCursor,
     withExecuteLifecycleCursor,
+    withProductionMigrationReverseSigning,
+    withRecoveredChildMaterialKernel,
+    withRecoveredFrameBatchBindingKernel,
+    withRecoveredProductionChildMaterialKernel,
+    withRecoveredProductionFrameBatchBindingKernel,
     withRecoveredProductionLifecycleProfile,
+    withRecoveredRunBroker,
     withTeardownLifecycleCursor,
  )
 import HostBootstrap.Lifecycle.Plan (
@@ -269,11 +268,11 @@ import HostBootstrap.Lifecycle.Rooted (
     RootedResourceObservation,
     cancelUnattachedRootedFrameSessionKernel,
     closeRootedOperationJournalKernel,
-    preflightLegacyRootedRetryCatalogKernel,
     newForwardRootedOperationJournalKernel,
     newRootedOperationJournalKernel,
     observeRootedClusterObjectKernel,
     observeRootedResourceInEntryKernel,
+    preflightLegacyRootedRetryCatalogKernel,
     prepareRootedOperationJournalKernel,
     retainRootedResourceObservationsKernel,
     rootedSettlementSessionTokenKernel,
@@ -296,8 +295,8 @@ import HostBootstrap.Lifecycle.Rooted.Node (
     withJournalPreparedRootedEffectNodeGrantKernel,
     withJournalPreparedRootedEffectSuccessorGrantKernel,
     withJournalPreparedRootedNodeGrantKernel,
-    withRootedCleanupLeaseForPredecessorKernel,
     withRecoveredRootedFrameJournalKernel,
+    withRootedCleanupLeaseForPredecessorKernel,
     withRootedFrameJournalKernel,
     withSettledRootedNodeKernel,
  )
@@ -415,6 +414,7 @@ import HostBootstrap.Protected (
     recordVersionWord,
     withProtectedEntry,
  )
+import HostBootstrap.Registry (discoverHostRegistryAuth)
 import HostBootstrap.Step (
     BoundRecoveryObservation,
     RecoveryObservation (RecoveryEffectAbsent, RecoveryEffectForeign, RecoveryEffectPresent, RecoveryInconclusive),
@@ -490,7 +490,7 @@ the five identities shared with consumers are all nominal.
 -}
 data LifecycleEntry scope planId frame brokerGeneration verb where
     RootUpLifecycleEntry ::
-        ProjectCfg cfg =>
+        (ProjectCfg cfg) =>
         RootInvocationAuthority scope brokerGeneration VerbUp ->
         ProjectVerb VerbUp ->
         ProjectPlan scope specDigest planId configId cfg ->
@@ -760,7 +760,7 @@ withBoundProjectDestroyLifecycleEntry finalized rootAuthority verified bound bin
                                                 teardownCursor
                                                 authority
                                                 reauthorize
-                                                (\entry -> case entry of
+                                                ( \entry -> case entry of
                                                     RootDestroyLifecycleEntry _ _ _ _ _ _ _ _ catalog -> do
                                                         settled <- settleRootedPlanCatalog store catalog
                                                         either (pure . Left) (\() -> use entry current) settled
@@ -807,7 +807,8 @@ settleRootedPlanCatalog store catalog =
 
     verifySnapshot expected record
         | recordVersionWord (protectedRecordVersion record) == 1
-        , protectedRecordBytes record == expected = Right ()
+        , protectedRecordBytes record == expected =
+            Right ()
         | otherwise = Left "lifecycle entry: the child's retained recovery snapshot differs"
 
     settleOnce :: ProtectedSession session -> RecordKey -> ByteString.ByteString -> (ProtectedRecord -> Either String ()) -> IO (Either String ())
@@ -1303,9 +1304,10 @@ withRecoveredReverseEntrySessions hostConfig selfRef store entry continue = case
                             stablePlanSnapshotDigest (renderSnapshot childPlan)
                         )
         result <- runExceptT $ do
-            earlier <- ExceptT $ fmap (either (Left . protectedErrorMessage) Right) $
-                withProtectedEntry store $ \protected ->
-                    Right <$> preflightLegacyRootedRetryCatalogKernel protected root catalog
+            earlier <- ExceptT $
+                fmap (either (Left . protectedErrorMessage) Right) $
+                    withProtectedEntry store $ \protected ->
+                        Right <$> preflightLegacyRootedRetryCatalogKernel protected root catalog
             ExceptT (pure earlier)
             observed <- lift (observeUnresolvedRecovery root plan catalog)
             ExceptT (preflightPlans root observed digests)
@@ -2023,7 +2025,7 @@ path and never reconstruct a session from request bytes.
 -}
 runRootForwardCoordinator ::
     forall scope specDigest planId configId cfg frame brokerGeneration catalogId.
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     HostConfig ->
     SelfRef ->
     HandoffScope scope ->
@@ -2850,7 +2852,10 @@ forwardObservationFailure raw
 -- | Serve one catalog-selected batch using the existing rooted journal transitions.
 runRecoveredChildBatchLifecycleKernel ::
     forall projectId runId planId brokerGeneration.
-    HostConfig -> ProtectedStore -> ProjectSigningKey -> Text ->
+    HostConfig ->
+    ProtectedStore ->
+    ProjectSigningKey ->
+    Text ->
     RecoveredRunContext projectId runId brokerGeneration ->
     RecoveredFrameTarget (Harness projectId runId) planId brokerGeneration ->
     NonEmpty.NonEmpty (RecoveredResourceRequest (Harness projectId runId) planId brokerGeneration) ->
@@ -2874,7 +2879,10 @@ runRecoveredChildBatchLifecycleKernel host store key executable context target b
     root = recoveredRunDestroyRoot context
 
 runProductionMigrationChildBatchLifecycleKernel ::
-    HostConfig -> ProtectedStore -> ProjectSigningKey -> Text ->
+    HostConfig ->
+    ProtectedStore ->
+    ProjectSigningKey ->
+    Text ->
     RootInvocationAuthority (Production projectId) brokerGeneration verb ->
     ProductionMigrationReverseSigning projectId brokerGeneration verb ->
     CanonicalPlanSnapshot ->
@@ -2907,8 +2915,10 @@ serveRecoveredChildBatch ::
     RecursiveHandoffRuntime scope brokerGeneration verb ->
     HandoffScope scope ->
     RootBroker scope brokerGeneration verb ->
-    Text -> CanonicalPlanSnapshot ->
-    HandoffBindingInput -> RecoveryChildPackage ->
+    Text ->
+    CanonicalPlanSnapshot ->
+    HandoffBindingInput ->
+    RecoveryChildPackage ->
     NonEmpty.NonEmpty (RecoveredResourceRequest scope rootPlanId brokerGeneration) ->
     (Text -> ByteString.ByteString -> IO (Either Text ())) ->
     RecoveredFrameJournalSelection scope rootPlanId brokerGeneration catalogId frame sessionId ->
@@ -2947,14 +2957,18 @@ serveRecoveredChildBatch store root runtime scope broker frame childPlan input p
 
     serveBatch ::
         (RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb -> IO (Either Text ())) ->
-        Text -> Text ->
+        Text ->
+        Text ->
         IORef (RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb) ->
         IORef [RecoveredResourceRequest scope rootPlanId brokerGeneration] ->
         IORef (Maybe (RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb)) ->
         IORef (Maybe (RootedCleanupLease scope rootPlanId brokerGeneration catalogId frame sessionId verb)) ->
         IORef (Maybe (HandoffOffer scope brokerGeneration)) ->
-        IORef (Maybe (ByteString.ByteString, Text)) -> IORef (Maybe ByteString.ByteString) ->
-        [Text] -> ByteString.ByteString -> IO (Either RelayError (Either (ByteString.ByteString, ByteString.ByteString) ByteString.ByteString))
+        IORef (Maybe (ByteString.ByteString, Text)) ->
+        IORef (Maybe ByteString.ByteString) ->
+        [Text] ->
+        ByteString.ByteString ->
+        IO (Either RelayError (Either (ByteString.ByteString, ByteString.ByteString) ByteString.ByteString))
     serveBatch attach frameName physicalPlan sessionRef remaining journalRef leaseRef offerRef terminalRef confirmedRef path request = do
         session <- readIORef sessionRef
         leased <- readIORef leaseRef
@@ -2995,24 +3009,45 @@ serveRecoveredChildBatch store root runtime scope broker frame childPlan input p
                             released <- releaseLease leaseRef
                             case released of
                                 Left failure -> pure (Left failure)
-                                Right () -> withSettledRootedNodeKernel runtime session store (recoveredRequestOperation member) request signed
-                                    (\address checkpoint -> settleRootedReverseResourceJournalKernel journal session (Just (address, checkpoint))
-                                        (recoveredRequestOperation member) TeardownReleased (recoveredRequestPredecessor member) (recoveredRequestSuccessor member))
-                                    (\_ -> do
-                                        published <- publishRelease (recoveredRequestRecordKey member) (recoveredRequestSuccessor member)
-                                        case published of
-                                            Left failure -> pure (Left failure)
-                                            Right () -> writeIORef remaining rest >> next)
+                                Right () ->
+                                    withSettledRootedNodeKernel
+                                        runtime
+                                        session
+                                        store
+                                        (recoveredRequestOperation member)
+                                        request
+                                        signed
+                                        ( \address checkpoint ->
+                                            settleRootedReverseResourceJournalKernel
+                                                journal
+                                                session
+                                                (Just (address, checkpoint))
+                                                (recoveredRequestOperation member)
+                                                TeardownReleased
+                                                (recoveredRequestPredecessor member)
+                                                (recoveredRequestSuccessor member)
+                                        )
+                                        ( \_ -> do
+                                            published <- publishRelease (recoveredRequestRecordKey member) (recoveredRequestSuccessor member)
+                                            case published of
+                                                Left failure -> pure (Left failure)
+                                                Right () -> writeIORef remaining rest >> next
+                                        )
             handleClose = do
                 offered <- readIORef offerRef
                 case (offered, rootedSettlementSessionTokenKernel session) of
                     (Just offer, Just token) -> case renderRecoveredFrameCompletedReportKernel offer token (map recoveredRequestOperation members) of
                         Left failure -> pure (Left (Text.pack (handoffErrorMessage failure)))
                         Right report -> reply FrameComplete report $ \signed next ->
-                            withRootedTerminalReportKernel runtime session request signed
-                                (\body -> journalAction $ \journal -> do
+                            withRootedTerminalReportKernel
+                                runtime
+                                session
+                                request
+                                signed
+                                ( \body -> journalAction $ \journal -> do
                                     closed <- closeRootedOperationJournalKernel journal
-                                    either (pure . Left) (const (publishRootedLifecycleReportKernel store body)) closed)
+                                    either (pure . Left) (const (publishRootedLifecycleReportKernel store body)) closed
+                                )
                                 (\body digest -> writeIORef terminalRef (Just (body, digest)) >> next)
                     _ -> pure (Left "the recovered frame has no retained offer and attachment")
             handleReceipt = do
@@ -3020,10 +3055,16 @@ serveRecoveredChildBatch store root runtime scope broker frame childPlan input p
                 case terminal of
                     Nothing -> pure (Left "the recovered frame has no published terminal report")
                     Just (report, digest) -> reply ReceiptRecorded (TextEncoding.encodeUtf8 digest) $ \signed next ->
-                        withRootedReceiptConfirmationKernel runtime session request digest signed
-                            (case renderLifecycleAcknowledgement report of
+                        withRootedReceiptConfirmationKernel
+                            runtime
+                            session
+                            request
+                            digest
+                            signed
+                            ( case renderLifecycleAcknowledgement report of
                                 Left failure -> pure (Left (Text.pack (handoffErrorMessage failure)))
-                                Right acknowledgement -> persistRootedLifecycleCompletionKernel store report acknowledgement)
+                                Right acknowledgement -> persistRootedLifecycleCompletionKernel store report acknowledgement
+                            )
                             (\_ -> writeIORef confirmedRef (Just report) >> next)
         accepted <- case (leased, upcoming, forwardRequestView request) of
             (Nothing, _, Right ("open", Nothing)) -> handleOpen
@@ -3042,7 +3083,9 @@ serveRecoveredChildBatch store root runtime scope broker frame childPlan input p
 
     checkMemberRequest ::
         RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-        ByteString.ByteString -> Bool -> IO (Either Text ())
+        ByteString.ByteString ->
+        Bool ->
+        IO (Either Text ())
     checkMemberRequest session request settles =
         withRootedFrameSessionKernel session $ \attached _ _ _ _ path token stage ordinal predecessor -> pure $ do
             decoded <- RootedWire.rootedLifecycleRequestFromWireKernel request
@@ -3051,7 +3094,8 @@ serveRecoveredChildBatch store root runtime scope broker frame childPlan input p
                         then Right ()
                         else Left "the recovered request names another journal position"
                 wrong = Left "the recovered request has the wrong family"
-            RootedWire.withRootedLifecycleRequestKernel decoded
+            RootedWire.withRootedLifecycleRequestKernel
+                decoded
                 (const wrong)
                 (\p t st o _ prior -> if not settles && stage `elem` ["open", "settled"] then exact p t st o prior else wrong)
                 (\p t st o _ prior _ -> if settles && stage == "prepared" then exact p t st o prior else wrong)
@@ -3067,7 +3111,8 @@ serveRecoveredChildBatch store root runtime scope broker frame childPlan input p
             ([(named, "released", "none")], [RootedWire.RootedReverseResource observedFrame observedOperation before after])
                 | named == operation
                 , (observedFrame, observedOperation, before, after)
-                    == (frameName, operation, recoveredRequestPredecessor member, recoveredRequestSuccessor member) -> Right ()
+                    == (frameName, operation, recoveredRequestPredecessor member, recoveredRequestSuccessor member) ->
+                    Right ()
             _ -> Left "the recovered release differs from the prepared resource transition"
 
 {- | Serve one exact prepared reverse descent through the rooted frame

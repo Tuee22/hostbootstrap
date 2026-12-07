@@ -54,8 +54,8 @@ import HostBootstrap.Effect (
     runCaptured,
     workingDirectoryEntryArguments,
  )
-import HostBootstrap.Effect.Run (runCapturedWithEnvironment)
 import HostBootstrap.Effect.ChildGroup (ChildGroup, askChildGroupToStop, awaitChildGroupExit, killChildGroup, withChildGroupProcess)
+import HostBootstrap.Effect.Run (runCapturedWithEnvironment)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (AbsExe, HostTool (Curl, Docker, Lima, Wsl), hostToolProcessArguments, mkAbsExe)
 import HostBootstrap.Lift (

@@ -6,9 +6,9 @@ provider dispatch of the private binary operation.
 module RegistrySpec (tests, registryDockerProbeVariable, runRegistryDockerProbe) where
 
 import Control.Exception (SomeException, finally, throwIO, try)
-import Data.Char (isAlphaNum, toUpper)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy.Char8 as BL
+import Data.Char (isAlphaNum, toUpper)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf)
 import qualified Data.Text as T
@@ -66,8 +66,8 @@ import System.Directory (
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeExtension, (</>))
-import System.Info (os)
 import System.IO.Temp (withSystemTempDirectory)
+import System.Info (os)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import Text.Read (readMaybe)
@@ -242,7 +242,8 @@ withRegistryDockerProbe use =
         copyPermissions executable docker
         createDirectory previous
         environment <-
-            RecursiveLifecycleSpec.fixtureToolEnvironment directory
+            RecursiveLifecycleSpec.fixtureToolEnvironment
+                directory
                 [(registryDockerProbeVariable, "1"), ("DOCKER_CONFIG", previous)]
         auth <- maybe (assertFailure "the Docker Hub fixture is absent") pure (dockerHubAuthFromConfig multiRegistryConfig)
         let payload = T.unpack (registryConfigPayload auth)
@@ -439,7 +440,6 @@ tests =
                 "reachLeaf remains an additive helper in generic Lift"
                 (hasStr "reachLeaf :: String -> LiftLeaf" liftSource)
         ]
-
   where
     self = mkSelfRef (LocalSelfPath "/hostbootstrap-registry-spec") (InVMSelfPath "/usr/local/bin/hostbootstrap-registry-spec")
     incusStack = inVM (IncusVM "incus-vm" "image") emptyVMStack

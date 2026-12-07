@@ -177,8 +177,8 @@ import HostBootstrap.Cluster.Reconcile (
     ClusterReadinessResultView (..),
     PreparedClusterCordon,
     PreparedClusterReconcile,
-    appliedClusterCordonHandle,
     appliedClusterCordonFrameContext,
+    appliedClusterCordonHandle,
     appliedClusterCordonName,
     appliedClusterCordonNodeNames,
     appliedClusterCordonOwnershipIdentity,
@@ -254,7 +254,6 @@ import HostBootstrap.Lifecycle.Execution.Internal (
     stepRuntimeDependencyPackages,
  )
 import HostBootstrap.Lifecycle.Plan (CanonicalPlanSnapshot, canonicalPlanSnapshotDigest, canonicalPlanSnapshotRoot)
-import HostBootstrap.Lifecycle.ResourceRecord (renderRecoveredResourceReleaseKernel)
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,
     preparedGateCommitment,
@@ -264,6 +263,7 @@ import HostBootstrap.Lifecycle.Prepared (
     preparedGateSession,
  )
 import HostBootstrap.Lifecycle.Prepared.Internal (preparedGateSupersessionGeneration)
+import HostBootstrap.Lifecycle.ResourceRecord (renderRecoveredResourceReleaseKernel)
 import HostBootstrap.Network.Port (Port, mkPort, portNumber)
 import HostBootstrap.Network.Scope (ScopeName (..))
 import HostBootstrap.Ownership.Object (ObjectIdentity, Origin (OriginAbsent, OriginPresent))
@@ -730,7 +730,13 @@ releaseRetainedClusterFenced cfg plan gate = case admittedCleanupCluster plan ga
 
 -- | Release a recovered Kind claim under the exact child's signed cleanup gate.
 runRecoveredKindDelete ::
-    HostConfig -> Text -> Text -> CanonicalPlanSnapshot -> Text -> PreparedGate -> ByteString.ByteString ->
+    HostConfig ->
+    Text ->
+    Text ->
+    CanonicalPlanSnapshot ->
+    Text ->
+    PreparedGate ->
+    ByteString.ByteString ->
     IO (Either Text ())
 runRecoveredKindDelete cfg project profile snapshot frame gate predecessor =
     case selected of
@@ -848,7 +854,8 @@ admitClusterCleanupFence session (Just gate) =
     refuse reason = Left (Conflict (ConflictDetail "cluster cleanup" "current routed cleanup fence" "stale or invalid routed cleanup fence" reason))
 
 releaseClusterAfterExposureUsing ::
-    Bool -> HostConfig ->
+    Bool ->
+    HostConfig ->
     ProtectedSession session ->
     RecordKey ->
     Owned.OwnedCluster ->
@@ -1234,8 +1241,15 @@ resolvedExposureFromFields scope expectedGeneration (service, address, hostPort,
     | address /= "127.0.0.1" = Left "cluster runtime exposure is not loopback-bound"
     | generation /= expectedGeneration = Left "cluster runtime exposure generation changed"
     | otherwise =
-        Right (ResolvedExposure scope service hostPort target targetPort
-            (RuntimeIdentity (RelayIdentity relay) (ClusterGeneration generation) (OwnershipOperation operation)))
+        Right
+            ( ResolvedExposure
+                scope
+                service
+                hostPort
+                target
+                targetPort
+                (RuntimeIdentity (RelayIdentity relay) (ClusterGeneration generation) (OwnershipOperation operation))
+            )
 
 clusterBackendOrigin :: StrongClusterBackend -> Text
 clusterBackendOrigin backend =
@@ -1375,7 +1389,7 @@ data PreparedClusterExposure scope planId clusterId clusterFrame = PreparedClust
     }
 
 withPreparedClusterExposure ::
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     AppliedClusterCordon scope specDigest planId configId cfg clusterId clusterFrame providerId providerFrame budgetId provider capabilityId wallSpecId workloadSetId partitionId phase ->
     Text ->
     [ExposureIntent] ->

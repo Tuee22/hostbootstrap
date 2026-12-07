@@ -38,6 +38,7 @@ import HostBootstrap.ProjectScope (Harness, Production)
 
 -- | The abandoned-run opener alone supplies this bound Destroy scope.
 type role AbandonedHarnessHandoffScope nominal nominal nominal
+
 data AbandonedHarnessHandoffScope projectId runId brokerGeneration
     = AbandonedHarnessHandoffScope
         (InstalledProjectIdentity projectId)

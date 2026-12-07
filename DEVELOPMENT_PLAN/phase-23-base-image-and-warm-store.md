@@ -330,9 +330,9 @@ On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --seque
 
 None.
 
-### Sprint 23.6: The repository's Haskell sources meet the committed style [Active]
+### Sprint 23.6: The repository's Haskell sources meet the committed style [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core`, `demo`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/code_check_doctrine.md`
@@ -347,10 +347,11 @@ that style before the publisher builds either image flavor.
 - The formatter is applied in place to the core package's `src`, `internal`, `app` and `test` roots and to the
   worked consumer's `src`, `app` and `test` roots. The `provider-live` suite root is brought to the style by
   Sprint 23.7, which owns the formatter's root set.
-- The change is formatting except for the three non-formatting edits recorded below: the re-frozen source-guard
-  constants, the re-expressed rooted-transport baseline, and positional elimination of `MeasuredInstance`.
-- The reformat is not isolated in a commit of its own; those three named edits are the content a reviewer
-  separates from it.
+- Re-measure the frozen source guards and retain their existing budget checks. The original style pass
+  re-expresses the rooted-transport baseline and eliminates `MeasuredInstance` positionally to satisfy
+  `-Wpartial-fields`.
+- Resolve the current HLint findings with equivalent expressions and update the receiver’s lexical
+  assertion to check the verified result binding.
 
 #### Validation
 
@@ -390,10 +391,36 @@ The Haskell source bytes did not change during this validation attempt.
 Separately, HLint 3.10 reported one finding in core `src` and four in core `internal`. The core `app`
 and both demo linter roots passed.
 
+On 2026-12-06 on x86_64 Ubuntu 24.04.5, Cabal 3.16.1.0 with GHC 9.12.4 resolved Fourmolu
+0.19.0.1 and HLint 3.10 together, matching the latest recorded amd64 publication. The publisher’s
+configured formatter and linter roots pass with those versions. The change addresses five HLint
+findings and remeasures source guards affected by formatting. The Python code checks and all 384
+tests passed from the repository’s Poetry environment. The source changes expire deferred evidence
+for the provider, cluster, harness, command, and service phases. Their refresh sprints are recorded
+in the [phase status table](README.md#current-phase-status).
+
+The focused `HandoffSpec` and `ProjectPlanSpec` checks found that signature wrapping moved the
+process route above its 400-line limit. Two short definitions were compacted to keep the route at
+399 significant lines with the same limit. The receiver guard now checks the exact tuple returned
+by verified package admission, which HLint simplified to the tuple constructor.
+The rerun passed all 112 cases in the `HandoffSpec` source guard, durable acknowledgement and sealed
+facade groups and the `ProjectPlanSpec` public and representation boundary group.
+The first complete guest run reached all 5,965 core cases. Its sole failure was the `ChainSpec`
+signature assertion, which now includes the single-constraint parentheses emitted by the formatter.
+The focused `ChainSpec` rerun passed on the desktop.
+
+On 2026-12-07 UTC, the full `core/` leg `cabal test all` passed all 5,965 core cases in 1,880.02
+seconds on native x86_64 Ubuntu 24.04.5. The five earlier phases whose evidence expired passed
+their own gates and recorded matching digests. A fresh check with the Cabal-resolved Fourmolu
+0.19.0.1 and HLint 3.10 passed every configured style root. `poetry run python -m
+hostbootstrap.check_code` passed, and `poetry run python -m hostbootstrap.test_all` passed all 384
+cases with 100% coverage.
+The complete `demo/` leg `cabal test all` also passed. Its `hostbootstrap-demo-test` component passed
+all 205 cases in 2.90 seconds and its core component passed all 5,965 cases in 2,205.36 seconds.
+
 #### Remaining Work
 
-- Resolve the formatter and linter findings under the committed style contract and run the host static
-  gate. Refresh the evidence of any phases whose declared gates the source changes re-owe.
+None.
 
 ### Sprint 23.7: The source gate runs the formatter and the linter [Done]
 
@@ -708,13 +735,17 @@ and Docker engine 29.5.2 reporting Linux/arm64. The dedicated Colima profile use
 and a 120 GiB disk. Ruff, Black, and mypy passed, and all 384 Python tests passed. The first Fourmolu
 check failed on existing source differences and exited before the Docker build. No rolling tag changed.
 
+On 2026-12-07 UTC the style pass and host static gate completed on x86_64 Ubuntu. The only available
+Docker engine was Linux/x86_64 (Docker 29.10.1). Cabal resolves Fourmolu 0.19.0.1 and HLint 3.10
+together under GHC 9.12.4, and those versions pass the configured source checks. Publication and
+the pulled consumer smoke still need a native arm64 host and engine.
+
 #### Remaining Work
 
 - Republish `basecontainer-cpu-arm64` on a native Apple Silicon host and record its digest.
 
 ## Remaining Work
 
-- Sprint 23.6: bring the current Haskell sources into the committed style and verify the change.
 - Sprint 23.12: run the CPU/arm64 publication gate and record the pulled digest.
 
 ## Documentation Requirements

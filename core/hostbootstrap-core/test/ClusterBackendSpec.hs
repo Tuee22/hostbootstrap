@@ -33,7 +33,6 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified FakeCluster
 import qualified Fixture
-import qualified HostBootstrap.Context as Context
 import HostBootstrap.CLI.Bare.Runtime (runtimeExposureAssertionWith)
 import HostBootstrap.Cluster.Backend
 import HostBootstrap.Cluster.Lifecycle (
@@ -52,6 +51,7 @@ import HostBootstrap.Cluster.Lifecycle (
 import qualified HostBootstrap.Cluster.Ownership as Owned
 import HostBootstrap.Cluster.Reconcile
 import qualified HostBootstrap.Cluster.Resume as Resume
+import qualified HostBootstrap.Context as Context
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Effect.Run (CapturedRun (..), capturedTriple)
 import HostBootstrap.Effect.Vocabulary (hostCommand)
@@ -75,8 +75,8 @@ import HostBootstrap.Protected (
     withProtectedEntry,
  )
 import HostBootstrap.Reconcile
-import ResourceRecordSpec (replaceFrame, resourceRecords)
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
+import ResourceRecordSpec (replaceFrame, resourceRecords)
 import SealedExportInventory (pinnedPrivateExportLists)
 import qualified SourceGuard
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, removeFile)
@@ -136,8 +136,9 @@ recoveredClusterNodeReleaseCase = do
             backend <- requireBackend cfg prepared
             declare root prepared
             created <- runClusterReconcileCall backend prepared
-            clusterReconcileResultView created @?= ClusterResultCreated
-                (Text.pack (FakeCluster.fixtureNodeIdentity (preparedClusterName prepared <> "-control-plane")))
+            clusterReconcileResultView created
+                @?= ClusterResultCreated
+                    (Text.pack (FakeCluster.fixtureNodeIdentity (preparedClusterName prepared <> "-control-plane")))
             records <- resourceRecords plan
             predecessor <- case [bytes | (_, bytes) <- records, "core:deploy-kind" `ByteString.isInfixOf` bytes] of
                 [bytes] -> pure bytes

@@ -147,9 +147,10 @@ source gate precedes the Docker build.
 
 ## Current Status
 
-The repository preflight reports style differences in current core and demo sources. The
+The repository’s configured formatter and linter roots pass with Fourmolu 0.19.0.1 and HLint 3.10,
+the versions Cabal resolves together with the pinned GHC 9.12.4. The
 [base-image-and-warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md) records
-the outstanding formatting work and publication evidence.
+the style validation and outstanding publication work.
 
 ## Validation
 

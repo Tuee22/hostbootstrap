@@ -1434,8 +1434,9 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'RecoveredProjectFrame'") :| [])
     , rejectsWith
         "ForgeRecoveredReleaseAuthority.hs"
-        ("Illegal term-level use of the type constructor 'RecoveredResourceExecutor'" :|
-            ["Illegal term-level use of the type constructor 'RecoveredResourceRelease'"])
+        ( "Illegal term-level use of the type constructor 'RecoveredResourceExecutor'"
+            :| ["Illegal term-level use of the type constructor 'RecoveredResourceRelease'"]
+        )
     , rejectsWith
         "ResourceRecordTombstoneAsReceipt.hs"
         (("Couldn't match expected type 'OwnershipReceipt scope planId id resource' with actual type '()'") :| [])

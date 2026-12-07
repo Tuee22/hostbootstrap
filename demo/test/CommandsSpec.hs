@@ -4,18 +4,17 @@
 
 module CommandsSpec (hostCfg, tests) where
 
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (AsyncException (UserInterrupt), IOException, SomeException, bracket, finally, fromException, throwIO, try)
 import Control.Monad (forM, forM_)
+import qualified Crypto.Hash as Hash
 import qualified Data.ByteString as ByteString
 import Data.Char (isAlphaNum)
 import Data.Either (isLeft)
 import Data.Function ((&))
 import Data.List (findIndex, intercalate, isInfixOf, isPrefixOf, isSuffixOf, tails)
-import Data.Maybe (fromMaybe)
 import qualified Data.List.NonEmpty as NonEmpty
-import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
-import qualified Crypto.Hash as Hash
-import HostBootstrap.Build (BuildBinding (..), builderDigestFromText, buildSpecDigestFromText)
+import Data.Maybe (fromMaybe)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TextEncoding
 import qualified Dhall
@@ -33,6 +32,7 @@ import HostBootstrap.Activation (
     manifestService,
     renderActivationManifest,
  )
+import HostBootstrap.Build (BuildBinding (..), buildSpecDigestFromText, builderDigestFromText)
 import HostBootstrap.CLI (ChildFrameId (ChildFrameId), ParentFrameId (ParentFrameId))
 import HostBootstrap.Cluster.Lifecycle (AcceleratorDaemonPlacement (HostResidentDaemon), ClusterDriver (..), ClusterPlan (clusterConfigFile, clusterDriver, clusterName, dataPath), ClusterProfile (Production), acceleratorIngressPlan, clusterNodeNames, ingressKindListenAddress, mkTestCaseProfile, profileDataPath, profileDataSegments, resolvePlanWithDriver)
 import HostBootstrap.Cluster.Reconcile (ClusterReadinessResultView (..))
@@ -62,9 +62,9 @@ import qualified HostBootstrap.Context as Context
 import HostBootstrap.Detached (detachedLaunchArguments, detachedLaunchExecutable)
 import HostBootstrap.Dhall.Gen (artifactName)
 import HostBootstrap.Handoff (childConfigDigest)
+import HostBootstrap.Harness (AssertionPhase (..))
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (HostTool (Cabal, Docker, Fourmolu, Hlint), absExePath, mkAbsExe)
-import HostBootstrap.Harness (AssertionPhase (..))
 import HostBootstrap.Lift (ContainerLift (clExtraArgs, clMounts), LiftLayer (ViaContainer), LiftLeaf (RawCmd), liftLayers, localContext)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot, canonicalProjectRootPath, withCanonicalProjectRoot)
 import HostBootstrap.Protected (
@@ -96,21 +96,18 @@ import HostBootstrap.Substrate.Provider.Backend (mkDirectHostBackendSpec, withRe
 import HostBootstrap.Substrate.Provider.Reconcile (providerProvisionCallDigest)
 import HostBootstrapDemo.ClusterConfig (durableDockerHostPath)
 import HostBootstrapDemo.Commands (
+    DurableReadbackProbes (..),
+    HostTeardownRefusal (..),
     absoluteHostAcceleratorDaemonExePath,
-    admitCheckTool,
-    canaryBlobDigest,
-    canaryBlobPayload,
-    isTransientPushError,
-    dependencyLifetime,
-    directContainerMountObservation,
-    directContainerMountSources,
-    trySynchronous,
     acceleratorDaemonManifest,
     acceleratorHelmValuesForContext,
+    admitCheckTool,
     admitDemoAliasDescription,
     admitDemoDirectProviderDescription,
     admitDemoShareDescription,
     admitDemoVmProviderDescription,
+    canaryBlobDigest,
+    canaryBlobPayload,
     clusterReadinessProbeResult,
     containerPlan,
     demoArtifacts,
@@ -120,30 +117,26 @@ import HostBootstrapDemo.Commands (
     demoDirectParentJoin,
     demoForwardChildPlan,
     demoImageBuildBinding,
-    pushDiagnosticProbes,
-    shareReadinessCommand,
-    demoTestSafetyWith,
     demoImageBuildSpecDigest,
     demoProviderReachAdmission,
     demoServices,
     demoTestFrameContext,
+    demoTestSafetyWith,
+    dependencyLifetime,
     directClusterPresence,
     directClusterReleaseArgs,
     directContainerCandidates,
+    directContainerMountObservation,
+    directContainerMountSources,
     directDurableMountSource,
     directHarnessDataRootPermissionArgs,
-    guestShareRestoreCommand,
-    DurableReadbackProbes (..),
-    durableReadbackProbes,
-    durableMarker,
-    e2eDockerArgs,
-    registryRestartArgs,
-    registryRolloutArgs,
-    installDockerCommand,
-    installDockerCommands,
-    wsl2ImageStoreVerdict,
     dockerBuildArgsWithVerificationKey,
+    durableMarker,
+    durableReadbackProbes,
+    e2eDockerArgs,
     foldDemoOperationRole,
+    guestShareRestoreCommand,
+    harnessHostArtifactsRefusal,
     hostAcceleratorDaemonArgs,
     hostAcceleratorDaemonLaunch,
     hostAcceleratorDaemonPowerShellScript,
@@ -151,30 +144,35 @@ import HostBootstrapDemo.Commands (
     hostClusterStateDirectory,
     hostDaemonIdentityMatches,
     hostDaemonLifecycleStateConsistent,
+    installDockerCommand,
+    installDockerCommands,
+    isTransientPushError,
     nvidiaAllocatableProbeResult,
     objectStoreClusterEndpoint,
+    pushDiagnosticProbes,
     readHostAcceleratorDaemonPid,
+    registryRestartArgs,
+    registryRolloutArgs,
     renderActivationConfig,
     renderDirectProviderWallDecision,
     renderRetainedDaemonOutput,
     renderServiceConfigForContext,
     repoRootOfProjectRoot,
-    serviceConfigMapManifest,
     responseStatus,
-    withDigestQuery,
+    serviceConfigMapManifest,
+    shareReadinessCommand,
+    trySynchronous,
     uploadSessionUrl,
     validateAcceleratorReplicaCount,
-    HostTeardownRefusal (..),
-    harnessHostArtifactsRefusal,
     verifyHarnessHostArtifacts,
+    withDigestQuery,
+    wsl2ImageStoreVerdict,
  )
 import HostBootstrapDemo.Config (
     AcceleratorPort (..),
     Port,
-    PublicPort (..),
-    objectStoreNodePort,
-    registryNodePort,
     ProjectConfig (..),
+    PublicPort (..),
     RunProfile (HarnessRun),
     WebServiceConfig (WebServiceConfig),
     clusterProfileOf,
@@ -184,9 +182,11 @@ import HostBootstrapDemo.Config (
     demoDefaultResources,
     deriveProjectConfigForKind,
     mkHarnessRunKey,
+    objectStoreNodePort,
     portFromNatural,
     projectConfigForRole,
     projectConfigFromContext,
+    registryNodePort,
  )
 import HostBootstrapDemo.Container (
     baseDigestArgs,
@@ -333,9 +333,17 @@ tests =
             assertBool "the credential is not set, or is never unset" (all (`isInfixOf` bucket) ["setEnv", "\"MC_HOST_local\"", "`finally` unsetEnv \"MC_HOST_local\""])
         , testCase "the push retry classifier retries transient registry errors and refuses deterministic ones" $ do
             forM_
-                [ "provided digest did not match uploaded content", "blob upload unknown", "blob upload invalid"
-                , "connection refused", "connection reset", "i/o timeout", "TLS handshake timeout", "unexpected EOF"
-                , "500 Internal Server Error", "502 Bad Gateway", "503 Service Unavailable"
+                [ "provided digest did not match uploaded content"
+                , "blob upload unknown"
+                , "blob upload invalid"
+                , "connection refused"
+                , "connection reset"
+                , "i/o timeout"
+                , "TLS handshake timeout"
+                , "unexpected EOF"
+                , "500 Internal Server Error"
+                , "502 Bad Gateway"
+                , "503 Service Unavailable"
                 ]
                 $ \marker -> assertBool ("a transient marker was not retried: " ++ marker) (isTransientPushError ("push failed: " ++ marker))
             forM_ ["unauthorized: authentication required", "denied: requested access to the resource is denied", ""] $ \failure ->
@@ -839,8 +847,8 @@ tests =
             assertBool
                 "share readiness retained the old guest-writable-only success path"
                 (not ("_ -> \"test -d \" ++ q ++ \" && test -w \" ++ q" `isInfixOf` readinessSource))
-            -- The per-provider command is asserted by value in "the share readiness command is asserted per provider".
-        , testCase "the host daemon's two lifecycle claims are protected-store entries" $ do
+        , -- The per-provider command is asserted by value in "the share readiness command is asserted per provider".
+          testCase "the host daemon's two lifecycle claims are protected-store entries" $ do
             commandsSource <- readFile "src/HostBootstrapDemo/Commands.hs"
             -- The run-ownership module records, in its own header, that it
             -- exists to replace a bare directory-creation lock: a hard kill
@@ -2091,7 +2099,8 @@ tests =
             assertBool "VM source staging still carries host authority state" ("--exclude=.hostbootstrap" `isInfixOf` commandsSource)
             assertBool "the VM build still hashes and builds two independently filtered trees" ("$ \\guestBuildContext secretArgs ->" `isInfixOf` commandsSource)
             assertBool "the exact VM build context omits the core source" ("copyBuildTree (repoRoot </> \"core\" </> \"hostbootstrap-core\")" `isInfixOf` commandsSource)
-            assertBool "the VM Docker build uses the transferred context and Dockerfile"
+            assertBool
+                "the VM Docker build uses the transferred context and Dockerfile"
                 ( isInfixOf "guestBuildContext Posix.</> T.unpack (dockerfile repoRootCfg)" commandsSource
                     && isInfixOf "secretArgs <> [guestBuildContext]" commandsSource
                     && isInfixOf "(RegistryDockerBuild arguments)" commandsSource

@@ -139,13 +139,13 @@ import Control.Exception (Exception, IOException, SomeAsyncException, SomeExcept
 import Control.Monad (join, unless, void, when)
 import qualified Crypto.Hash as Hash
 import Crypto.Random (getRandomBytes)
-import Data.Bifunctor (first)
 import qualified Data.Aeson as Aeson
 import qualified Data.Aeson.KeyMap as KeyMap
+import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
-import qualified Data.Foldable as Foldable
 import qualified Data.ByteString.Char8 as BSC
 import Data.Char (isDigit, isHexDigit, isSpace, toLower)
+import qualified Data.Foldable as Foldable
 import Data.List (dropWhileEnd, find, intercalate, isInfixOf, isPrefixOf, isSuffixOf)
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
@@ -224,7 +224,6 @@ import HostBootstrap.Cluster.Lifecycle (
     clusterKubeconfigPath,
     clusterNodeNames,
     clusterProfileRunKey,
-    retainedClusterProjection,
     ensureNvidiaDevicePluginWith,
     ensureProfileDataPath,
     ingressNodePort,
@@ -246,6 +245,7 @@ import HostBootstrap.Cluster.Lifecycle (
     profileFromPlanName,
     resolvePlan,
     resolvePlanWithDriver,
+    retainedClusterProjection,
     withExecutionOwnedCluster,
  )
 import HostBootstrap.Cluster.Reconcile (
@@ -609,14 +609,12 @@ import HostBootstrapDemo.ClusterConfig (
     withExactPlanOwnedClusterConfig,
  )
 import HostBootstrapDemo.Config (
+    AcceleratorPort (..),
     AcceleratorServiceConfig,
     DeployConfig (..),
-    AcceleratorPort (..),
     Port,
-    PublicPort (..),
-    objectStoreNodePort,
-    registryNodePort,
     ProjectConfig (..),
+    PublicPort (..),
     Resources,
     WebServiceConfig (WebServiceConfig),
     acceleratorPlacementForContext,
@@ -631,10 +629,12 @@ import HostBootstrapDemo.Config (
     haReplicasNat,
     memory,
     mkResources,
+    objectStoreNodePort,
     portNumber,
     projectConfigCodec,
     projectConfigFromContext,
     quantityText,
+    registryNodePort,
     renderProjectConfig,
     storage,
  )
@@ -6519,7 +6519,7 @@ installDockerCommand kind repoRoot =
 {- | The WSL2 image-store verdict from the @docker info --format {{.Driver}}@ probe: the confirmation
 line when the driver is exactly @overlay2@, otherwise the refusal, decided here in Haskell.
 -}
-wsl2ImageStoreVerdict :: Show failure => Either failure String -> Either String String
+wsl2ImageStoreVerdict :: (Show failure) => Either failure String -> Either String String
 wsl2ImageStoreVerdict (Right driver)
     | words driver == ["overlay2"] = Right "pristine-bootstrap: WSL2 Docker image store is overlay2"
 wsl2ImageStoreVerdict other = Left ("pristine-bootstrap: WSL2 Docker image store is not overlay2: " ++ show other)

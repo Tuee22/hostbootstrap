@@ -279,7 +279,7 @@ digests, node identity, frame, operation key, ordered dependency prefix, and
 declared projected operations.
 -}
 stepExecutionFor ::
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     ProjectPlan scope specDigest planId configId cfg ->
     HostConfig ->
     StepRuntime scope planId ->

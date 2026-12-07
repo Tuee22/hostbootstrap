@@ -138,7 +138,6 @@ import HostBootstrap.Dhall.Gen (
     requireCodecWitness,
  )
 import HostBootstrap.Handoff (childConfigDigest)
-import HostBootstrap.Network (Port, mkPort, portNumber)
 import HostBootstrap.Harness (
     CaseId,
     TestMatrix,
@@ -149,6 +148,7 @@ import HostBootstrap.Harness (
     variantDraftId,
     variantDraftValue,
  )
+import HostBootstrap.Network (Port, mkPort, portNumber)
 import Numeric.Natural (Natural)
 import qualified System.FilePath.Posix as Posix
 

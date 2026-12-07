@@ -19,17 +19,33 @@ import HostBootstrap.Cluster.Backend (releaseRecordedClusterExposureFenced, rele
 import HostBootstrap.Command.Child.Reverse.Internal (coreManagedReverseKernel, recoveryProfileNameKernel)
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Handoff (
-    HandoffBinding, HandoffPayloadKind (ProductionMigrationFrameWire), ProjectVerificationKey, handoffChildFrame, handoffErrorMessage,
-    handoffInstalledProject, handoffPayloadKind, handoffScope, handoffSpecDigest, handoffVerb, harnessScopeCapsuleRun, productionScopeTag,
-    renderAuthenticatedRootScope, renderLifecycleObservations, takeHandoffFrame, verifiedHandoffBinding,
+    HandoffBinding,
+    HandoffPayloadKind (ProductionMigrationFrameWire),
+    ProjectVerificationKey,
+    handoffChildFrame,
+    handoffErrorMessage,
+    handoffInstalledProject,
+    handoffPayloadKind,
+    handoffScope,
+    handoffSpecDigest,
+    handoffVerb,
+    harnessScopeCapsuleRun,
+    productionScopeTag,
+    renderAuthenticatedRootScope,
+    renderLifecycleObservations,
+    takeHandoffFrame,
+    verifiedHandoffBinding,
  )
 import HostBootstrap.Handoff.Process.Route (withLifecycleChildOpeningKernel)
 import HostBootstrap.Handoff.Receiver (ReceiverError, receiverErrorMessage)
 import HostBootstrap.Handoff.Receiver.Internal (ReceivedEdge, receivedEdgeAuthenticatedRootScope, receivedEdgeHandoff)
 import HostBootstrap.Handoff.Recovery (
-    RecoveredFrameAdapters (RecoveredFrameAdapters), RecoveredFrameMember (RecoveredFrameMember),
-    RecoveredMemberAdapter (RecoveredMemberAdapter), readRecoveredFrameAdaptersKernel,
-    recoveryChildPackageFromWireKernel, withRecoveryChildPackageKernel,
+    RecoveredFrameAdapters (RecoveredFrameAdapters),
+    RecoveredFrameMember (RecoveredFrameMember),
+    RecoveredMemberAdapter (RecoveredMemberAdapter),
+    readRecoveredFrameAdaptersKernel,
+    recoveryChildPackageFromWireKernel,
+    withRecoveryChildPackageKernel,
  )
 import HostBootstrap.Handoff.Relay (BrokerLink, withNestedRecursiveHandoffRuntimeKernel)
 import HostBootstrap.Handoff.Rooted (RootedReverseObservation (..), RootedReverseResource (..), renderRootedReverseObservationKernel)
@@ -41,8 +57,8 @@ import HostBootstrap.Lifecycle.Plan (canonicalPlanRecoveryProviderKernel, canoni
 import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence, preparedGateOperation, preparedGatePlan)
 import HostBootstrap.Lifecycle.ResourceRecord (renderRecoveredResourceReleaseKernel)
 import HostBootstrap.ProjectPlan (ProjectPlan, projectPlanProjectName, renderSnapshot, stablePlanSnapshotDigest, stablePlanSnapshotRoot)
-import HostBootstrap.ProjectScope (Harness, Production)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot, canonicalProjectRootPath)
+import HostBootstrap.ProjectScope (Harness, Production)
 import HostBootstrap.Step (TeardownOutcome (TeardownRefused, TeardownReleased))
 import HostBootstrap.Substrate.Provider.Backend (runRecoveredProviderDelete)
 import HostBootstrap.Teardown (LocalWork, localWorkAction, localWorkKey, localWorkPolicy, teardownErrorMessage, teardownObservationsFromWire)
@@ -115,7 +131,8 @@ openRecoveredBatch key edge package descriptor hostConfig freshNonce transmit vi
             openRecoveredBatchAtScope ("harness:" <> run) ProjectDestroy key edge package descriptor hostConfig freshNonce transmit view sendReport
 
 openProductionMigrationBatch ::
-    ProjectVerb verb -> ProjectVerificationKey ->
+    ProjectVerb verb ->
+    ProjectVerificationKey ->
     ReceivedEdge (Production projectId) brokerGeneration ->
     ByteString ->
     ByteString ->
@@ -136,7 +153,9 @@ openProductionMigrationBatch verb key edge package descriptor hostConfig freshNo
     binding = verifiedHandoffBinding (receivedEdgeHandoff edge)
 
 openRecoveredBatchAtScope ::
-    Text -> ProjectVerb verb -> ProjectVerificationKey ->
+    Text ->
+    ProjectVerb verb ->
+    ProjectVerificationKey ->
     ReceivedEdge scope brokerGeneration ->
     ByteString ->
     ByteString ->
@@ -176,9 +195,11 @@ openRecoveredBatchAtScope profile verb key edge packageBytes descriptor hostConf
     selectAdapter snapshot (RecoveredMemberAdapter operation "core-managed" 1) = case operation of
         "core:deploy-kind" -> Right (runRecoveredKindDeleteFor snapshot)
         _ -> Left ("no native recovery adapter is installed for " <> operation)
-    selectAdapter snapshot (RecoveredMemberAdapter operation "project-managed" 1) | operation == "core:deploy-vm", projectVerbName verb == "destroy" = do
-        _ <- canonicalPlanRecoveryProviderKernel snapshot frame operation
-        Right (\host gate predecessor -> fmap (either (Left . Text.pack . show) Right) (runRecoveredProviderDelete host snapshot frame gate predecessor))
+    selectAdapter snapshot (RecoveredMemberAdapter operation "project-managed" 1)
+        | operation == "core:deploy-vm"
+        , projectVerbName verb == "destroy" = do
+            _ <- canonicalPlanRecoveryProviderKernel snapshot frame operation
+            Right (\host gate predecessor -> fmap (either (Left . Text.pack . show) Right) (runRecoveredProviderDelete host snapshot frame gate predecessor))
     selectAdapter _ (RecoveredMemberAdapter operation _ _) = Left ("the recovered release adapter is unavailable for " <> operation)
     runRecoveredKindDeleteFor snapshot host gate predecessor =
         runRecoveredKindDelete host project profile snapshot frame gate predecessor
@@ -188,7 +209,9 @@ driveRecoveredBatch ::
     ProjectVerificationKey ->
     (ByteString -> IO (Either Text ByteString)) ->
     (ByteString -> ByteString -> Either Text (Text, ByteString)) ->
-    IO ByteString -> Text -> HostConfig ->
+    IO ByteString ->
+    Text ->
+    HostConfig ->
     [((RecoveredFrameMember, ByteString), HostConfig -> PreparedGate -> ByteString -> IO (Either Text ()))] ->
     (ByteString -> IO (Either ReceiverError ())) ->
     FrameExecutor scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
@@ -208,8 +231,12 @@ driveRecoveredBatch key send view freshNonce frame host remaining sendReport exe
         issue executor FrameNextNode $ \request answer ->
             case view request answer of
                 Right ("prepared", _) ->
-                    withExecutedFrameNodeKernel executor key request answer
-                        (\node gate projected _carrier predecessor ->
+                    withExecutedFrameNodeKernel
+                        executor
+                        key
+                        request
+                        answer
+                        ( \node gate projected _carrier predecessor ->
                             if executionNodeOperationKey node == operation && null projected && predecessor == Just expected
                                 then do
                                     released <- native host gate expected
@@ -217,14 +244,17 @@ driveRecoveredBatch key send view freshNonce frame host remaining sendReport exe
                                         () <- released
                                         observed <- either (Left . Text.pack . handoffErrorMessage) Right (renderLifecycleObservations [(operation, "released", "none")])
                                         renderRootedReverseObservationKernel (RootedReverseObservation operation observed [RootedReverseResource frame operation expected successor])
-                                else pure (Left "the signed cleanup grant differs from the recovered resource request"))
-                        (\observation -> withAdvancedFrameExecutorKernel executor key request answer $ \prepared ->
+                                else pure (Left "the signed cleanup grant differs from the recovered resource request")
+                        )
+                        ( \observation -> withAdvancedFrameExecutorKernel executor key request answer $ \prepared ->
                             issue prepared (FrameSettleNode observation) $ \settlement accepted ->
                                 case view settlement accepted of
-                                    Right ("settled", _) -> withAdvancedFrameExecutorKernel prepared key settlement accepted $
-                                        driveRecoveredBatch key send view freshNonce frame host rest sendReport
+                                    Right ("settled", _) ->
+                                        withAdvancedFrameExecutorKernel prepared key settlement accepted $
+                                            driveRecoveredBatch key send view freshNonce frame host rest sendReport
                                     Right (family, _) -> unexpected family
-                                    Left failure -> pure (Left failure))
+                                    Left failure -> pure (Left failure)
+                        )
                 Right (family, _) -> unexpected family
                 Left failure -> pure (Left failure)
   where

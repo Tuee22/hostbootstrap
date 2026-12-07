@@ -762,10 +762,7 @@ classifyVerified authenticated channel requestId active key evidence verified us
         (rootedBytes, projectionBytes, signature) <- recoveryEvidence evidence
         rooted <- fromHandoff (withVerifiedRootedPayloadBinding verified rootedBytes id)
         (package, startup, adapter) <-
-            fromHandoff
-                ( withVerifiedRecoveryChildPackage verified rooted $ \package childConfig adapter ->
-                    (package, childConfig, adapter)
-                )
+            fromHandoff (withVerifiedRecoveryChildPackage verified rooted (,,))
         if isRecoveredFrameBatchWireKernel adapter
             then
                 if not validBatchScope
