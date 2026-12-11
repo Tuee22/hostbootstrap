@@ -13,9 +13,8 @@ module Main (main) where
 import HostBootstrap.CLI (addForwardChildPlan, addServices, addSteps, finalizeProjectSpec, projectSpec, runHostBootstrapCLI)
 import HostBootstrap.Registry (withForwardedRegistryAuth)
 import HostBootstrap.Substrate (detect)
-import HostBootstrapDemo.Commands (demoArtifacts, demoChainFor, demoCheckCode, demoForwardChildPlan, demoServices, demoTestSuite, runDirectClusterReleaseChild)
+import HostBootstrapDemo.Commands (demoArtifacts, demoChainFor, demoCheckCode, demoForwardChildPlan, demoServices, demoTestSuite)
 import HostBootstrapDemo.Config (demoAssemble, demoTestInit, testConfigCodec)
-import System.Environment (getArgs)
 import System.Exit (die)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stderr, stdout)
 
@@ -26,14 +25,7 @@ main = do
     -- essential for observing a long, lifted `project up`/`test run` in real time.
     hSetBuffering stdout LineBuffering
     hSetBuffering stderr LineBuffering
-    arguments <- getArgs
-    case arguments of
-        ["--hostbootstrap-direct-cluster-release-v1", profile] ->
-            runDirectClusterReleaseChild profile
-        marker : _
-            | marker == "--hostbootstrap-direct-cluster-release-v1" ->
-                die "direct cluster release: the internal entry requires exactly one lifecycle profile"
-        _ -> runOrdinaryCommand
+    runOrdinaryCommand
 
 runOrdinaryCommand :: IO ()
 runOrdinaryCommand =
@@ -49,9 +41,9 @@ runOrdinaryCommand =
         substrate <- detect >>= either die pure
         let builder =
                 addForwardChildPlan
-                    demoForwardChildPlan
+                    (demoForwardChildPlan substrate)
                     ( addSteps
-                        (demoChainFor substrate)
+                        (\root cfg -> either (error . ("hostbootstrap-demo: " <>)) id (demoChainFor substrate root cfg))
                         ( addServices
                             demoServices
                             (projectSpec demoTestSuite demoCheckCode demoArtifacts testConfigCodec demoTestInit demoAssemble)

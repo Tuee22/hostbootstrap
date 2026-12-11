@@ -2110,13 +2110,55 @@ deliberately generous — a dotted name resolves through its module or its last
 component — and what remains is an explicit reviewed 'identifierAllowlist'
 rather than a silent skip, because a skip nobody can enumerate is how the next
 dead vocabulary gets in.
+
+The plan documents are read too, except the rationale, which is the declared home
+of rejected names; 'identifierPages' says which part of a phase document counts.
 -}
 checkIdentifierResolution :: FilePath -> IO [Violation]
 checkIdentifierResolution root = do
+    pages <- identifierPages root
+    corpus <- identifierCorpus root
+    concatMapM (\(file, select) -> identifierViolations root corpus select file) pages
+
+{- | Every page whose citations are claims about the tree, each with the selection of its text that makes those
+claims: the governed pages and root documents whole, every plan document but the rationale whole, and of a phase
+document only what 'recordedPhaseText' keeps.
+-}
+identifierPages :: FilePath -> IO [(FilePath, String -> String)]
+identifierPages root = do
     docs <- listMarkdown (root </> "documents")
     rootDocs <- filterM doesFileExist (map (root </>) governedRootDocuments)
-    corpus <- identifierCorpus root
-    concatMapM (identifierViolations root corpus id) (docs ++ rootDocs)
+    planDocs <- listMarkdown (root </> "DEVELOPMENT_PLAN")
+    pure
+        ( [(file, id) | file <- docs ++ rootDocs]
+            ++ [ (file, if isPhaseDoc file then recordedPhaseText else id)
+               | file <- planDocs
+               , takeFileName file /= "rationale.md"
+               ]
+        )
+
+{- | A phase document without what it says is still to be built: the body of every sprint that is not @Done@ and the
+phase's @## Remaining Work@ are dropped, because they name what is about to exist.
+-}
+recordedPhaseText :: String -> String
+recordedPhaseText contents = unlines (go False False ls)
+  where
+    ls = lines contents
+    done = sprintsWithStatus "Done" (documentSections ls)
+    -- @fenced@ keeps a heading-shaped line inside a fence from opening or closing anything.
+    go _ _ [] = []
+    go fenced owed (l : rest)
+        | "```" `isPrefixOf` trimStart l = [l | not owed] ++ go (not fenced) owed rest
+        | fenced = [l | not owed] ++ go fenced owed rest
+        | otherwise =
+            let owed' = case headingOf l of
+                    Just (level, title)
+                        | level == 3
+                        , "Sprint " `isPrefixOf` title ->
+                            trim (takeWhile (/= ':') title) `notElem` done
+                        | level <= 3 -> isRemainingWorkTitle title
+                    _ -> owed
+             in [l | not owed'] ++ go fenced owed' rest
 
 {- | Every word and every module name the tree declares.
 
@@ -2312,7 +2354,8 @@ pythonDeclarations :: [String] -> [String]
 pythonDeclarations ls = concatMap declared ls
   where
     declared l = case words l of
-        (keyword : name : _) | keyword `elem` ["def", "class", "async"] -> take 1 (identifiersIn name)
+        ("async" : "def" : name : _) -> take 1 (identifiersIn name)
+        (keyword : name : _) | keyword `elem` ["def", "class"] -> take 1 (identifiersIn name)
         (name : "=" : _) -> identifiersIn name
         (name : ":" : _) -> identifiersIn name
         (name : _) | not (null name), last name == ':' -> identifiersIn name
@@ -2363,9 +2406,8 @@ with it. An entry no page cites is a standing exemption nobody needs, so the lis
 -}
 checkIdentifierAllowlistLive :: FilePath -> IO [Violation]
 checkIdentifierAllowlistLive root = do
-    docs <- listMarkdown (root </> "documents")
-    rootDocs <- filterM doesFileExist (map (root </>) governedRootDocuments)
-    contents <- mapM readText (docs ++ rootDocs)
+    pages <- identifierPages root
+    contents <- mapM (\(file, select) -> select <$> readText file) pages
     let cited = Set.fromList [c | text <- contents, span' <- inlineCodeSpans text, Just c <- [leadingIdentifier span']]
     pure
         [ Violation
@@ -2672,15 +2714,289 @@ identifierAllowlist =
     , -- Cited precisely because it must not exist. A check that refused this
       -- would forbid stating an absence, which is the stronger claim.
       "HostBootstrap.Readiness.Internal"
+    , -- The validator and its spec are left out of the declaration corpus, so the plan sprints that cite their
+      -- current bindings and the validator's own local findings resolve here.
+      "allowlistLiveCase"
+    , "anchorCase"
+    , "architectureCase"
+    , "citationPolicyCase"
+    , "contractScopeCase"
+    , "digestCase"
+    , "DocValidator"
+    , "exactCaseCase"
+    , "existsExactCase"
+    , "fencedHaskellCase"
+    , "gateLegCase"
+    , "headerBlockCase"
+    , "headingAnchors"
+    , "headingOf"
+    , "identifierCase"
+    , "identifierCorpus"
+    , "identifierViolations"
+    , "inlineCodeSpans"
+    , "missingRow"
+    , "negativeCase"
+    , "noneActive"
+    , "phaseDocumentWith"
+    , "phaseHeaderBlock"
+    , "phaseHeaderFieldValue"
+    , "phaseStatusPairs"
+    , "readLines"
+    , "readText"
+    , "realRepoCase"
+    , "referencedPhaseNumbers"
+    , "remainingWorkOrderingCase"
+    , "rootDocStatusViolations"
+    , "rootStatusCase"
+    , "sprintCitations"
+    , "sprintStructureCase"
+    , "strictReaderCase"
+    , "stripFencedCode"
+    , "substrateTokenCase"
+    , "substrateVocabulary"
+    , "validationCitationCase"
+    , "wrongCovers"
+    , -- Type variables, local binders, where-bound functions and Cabal mixin aliases, which the tree has today
+      -- and the corpus reader does not collect as declarations.
+      "admitRoot"
+    , "baseCodec"
+    , "baseManifest"
+    , "builderPath"
+    , "cfgPath"
+    , "childConfigId"
+    , "directLift"
+    , "finishCommitted"
+    , "fixedPersistFailure"
+    , "foreignPlanId"
+    , "newPlanDigest"
+    , "newPlanId"
+    , "observationsRef"
+    , "originId"
+    , "pinnedBase"
+    , "preparedPhase"
+    , "preparedTransition"
+    , "requireCondition"
+    , "requireLegalChild"
+    , "roleKind"
+    , "rolePlanDigest"
+    , "secretDigest"
+    , "sendReport"
+    , "sharedGuestClient"
+    , "wallEpoch"
+    , "wallSpecId"
+    , "TestReversePolicy"
+    , "TestTeardownExecutor"
+    , "TestTeardownInternal"
+    , -- Haskell libraries and language extensions this repository depends on, cited by the plan.
+      "Bounded"
+    , "Crypto.Hash"
+    , "CryptoFailed"
+    , "Data.Bits"
+    , "Data.ByteString.readFile"
+    , "Data.Coerce"
+    , "Data.Coerce.coerce"
+    , "Data.Text.Encoding.decodeUtf8'"
+    , "decodeUtf8'"
+    , "defaultMain"
+    , "doesFileExist"
+    , "EmptyCase"
+    , "Enum"
+    , "ErrorCall"
+    , "ExtractErrors"
+    , "findExecutable"
+    , "forkIO"
+    , "fromMaybe"
+    , "getArgs"
+    , "getEnv"
+    , "getNumCapabilities"
+    , "GHC"
+    , "GHC.IO.Handle"
+    , "Handle"
+    , "hGetContents"
+    , "HUnitFailure"
+    , "ioeGetErrorString"
+    , "isAlreadyInUseError"
+    , "isControl"
+    , "isRegularFile"
+    , "isSuffixOf"
+    , "localOption"
+    , "lookupEnv"
+    , "MalformedResponse"
+    , "Monad"
+    , "MonadIO"
+    , "NonEmpty.toList"
+    , "onException"
+    , "openBinaryTempFile"
+    , "OverloadedStrings"
+    , "PackageImports"
+    , "progDesc"
+    , "removeLink"
+    , "renameFile"
+    , "rtsSupportsBoundThreads"
+    , "setEnv"
+    , "SomeAsyncException"
+    , "SomeException"
+    , "StdStream"
+    , "System.Directory"
+    , "System.Posix.Files"
+    , "System.Process.Typed"
+    , "System.Timeout"
+    , "takeExtension"
+    , "testCase"
+    , "testGroup"
+    , "testProperty"
+    , "TestTree"
+    , "Text.Encoding.encodeUtf8"
+    , "TextEncoding.decodeUtf8'"
+    , "Text.filter"
+    , "ThreadKilled"
+    , "tryAny"
+    , "TypeError"
+    , "withSystemTempDirectory"
+    , "createLink"
+    , "createNamedPipe"
+    , "fileSynchronise"
+    , "close_fds"
+    , "create_group"
+    , "new_session"
+    , "detach_console"
+    , "delegate_ctlc"
+    , -- Python names from the standard library and Click.
+      "add_argument"
+    , "assert_never"
+    , "CliRunner"
+    , "FileNotFoundError"
+    , "KeyError"
+    , "Mapping"
+    , "RuntimeError"
+    , "short_help"
+    , "UnicodeEncodeError"
+    , -- Operating-system, PowerShell, container, Kubernetes and toolchain names that belong to other systems.
+      "AppExecutionAlias"
+    , "CreateDirectoryW"
+    , "C.UTF"
+    , "EACCES"
+    , "EAGAIN"
+    , "EBUSY"
+    , "ECONNABORTED"
+    , "EINTR"
+    , "EISDIR"
+    , "EMFILE"
+    , "EMLINK"
+    , "ENFILE"
+    , "ENOENT"
+    , "ENOTDIR"
+    , "ENOTSUP"
+    , "EPERM"
+    , "EXDEV"
+    , "EscapeSingleQuotedStringContent"
+    , "ExecutablePath"
+    , "EXPOSE"
+    , "extraMounts"
+    , "fieldRef"
+    , "FlushFileBuffers"
+    , "FORWARD"
+    , "containerPath"
+    , "hostPath"
+    , "nodePort"
+    , "GetDiskFreeSpaceExW"
+    , "GetFileInformationByHandleEx"
+    , "GetLogicalProcessorInformationEx"
+    , "GetSystemInfo"
+    , "ghc_worker"
+    , "GlobalMemoryStatusEx"
+    , "HOME"
+    , "ImagePullBackOff"
+    , "IsProcessorFeaturePresent"
+    , "libHSghc"
+    , "MemAvailable"
+    , "MoveFileEx"
+    , "nFileIndex"
+    , "Ports"
+    , "PPid"
+    , "RepoDigests"
+    , "secure_path"
+    , "ShutdownSend"
+    , "SIGPIPE"
+    , "STATE"
+    , "StatefulSet"
+    , "TEMP"
+    , "VC"
+    , "vmmemWSL"
+    , "Xwayland"
+    , "--builddir"
+    , "--hide-successes"
+    , "--init"
+    , "--list-tests"
+    , "--pattern"
+    , "--test-option"
+    , "--test-options"
+    , "--user"
+    , -- Gate hosts named in the plan's evidence rows.
+      "DESKTOP"
+    , "MacBookPro"
+    , -- Literal values a plan record quotes: byte sequences, fixture keys and names, and placeholders.
+      "a_b"
+    , "aB"
+    , "Alpha"
+    , "CASE"
+    , "CON"
+    , "E0"
+    , "E2"
+    , "ED"
+    , "F0"
+    , "F4"
+    , "M"
+    , "Name"
+    , "NaN"
+    , "NN"
+    , "R"
+    , "Renamed.hs"
+    , "Agents"
+    , "Assistants"
+    , -- First words of compiler, tool and command output a plan record quotes verbatim.
+      "Available"
+    , "Couldn't"
+    , "Hello"
+    , "Illegal"
+    , "Invalid"
+    , "Module"
+    , "Not"
+    , "Permission"
+    , "Release"
+    , "The"
+    , "Type"
+    , "Up"
+    , -- Document, status and field words the plan writes in backticks to name a vocabulary.
+      "Acknowledged"
+    , "Authoritative"
+    , "Blocked"
+    , "Closes"
+    , "Closing"
+    , "Consumer"
+    , "Corrected"
+    , "Depends"
+    , "Docs"
+    , "Documentation"
+    , "Evidence"
+    , "FAILED"
+    , "HostBootstrap"
+    , "Non"
+    , "Objective"
+    , "Open"
+    , "Sprint"
+    , "Why"
     ]
 
 {- | The inline code spans of a Markdown document, with fenced blocks removed.
 
-Fences are stripped first so the remaining backticks pair up, and a fence opened
-inside a blockquote counts, because the governed pages use @> ```haskell@.
+Fences are stripped first, and a fence opened inside a blockquote counts, because the governed pages use
+@> ```haskell@. A span is read as CommonMark reads it: it closes on a backtick run as long as the one that opened
+it, and it never crosses a blank line, so a double-backtick span or one stray backtick cannot invert the reading
+of the rest of a document.
 -}
 inlineCodeSpans :: String -> [String]
-inlineCodeSpans contents = backtickedTokens (unwords (unfenced False (lines contents)))
+inlineCodeSpans contents = concatMap (spans . unwords) (paragraphs (unfenced False (lines contents)))
   where
     unfenced _ [] = []
     unfenced inside (l : rest)
@@ -2690,6 +3006,23 @@ inlineCodeSpans contents = backtickedTokens (unwords (unfenced False (lines cont
     dropQuote l = case trimStart l of
         ('>' : more) -> more
         other -> other
+    paragraphs ls = case dropWhile (null . trim) ls of
+        [] -> []
+        body -> let (paragraph, rest) = break (null . trim) body in paragraph : paragraphs rest
+    spans text = case span (== '`') (dropWhile (/= '`') text) of
+        ([], _) -> []
+        (opening, rest) -> case closing (length opening) rest of
+            Just (body, after) -> trim body : spans after
+            Nothing -> spans rest
+    closing width text = case break (== '`') text of
+        (_, []) -> Nothing
+        (before, ticks) ->
+            let (run, after) = span (== '`') ticks
+             in if length run == width
+                    then Just (before, after)
+                    else do
+                        (body, remainder) <- closing width after
+                        pure (before ++ run ++ body, remainder)
 
 {- | The identifier a code span starts with, when it is shaped like one.
 

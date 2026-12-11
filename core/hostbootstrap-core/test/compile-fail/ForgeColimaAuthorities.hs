@@ -20,8 +20,6 @@ data ProviderFrame
 data Budget
 data Capability
 data Wall
-data Workloads
-data Partition
 data Reservation
 data Epoch
 data Fence
@@ -37,8 +35,6 @@ forgePrepared ::
         Budget
         Capability
         Wall
-        Workloads
-        Partition
         Reservation
         Fence
 forgePrepared = PreparedColimaWallCall

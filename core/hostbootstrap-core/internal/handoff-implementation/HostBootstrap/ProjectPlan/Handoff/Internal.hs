@@ -51,6 +51,7 @@ import HostBootstrap.Lifecycle.RootedPlan (
     RawLiftRoute (RawLiftRoute),
     RootedPlanCatalog,
     StrippedLiftRoute (StrippedLiftRoute),
+    rootedPlanCatalogLineageKernel,
     withRootedPlanCatalogEdgeKernel,
  )
 import HostBootstrap.Lift.Context (LiftContext, liftLayers)
@@ -167,6 +168,7 @@ withCatalogForwardHandoffKernel catalog requestedParent requestedChild use =
             pure (catalogRefusal "the admitted child plan digest differs from the target plan's own")
         | not (oneLayer raw) || not (oneLayer route) =
             pure (catalogRefusal "the admitted route is not exactly one lift layer")
+        | Left failure <- lineage = pure (catalogRefusal failure)
         | otherwise =
             runCatalogForward
                 ( CatalogForwardHandoff
@@ -186,6 +188,7 @@ withCatalogForwardHandoffKernel catalog requestedParent requestedChild use =
                 )
                 use
       where
+        lineage = rootedPlanCatalogLineageKernel catalog requestedParent
         childConfig = projectPlanValidatedConfigKernel childPlan
         renderedChildPlanDigest =
             stablePlanSnapshotDigestKernel (renderSnapshotKernel childPlan)
@@ -194,6 +197,7 @@ withCatalogForwardHandoffKernel catalog requestedParent requestedChild use =
                 { requestedSpecDigest = validatedConfigSpecDigest childConfig
                 , requestedPayloadKind = NarrowedProjectConfig
                 , requestedPlanRevision = planDigestBindingDigestKernel binding
+                , requestedParentLineage = either (const []) id lineage
                 , requestedParentFrame = requestedParent
                 , requestedChildFrame = requestedChild
                 , requestedChildConfigDigest = configDigest

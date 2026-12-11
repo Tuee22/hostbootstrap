@@ -135,18 +135,18 @@ tests =
                 forM_ sources $ \(name, source) ->
                     assertEqual (fakeRationale <> ": " <> name) 0 (sum (map (`Source.countHaskellIdentifier` source) crashPointNames))
         , testCase "the build description carries the warning policy the gate asserts" $
-            forEachPackage $ \_ description ->
+            forCorePackage $ \_ description ->
                 forM_ requiredWarningFlags $ \flag ->
                     assertBool (warningRationale <> ": missing " <> flag) (flag `elem` words (Source.commonWarningsOptions description))
         , testCase "every component imports the warning stanza and none overrides it" $
-            forEachPackage $ \_ description ->
+            forCorePackage $ \_ description ->
                 forM_ (Source.componentStanzas description) $ \component -> do
                     let body = Source.componentBody component
                         label = warningRationale <> ": " <> Source.componentHeader component
                     assertBool label ("warnings" `elem` Source.fieldValues "import" body)
                     assertEqual label [] (filter (weakensPolicy (words (Source.commonWarningsOptions description))) (Source.fieldValues "ghc-options" body))
         , testCase "no module suppresses a warning the policy asserts" $
-            forEachPackage $ \packageRoot description -> do
+            forCorePackage $ \packageRoot description -> do
                 paths <- nub . concat <$> traverse (Source.listComponentSources packageRoot) (Source.componentStanzas description)
                 forM_ paths $ \path -> do
                     source <- readFile path
@@ -160,7 +160,7 @@ tests =
                 assertBool warningRationale (weakensPolicy requiredWarningFlags flag)
             assertBool warningRationale (not (weakensPolicy requiredWarningFlags "-Werror=unused-imports"))
         , testCase "every component declares exactly the module files under its source directories" $
-            forEachPackage $ \packageRoot description -> do
+            forCorePackage $ \packageRoot description -> do
                 let components = Source.componentStanzas description
                 inventories <- traverse (\component -> (,) component <$> Source.listComponentSources packageRoot component) components
                 forM_ inventories $ \(component, paths) -> do
@@ -187,7 +187,7 @@ tests =
             assertBool skippedRationale (declaresModuleAt packageRoot component "HostBootstrap.A.Internal" nested)
             assertBool skippedRationale (not (declaresModuleAt packageRoot component "HostBootstrap.A" nested))
         , testCase "no test source removes a case under a CPP conditional" $
-            forEachPackage $ \packageRoot description -> do
+            forCorePackage $ \packageRoot description -> do
                 paths <- Source.listTestSources packageRoot description
                 forM_ (filter (not . ("compile-fail" `isInfixOf`)) paths) $ \path -> do
                     source <- readFile path
@@ -205,7 +205,7 @@ tests =
             assertEqual skippedRationale [1, 2] $
                 caseRemovingRegions "#ifdef a\n#ifdef b\nx = 1\n#else\n  testGroup \"g\" []\n#endif\n#endif\n"
         , testCase "only SourceGuard walks a source tree" $
-            forEachPackage $ \packageRoot description -> do
+            forCorePackage $ \packageRoot description -> do
                 paths <- Source.listTestSources packageRoot description
                 forM_ (filter (\path -> not ("compile-fail" `isInfixOf` path) && not ("SourceGuard.hs" `isSuffixOf` path)) paths) $ \path -> do
                     source <- readFile path
@@ -279,13 +279,11 @@ crashPointNames = ["checkFailpoint", "installedFailpoints", "withTransactionFail
 readTestSource :: FilePath -> IO String
 readTestSource name = Source.withPackageSourceIn ["test"] $ \_ directory -> readFile (directory </> name)
 
-forEachPackage :: (FilePath -> String -> IO ()) -> IO ()
-forEachPackage use = Source.withPackageSourceIn [] $ \packageRoot _ -> do
+-- | Run a check over the core package's root and Cabal description; the worked consumer validates its own package.
+forCorePackage :: (FilePath -> String -> IO ()) -> IO ()
+forCorePackage use = Source.withPackageSourceIn [] $ \packageRoot _ -> do
     description <- Source.readPackageDescription
     use packageRoot description
-    let demoRoot = takeDirectory (takeDirectory packageRoot) </> "demo"
-    demoDescription <- readFile (demoRoot </> "hostbootstrap-demo.cabal")
-    use demoRoot demoDescription
 
 dropMain :: [String] -> [String]
 dropMain tokens = case dropWhile (not . (["main", "="] `isPrefixOf`)) (tails tokens) of

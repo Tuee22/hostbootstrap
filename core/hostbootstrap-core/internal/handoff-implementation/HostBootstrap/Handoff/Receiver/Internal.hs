@@ -1,5 +1,6 @@
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE KindSignatures #-}
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RoleAnnotations #-}
 
 -- | Package-private carrier for the relay endpoint of a verified edge.
@@ -12,6 +13,11 @@ module HostBootstrap.Handoff.Receiver.Internal (
     receivedEdgeRequestId,
     receivedEdgeProgressOpen,
     stopReceivedEdgeAnnouncement,
+    ReceivedEdgeClient,
+    newReceivedEdgeClient,
+    claimReceivedEdgeClient,
+    releaseReceivedEdgeClient,
+    closeReceivedEdgeClient,
     mkReceivedEdge,
     mkReceivedRecoveryDescent,
     withReceivedRecoveryDescent,
@@ -20,7 +26,7 @@ module HostBootstrap.Handoff.Receiver.Internal (
 ) where
 
 import Data.ByteString (ByteString)
-import Data.IORef (IORef, atomicModifyIORef', readIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Word (Word64)
@@ -48,6 +54,7 @@ data ReceivedEdge scope (brokerGeneration :: Type) = ReceivedEdge
     , receivedChannel :: HandoffChannel
     , receivedRequest :: Word64
     , receivedProgress :: IORef (Word64, Maybe ChildProtocolState)
+    , receivedClient :: ReceivedEdgeClient
     }
 
 type role ReceivedEdge nominal nominal
@@ -78,12 +85,47 @@ stopReceivedEdgeAnnouncement :: ReceivedEdge scope brokerGeneration -> IO ()
 stopReceivedEdgeAnnouncement edge =
     atomicModifyIORef' (receivedProgress edge) (\(request, _) -> ((request, Nothing), ()))
 
+{- | The one liveness and in-flight flag of an edge's hidden provider client.
+It is idle, held by exactly one client exchange, or closed for good once the
+terminal report is attempted.
+-}
+newtype ReceivedEdgeClient = ReceivedEdgeClient (IORef ClientState)
+
+data ClientState = ClientIdle | ClientInFlight | ClientClosed
+
+newReceivedEdgeClient :: IO ReceivedEdgeClient
+newReceivedEdgeClient = ReceivedEdgeClient <$> newIORef ClientIdle
+
+-- | Take the edge's client, or name why it cannot be taken.
+claimReceivedEdgeClient :: ReceivedEdge scope brokerGeneration -> IO (Either Text ())
+claimReceivedEdgeClient edge =
+    let ReceivedEdgeClient flag = receivedClient edge
+     in atomicModifyIORef' flag $ \state -> case state of
+            ClientIdle -> (ClientInFlight, Right ())
+            ClientInFlight -> (state, Left "a provider dependency client is already in flight on this edge")
+            ClientClosed -> (state, Left "the handoff protocol is already finished")
+
+-- | Return a held client to idle; a closed edge stays closed.
+releaseReceivedEdgeClient :: ReceivedEdge scope brokerGeneration -> IO ()
+releaseReceivedEdgeClient edge =
+    let ReceivedEdgeClient flag = receivedClient edge
+     in atomicModifyIORef' flag $ \state -> case state of
+            ClientInFlight -> (ClientIdle, ())
+            _ -> (state, ())
+
+-- | Close the client for good; the terminal report does this before it is sent.
+closeReceivedEdgeClient :: ReceivedEdge scope brokerGeneration -> IO ()
+closeReceivedEdgeClient edge =
+    let ReceivedEdgeClient flag = receivedClient edge
+     in atomicModifyIORef' flag (const (ClientClosed, ()))
+
 mkReceivedEdge ::
     AuthenticatedRootScope scope ->
     VerifiedHandoff scope brokerGeneration ->
     HandoffChannel ->
     Word64 ->
     IORef (Word64, Maybe ChildProtocolState) ->
+    ReceivedEdgeClient ->
     ReceivedEdge scope brokerGeneration
 mkReceivedEdge = ReceivedEdge
 

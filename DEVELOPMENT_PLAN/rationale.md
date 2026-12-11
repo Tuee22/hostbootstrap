@@ -1016,6 +1016,13 @@ descriptive run name into each plaintext reference adds a second value that no r
 config authority is an opaque token; the root authority retains the descriptive name. Plaintext
 construction evaluates the supplied token before returning a reference.
 
+The token does have one reader: a Harness codec must refuse a config naming another run. So the token keeps the name it was
+minted with and answers only `harnessConfigAuthorityNamesRun` for a candidate; it exports no getter and no plaintext
+reference carries the name. The run name is the run's directory name, not a secret, and a verdict mints nothing. Rejected:
+a `harnessConfigRunName` getter, which invites copying the name into other values; comparing at assembly only, which leaves a
+decoded or child-delivered config unchecked by the codec that admits it; and passing the root authority to the codec, which
+widens the instance's authority to read one name.
+
 *Absence guard:* `SchemaSpec` inventories library definitions and rejects `harnessConfigRunName`;
 the two authority run-coercion fixtures reject re-indexing without a constructor.
 
@@ -1565,3 +1572,575 @@ classifies a source file's documentation comments first (Haskell line comments a
 docstrings), skips string and character literals so a comment marker inside a quoted string opens no comment, and keeps each
 comment's own line number so a refusal names where the citation is. Markdown stays prose throughout, so the named-link rule is
 unchanged there.
+
+## A step execution carries the plan facts its capabilities need, because the plan itself stays out of the action
+
+Several demo sprints were blocked on one fact: a cluster, chart, or image action holds only its `StepExecution`, and
+every plan-indexed budget, workload, and binding API took a `ProjectPlan` that an action must never reach. The rule is
+that no accessor, constructor, or witness hands a `ProjectPlan` to project code. The design that satisfies it is the
+one the planned-resource accessors already use: when core mints an execution from the exact admitted plan
+(`stepExecutionFor`), it projects into that execution's package exactly the plan facts that a capability needs, and
+core functions taking the execution mint the capabilities with the execution's own nominal indices.
+
+The first fact is the retained configuration's resource envelope, read through an optional `ProjectCfg` method
+(`cfgResourceEnvelope`, default `Nothing`). `withExecutionValidatedBudget`, `withExecutionProviderBudgetCapability`,
+`withExecutionPlannedWorkloadSet`, and the composite `withExecutionClusterBudget` derive the validated budget, the
+provider admission, the verified workload set, the partition, and the cluster's own slice from it. Nothing about the
+plan crosses a frame: a child frame mints its own execution from its own admitted plan, so it carries its own
+envelope and there is no carried or signed witness to forge. The package already travels by the same private mint, so
+no new authentication is added and none is weakened.
+
+The second decision removes a circularity. A chart declaration carries a workload key and digest at plan authoring time,
+before any plan exists, while the generative `PlannedWorkloadSet` and `BudgetPartition` exist only after admission. Both
+sides are now one computation: plain `WorkloadShape` data, `workloadSetIdentity`, `budgetPartitionIdentity`, and
+`chartDeclarationIdentity` produce the digests, the generative values call those functions, and `clusterBudgetPlan`
+runs the whole pure derivation (fit, slice after overhead, provider minimum). A drift between the declaration and the
+derived value is therefore a refusal at `withMatchingChartWorkloadDeclaration`, never two formulas disagreeing.
+`withMatchingChartWorkloadDeclaration` yields the opaque `ChartWorkloadBinding`, and the chart preparer requires it.
+
+Rejected alternatives:
+
+- Exposing a `ProjectPlan` or a plan-projection accessor on the execution. It is the escape hatch the sealed-export
+  inventory exists to prevent, and it makes every plan fact reachable by every action rather than the few a capability
+  needs.
+- A project-supplied envelope or budget handed to a core function (the shape `withActionResourceSlice` has). Any caller
+  could name any budget, so the slice proved nothing about the plan.
+- Making `BudgetCfg` a superclass of `ProjectCfg`, or threading it through the interpreter. Every config family, test
+  fixtures included, would have to define a budget, against the rule that the universal project interface needs no
+  resource fields. A defaulted optional method keeps the cost to the families that carry an envelope.
+- A carried, signed witness transferred across frames like a runtime dependency package. The facts here are derived from
+  the receiving frame's own plan, so nothing is transferred and nothing needs authenticating.
+
+What this does not decide: the plan-indexed readiness probe mint (the in-VM Docker and registry resources are not
+declared in the demo plan), role listener and durable-path facts for service handlers, a per-leaf slice below the
+cluster slice, and the WSL provider-wall settlement adapter. Each needs its own plan declaration or backend adapter
+beyond the execution projection, and the demo sprints that own them record what is missing.
+
+## A provider with no guest declares no overhead explicitly, and only a backend without a guest may
+
+The Bare route's live cluster takes its whole configured envelope, because its provider is the host Docker daemon and
+nothing sits between the daemon and the kind node. The execution-bound budget chain, though, required a positive
+provider overhead: `mkResourceBudget` refuses a zero dimension, and `clusterBudgetPlan` and `withBudgetPartition` summed
+an overhead of that type. Moving the Bare route onto the chain with a positive overhead would have shrunk a live kind
+control plane that no assistant session can run, and leaving it on a project-supplied slice kept a public function that
+minted a `ResourceSlice` outside any partition.
+
+The decision is a typed overhead, `ProviderOverhead`, with private constructors and two smart constructors:
+`providerKeepsBack` takes a positive `ResourceBudget`, and `providerKeepsNothing` declares the absence. The partition
+kernel is one function over that type (`withBudgetPartition` is it applied to a kept overhead, so its public signature
+and every existing caller are unchanged). The absence is not free: `withExecutionClusterBudget` checks the provider
+backend before any derivation, and `backendKeepsNoGuestOverhead` (a total function, no wildcard) answers true only for
+`DockerNodeBackend` and `BareLinuxBackend`, so declaring no overhead for Colima, Lima, Incus, or WSL2 is a refusal
+(`InvalidBudget`) naming the backend. Everything else is unchanged: the validated budget is the plan's own, the
+provider admission and its exactness check run, the workload set must fit, the slice must meet the provider minimum,
+and the slice comes from `withResourceSliceFor` over the partition. The partition identity encodes the two forms apart
+(a kept overhead as its three decimal quantities, the absence as the non-numeric field `overhead:none`), so a
+declaration that assumed one cannot match a partition that applied the other.
+
+Rejected alternatives:
+
+- A bare zero `ResourceBudget` (relaxing `mkResourceBudget`). It makes a zero quantity representable everywhere, so every
+  other budget, slice, and workload would have to re-prove it is not zero, and a typo in a VM provider's overhead would
+  silently size the guest as if it kept nothing.
+- A `Bool` such as `providerHasOverhead` on the shape. It carries no quantity, nothing ties it to the backend, and a
+  boolean cannot be told apart from a default.
+- A second, no-overhead partition kernel used only by the Bare route. It would duplicate the fit, minimum, and identity
+  logic that the declaration and the derivation must share, and the two kernels could drift. One kernel over a typed
+  overhead cannot.
+- Keeping `withActionResourceSlice` for the Bare route. It is the project-supplied-budget shape the earlier section
+  rejects: any caller could name any budget, and a slice proved nothing about a partition.
+- Putting the backend check in the plan-free `clusterBudgetPlan`. That function is the declaration-side derivation and
+  has no provider; the refusal belongs where the provider key is in hand, in the execution chain, which is the only
+  place a slice is minted.
+
+What this does not decide: the live confirmation that the Bare cluster still reaches readiness with the declared
+shape (one control-plane workload of 1 CPU, 1 GiB, and 1 GiB, with the same minimum), which needs a host that can run a
+live kind control plane.
+
+## The host durable root is the frame's project root, checked against the configuration's claim
+
+Two spellings of the host durable root existed in the demo. The canonical project root a plan admits (core resolves it from
+the configuration's own source root, anchored at the config's directory and canonicalised) fed `ensureProfileDataPath` and the
+plan's share and provider descriptions; the exact-plan projection computed `scopeHostDurableRoot` from the configuration's raw
+source root, which may be relative or unresolved. Reverse callbacks hold no canonical root at all and read the process working
+directory. Nothing proved the three named one directory.
+
+The decision is that the authority for a filesystem effect is the project root of the frame that performs it: the canonical
+root for a forward step, the working directory for a reverse callback. The projection's `scopeHostDurableRoot` is the
+configuration's claim about that directory. `requireHostDurableRoot` canonicalises both, refuses before any directory is
+created when they differ, and on agreement creates and returns the frame root's own durable path. The plan's descriptions
+already built the share from the canonical root, so an agreeing frame produces byte-identical descriptions and admission is
+unchanged.
+
+Rejected alternatives:
+
+- Making `scopeHostDurableRoot` the path an effect uses. It is a spelling of an unresolved string, so a relative source root
+  would create a directory relative to wherever the process happens to run, and the plan's share description (built from the
+  canonical root) would disagree with the share that was created.
+- Making the process working directory the authority everywhere. The working directory is ambient state, not an admitted
+  fact; it is the weakest of the three and is used only where no admitted root exists, and there it is checked.
+- Dropping the check because the lanes the suite builds coincide. A frame started from a directory other than its
+  configuration's project root would otherwise create and share a durable root the plan does not describe, and the refusal costs
+  one path comparison.
+- A core change that hands a canonical root to reverse callbacks. The callbacks' signature is a sealed boundary and widening it
+  for one demo check adds a root witness to every project's teardown for no gain over comparing the working directory.
+
+## A leaf is sized by the request the partition admitted for it, not by a nested partition
+
+The delivered service and daemon `<project>.dhall` carried the parent's whole resource envelope. The execution-bound budget
+chain holds one slice, the cluster's, and the workload set whose requests it proved fit; a leaf below it is not a partition
+slice. Two designs could size a leaf: a nested partition of the cluster slice with one slice per service resource, or the
+leaf's own request taken from the workload set the partition already admitted.
+
+The decision is the request. The partition's fit check proves that the replicas' requests sum to no more than the cluster
+slice, so a replica's request is a bound the plan has already proven for that leaf. The shape builds its web workload from three
+per-replica constants and the web leaf carries a `Resources` built from the same three, so the two cannot disagree and the leaf
+projection stays total, because the quantity is not a function of the parent's envelope. The accelerator daemon is not a
+workload the shape declares, so no request was admitted for it; the only partition-derived bound that contains it is the slice of
+the cluster it dials, and its leaf carries that slice, derived from the same pure `clusterBudgetPlan` the declaration uses. The
+sizing lives in `projectLeafConfigFromContext`, which is `projectConfigFromContext` with `resources` replaced, so the VM and
+container frames, which are not leaves, keep the parent's whole envelope and no frame is narrowed twice. The leaf file is not
+authority either way: `service run` takes its authority only from the narrowed role wire.
+
+Rejected alternatives:
+
+- A nested partition of the cluster slice. It needs a per-service planned resource and a second partition kernel layered on
+  `withBudgetPartition`, for a field no consumer reads, and a second kernel is exactly the duplicated fit and identity logic
+  the single-kernel decision above rejects.
+- Declaring the accelerator daemon as a third workload in the shape. The shape depends on the substrate and the frame's
+  context (the daemon's placement), so the declaration authored on the host and the derivation run in the container could
+  disagree, and the workload-set identity every chart declaration carries would change on every lane for a bound no consumer
+  enforces.
+- Giving the daemon the web replica's request. It would be a quantity no plan admitted, presented as if one had.
+- Leaving the parent's envelope in the leaf. A leaf configuration that says it may use the whole host budget misstates the
+  plan, and a later consumer that reads `cfgResourceEnvelope` from a leaf would size against the wrong number.
+
+## A project mints a plan-indexed probe through the kind-checked kernel mint, and only polling returns the witness
+
+The earlier note on the image push claimed the probe mint was an obstacle: `withBackendProbe` is internal and has no production
+caller. The mint is already kind-checked, twice. Its `BackendProbeKey` is a GADT fixing the resource family and the readiness
+type (a Docker-daemon probe cannot be built for a registry resource, and a registry probe cannot yield a Docker readiness), and
+the `PlannedResource` it takes fixes scope, plan, and resource identity. What the project supplies is only the observation
+function and the versions it reports, and the project never receives a `Ready`, because only the polling transition
+(`awaitPlanReady`) returns one. So the decision is to re-export the same mint, specialized to `HostConfig`, as `withPlanProbe`
+and to keep the kernel module and its compile-fail import hidden.
+
+The registry needs no new plan declaration: the demo plan already contains the `deploy-registry` node, and `push-image` follows
+it in the same plan prefix, so `withNodeResourceOfKind` resolves the registry as a planned resource of the push's own
+execution. The probe is not registered through `planDependencyProbe`, because that registers against a `Managed` handle with
+generation and observation versions, and no demo-reachable path acquires the registry as a managed resource. The demo reports
+the first generation because it tracks none; the resulting `Ready` is a polling witness bound to the plan and resource that the
+blob route requires, and it is not a precondition-set member. The Docker daemon is a different shape of gap: the plan has no
+`core:ensure-docker` node at all, because the in-VM install is a step inside the one bootstrap. Declaring one splits that
+transaction and changes the plan digest every VM-backed chain admits, so it is its own sprint.
+
+Rejected alternatives:
+
+- A new exported factory that supplies fixed versions itself. It would let core stamp a generation it never observed, and a
+  `Ready` carrying invented versions can match a managed handle whose generation happens to be one.
+- Exporting the kernel module. It would give every project the `Probe` constructor and the unchecked observer, where the
+  specialized mint gives only the key- and resource-checked construction.
+- Gating the push on the existing `ObservedReady` plus a runtime check that the endpoint belongs to the plan. A check on a value
+  that proves nothing about the plan is the shape the witness exists to replace.
+- Declaring a placeholder `core:ensure-docker` node that does nothing, to obtain a Docker resource for the build. A node that
+  owns no install is a plan claim the executed steps do not make.
+
+## The assertion phase observes the registry at the declared exposure target, because it holds no execution to resolve one
+
+The registry persistence proof was asked to pull the pushed image "through the resolved registry exposure". A
+`ResolvedExposure` is the result of one execution's relay inspection (`withDemoResolvedExposure` over a `StepExecution`), and the
+harness opens assertions with an `AssertionPhase` and a `VariantId` only: no execution, no plan, and no way for the assertion
+to run the backend's inspection. Handing the assertion a resolved exposure would need the harness to carry one out of the forward
+interpreter, which is a transferred capability with a lifetime the assertion outlives (the exposure is revalidated per call
+precisely because a relay can change), or would need the assertion to mint one itself.
+
+The decision is that the assertion does neither. It observes the registry at the target the plan's registry exposure intent
+declares: the semantic intent is rendered into the cluster config with the control-plane node and `registryNodePort`, and the
+assertion's manifest and tag URLs are built from that same node and constant, with a test that the rendered intent and the dialled
+authority are the same. The by-digest manifest request and the tag list on that authority are the registry protocol's pull, taken
+before and after the restart, so what the assertion proves (the registry the plan names keeps the digest it was pushed with, and
+holds exactly one tag) does not depend on the relay.
+
+Rejected alternatives:
+
+- Carrying the push step's resolved exposure to the assertion through the generated config or a file under the durable root. It is
+  an unauthenticated side channel for a runtime fact that expires, and a stale authority would make the assertion observe a
+  registry it was not asked about.
+- A harness-to-assertion exposure handle minted by core. It widens the harness boundary for one case and adds a long-lived
+  capability to a phase that is meant to hold only observations.
+- Replacing the manifest request with `docker pull`. The frame's Docker daemon cannot resolve the node authority, so it would
+  pull through a relay the assertion did not choose, which is the unobserved thing the proof exists to avoid.
+
+## A service role's resource and effect backends are built from the decoded role, because acquisition and serving share state
+
+The demo's service backends are static values: `serviceAcquireResource` sees only a resource name, the role's ports are visible
+only to the handler, and `ServiceBackend` is a second static value. A project that wants the listeners the role declares to be the
+sockets its applications serve on needs two things no static pair can give: the decoded fields at acquisition, and one value both
+the acquire callback and `backendServe` can see. A global `IORef` behind `unsafePerformIO` would supply the second and is an
+ambient singleton two roles in one process would share.
+
+The decision is a backend builder: given the decoded `RoleParams`, one `IO` action returns the resource backend and the effect
+backend together, run once when the role starts. The existing static form is the builder that ignores its argument, so no current
+definition changes. The program stays pure data built from the same params, so the effect-row and authorization guarantees do not
+move; the builder only closes the gap between "which ports" and "which sockets". The accelerator role then becomes what it does:
+a `call` over an acquired ingress peer and a `work` over an acquired worker, with the readiness path, shutdown path, and substrate
+in its role fields instead of the process environment and `detect`. That is a separate sprint because it changes the role wire,
+and therefore the signed specification digest.
+
+The durable-root half needed no core change. The web application owned a literal that equals the engine's own root for the `web`
+service (the pod's `HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT` joined with the service name), so the handler now mints the marker path
+through `withServiceDurableRoot` and `serviceDurablePath`, and a core-executed `writeDurable` creates the root.
+
+Rejected alternatives:
+
+- A role-fields argument added to each of `serviceAcquireResource`, `serviceProbeResource`, and `serviceReleaseResource`. It gives
+  the fields but not the shared state, and the sockets would still need a global.
+- A socket type in core. Core has no `network` dependency and must not gain one; the payload family is the project's, and the
+  builder keeps socket values entirely inside the project's closures.
+- A core-provided test mint for `ServiceDurableRoot`. It would be a public constructor of the value the engine alone is meant to
+  mint. The web application takes a plain marker path instead, so a test needs no root at all.
+- Keeping `serve` for the accelerator role and declaring `network-listen` it does not use. The declared row is the role's
+  ceiling, so a role that never listens should not be signed as one that does.
+
+## The provider wall reservation belongs on the wall, not the partition, and a WSL wall settles inside a provider start
+
+`withProviderWallReservation` takes a `BudgetPartition` and `prepareProviderWallCall` ignores it. The demo's provider step
+cannot produce one: a partition needs the cluster's planned resource, and a node may name only its own resource and its plan
+prefix's, so the provider (which precedes the cluster) holds none. The reservation's job is to bind a wall call to the exact plan,
+provider operation, and journal gate; the workload fit the partition proves is the cluster step's concern, and the wall spec
+already carries the validated budget the wall applies. So the decision is to drop the partition (and the two indices that name it)
+from the reservation and to mint it from a step execution's plan digest and `PreparedGate`, the facts an execution already carries
+for the execution-bound budget chain.
+
+The second decision concerns where a WSL wall is applied. The typed settlement path consumes a `PreparedProviderStart`, and the
+Colima backend applies its wall inside its start so the wall cannot be settled apart from the VM it cordons. The WSL wall is
+global to the shared utility VM, so it deserves the same coupling: it is applied by `applyGlobalWall` inside a WSL prepared
+provider start, and its `WslGlobalWallLease` is what release consumes. Today the WSL provider-up path is a list of host effects
+whose wall callbacks the demo supplies with only the `.wslconfig` body, which is why no plan, gate, or partition could ever reach it.
+
+Rejected alternatives:
+
+- Moving the wall call from the demo's callbacks into core's effect interpreter. It removes the demo's direct calls but not the
+  gap: the wall would still be applied without a reservation, a gate, or a lease, and the typed chain would still have no
+  production caller.
+- Minting a partition for the provider step by letting it name the cluster. A node acting on a resource later in the plan is acting
+  on a precondition the plan never ordered, which is exactly what the prefix rule refuses.
+- Wrapping `applyGlobalWall` in a standalone adapter that returns a permit with no provider start. The permit's authority is the
+  prepared start's gate and preconditions; a permit minted apart from one would be an observation presented as settlement.
+- Implementing the adapter without a production caller. The provider-builder rule is that an exported builder expresses an
+  operation the lifecycle actually selects, so the adapter lands with the demo's adoption, not before it.
+
+## A builder-form service declares its role plan draft beside the builder, because signing runs no IO
+
+The decision above makes the backends a function of the decoded role. Two consumers read a definition, and they differ in what
+they may do. The runtime (`withDecodedServiceProgram`) has `IO` and a decoded role, so it can run the builder. Signing
+(`withSelectedServiceProgram`) is pure and runs before any role exists on the target frame: it renders the role wire and reads
+exactly one more fact, the role plan draft digest the activation measures. If that digest could be read only by running the builder,
+signing would allocate sockets and workers in the signing frame, or the builder would have to be total and effect-free, which is the
+property it exists to drop.
+
+The decision is that a builder-form definition declares its `RolePlanDraft` as plain data beside the builder
+(`serviceProgramBuilderDefinition`), selection hands its callback that draft and nothing the builder would produce, and the runtime
+refuses a built backend whose own draft digest differs from the declared one (and a builder that throws) before the lifecycle
+starts. The static form is the builder that ignores its argument and takes its draft from its backend, so no existing definition
+changes meaning. The callback of `withSelectedServiceProgram` loses the backend and program arguments; no production caller used
+them, and the demo's signing path reads only the draft.
+
+Rejected alternatives:
+
+- Keeping the backend and program in the selection callback by having selection refuse builder-form definitions. The demo's two roles
+  would then be unsignable, because they are the builder-form definitions the sprint exists for.
+- Running the builder at signing time. It binds sockets and builds a worker in a frame that serves nothing, and it makes the
+  measured draft depend on an effect.
+- Taking the draft from the built backend only. The activation measures the draft before the role runs, so a draft that exists only
+  after the builder ran cannot be the one that was measured; the comparison makes the declared draft the authority and the built one
+  a checked copy.
+- A second constructor for the draft that the builder cannot contradict (a builder returning callbacks without a draft). It would
+  change the public `ServiceResourceBackend` record every existing definition and test builds, for a check the digest comparison
+  already gives.
+
+## A listener application is served on the engine's acquired socket over a hub the builder allocates
+
+With the builder, the web role's acquire step binds the two declared listeners and `backendServe` serves on them. The two listener
+applications share one accelerator hub (the public application's accelerator route and the daemon ingress dispatch through it), and
+the role's program is pure data built from its params, so it cannot allocate the hub. The decision is that the builder allocates the
+hub beside the socket table and `backendServe` supplies it, which makes the payload family's `ListenApp` the function
+`AcceleratorHub -> Socket -> IO ()`. The program names applications, the engine names sockets, and the backend joins them by
+resource name; an application that names a port, or a socket the engine did not acquire, is not expressible.
+
+Rejected alternatives:
+
+- A global `IORef` hub behind `unsafePerformIO`, which two roles in one process (the test suite runs several) would share.
+- Creating the hub inside the public application and handing it to the ingress application through a second resource. It makes one
+  listener application depend on the other's initialization order, which the linked-lifetime rule exists to avoid.
+- A `Socket`-only `ListenApp` with the hub built per application. The two applications would hold different hubs, and the daemon
+  would register with one while requests were dispatched through the other.
+- Releasing by dropping the sockets with the process. Release is the engine's idempotent reprobe-and-release operation after a lost
+  acknowledgement, so it must close what it holds and report an absent socket as released.
+
+## The accelerator role is a worker warm-up and an ingress session, and its launch facts are closed over by the registry
+
+The accelerator role does not bind; it dials the web service's ingress and runs its own worker process. It is therefore declared as
+what it does: a `work` over an acquired worker (one warm-up addition, so a worker that cannot run fails the role before the daemon
+advertises a connection) and a `call` over an acquired ingress peer (the daemon client session, which returns when the shutdown file
+appears). Its row is `network-connect` and `process`, it requests no listener, and the declared row is the ceiling the activation
+signs, so it no longer claims a listen it never used. The wire gains fields, so the signed specification digest changes.
+
+Everything the role used to read from the environment and from `detect` moves into its role fields: the source root, the substrate
+and architecture, the readiness file, the optional shutdown file, and the ingress endpoint. Four of these are facts the
+configuration does not hold (the substrate, the readiness and shutdown paths of a host launch, and the host's resolved ingress port),
+and a role projection is a pure function of the configuration. The decision is that the deploy step that knows them states them in
+an `AcceleratorLaunch`, and the registry is built for that launch (`demoServicesFor`); the projection closes over it. Every codec,
+digest, and role plan draft is independent of the launch (only values differ), so the runtime registry and the signing registry
+finalize to one specification digest. `demoServices` is the registry with no launch, and selecting the accelerator through it is a
+refusal, so a wire with invented facts cannot be signed.
+
+Rejected alternatives:
+
+- Adding the facts to the project configuration. It changes the schema of every frame's configuration, and a host launch's ports and
+  paths do not exist when the configuration is authored.
+- Leaving the process environment as the carrier, with the role fields only naming the variables. The wire would then not describe
+  the role, and the signed digest would not cover the paths the role uses.
+- A default launch in `demoServices`. A default readiness path and substrate would be quantities no deploy step stated, presented
+  as if one had.
+- Making the warm-up part of the ingress session. A worker that fails to start would then surface as a reconnect loop and a missing
+  readiness marker, not as a failed role, and the program would declare `process` for a step it never ordered.
+
+## The in-VM Docker daemon is a planned resource whose install is a node and whose Ready the build consumes
+
+The demo's VM bootstrap was one transaction: stage, build the binary, install Docker, wait, build the image. The plan had no
+`core:ensure-docker` node, so the image build could hold only an `ObservedReady`, which proves nothing about the plan. The decision
+is to cut the transaction at the two seams that are separate resources: the Docker install and daemon wait become an `ensureStep
+"docker"` node, and the image build and verification become a `buildImageStep` node. The build node resolves the Docker resource of
+its own plan prefix, mints a `DockerDaemonProbe` over the same `docker info` observation the wait used, and passes the `Ready` that
+only polling returns to `buildProjectImage`. Each node re-derives what it needs from its own execution and the host (the
+provider, the VM observation, the registry credential, the verification keys), because a plan node holds nothing the previous node
+computed; the cost is one more VM observation per node, the same re-observation each frame already makes.
+
+The install node also waits for the daemon, so a failed install fails its own node and the build node starts only after the plan
+has recorded the install. The Direct lane has no provider VM and its host Docker is the project's tool, not a planned resource, so
+it declares no Docker resource and its image build takes no `Ready`; that is stated, not hidden, and the `DockerDaemon` observation
+tag is deleted with its only consumer.
+
+Rejected alternatives:
+
+- A placeholder `core:ensure-docker` node that does nothing, to obtain a resource for the build (already rejected for the registry
+  half): a node that owns no install is a plan claim the executed steps do not make.
+- Threading the first node's `ObservedReady` or its `HostConfig` to the next through a file or a shared reference. It is the
+  unauthenticated side channel the carried-resource design exists to replace, and it would make the second node's inputs depend on
+  the first having run in the same process.
+- Keeping the build in the bootstrap node and adding the Docker node as a pure declaration. The build would still run behind an
+  observation, not behind the plan's `Ready`.
+- Probing generation from the daemon's start time in this sprint. A generation the demo does not register against a managed handle
+  is the first generation (as the registry's is); reporting a real one is the managed-acquisition work recorded where it is owed.
+
+## A registry generation is the Deployment's own, and a managed record needs its end before a node carries it
+
+The registry Deployment's `metadata.generation` is the generation a probe reports, and the version it reports is the one on the
+managed record it is held against, because the Deployment has no observation count of its own. A consumer that owns no resource
+cannot run a dependency snapshot, so `awaitManagedPlanReady` applies the snapshot's version check at the readiness transition.
+Only `(NotFound)` from the API server reads as absence; a missing tool must not.
+
+The demo does not yet carry a managed registry record. A handle reaches a later node only through a persisted settlement, and an
+owned row with no release would outlive the destroyed cluster and then refuse the next `project up` as a conflicting settlement.
+
+Rejected alternatives:
+
+- Carrying the handle in demo memory beside the plan carrier. It is a second, unchecked route for managed authority.
+- Carrying the row as already released. It records a release that did not happen in order to get a handle.
+- Reporting the first generation against a handle. It is the constant the sprint exists to remove.
+
+
+## A hosted resource's generation is the instant its incarnation began
+
+A stable resource record replaces a released member only at a strictly newer generation, so a generation a host restarts
+or a cluster resets cannot be recorded twice. The registry Deployment's `metadata.generation` restarts at 1 when a
+destroyed cluster is recreated, and the Docker daemon has no revision counter at all. Both therefore order by when the
+observed incarnation began: the daemon's generation is the start instant of its service, and the registry's is its
+creation instant, scaled to leave room for `metadata.generation`, which keeps a respecified Deployment a different
+generation. A host clock that moves backwards yields a generation that does not advance, which the record refuses.
+Starts or creations within one second share a generation; that is the resolution both sources give.
+
+Rejected alternatives:
+
+- A counter kept in the record. It counts acquisitions, not incarnations, so a daemon that restarted between two probes
+  would still report the generation the handle holds.
+- The Deployment's `metadata.uid` or the unit's invocation identifier. Both identify an incarnation and neither orders
+  two, so the released-successor check would have to accept any difference.
+- Relaxing the successor check to any changed generation. It would let a stale record overwrite a newer one.
+
+## What the registry record, the daemon record, and the WSL wall still need
+
+The WSL wall is decided and not implemented; the registry and daemon releases are decided in the sections below.
+
+The recovered teardown releases a record only through a named adapter, and refuses an unknown one, so no node may carry
+an owned record before every reverse dispatcher can settle it. A daemon restarted between two `project up` runs replaces
+its own owned record: same plan, frame, resource and daemon adapter, with a strictly newer start. That successor is
+admitted for the daemon adapter alone.
+
+A WSL wall release in another process does not store or rebuild the lease value. It reconstructs the wall request from
+the plan digest, the provider resource and the fence retained in the provider's ownership record, and runs inside the
+recovered provider delete or stop, where `restoreGlobalWall` checks that request against the wall's durable record. The
+wall spec needs no cluster resource: `withExecutionValidatedBudget`, `withExecutionProviderBudgetCapability` and
+`admitProviderBudget` derive it from the provider's own execution.
+
+A repeated `project up` re-acquires by rendering the record already held, so the registry and daemon acquisitions
+carry the first record version instead of the invocation's journal version. No prior-commit proof is stored or
+reconstructed. The restart successor is further bound to the `core:ensure-docker` resource and an unchanged operation.
+
+Rejected alternatives:
+
+- Admitting any strictly newer owned successor. A respecified registry or a replaced cluster would then overwrite the
+  record of an object that nothing released.
+- Recording the registry as released without removing it, on the ground that the cluster delete follows. If that delete
+  fails, the record says released while the Deployment still runs with a generation that can never advance.
+- A release that treats an unknown adapter as already released. It turns every future owned record into a silent leak.
+- A separate `project destroy` step that restores the wall from the `.wslconfig` body. Nothing would tie it to the
+  provider the wall cordons.
+- Persisting the `WslGlobalWallLease` in a file. A lease read back from disk is data that any writer of the file can mint.
+
+One acquisition is not covered by the WSL decisions above. The `project destroy` descent re-applies the wall after
+`project down` released it, from a reverse effect that receives no execution or journal gate, so it has nothing to reserve
+with and no record to resume. The adapter's caller cannot adopt the reservation until the recovered teardown has a way to
+make one. This is open.
+
+## A hosted registry's record is released only on proof of removal, read from the snapshot
+
+A recovered teardown holds the persisted plan snapshot and no live plan, so the release of the registry record names its
+target from the cluster object the snapshot retains for `project:deploy-registry`. The live child reverse reads the same
+bytes through the same reader, so the two paths cannot name different objects.
+
+The release holds the hosting cluster's protected-store lock, refuses a cleanup generation older than the one the cluster
+has admitted, and deletes the Deployment with the cluster's own kubeconfig. The release is recorded only when that delete
+succeeds, or when the container runtime lists no node of the cluster. In the live reverse a removal that cannot be proven
+reports the node retained: the record stays owned and the reverse goes on to the cluster, which is what it did before. A
+recovered batch has no retained outcome, so there the same failure stops the batch; it refused every registry record
+before. The migration, root and harness-root dispatchers get no registry adapter: the registry lives in a cluster that a
+child frame holds.
+
+Rejected alternatives:
+
+- Treating a missing kubeconfig as absence. Lost state does not remove a running cluster's objects.
+- Failing the live reverse on an unproven removal. It would stop a destroy that completes today.
+- Widening the cluster cleanup fence admission to the registry operation. The registry only reads the fence.
+- A release callback supplied by the project. The recovered dispatcher runs no project code.
+
+## A registry release reads the cluster state of the frame that runs it
+
+A VM chain's cluster state has two names: the provider guest's, where the root reads the declared object, and the
+project container's, where the forward writes and the reverse runs. The retained declaration holds the first. The
+release therefore keeps the declared directory wherever it exists, and otherwise uses the executing frame's state
+directory for the same cluster name, derived from the retained root, profile and project as the cluster's release
+derives it. The declaration, the plan digest, the lift and the records are unchanged, so a deployment recorded before
+this rule is released under it. The delete, no-node and superseded-cleanup checks are unchanged and now read the
+cluster's own store.
+
+Rejected alternatives:
+
+- Declaring the container's path. The root reads the declaration in the guest, where that path does not exist, and the
+  plan digest of every recorded deployment would change.
+- Mounting the guest's path into the container as well. It changes the child lift, and a plan recorded under the earlier
+  lift would not gain the mount from its retained snapshot.
+- Always deriving the directory from the plan. A declared cluster need not be the frame's own, and the Direct chain's
+  nvkind cluster is not at the path the Kind derivation names.
+
+## The Direct registry's object is declared where its container sees it, and the root does not read it
+
+The Direct chain's cluster is made from inside the direct project container, so its ownership state and kubeconfig are
+named by the container's path. The reverses that release the registry record run there, so that is the path the plan
+retains. The root cannot name it, and a Direct provider's plan has no guest route, so the root reads declared objects of
+its own frame only on such a plan. Nothing was read there before, and plans without a Direct provider are read as before.
+
+Rejected alternatives:
+
+- Declaring the host's path. The container does not have it, so the release could not delete the Deployment.
+- A second declaration kind that the root never reads. It would change the canonical snapshot grammar to restate what the
+  admitted Direct provider already says.
+- Skipping any declared object the root fails to read. A missing object behind a guest frame would then grant.
+
+## A hosted record is released with the cluster that hosts it
+
+The registry Deployment lives in the cluster, so deleting the cluster removes it. The two child reverse paths reach that
+fact differently. A recovered batch releases members in record-key order within a frame, and `core:` keys sort before
+`project:` keys, so the cluster is deleted before the registry's release runs: its Deployment delete fails and the
+container runtime then lists no node of the cluster, which is the existing proof of removal. No new rule is needed there.
+The live reverse follows the plan's dependency order and reaches the registry first. When that removal is unproven the
+node is reported retained, so the root, on the authenticated release of `core:deploy-kind` in a frame, also releases the
+owned records of the operations that retain a cluster object in that frame. The hosted set comes from the persisted plan
+snapshot and no child supplies it. The hosted records are written before the cluster's own record, and a retry skips
+those already released.
+
+Rejected alternatives:
+
+- Settling the registry node's record from the cluster node's child observation. A second transition on another node's
+  settlement would widen what the root accepts from a child.
+- Reordering the teardown forest so a hosted resource is released after its host. Charts must be removed while their
+  cluster answers, so the order is right for every other hosted object.
+- Carrying the release in the recovered batch too. The batch's own registry member would then name a predecessor that
+  no longer exists.
+- Admitting a newer owned successor for a stuck registry record. It would overwrite the record of an object that nothing
+  released.
+
+## The Docker daemon's record has no release
+
+`ensure-docker` preserves on reverse, and a preserved step's own resource is no member of the recovered record set: the
+persisted snapshot enumerates members for reverse-managed operations only. The record still lives under the plan's
+record prefix, which the verifier of the complete set reads whole, so that verifier passes over it: the daemon's
+coordinate, under the daemon adapter, owned by a step the snapshot preserves. Without that, one acquired daemon made
+abandoned Harness recovery and the migration freeze refuse the set. With it, no release dispatcher, migration admission
+or reverse forest meets the daemon's record, so it needs no release and none is written. The record ends by
+supersession alone: a later `project up` over the same plan observes a strictly newer start, which the restart successor
+admits. A `down` or `destroy` that fails to stop or delete the machine therefore leaves a record the same start still
+satisfies. The record stays owned after the machine is destroyed; it authorizes no effect, because the daemon has no
+release and an acquisition succeeds it only at a newer start.
+
+Rejected alternatives:
+
+- Releasing the record before the stop or delete of the machine. A failure then leaves a released record at a start the
+  released successor refuses.
+- Releasing it as part of a proven machine removal, in every root dispatcher. It adds a writer, an adapter admission and
+  a proof for a record that nothing reads after the machine is gone.
+- Making the daemon a reverse-managed member. The daemon is not the project's to stop apart from its machine.
+
+## A node's own released record is no grant prerequisite
+
+The root prepares a child's grant against the records of the node's resource dependencies and of the node itself. A
+destroy leaves the node's own record released under the same plan, so a root that required it to be unreleased refused
+the first `project up` after a `destroy` at the first child node holding such a record. The root now treats the node's
+own released record as it treats an absent one. Settlement still admits only an owned successor at a strictly newer
+generation, and a released dependency still refuses the grant.
+
+Rejected alternatives:
+
+- Deleting the released record on destroy. The tombstone is what stops an older generation from being recorded again.
+- Dropping the node's own identity from the prerequisites altogether. An owned record under that identity is still
+  rechecked in the entry that publishes Unknown.
+
+## The demo's cluster package assertion builds its base through public functions
+
+The `withExactPlanOwnedClusterConfig` assertion needs a bound `PlanOwnedCluster`. A consumer test builds one from
+public functions only: a temporary project root and protected store, the Production lifecycle brackets,
+`withProjectPlan` over the demo's chain, the plan's resource and budget projections, and `withPlanOwnedCluster`. An
+earlier record said only the core suite's private fixtures could; that was not checked against the compiler, which
+admits the public route. The one gap was the demo's own missing `BudgetCfg` instance.
+
+Rejected alternatives:
+
+- Compiling the demo's modules into the core test suite through `hs-source-dirs`. The library package would then depend
+  on a consumer's source, which inverts the ownership boundary between them and breaks a source distribution of the
+  library.
+- A public fixture library that builds the base. It publishes the constructors the sealed exports keep closed, and no
+  consumer needs it.
+- An orphan `BudgetCfg` instance in the test. The demo's warning policy refuses the pragma it needs.
+
+## A Done sprint cites a test case as quoted text beside its spec file
+
+`checkValidationCitations` already reads `#### Validation`: a case is cited by the spec file in backticks and the case
+name in double quotes, which resolves against the tree. A backticked identifier in a plan document is therefore a claim
+that the tree declares the name today, and history is written as prose without backticks.
+
+Rejected alternatives:
+
+- Backticked case names. A case name is a sentence, not a declaration, so the identifier corpus cannot resolve it.
+- Exempting every Done sprint from identifier resolution. It is the part of the plan that goes stale.
+- An allowlist per retired name. It grows with every rename and records no decision.

@@ -11,14 +11,12 @@ data Budget
 data Provider
 data Capability
 data Wall
-data Workloads
-data Partition
 data ReservationId
 data Fence
 data FenceA
 data FenceB
 
-type Reservation planId fence = ProviderWallReservation Scope planId Budget Provider Capability Wall Workloads Partition ReservationId fence
+type Reservation planId fence = ProviderWallReservation Scope planId Budget Provider Capability Wall ReservationId fence
 
 crossPlan :: Reservation PlanA Fence -> Reservation PlanB Fence
 crossPlan = coerce

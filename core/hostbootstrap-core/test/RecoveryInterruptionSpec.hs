@@ -11,8 +11,8 @@ import System.Directory (doesFileExist)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeFileName, (</>))
-import System.Info (os)
 import System.IO.Temp (withSystemTempDirectory)
+import System.Info (os)
 import System.Process (ProcessHandle, getProcessExitCode, spawnProcess, terminateProcess, waitForProcess)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -23,8 +23,10 @@ tests =
         "recovery-interruption"
         [ boundaryCase "owned-resource-settled" "converged\n" (Just ["host"])
         , boundaryCase "owned-forest-partial" "converged\n" (Just ["vm", "host"])
-        , testGroup "native Production migration"
-            [ conditionalCase ["recovery-interruption", "native Production migration"]
+        , testGroup
+            "native Production migration"
+            [ conditionalCase
+                ["recovery-interruption", "native Production migration"]
                 (os == "linux")
                 "public Production Up replays before freeze, after freeze, and after commit"
                 (CLISpec.productionUpMigrationRestartCase >> CLISpec.productionMigrationReversePreparationCases >> CLISpec.productionMigrationReverseCommandCases)

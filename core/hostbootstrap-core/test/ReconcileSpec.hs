@@ -23,6 +23,10 @@ import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.Incus (IncusVM (..))
 import qualified HostBootstrap.Lifecycle.Execution as Execution
 import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (
+    CarriedFrame (..),
+    CarriedOperation (..),
+    ObservationVersion (..),
+    ResourceGeneration (..),
     carriedResourceGeneration,
     carriedResourceKey,
     carriedResourceObservationVersion,
@@ -34,7 +38,7 @@ import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (
     pushCarriedResource,
     readCarriedResources,
  )
-import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateJournalVersion)
+import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence, preparedGateJournalVersion)
 import HostBootstrap.Lift (
     ConfigDelivery (..),
     ContainerLift (..),
@@ -71,6 +75,8 @@ import HostBootstrap.ProjectPlan (
 import qualified HostBootstrap.Readiness as Readiness
 import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import HostBootstrap.Reconcile
+import HostBootstrap.DockerDaemon
+import HostBootstrap.Registry.Deployment
 import HostBootstrap.Step
 import HostBootstrap.Substrate (
     Arch (Arm64),
@@ -84,6 +90,7 @@ import System.FilePath (takeDirectory, (</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import qualified TestDependency
+import qualified TestExecutionInternal
 import qualified TestPreparedGate as PreparedEffect
 import Unsafe.Coerce (unsafeCoerce)
 
@@ -150,6 +157,8 @@ tests =
             "exact project-plan execution descriptors"
             [ testCase "retain exact plan, configuration, node, frame, and operation identity" $
                 assertExactDescriptorContinuity
+            , testCase "a minted runtime-dependency package names the plan digest and scope of the execution that minted it" $
+                assertMintedPackageBindsExecutionPlan
             , testCase "retain the projected operations and ordered resource prefix of each node" $
                 assertExactDescriptorOperations
             , testCase "the plan-owned producer is total over its exact forward projection" $
@@ -206,14 +215,15 @@ tests =
             readIORef calls >>= (@?= 0)
         , testCase "chart preparation refuses a failed readiness reprobe" $ do
             outcome <- chartPreparationSummary False False
-            case outcome of
-                Left (Failure _) -> pure ()
-                other -> assertFailure ("expected readiness refusal, got " ++ show other)
+            outcome @?= Left (Failure (FailureDetail "readiness" "not ready" ReprobeBeforeRetry))
         , testCase "chart preparation refuses a gate from another operation" $ do
             outcome <- chartPreparationSummary True True
             case outcome of
                 Left (Conflict _) -> pure ()
                 other -> assertFailure ("expected gate conflict, got " ++ show other)
+        , testCase "an unchanged committed chart settles unchanged after the lease fence rotates" $ do
+            outcome <- chartFenceRotationSummary
+            outcome @?= Right (Changed Created, 1, 1, Unchanged)
         , testCase "prepared created result mints managed handle and receipt together" $
             createdSummary >>= (@?= Right (Changed Created, 7))
         , testCase "foreign observation exposes only the unmanaged branch" $
@@ -339,6 +349,23 @@ assertExactDescriptorContinuity =
                         )
             )
             executions
+
+assertMintedPackageBindsExecutionPlan :: IO ()
+assertMintedPackageBindsExecutionPlan =
+    Fixture.withFixtureProjectPlan exactExecutionPlan $ \plan -> do
+        carrier <- ExecutionCore.newResourceCarrierCore
+        forM_ (NonEmpty.toList (forward plan)) $ \node -> do
+            runtime <- ExecutionCore.newStepRuntimeCore carrier
+            let execution = stepExecutionFor plan exactExecutionHostConfig runtime node
+                binding = TestExecutionInternal.mintPlanBinding execution "scope-commitment"
+            package <-
+                either
+                    (assertFailure . Text.unpack)
+                    pure
+                    (TestDependency.mkProviderRuntimeDependencyPackage binding "resource" "frame" "origin" 7 "journal" "receipt" "runtime://provider/probe" 100)
+            TestDependency.runtimeDependencyPackagePlan package @?= Execution.stepExecutionPlanDigest execution
+            TestDependency.runtimeDependencyPackageScope package @?= "scope-commitment"
+            TestDependency.planBindingPlanDigest binding @?= stablePlanSnapshotDigest (renderSnapshot plan)
 
 assertPlanExecutionPackageBoundary :: IO ()
 assertPlanExecutionPackageBoundary =
@@ -729,7 +756,7 @@ assertExactResourceCarrier =
                 emptyCarrier <- ExecutionCore.newResourceCarrierCore
                 emptyRuntime <- ExecutionCore.newStepRuntimeCore emptyCarrier
                 let emptyExecution = stepExecutionFor plan exactExecutionHostConfig emptyRuntime node
-                ExecutionCore.pushCarriedResource emptyCarrier (ExecutionCore.mintTransferredCarriedResource operationKey 5 7 "")
+                ExecutionCore.pushCarriedResource emptyCarrier (ExecutionCore.mintTransferredCarriedResource operationKey (ExecutionCore.ResourceGeneration 5) (ExecutionCore.ObservationVersion 7) (ExecutionCore.CarriedOperation ""))
                 emptied <- withCarriedManagedResourceReceipt emptyExecution operationKey (\_ _ -> ())
                 case emptied of
                     Left (Failure (FailureDetail _ detail _)) ->
@@ -793,9 +820,9 @@ assertDependencySettlementBoundary =
                                                 before <- ExecutionCore.readCarriedResources carrier
                                                 case before of
                                                     [entry] -> do
-                                                        ExecutionCore.carriedResourceOwnershipOperation entry @?= operation
+                                                        ExecutionCore.carriedResourceOwnershipOperation entry @?= ExecutionCore.CarriedOperation operation
                                                         case ExecutionCore.carriedResourceSettlement entry of
-                                                            Just (frame, Nothing, bytes) -> do
+                                                            Just (ExecutionCore.CarriedFrame frame, Nothing, bytes) -> do
                                                                 frame @?= Execution.stepExecutionFrame dependencyExecution
                                                                 verified <-
                                                                     either (assertFailure . show) pure $
@@ -850,7 +877,7 @@ assertDependencySettlementBoundary =
                                                 after <- ExecutionCore.readCarriedResources carrier
                                                 case (before, after) of
                                                     ([owned], [released]) -> case ExecutionCore.carriedResourceSettlement released of
-                                                        Just (frame, Just predecessor, bytes) -> do
+                                                        Just (ExecutionCore.CarriedFrame frame, Just predecessor, bytes) -> do
                                                             frame @?= Execution.stepExecutionFrame dependencyExecution
                                                             fmap (\(_, _, prior) -> prior) (ExecutionCore.carriedResourceSettlement owned)
                                                                 @?= Just predecessor
@@ -957,11 +984,11 @@ assertProjectedAliasSettlement =
                                                                                                 case carried of
                                                                                                     [entry] -> do
                                                                                                         ExecutionCore.carriedResourceKey entry @?= aliasKey
-                                                                                                        ExecutionCore.carriedResourceGeneration entry @?= 307
-                                                                                                        ExecutionCore.carriedResourceObservationVersion entry @?= 1
-                                                                                                        ExecutionCore.carriedResourceOwnershipOperation entry @?= aliasOperation
+                                                                                                        ExecutionCore.carriedResourceGeneration entry @?= ExecutionCore.ResourceGeneration 307
+                                                                                                        ExecutionCore.carriedResourceObservationVersion entry @?= ExecutionCore.ObservationVersion 1
+                                                                                                        ExecutionCore.carriedResourceOwnershipOperation entry @?= ExecutionCore.CarriedOperation aliasOperation
                                                                                                         case ExecutionCore.carriedResourceSettlement entry of
-                                                                                                            Just (frame, Nothing, bytes) -> do
+                                                                                                            Just (ExecutionCore.CarriedFrame frame, Nothing, bytes) -> do
                                                                                                                 assertBool "the declaring frame is empty" (not (Text.null frame))
                                                                                                                 frame @?= Execution.stepExecutionFrame execution
                                                                                                                 frame @?= plannedResourceFrame alias
@@ -1034,6 +1061,7 @@ chartPreparationWithTaggedProbe kind probe wrongGate consume =
                                                             managed
                                                             selected
                                                             "chart-call"
+                                                            Nothing
                                                             chartGate
                                                             (\keys handle _ _ -> consume keys (resourceHandleKey handle))
                                                  in Right
@@ -1059,25 +1087,262 @@ chartPreparationWithTaggedProbe kind probe wrongGate consume =
                                             (\_ _ -> Left (Failure (FailureDetail "chart fixture" "cluster became foreign" DoNotRetry)))
                 case projected of
                     Right (Right (Right (Right (Right action)))) -> action
-                    _ -> pure (Left (Failure (FailureDetail "chart fixture" "projection or cluster settlement failed" DoNotRetry)))
-            other -> pure (Left (Failure (FailureDetail "chart fixture" (Text.pack (show (length other)) <> " nodes") DoNotRetry)))
+                    Left failure -> assertFailure ("chart fixture: cluster projection failed: " <> show failure)
+                    Right (Left failure) -> assertFailure ("chart fixture: chart projection failed: " <> show failure)
+                    Right (Right (Left failure)) -> assertFailure ("chart fixture: cluster observation failed: " <> show failure)
+                    Right (Right (Right (Left failure))) -> assertFailure ("chart fixture: cluster operation failed: " <> show failure)
+                    Right (Right (Right (Right (Left failure)))) -> assertFailure ("chart fixture: cluster settlement failed: " <> show failure)
+            other -> assertFailure ("chart fixture: expected cluster and chart nodes, got " <> show (length other))
+
+-- | Settle a chart under a fence-1 gate, then prepare it again under a fence-2 gate.
+chartFenceRotationSummary :: IO (Either ReconcileError (ChangeView, Word64, Word64, ChangeView))
+chartFenceRotationSummary =
+    Fixture.withFixtureProjectPlan chartPreparationPlan $ \plan ->
+        case NonEmpty.toList (forward plan) of
+            [clusterNode, chartNode] -> do
+                let digest = stablePlanSnapshotDigest (renderSnapshot plan)
+                clusterGate <- reservationGateFor digest "core:deploy-kind" "cluster-call"
+                firstGate <- reservationGateFor digest "core:deploy-chart" "chart-call"
+                rotatedGate <- bindFixtureGate "ReservationOutcomeUnknown" "chart-call" <$> gateForValues digest "core:deploy-chart" "session-1" 2 1
+                preparedGateFence firstGate @?= 1
+                preparedGateFence rotatedGate @?= 2
+                let probe = TestDependency.dependencyProbeWithKind ProbeKernel.ClusterApiKind (pure (Right 8))
+                    foreignSettlement = Failure (FailureDetail "chart fixture" "chart became foreign" DoNotRetry)
+                    projected =
+                        withPlannedResourceOfKind plan ClusterResourceKind (plannedStepOperationKey clusterNode) $ \cluster ->
+                            withChartWorkloadResource plan (plannedStepOperationKey chartNode) $ \chart ->
+                                withObservedProjectResource plan cluster 5 7 $ \observed -> do
+                                    descriptor <- plannedProjectOperation plan cluster observed "cluster-call"
+                                    withPreparedZeroDependencyOperation descriptor clusterGate $ \prepared sealed -> do
+                                        created <- completeReconcile observed prepared sealed (BackendCreated 5)
+                                        withReconcileResult
+                                            created
+                                            ( \managed _ _ -> do
+                                                let committedRecord receipt generation =
+                                                        PersistedJournalRecord
+                                                            { persistedPlanDigest = digest
+                                                            , persistedFrameKey = "cluster"
+                                                            , persistedResourceKey = "core:deploy-chart"
+                                                            , persistedGeneration = generation
+                                                            , persistedOperation = "acquire"
+                                                            , persistedOperationKey = ownershipReceiptOperationKey receipt
+                                                            , persistedRecordVersion = 1
+                                                            , persistedPhase = Committed
+                                                            }
+                                                Right $ do
+                                                    first <-
+                                                        withPreparedChartWorkloadOperation chart managed probe "chart-call" Nothing firstGate $ \_ handle prepared' sealed' -> do
+                                                            settled <- completeReconcile handle prepared' sealed' (BackendCreated (resourceHandleGeneration handle))
+                                                            withReconcileResult
+                                                                settled
+                                                                ( \_ receipt change -> do
+                                                                    verified <- verifyChartPersistedJournalRecord plan chart handle "acquire" (committedRecord receipt (resourceHandleGeneration handle))
+                                                                    withPriorCommitProof verified (\proof -> (change, resourceHandleGeneration handle, proof))
+                                                                )
+                                                                (\_ _ -> Left foreignSettlement)
+                                                    case first of
+                                                        Left failure -> pure (Left failure)
+                                                        Right (Left failure) -> pure (Left failure)
+                                                        Right (Right (firstChange, firstGeneration, proof)) -> do
+                                                            second <-
+                                                                withPreparedChartWorkloadOperation chart managed probe "chart-call" (Just proof) rotatedGate $ \_ handle prepared' sealed' -> do
+                                                                    settled <- completePreparedUnchanged handle prepared' sealed' proof
+                                                                    withReconcileResult
+                                                                        settled
+                                                                        (\_ _ change -> Right (resourceHandleGeneration handle, change))
+                                                                        (\_ _ -> Left foreignSettlement)
+                                                            pure $ case second of
+                                                                Left failure -> Left failure
+                                                                Right (Left failure) -> Left failure
+                                                                Right (Right (secondGeneration, secondChange)) -> Right (firstChange, firstGeneration, secondGeneration, secondChange)
+                                            )
+                                            (\_ _ -> Left foreignSettlement)
+                case projected of
+                    Right (Right (Right (Right (Right action)))) -> action
+                    other -> assertFailure ("chart fixture: setup failed: " <> either show (either show (either show (either show (either show (const "ok"))))) other)
+            other -> assertFailure ("chart fixture: expected cluster and chart nodes, got " <> show (length other))
+
+registryPreparationPlan :: StepPlan
+registryPreparationPlan =
+    either (error . show) id $
+        mkStepPlan
+            [ deployKindStep "cluster" frame (const (pure StepChanged))
+            , declaresClusterObjectProbe
+                (ClusterObjectProbeDescription "/state" "demo" "default" "deployment" "registry")
+                (projectStep (either error id (projectStepId "deploy-registry")) PreserveOnReverse "registry" frame (const (pure StepChanged)))
+            ]
+  where
+    frame = StepFrame "cluster" "Cluster"
+
+{- | Acquire the registry through its prepared operation, settle it at generation
+3, then hold a later probe of the live Deployment against that managed handle.
+-}
+assertRegistryGenerationFreshness :: IO ()
+assertRegistryGenerationFreshness =
+    Fixture.withFixtureProjectPlan registryPreparationPlan $ \plan ->
+        case NonEmpty.toList (forward plan) of
+            [_, registryNode] -> do
+                let digest = stablePlanSnapshotDigest (renderSnapshot plan)
+                carrier <- ExecutionCore.newResourceCarrierCore
+                runtime <- ExecutionCore.newStepRuntimeCore carrier
+                let execution = stepExecutionFor plan exactExecutionHostConfig runtime registryNode
+                clusterGate <- reservationGateFor digest "core:deploy-kind" "cluster-call"
+                registryGate <- reservationGateFor digest "project:deploy-registry" "registry-call"
+                let probe = TestDependency.dependencyProbeWithKind ProbeKernel.ClusterApiKind (pure (Right 8))
+                    refused label = assertFailure ("registry fixture: " <> label)
+                    check registry cluster managedCluster = do
+                        prepared <-
+                            withPreparedRegistryDeployment execution registry cluster managedCluster probe Nothing "registry-call" registryGate $ \observed operation preconditions -> do
+                                let settle = settleRegistryDeployment observed operation preconditions Nothing
+                                    unsettled after = case settle after of
+                                        Left (Failure _) -> pure ()
+                                        _ -> refused "an unready Deployment settled"
+                                unsettled RegistryDeploymentAbsent
+                                unsettled (RegistryDeploymentPresent 3 False)
+                                settled <- either (refused . show) pure (settle (RegistryDeploymentPresent 3 True))
+                                withReconcileResult
+                                    settled
+                                    ( \managed _ _ -> do
+                                        resourceHandleGeneration managed @?= 3
+                                        let consume reported =
+                                                Readiness.withPlanProbe
+                                                    ProbeKernel.RegistryServingProbe
+                                                    registry
+                                                    (\_ -> pure (registryServingReport managed reported))
+                                                    ( \registryProbe ->
+                                                        fmap (fmap Readiness.readyGeneration) $
+                                                            Readiness.awaitManagedPlanReady Readiness.vmBootPoll "registry" managed registryProbe exactExecutionHostConfig
+                                                    )
+                                        consume (RegistryDeploymentPresent 3 True) >>= (@?= Right 3)
+                                        stale <- consume (RegistryDeploymentPresent 4 True)
+                                        case stale of
+                                            Left (Conflict _) -> pure ()
+                                            other -> refused ("a stale generation was accepted: " <> show other)
+                                    )
+                                    (\_ _ -> refused "the registry became foreign")
+                        either (refused . show) id prepared
+                    clusterManaged registry cluster =
+                        withObservedProjectResource plan cluster 5 7 $ \observed -> do
+                            descriptor <- plannedProjectOperation plan cluster observed "cluster-call"
+                            withPreparedZeroDependencyOperation descriptor clusterGate $ \prepared sealed -> do
+                                created <- completeReconcile observed prepared sealed (BackendCreated 5)
+                                withReconcileResult
+                                    created
+                                    (\managed _ _ -> Right (check registry cluster managed))
+                                    (\_ _ -> Left (Failure (FailureDetail "registry fixture" "cluster became foreign" DoNotRetry)))
+                    projected =
+                        withNodeResourceOfKind execution RegistryResourceKind "project:deploy-registry" $ \registry ->
+                            withNodeResourceOfKind execution ClusterResourceKind "core:deploy-kind" $ \cluster ->
+                                clusterManaged registry cluster
+                case projected of
+                    Right (Right (Right (Right (Right action)))) -> action
+                    other -> refused ("setup failed: " <> either show (either show (either show (either show (either show (const "ok"))))) other)
+            other -> assertFailure ("registry fixture: expected cluster and registry nodes, got " <> show (length other))
+
+assertRegistryStatusReading :: IO ()
+assertRegistryStatusReading = do
+    let at seconds revision = seconds * 1048576 + revision
+        created = "2024-03-01T00:00:00Z/"
+    parseRegistryDeploymentObservation (created <> "2/2/1/1/1/1") @?= Right (RegistryDeploymentPresent (at 1709251200 2) True)
+    parseRegistryDeploymentObservation (created <> "2/1/1/1/1/1") @?= Right (RegistryDeploymentPresent (at 1709251200 2) False)
+    parseRegistryDeploymentObservation (created <> "2/2/1/2/1/1") @?= Right (RegistryDeploymentPresent (at 1709251200 2) False)
+    parseRegistryDeploymentObservation (created <> "1//1///") @?= Right (RegistryDeploymentPresent (at 1709251200 1) False)
+    forM_
+        [ ""
+        , created <> "0/0/1/1/1/1"
+        , created <> "1048576/1048576/1/1/1/1"
+        , created <> "x/1/1/1/1/1"
+        , created <> "1/1/1/1/1"
+        , "/1/1/1/1/1/1"
+        , "2024-13-01T00:00:00Z/1/1/1/1/1/1"
+        , "2024-03-01T00:00:00+01:00/1/1/1/1/1/1"
+        ]
+        $ \raw ->
+        case parseRegistryDeploymentObservation raw of
+            Left _ -> pure ()
+            Right observation -> assertFailure ("an unreadable status was accepted: " <> show observation)
+    registryDeploymentNotFound "Error from server (NotFound): deployments.apps \"registry\" not found" @?= True
+    registryDeploymentNotFound "kubectl: command not found" @?= False
+
+{- | A recreated Deployment restarts @metadata.generation@ at 1, so only the
+creation instant keeps it newer than the one a destroy released.
+-}
+assertRegistryRecreationOrdering :: IO ()
+assertRegistryRecreationOrdering = do
+    released <- generationOf "2023-12-31T23:59:59Z/7/7/1/1/1/1"
+    recreated <- generationOf "2024-01-01T00:00:00Z/1/1/1/1/1/1"
+    assertBool "a recreated registry must order after the released one" (recreated > released)
+  where
+    generationOf raw = case parseRegistryDeploymentObservation raw of
+        Right (RegistryDeploymentPresent generation True) -> pure generation
+        other -> assertFailure ("registry status did not read: " <> show other)
+
+{- | Acquire the daemon at one start, then hold later reads of the service
+against that managed handle.
+-}
+assertDockerStartFreshness :: IO ()
+assertDockerStartFreshness = do
+    parseDockerDaemonObservation "ActiveState=active\nActiveEnterTimestamp=@100\n" @?= Right (DockerDaemonActive 100)
+    parseDockerDaemonObservation "ActiveState=activating\nActiveEnterTimestamp=@100\n" @?= Right DockerDaemonInactive
+    -- What systemd reports for a unit that was never active, as before an install.
+    parseDockerDaemonObservation "ActiveState=inactive\nActiveEnterTimestamp=\n" @?= Right DockerDaemonInactive
+    forM_ ["", "ActiveState=active\n", "ActiveState=active\nActiveEnterTimestamp=@0\n", "ActiveState=active\nActiveEnterTimestamp=Mon 2024-01-01\n"] $ \raw ->
+        either (const (pure ())) (\observation -> assertFailure ("an unreadable daemon status was accepted: " <> show observation)) (parseDockerDaemonObservation raw)
+    Fixture.withFixtureProjectPlan dockerPreparationPlan $ \plan ->
+        case NonEmpty.toList (forward plan) of
+            [dockerNode] -> do
+                let digest = stablePlanSnapshotDigest (renderSnapshot plan)
+                carrier <- ExecutionCore.newResourceCarrierCore
+                runtime <- ExecutionCore.newStepRuntimeCore carrier
+                let execution = stepExecutionFor plan exactExecutionHostConfig runtime dockerNode
+                    refused label = assertFailure ("docker fixture: " <> label)
+                dockerGate <- reservationGateFor digest "core:ensure-docker" "docker-call"
+                let check docker = do
+                        prepared <-
+                            withPreparedDockerDaemon execution docker Nothing "docker-call" dockerGate $ \observed operation preconditions -> do
+                                let settle = settleDockerDaemon observed operation preconditions Nothing
+                                case settle DockerDaemonInactive of
+                                    Left (Failure _) -> pure ()
+                                    _ -> refused "an inactive daemon settled"
+                                settled <- either (refused . show) pure (settle (DockerDaemonActive 100))
+                                withReconcileResult
+                                    settled
+                                    ( \managed _ _ -> do
+                                        resourceHandleGeneration managed @?= 100
+                                        let consume reported =
+                                                Readiness.withPlanProbe
+                                                    ProbeKernel.DockerDaemonProbe
+                                                    docker
+                                                    (\_ -> pure (dockerDaemonReport managed reported))
+                                                    ( \daemonProbe ->
+                                                        fmap (fmap Readiness.readyGeneration) $
+                                                            Readiness.awaitManagedPlanReady Readiness.vmBootPoll "docker" managed daemonProbe exactExecutionHostConfig
+                                                    )
+                                        consume (DockerDaemonActive 100) >>= (@?= Right 100)
+                                        restarted <- consume (DockerDaemonActive 160)
+                                        case restarted of
+                                            Left (Conflict _) -> pure ()
+                                            other -> refused ("a restarted daemon was accepted: " <> show other)
+                                    )
+                                    (\_ _ -> refused "the daemon became foreign")
+                        either (refused . show) id prepared
+                either
+                    (refused . show)
+                    id
+                    (withNodeResourceOfKind execution DockerResourceKind "core:ensure-docker" check)
+            other -> assertFailure ("docker fixture: expected one daemon node, got " <> show (length other))
+
+dockerPreparationPlan :: StepPlan
+dockerPreparationPlan =
+    either (error . show) id $
+        mkStepPlan [ensureStep "docker" "install docker" (StepFrame "vm" "VM") (const (pure StepChanged))]
 
 chartPreparationPlan :: StepPlan
 chartPreparationPlan =
     either (error . show) id $
         mkStepPlan
             [ deployKindStep "cluster" (StepFrame "cluster" "Cluster") (const (pure StepChanged))
-            , declaresChartWorkloadResource
-                "sha256:chart"
-                "demo"
-                "demo-system"
-                "sha256:values"
-                "image@sha256:digest"
-                "workload-set:key"
-                "sha256:workload"
-                "service"
-                "api"
-                ["deployment:demo"]
+            , declaresChartWorkloadResource (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "image@sha256:digest" "workload-set:key" "sha256:workload" "service" "api" ["deployment:demo"])
                 (deployChartStep "chart" (StepFrame "cluster" "Cluster") (const (pure StepChanged)))
             ]
 
@@ -2363,6 +2628,10 @@ freshSnapshotPreparationCases =
                     )
                 )
         (probes, callbacks) @?= (0, 0)
+    , testCase "a stale registry generation refuses the consumer's readiness" assertRegistryGenerationFreshness
+    , testCase "the registry Deployment status reads rollout and absence" assertRegistryStatusReading
+    , testCase "a recreated registry Deployment orders after the released one" assertRegistryRecreationOrdering
+    , testCase "a restarted Docker daemon is refused against the managed start generation" assertDockerStartFreshness
     , testCase "chart preparation runs its ready cluster probe exactly once" $ do
         (outcome, probes, callbacks) <- countedChartPreparation (Right 8) False
         outcome @?= Right ("core:deploy-chart", ["core:deploy-kind"])

@@ -2,6 +2,7 @@
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
 
 {- | Unit coverage for the demo's own project-config shape — the types and
 helpers that used to live in @hostbootstrap-core@'s @Config.Schema@ and now
@@ -13,13 +14,20 @@ core test suite, retargeted onto the real demo config.
 module ConfigSpec (tests) where
 
 import Control.Exception (SomeException, try)
+import Data.Bifunctor (first)
 import Data.Either (isLeft)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TextEncoding
+import Data.Void (Void)
 import qualified Dhall
-import HostBootstrap.Config.Class (ExistingOutputPolicy (..), InitArgs (..), TestCfg (projectTestMatrix))
+import Dhall.Src (Src)
+import Dhall.TypeCheck (TypeError)
+import HostBootstrap.Cluster.Lifecycle (ClusterProfile (Production), mkTestCaseProfile)
+import HostBootstrap.Config.Class (AssemblyRequest (ProductionAssembly), ExistingOutputPolicy (..), InitArgs (..), ProjectCfg (withProductionProjectCodec), TestCfg (projectTestMatrix), runConfigAssembly)
 import qualified HostBootstrap.Config.Class as Config
+import HostBootstrap.Config.Schema (renderScopedProjectConfigBytes)
+import HostBootstrap.Config.Vocab (Production)
 import HostBootstrap.Context (
     BinaryContext (..),
     Capability (..),
@@ -31,8 +39,10 @@ import HostBootstrap.Context (
     TopologyFrame (..),
     commandAllowed,
  )
+import HostBootstrap.Dhall.Gen (decodeText)
 import HostBootstrap.Handoff (childConfigDigest)
 import HostBootstrap.Harness (
+    Case (caseId),
     CaseId,
     CaseSelector,
     IdentifierError (EmptyVariantId, InvalidVariantId),
@@ -49,40 +59,46 @@ import HostBootstrap.Harness (
     testMatrixVariantIds,
     variantDraftValue,
  )
+import HostBootstrapDemo.Commands (demoCases)
 import HostBootstrapDemo.Config (
+    AcceleratorPort (..),
     AcceleratorServiceConfig (..),
     DeployConfig (..),
     HaReplicas,
     HarnessRunKey,
-    AcceleratorPort (..),
     Port,
-    PublicPort (..),
     ProjectConfig (..),
+    PublicPort (..),
     Resources,
-    RunProfile (HarnessRun),
+    RunProfile (HarnessRun, ProductionRun),
     TestConfig (..),
     TestVariantConfig (..),
     TimeoutSeconds,
     WebServiceConfig (..),
     canonicalDemoConfigProjection,
+    clusterProfileOf,
     configuredServiceVariant,
     decodeProjectConfigText,
     decodeTestConfigText,
     defaultTestConfig,
+    demoAssemble,
     demoDefaultAcceleratorServiceConfig,
     demoDefaultDeployConfig,
     demoDefaultDockerfile,
     demoDefaultMessage,
     demoDefaultResources,
     demoDefaultWebServiceConfig,
+    demoHarnessConfig,
     demoInit,
     deriveProjectConfigForKind,
     envelopeOfResources,
+    harnessProjectCodec,
     mkHaReplicas,
     mkHarnessRunKey,
-    portFromNatural,
     mkResources,
     mkTimeoutSeconds,
+    portFromNatural,
+    productionProjectCodec,
     projectConfigForRole,
     renderDhallText,
     renderProjectConfig,
@@ -91,12 +107,28 @@ import HostBootstrapDemo.Config (
  )
 import HostBootstrapDemo.Container (dockerBuildArgs, projectImageTag)
 import Numeric.Natural (Natural)
+import System.Directory (findExecutable)
+import System.Exit (ExitCode (ExitSuccess))
+import System.Process (readProcessWithExitCode)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
 -- | A host-orchestrator demo config built from the project role builder.
 hostCfg :: ProjectConfig ()
 hostCfg =
+    projectConfigForRole
+        "hostbootstrap-demo"
+        "hostbootstrap-demo"
+        "/workspace/demo"
+        "docker/Dockerfile"
+        (validResources 6 "10GiB" "80GiB")
+        (validDeployConfig 1)
+        "Hello, world!"
+        HostOrchestrator
+
+-- | The same config as 'hostCfg', free in its scope so a scoped codec can render it.
+scopedHostCfg :: ProjectConfig scope
+scopedHostCfg =
     projectConfigForRole
         "hostbootstrap-demo"
         "hostbootstrap-demo"
@@ -127,6 +159,48 @@ tests =
             assertBool
                 "a digest-mismatched config projection was accepted"
                 (isLeft (canonicalDemoConfigProjection "sha256:wrong" hostCfg))
+        , testCase "plan config projection digest is the core-admitted canonical digest" $
+            withProductionProjectCodec @ProjectConfig @() $ \codec -> do
+                let coreDigest = childConfigDigest (renderScopedProjectConfigBytes codec scopedHostCfg)
+                    projected = canonicalDemoConfigProjection coreDigest scopedHostCfg
+                assertBool
+                    ("the core-admitted digest was refused: " ++ show (fmap (const ()) projected))
+                    (either (const False) (const True) projected)
+                assertBool
+                    "a digest of other bytes was accepted"
+                    (isLeft (canonicalDemoConfigProjection (childConfigDigest "other") scopedHostCfg))
+        , testCase "each profile codec refuses the other scope's profile" $ do
+            let harnessCfg = hostCfg{runProfile = HarnessRun (either error id (mkHarnessRunKey "run-42"))}
+                productionText = renderProjectConfig hostCfg
+                harnessText = renderProjectConfig harnessCfg
+            admitted <- decodeText productionProjectCodec productionText
+            runProfile admitted @?= ProductionRun
+            admittedHarness <- decodeText (harnessProjectCodec (== "run-42")) harnessText
+            admittedHarness @?= harnessCfg
+            refusedProduction <- try (decodeText productionProjectCodec harnessText) :: IO (Either SomeException (ProjectConfig ()))
+            assertBool "the Production codec admitted a Harness profile" (isLeft refusedProduction)
+            refusedHarness <- try (decodeText (harnessProjectCodec (== "run-42")) productionText) :: IO (Either SomeException (ProjectConfig ()))
+            assertBool "the Harness codec admitted a Production profile" (isLeft refusedHarness)
+            refusedOtherRun <- try (decodeText (harnessProjectCodec (== "run-43")) harnessText) :: IO (Either SomeException (ProjectConfig ()))
+            assertBool "the Harness codec admitted another run's name" (isLeft refusedOtherRun)
+        , testCase "a run name is one safe path segment" $
+            mapM_
+                (\name -> assertBool ("run name " ++ show name ++ " was accepted") (isLeft (mkHarnessRunKey name)))
+                ["", ".", "..", "a/b", "a\\b"]
+        , testCase "assembly keeps Production on ProductionRun and gives a Harness run its own profile" $ do
+            produced <-
+                runConfigAssembly [] (demoAssemble (ProductionAssembly (initArgsFor HostOrchestrator) :: AssemblyRequest () TestConfig T.Text (Production ())))
+                    >>= expectRight
+            runProfile produced @?= ProductionRun
+            clusterProfileOf produced @?= Production
+            let tc = defaultTestConfig demoDefaultResources
+            harnessCfg <- expectRight (demoHarnessConfig "run-42" "/workspace/demo" tc "served")
+            runKey <- expectRight (mkHarnessRunKey "run-42")
+            runProfile harnessCfg @?= HarnessRun runKey
+            Right (clusterProfileOf harnessCfg) @?= first show (mkTestCaseProfile "run-42")
+            harnessCfg.resources @?= tc.testResources
+            harnessCfg.message @?= "served"
+            assertBool "an unsafe run name assembled a config" (isLeft (demoHarnessConfig "a/b" "/workspace/demo" tc "served"))
         , testCase "rendered config hoists each vocabulary union into a single let" $ do
             let rendered = renderProjectConfig hostCfg
             T.count "let ContextKind =" rendered @?= 1
@@ -150,7 +224,7 @@ tests =
             let tc = defaultTestConfig demoDefaultResources
             matrix <- expectDecoded (projectTestMatrix demoCaseIds tc)
             testMatrixVariantIds matrix @?= map (literalVariantId . variantName) (testVariants tc)
-            testMatrixCaseIds matrix @?= demoCaseIds
+            testMatrixCaseIds matrix @?= map caseId demoCases
             -- a third variant is an edit to the config alone
             let extended =
                     tc
@@ -161,6 +235,10 @@ tests =
             extendedMatrix <- expectDecoded (projectTestMatrix demoCaseIds extended)
             testMatrixVariantIds extendedMatrix
                 @?= map (literalVariantId . variantName) (testVariants extended)
+        , testCase "the compiled case set is the operator-facing five" $
+            -- the production cases, not a copy of them: adding, removing, or
+            -- renaming a compiled case fails here until the literal list is edited
+            map caseId demoCases @?= demoCaseIds
         , testCase "each declared variant carries its own served message" $ do
             let tc = defaultTestConfig demoDefaultResources
             matrix <- expectDecoded (projectTestMatrix demoCaseIds tc)
@@ -201,10 +279,28 @@ tests =
         , testCase "a malformed config fails with a typed error" $ do
             result <-
                 try (decodeProjectConfigText "{ dockerfile = \"x\" }") ::
-                    IO (Either SomeException (ProjectConfig ()))
+                    IO (Either (TypeError Src Void) (ProjectConfig ()))
             case result of
-                Left _ -> pure ()
+                Left failure ->
+                    assertBool
+                        "the schema mismatch names the missing resources field"
+                        ("resources" `isInfixOfS` show failure)
                 Right s -> assertFailure ("expected a decode error, got " ++ show s)
+        , testGroup
+            "no refined config value can be updated through a field label"
+            [ testCase label $ do
+                (code, _out, err) <- compileFixture ("test/compile-fail/" ++ label ++ ".hs")
+                assertBool "the record-update fixture compiled" (code /= ExitSuccess)
+                assertBool
+                    ("the diagnostic names the missing field label " ++ field ++ ":\n" ++ err)
+                    (("Not in scope: record field \8216" ++ field ++ "\8217") `isInfixOfS` err)
+            | (label, field) <-
+                [ ("QuantityTextUpdate", "quantityText")
+                , ("HaReplicasUpdate", "haReplicasNat")
+                , ("TimeoutSecondsUpdate", "timeoutSecondsNat")
+                , ("ResourcesCpuUpdate", "cpu")
+                ]
+            ]
         , testCase "child projections preserve project settings and narrow authority" $ do
             vm <- expectRight (deriveProjectConfigForKind VMOrchestrator hostCfg "/vm/demo")
             serviceCfg <- expectRight (deriveProjectConfigForKind ClusterService vm "/srv/demo")
@@ -334,6 +430,8 @@ tests =
             assertBool "names the ha replicas" ("ha-replicas:" `isInfixOfS` summary)
             assertBool "names the served message" ("message:" `isInfixOfS` summary)
             assertBool "surfaces the message value" ("Hello, world!" `isInfixOfS` summary)
+            assertBool "surfaces the project identity" ("project:      hostbootstrap-demo" `isInfixOfS` summary)
+            assertBool "surfaces the resource budget" ("resources:    cpu=6 memory=10GiB storage=80GiB" `isInfixOfS` summary)
         , testCase "projectImageTag is <project>:local" $
             projectImageTag hostCfg @?= "hostbootstrap-demo:local"
         , -- @--pull@ is part of the contract, not an incidental flag: without it a
@@ -361,24 +459,41 @@ tests =
                 r <- (Dhall.input Dhall.auto "{ cpu = 4, memory = \"8GiB\", storage = \"20GiB\" }" :: IO Resources)
                 r @?= validResources 4 "8GiB" "20GiB"
             , testCase "a bad resource-quantity unit fails to decode" $
-                assertDecodeFails (Dhall.input Dhall.auto "{ cpu = 4, memory = \"lots\", storage = \"20GiB\" }" :: IO Resources)
+                assertDecodeFails "invalid resource quantity" (Dhall.input Dhall.auto "{ cpu = 4, memory = \"lots\", storage = \"20GiB\" }" :: IO Resources)
             , testCase "a below-floor cpu (0) fails to decode" $
-                assertDecodeFails (Dhall.input Dhall.auto "{ cpu = 0, memory = \"8GiB\", storage = \"20GiB\" }" :: IO Resources)
+                assertDecodeFails "resources.cpu must be at least 1" (Dhall.input Dhall.auto "{ cpu = 0, memory = \"8GiB\", storage = \"20GiB\" }" :: IO Resources)
             , testCase "haReplicas other than 1 fails to decode" $
-                assertDecodeFails (Dhall.input Dhall.auto "{ haReplicas = 2 }" :: IO DeployConfig)
+                assertDecodeFails "haReplicas must be exactly 1" (Dhall.input Dhall.auto "{ haReplicas = 2 }" :: IO DeployConfig)
             , testCase "a valid haReplicas = 1 still decodes" $ do
                 d <- (Dhall.input Dhall.auto "{ haReplicas = 1 }" :: IO DeployConfig)
                 d @?= validDeployConfig 1
             , testCase "an out-of-range service port fails to decode" $
-                assertDecodeFails (Dhall.input Dhall.auto "{ publicPort = 70000, acceleratorPort = 8081 }" :: IO WebServiceConfig)
+                assertDecodeFails "service port must be between 1 and 65535" (Dhall.input Dhall.auto "{ publicPort = 70000, acceleratorPort = 8081 }" :: IO WebServiceConfig)
             , testCase "a zero service port fails to decode" $
-                assertDecodeFails (Dhall.input Dhall.auto "{ publicPort = 0, acceleratorPort = 8081 }" :: IO WebServiceConfig)
+                assertDecodeFails "service port must be between 1 and 65535" (Dhall.input Dhall.auto "{ publicPort = 0, acceleratorPort = 8081 }" :: IO WebServiceConfig)
             , testCase "a request timeout above 30 fails to decode" $
-                assertDecodeFails (Dhall.input Dhall.auto "{ requestTimeoutSeconds = 45 }" :: IO AcceleratorServiceConfig)
+                assertDecodeFails "requestTimeoutSeconds must be between 1 and 30" (Dhall.input Dhall.auto "{ requestTimeoutSeconds = 45 }" :: IO AcceleratorServiceConfig)
             , testCase "a request timeout of 0 fails to decode" $
-                assertDecodeFails (Dhall.input Dhall.auto "{ requestTimeoutSeconds = 0 }" :: IO AcceleratorServiceConfig)
+                assertDecodeFails "requestTimeoutSeconds must be between 1 and 30" (Dhall.input Dhall.auto "{ requestTimeoutSeconds = 0 }" :: IO AcceleratorServiceConfig)
+            , testCase "a valid web service config still decodes" $ do
+                web <- (Dhall.input Dhall.auto "{ publicPort = 8080, acceleratorPort = 8081 }" :: IO WebServiceConfig)
+                web @?= demoDefaultWebServiceConfig
+            , testCase "a valid accelerator service config still decodes" $ do
+                accelerator <- (Dhall.input Dhall.auto "{ requestTimeoutSeconds = 30 }" :: IO AcceleratorServiceConfig)
+                accelerator @?= AcceleratorServiceConfig (validTimeoutSeconds 30)
             ]
         ]
+
+{- | Type-check one compile-fail fixture against the demo sources, through the project's own @cabal exec@
+package environment, so only the type checker runs and no object code is produced.
+-}
+compileFixture :: FilePath -> IO (ExitCode, String, String)
+compileFixture fixture = do
+    cabal <- findExecutable "cabal" >>= maybe (assertFailure "cabal is not on the path") pure
+    readProcessWithExitCode
+        cabal
+        ["exec", "--", "ghc-9.12.4", "-fno-code", "-isrc", "-XOverloadedStrings", fixture]
+        ""
 
 -- | A defaultless 'InitArgs' for a chosen role.
 initArgsFor :: ContextKind -> InitArgs
@@ -427,12 +542,17 @@ validAcceleratorServiceConfig =
 isInfixOfS :: String -> String -> Bool
 isInfixOfS needle hay = T.pack needle `T.isInfixOf` T.pack hay
 
--- | Assert a Dhall decode is rejected (throws), not silently accepted.
-assertDecodeFails :: forall a. (Show a) => IO a -> IO ()
-assertDecodeFails action = do
-    result <- try action :: IO (Either SomeException a)
+{- | Assert a Dhall decode is rejected by the refining decoder, not silently accepted, and that the
+rejection carries the refinement's own text.
+-}
+assertDecodeFails :: forall a. (Show a) => String -> IO a -> IO ()
+assertDecodeFails expected action = do
+    result <- try action :: IO (Either (Dhall.ExtractErrors Src Void) a)
     case result of
-        Left _ -> pure ()
+        Left failure ->
+            assertBool
+                ("the decode rejection names " ++ show expected ++ ", got " ++ show failure)
+                (expected `isInfixOfS` show failure)
         Right v -> assertFailure ("expected a decode rejection, but it decoded to " ++ show v)
 
 expectRight :: Either String a -> IO a
@@ -442,8 +562,9 @@ expectRight = either assertFailure pure
 expectDecoded :: (Show failure) => Either failure a -> IO a
 expectDecoded = either (assertFailure . show) pure
 
-{- | The demo's five compiled cases. Written out here rather than imported so the
-projection under test is compared against the declared set an operator reads.
+{- | The operator-facing list of the demo's five compiled cases, written out as
+literals. The production 'demoCases' ids are asserted equal to it, so a change to
+the compiled set fails the suite instead of silently moving the expectation.
 -}
 demoCaseIds :: [CaseId]
 demoCaseIds =

@@ -204,7 +204,7 @@ cardinality is the part to fix first, because it is the part someone would build
 - The page adopts the policy its sibling already states: describe the contract, do not carry a second set of signatures that can drift from the compiled API.
 - Every identifier the page names in backticks resolves in the tree.
 - Every count the page states matches the table or source beside it: the exposure mints are the three
-  `HostBootstrap.Network` exports, `resolvedHostExposure`, `resolvedVmExposure` and `clusterServiceExposure`.
+  `HostBootstrap.Network` exports, resolvedHostExposure, resolvedVmExposure and `clusterServiceExposure`.
 
 #### Validation
 
@@ -229,7 +229,7 @@ The sprint closes when the page's § Exposure identity prose counts the three mi
 host static gate passes again with `DocValidatorSpec` green.
 
 On 2026-12-01, `documents/architecture/network_reachability.md` § Exposure identity says "the only mints are the
-three below" and names the two local mints `resolvedHostExposure` and `resolvedVmExposure` and the cluster mint
+three below" and names the two local mints resolvedHostExposure and resolvedVmExposure and the cluster mint
 `clusterServiceExposure`, matching the three-row table under it and the `HostBootstrap.Network` export list.
 
 On 2026-12-01 the host static gate passed on native x86_64 Ubuntu 24.04, GHC 9.12.4, Cabal 3.16.1.0: `cabal test all`
@@ -274,23 +274,23 @@ and one phase describes a closed piece of work in the future tense.
 #### Validation
 
 The host static gate; each corrected name was checked against the tree as it was written. The
-substitutions were `runVerifiedRuntimeRole` to `runRoleLifecycle`, `selectAndRunService` to
-`withDecodedServiceProgram`, `SelectedService`/`ServiceSelection` to `VerifiedServicePlacement` and
-`RolePlan`, `RoleAdvance` to `RoleServeOutcome` and `RoleExitReport`, `roleField` to `roleParamsValue`,
-`withServices` to `addServices`, `verifyHarnessPreconditions` to `harnessPreconditions`,
-`VerifiedNoProjectResourcesAcquired` to `PreEffectProductionClosure` plus
-`verifyNoProjectResourcesAcquired`, `FreshGeneration` to the `IntentOrigin` cases `NoHistory` and
-`ReleasedReacquisition`, `HarnessConfigWire` to `HarnessSecretRefWire`, `TestPlaintext` to
-`ScopedTestPlaintext` in `generic_project_model.md`'s secrets-strict paragraph, `ProxyThroughRegistry`
-to `proxyThroughRegistry`, `psTestMatrix` to `psTestSuite` and `mkTestMatrix`, `posixGlobalWallSupported` to `posixOwnershipSupported` and
-`windowsOwnershipSupported`, `RunLease` to `UnboundRunLease` and `BoundRunLease`, `AddResult` to
-`AcceleratorAddResult`, the four `Created`/`Healthy`/`Unhealthy`/`Foreign` answers to the five
+substitutions were runVerifiedRuntimeRole to `runRoleLifecycle`, selectAndRunService to
+`withDecodedServiceProgram`, SelectedService/ServiceSelection to `VerifiedServicePlacement` and
+`RolePlan`, RoleAdvance to `RoleServeOutcome` and `RoleExitReport`, roleField to `roleParamsValue`,
+withServices to `addServices`, verifyHarnessPreconditions to `harnessPreconditions`,
+VerifiedNoProjectResourcesAcquired to `PreEffectProductionClosure` plus
+`verifyNoProjectResourcesAcquired`, FreshGeneration to the `IntentOrigin` cases `NoHistory` and
+`ReleasedReacquisition`, HarnessConfigWire to `HarnessSecretRefWire`, `TestPlaintext` to
+`ScopedTestPlaintext` in `generic_project_model.md`'s secrets-strict paragraph, ProxyThroughRegistry
+to `proxyThroughRegistry`, psTestMatrix to `psTestSuite` and `mkTestMatrix`, posixGlobalWallSupported to `posixOwnershipSupported` and
+`windowsOwnershipSupported`, RunLease to `UnboundRunLease` and `BoundRunLease`, AddResult to
+`AcceleratorAddResult`, the four `Created`/Healthy/Unhealthy/`Foreign` answers to the five
 `ClusterReconcileResultView` constructors, and the runbook's `chain :: ProjectConfig -> [Step]` to the
 real `demoChainFor`. Two named shapes had no real counterpart at all and the prose was rewritten rather
-than renamed: the WSL alias backend's `GuestFlock`/`GuestLockf` choice, which the shipped
+than renamed: the WSL alias backend's GuestFlock/GuestLockf choice, which the shipped
 `StrongAliasBackend` does not make because it ships a closed act instead of discovering a lock front
-end, and the caller-selected `LoopbackExposure`, whose absence the page now states without naming a
-type. `ProjectionBinding` likewise named nothing; the parent link is the `childConfigDigest` and
+end, and the caller-selected LoopbackExposure, whose absence the page now states without naming a
+type. ProjectionBinding likewise named nothing; the parent link is the `childConfigDigest` and
 `PlanDigestBinding` joined at projection. The service-runtime paragraph also moved from future to
 present tense, because that phase is closed.
 
@@ -582,7 +582,7 @@ its own — so the check carries an explicit reviewed allowlist rather than a si
 The host static gate. `checkIdentifierResolution` reads every backticked span of every governed page,
 outside fenced blocks, takes the identifier each span starts with, and resolves it against the words and
 module names of the source tree. It fired on the repaired corpus once more than the hand read had found —
-a `clusterUp` reconciler that `HostBootstrap.Cluster.Lifecycle` does not export — which is the argument
+a clusterUp reconciler that `HostBootstrap.Cluster.Lifecycle` does not export — which is the argument
 for the check in one line. The allowlist is `identifierAllowlist`, grouped by the reason each entry is
 there: taxonomy labels the page using them declares are not dispatch values, names a page's own
 illustrative sketch defines, names another system owns, names the agent harness owns, and one name cited
@@ -828,7 +828,7 @@ agreeing half of `checkRootDocStatus`. It also makes three violation and comment
 exist. The drift-guard message names `phase-29-documentation-reconciliation.md`, a file the tree does not
 have, and the export list and the reconciliation banner cite a `documentation_standards.md` section,
 "Rules the validator grows to enforce", that the standard does not have. And `identifierAllowlist` carries
-`DemoConfig`, which no governed page cites, so the reviewed list holds an entry that excuses nothing.
+DemoConfig, which no governed page cites, so the reviewed list holds an entry that excuses nothing.
 
 #### Deliverables
 
@@ -852,12 +852,12 @@ have, and the export list and the reconciliation banner cite a `documentation_st
   - an Active fixture with a blank `## Remaining Work` gives `has an empty '## Remaining Work' section`;
   - a `Done` fixture whose `## Remaining Work` reads `Closes later.` gives `Done phase declares remaining work`.
 - `architectureCase` writes a numeric sprint citation into `core/hostbootstrap-core/test/SomeSpec.hs` and
-  asserts one refusal naming `SomeSpec.hs`. It writes the same line into
+  asserts one refusal naming SomeSpec.hs. It writes the same line into
   `core/hostbootstrap-core/test/DocValidatorSpec.hs` inside the fixture tree and asserts that no refusal
   names that file.
 - In `identifierCase`, the fence-exclusion fixture is a bare three-backtick fence whose content line begins
-  `NoSuchTypeAtAll`, plus a blockquoted `haskell` fence whose content line carries an inline span naming
-  `noSuchQuoted`. Removing the `unfenced` step from `inlineCodeSpans` makes the clean-page assertion fail.
+  NoSuchTypeAtAll, plus a blockquoted `haskell` fence whose content line carries an inline span naming
+  noSuchQuoted. Removing the `unfenced` step from `inlineCodeSpans` makes the clean-page assertion fail.
 - `rootStatusCase` adds a clean root-document line that links the fixture's phase-7 document and calls it
   `Done`, matching the fixture table's row, and asserts `checkRootDocStatus` returns `[]`.
 - `checkArchitectureDrift`'s numeric-citation refusal names
@@ -865,7 +865,7 @@ have, and the export list and the reconciliation banner cite a `documentation_st
   Active sprint". The export-list heading and the reconciliation-checks banner comment cite
   `documentation_standards.md § Validation`. `realRepoCase`'s sibling asserts that every
   `rewrite DEVELOPMENT_PLAN/<file>` target in `checkArchitectureDrift`'s refusals exists in the real
-  repository. `identifierAllowlist` drops `DemoConfig`, and a further sibling asserts that every entry is
+  repository. `identifierAllowlist` drops DemoConfig, and a further sibling asserts that every entry is
   the leading identifier of an inline code span in some page `checkIdentifierResolution` reads.
 
 #### Validation
@@ -893,7 +893,7 @@ section, a Done phase declaring work), the test-tree numeric citation and the `D
 and a case reading every `phase-<n>-<name>.md` literal out of `DocValidator.hs` and requiring each file to exist.
 `DocValidator.hs` now names `phase-25-documentation-reconciliation.md` in the numeric-citation refusal, the
 `noneActive` refusal reads "cites no Active sprint", both `§ Validation` comments cite a section the standard has, and
-`DemoConfig` is gone from `identifierAllowlist`. Two mutations were run: inverting the `wrongCovers` guard failed the
+DemoConfig is gone from `identifierAllowlist`. Two mutations were run: inverting the `wrongCovers` guard failed the
 new evidence-mode case (expected 1 violation, got 0), and making `inlineCodeSpans` keep fenced lines failed the
 identifier case with the two fence names reported; each edit was reverted. The full `cabal test all` from `core/`
 passed all 5826 tests in 1962.88 s on native Ubuntu 24.04 x86_64 (GHC 9.12.4, Cabal 3.16.1.0), including governed
@@ -966,7 +966,7 @@ shape the rule forbids:
   `nvidia, windows` gives only the over-budget violation, and `linux-cpu, banana` gives one unknown-value
   violation naming `banana`.
 - `sprintCitations` retains the complete sprint label, including a lowercase suffix, in agreement with
-  section parsing. `checkPhaseRemainingWork` checks the cited suffixed sprint's existence and status
+  section parsing. checkPhaseRemainingWork checks the cited suffixed sprint's existence and status
   independently of the unsuffixed sibling.
 
 #### Validation
@@ -1034,7 +1034,7 @@ hold the reach their Haddocks claim. Today several things vary or fall short:
 #### Deliverables
 
 - `existsExactCase root relPath` resolves a path only when every segment matches a directory entry with
-  exact case. `checkLinks`, `checkLinkAnchors`, `checkImplementationPaths` and the ledger's `resolveTarget`
+  exact case. `checkLinks`, `checkLinkAnchors`, `checkImplementationPaths` and the ledger's resolveTarget
   all use it.
 - One strict reader takes bytes through `Data.ByteString.readFile`, decodes with
   `Data.Text.Encoding.decodeUtf8'`, and strips a trailing `\r` from each line. Every read in the module
@@ -1052,7 +1052,7 @@ hold the reach their Haddocks claim. Today several things vary or fall short:
 The sprint closes when `DocValidatorSpec` carries these fixtures and they pass in `cabal test all` from
 `core/` on a case-sensitive and a case-insensitive host:
 
-- a link to `Target.md` where the file is `target.md`, refused on both;
+- a link to Target.md where the file is `target.md`, refused on both;
 - an `**Implementation**` path with one segment in the wrong case, refused;
 - a page holding a `0xFF` byte, giving one violation naming it, with no exception;
 - a CRLF copy of a fixture page, giving the same violations as the LF original;
@@ -1067,14 +1067,14 @@ The host static gate passes.
 
 On 2026-12-02, `DocValidator.hs` gained an exact-case existence helper, which checks each segment of a path under the repository root
 against the directory's own entries, and `checkLinks`, `checkLinkAnchors`, `checkImplementationPaths` and the ledger's
-`resolveTarget` use it; a path that leaves the root keeps the plain existence test. One reader, `readText`, takes bytes
+resolveTarget use it; a path that leaves the root keeps the plain existence test. One reader, `readText`, takes bytes
 through `Data.ByteString.readFile`, decodes UTF-8 without consulting the locale (undecodable bytes become the replacement
 character) and folds CRLF to LF, and every read in the module goes through it; `checkUtf8Encoding`, run by `validateRepo`
 over the governed files, reports a file that is not valid UTF-8 as one violation naming it. `checkLinkAnchors` resolves a
 bare `#fragment` against the linking page's own headings; `headingAnchors` strips fenced code first, `headingSlug` keeps
 `_`, and a repeated heading takes `-1`, `-2` suffixes in document order. `phaseStatusPairs` pairs each status word on a
 root-document line with the nearest phase reference before it and ignores a status word that precedes every reference.
-`DocValidatorSpec` carries `exactCaseCase` (a link to `Target.md` for `target.md`, and an implementation path with one
+`DocValidatorSpec` carries `exactCaseCase` (a link to Target.md for `target.md`, and an implementation path with one
 wrong-case segment, each refused), `strictReaderCase` (a page holding `0xFF` gives one violation naming it and raises
 nothing elsewhere; a CRLF copy reports the same two refusals as its LF original), the extended `anchorCase` (a missing
 same-page heading refused, `#target` under `# Target` accepted, a slug that exists only as a comment inside a fenced
@@ -1173,7 +1173,7 @@ modules, types, functions, constructors and CLI flags. `checkIdentifierResolutio
 - it reads only `documents/`;
 - it resolves against every word of every source file, comments and string literals included, so a name
   that appears only in the validator's own `identifierAllowlist` literals or in `DocValidatorSpec`'s
-  invented fixture names (`vanishedProducer`, `NoSuchTypeAtAll`) resolves, and the allowlist decides
+  invented fixture names (vanishedProducer, NoSuchTypeAtAll) resolves, and the allowlist decides
   nothing;
 - it never makes a flag or a `snake_case` name a candidate.
 
@@ -1210,7 +1210,7 @@ The sprint closes when `identifierCase` covers each of these and passes in `caba
 - a page citing a name that appears only in a source comment, refused;
 - a page citing a name that appears only in `DocValidatorSpec.hs`, refused;
 - a Done sprint citing a dead name, refused, while a Planned sprint citing the same name is not;
-- a root document citing `--no-such-flag`, refused, while a declared flag passes;
+- a root document citing --no-such-flag, refused, while a declared flag passes;
 - the allowlist-liveness assertion.
 
 `validateRepo` over the real repository is green, and the host static gate passes.
@@ -1228,7 +1228,7 @@ reason, in groups for the validator's own surface, status and prose words, libra
 labels, parameters and fields named as concepts, names cited as removed, and taxonomy labels. The corrections are
 `run_models.md` and `hostbootstrap_core_library.md`, which described the deleted argument-vector descent exports as current and
 now say they are gone and cite `ChainSpec` for the pin, and `unrepresentable_state.md`, which listed the removed
-`ImportColimaResolverOverride.hs` fixture. `checkIdentifierAllowlistLive` (the sibling case from Sprint 25.17) now runs over
+ImportColimaResolverOverride.hs fixture. `checkIdentifierAllowlistLive` (the sibling case from Sprint 25.17) now runs over
 the same pages and deleted the three entries that no page cited. `identifierCase` covers a name that appears only in a source
 comment or a string literal, a name declared only in `DocValidatorSpec.hs`, a declared and an undeclared long option in a root
 document, and a declared and an undeclared `snake_case` name; each refusal names the root document. The full `cabal test all`
@@ -1280,7 +1280,7 @@ Planned sprint citing NoSuchSpec gives none. `validateRepo` over the real reposi
 host static gate passes.
 
 On 2026-12-02, `checkValidationCitations` reads the `#### Validation` of every `Done` sprint in every phase document and `validateRepo`
-runs it. A backticked FooSpec resolves to a file `FooSpec.hs` under `core/hostbootstrap-core/test` or `demo/test` (or to a name the
+runs it. A backticked FooSpec resolves to a file FooSpec.hs under `core/hostbootstrap-core/test` or `demo/test` (or to a name the
 declaration corpus declares, which is how a cited type such as `ProjectSpec` resolves); FooSpec.binding to a top-level binding in that
 file; a camelCaseCase to a top-level binding in some test file; a `test_...` name to a `def` under `tests/` or a module of that name
 (`test_all` is a module); and a path ending in `.hs` or `.py` that contains `/` to a file from the repository root with exact case. A
@@ -1597,9 +1597,9 @@ comment. `DocValidatorSpec` passed 39 of 39. The four host static commands passe
 
 None.
 
-### Sprint 25.29: The plan documents' identifiers resolve against the declaration corpus [Planned]
+### Sprint 25.29: The plan documents' identifiers resolve against the declaration corpus [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
 `core/hostbootstrap-core/test/DocValidatorSpec.hs`
 **Substrates**: none
@@ -1626,20 +1626,31 @@ that was measured and left out.
 The sprint closes when the fixture above passes in `cabal test all` from `core/`, `validateRepo` over the real repository is
 green, and the host static gate passes.
 
+On 2026-12-10, `checkIdentifierResolution` and `checkIdentifierAllowlistLive` read the same pages, which now include every
+`DEVELOPMENT_PLAN/` document except `rationale.md`; of a phase document they read `Done` sprint bodies and the sections other
+than `## Remaining Work`. The first widened read refused 525 citations of 449 names. Two reader defects surfaced and are fixed:
+a double-backtick span or a stray backtick inverted the pairing for the rest of a page, so spans are now read per paragraph by
+matching backtick runs, and `async def` declared the word `def` rather than the function's name. Names with no declaration in
+the tree are written without backticks, and quoted case and group names are quoted text. The standards' statements about the
+cluster-capacity preflight, the provider alias classifier and the `service init` writer now name what the tree holds, and
+thirteen rows of [the legacy ledger](legacy_tracking_for_deletion.md) whose shapes are gone and whose sprints are `Done` are
+removed. The rest are `identifierAllowlist` entries grouped by reason: the validator's own bindings, type variables and local
+binders, library and other systems' names, gate hosts, quoted literal values and output, and vocabulary words. `identifierCase`
+in `DocValidatorSpec` covers a Done sprint citing a dead name (refused) beside Planned and Active sprints, a phase's
+`## Remaining Work` and the rationale (not refused), a double-backtick span, and an `async def` name.
+
+On native x86_64 Linux: `cabal test all` from `core/` passed all 6068 tests in 2860.18 s, including `identifierCase` and the
+validation of the real repository, and its provider-live component passed; `cabal test all` from `demo/` passed the 344
+demo tests and, in the same run, the 6068 core tests (2689.90 s); `check_code` was clean; and `test_all` passed 387 tests.
+
 #### Remaining Work
 
-- Measured on 2026-12-02 with the corpus of Sprint 25.21: reading the plan this way refuses 472 citations across 387 distinct
-  names in about twenty files, led by `phase-25-documentation-reconciliation.md` (80), `phase-17-recursive-lifecycle-command.md`
-  (44), `legacy_tracking_for_deletion.md` (34), `development_plan_standards.md` (34), `phase-14-ownership-clauses-and-reservations.md`
-  (32) and `phase-1-python-pre-binary-floor.md` (30). Most are test-case and validator names cited in Done sprint bodies, so the
-  decision to make first is how the standard wants a Done sprint to cite a case: by a name the corpus declares, or in prose
-  without backticks. Settle that, correct or allowlist by group, add the Done-versus-Planned fixture, and run the gate.
+None.
 
 ## Remaining Work
 
 - Sprint 25.25: an `EffectSpec` guard holds interpreter tokens to the guest-bootstrap module and a named
   non-invocation list.
-- Sprint 25.29: the plan documents' identifiers resolve against the declaration corpus.
 
 ## Documentation Requirements
 

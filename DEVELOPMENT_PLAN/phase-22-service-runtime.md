@@ -5,14 +5,7 @@
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, plus a live `service run` on linux-cpu
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 LTS desktop (Linux 7.0.0-44-generic)
-and dedicated x86_64 Ubuntu 24.04.5 LTS linux-cpu guest (Linux 6.8.0-151-generic), both GHC 9.12.4
-and Cabal 3.16.1.0 ; `cabal test all -j2 --test-show-details=direct --test-log=/dev/null
---test-machine-log=/dev/null --test-option=--hide-successes` from desktop `core/`, and live
-`service run` through `cabal test hostbootstrap-core:test:hostbootstrap-core-test -j4
---test-show-details=direct --test-log=/dev/null --test-machine-log=/dev/null
---test-options="--pattern CLISpec --hide-successes"` from guest `core/` ; pass ;
-covers b9f5eeaec43fda424b95467595e31fd89b4ee535512d818280dc88bc3378bd91
+**Gate evidence**: 2026-12-10 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, both with GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6069 of 6069 cases in 2,329 s, the `provider-live` component passing with its live provider run not requested) and the live `service run` through the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec --hide-successes'` from guest `core/` (145 cases) ; pass ; covers 2c81e05a9ff203876ede5c242d817312846ced52ea1412a71f49bffac330119a
 **Evidence covers**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Activation.hs` `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 
 > **Purpose**: Make a project's long-running workload a service variant, selected by a signed activation and
@@ -72,7 +65,7 @@ dispatches exactly its signed program variant`, which runs the actual command un
 installed revision and shows the `accelerator` handler runs while `web` does not. `service schema lists variants
 without a config` checks only that the command exits successfully, `the fixed service surface has no down command`
 checks only `ExitFailure 1`, and the `service_schema_consumer.txt` golden holds only the header lines
-`serviceSchemaOutline` keeps. Closure needs the `service init` case, the whole-output `service schema` golden, the
+serviceSchemaOutline keeps. Closure needs the `service init` case, the whole-output `service schema` golden, the
 parser-level `down` assertion, and the activation-level refusal cases listed under Remaining Work, each asserting
 its specific output or diagnostic rather than only the exit code, passing under `cabal test all` from `core/`.
 Closure also requires the `CLISpec` case "core command surface has five user-facing verbs and no ensure
@@ -94,7 +87,7 @@ installed revision for each missing and each relative platform coordinate, an ac
 registry does not hold (`activation selects unknown service ghost`), and a registry whose finalized spec differs
 (`does not match finalized registry`). The empty-registry case asserts the digest refusal too: a signed
 activation cannot carry the digest of an empty registry, so `this binary registers no services` is unreachable
-through `service run`. The two config-gate cases and `withMultiRoleHostServiceConfig` are deleted, and the
+through `service run`. The two config-gate cases and withMultiRoleHostServiceConfig are deleted, and the
 `serviceCommandGroup` Haddock and the `run` description now describe the signed-activation contract.
 
 #### Validation
@@ -213,7 +206,7 @@ effect name. `CompileFailSpec`'s `UndeclaredServiceEffect.hs` is the load-bearin
   is by what core can actually hold. `DurableStore` is **core-executed** against a `DurablePath` whose every
   segment passes `canonicalHostSubPath`, so no segment spells `..`, a separator, or an absolute path. Sprint 22.6
   ties the path to the role's own engine-minted durable root. The other three families reach a
-  `ServiceBackend`, the same injected effect handle `ClusterExec` and `GuestExec` already are: core decides
+  `ServiceBackend`, the same injected effect handle `ClusterExec` and GuestExec already are: core decides
   *whether* an effect may run, the backend is *how*.
 - There is deliberately **no "unauthorized effect" failure**. The row a program is indexed by and the row its
   authorization admits agree by construction — `DeclaredEffects` is the term-level twin of the same type-level
@@ -226,7 +219,7 @@ effect name. `CompileFailSpec`'s `UndeclaredServiceEffect.hs` is the load-bearin
 `AcquiredResource`, `ReadyServiceHandles`, and `readyServiceHandles` now live in the private sublibrary
 `service-handle-internal` (module `HostBootstrap.Service.Handle.Internal`); `HostBootstrap.Service.Program`
 re-exports the types abstractly and not the producer, and `ForgeAcquiredResource.hs` pins that the producer is not
-exported. `interpretServiceProgram` is deleted and every `ServiceProgramSpec` case runs through
+exported. interpretServiceProgram is deleted and every `ServiceProgramSpec` case runs through
 `interpretServiceProgramWithReady`. New cases: lookup misses outside the Ready set; `call` and `work` reach the
 backend by handle name and return the reply, and fail naming their families (`network-connect` and `process`;
 the plan's `process-spawn` was the wrong spelling); the durable file is asserted at its exact path and bytes;
@@ -417,7 +410,7 @@ Record the dated live `service run` on linux-cpu.
 #### Validation
 
 On 2026-09-06, the live `service run` case passed inside a realized `linux-cpu` host — the published
-`basecontainer-cpu-arm64` base reporting `Linux aarch64` with GHC 9.12.4 and Cabal 3.16.1.0. The case
+`basecontainer-cpu-arm64` base reporting "Linux aarch64" with GHC 9.12.4 and Cabal 3.16.1.0. The case
 `service run verifies activation and dispatches exactly its signed program variant` reported
 `role exit: turned at Serve`: activation was verified and exactly the signed `accelerator` variant was
 dispatched, while the unselected `web` handler did not run. The surrounding `CLISpec` group passed `58/58`
@@ -1167,6 +1160,56 @@ device, or `nvidia-smi` device report. `cabal test hostbootstrap-core:test:hostb
 seconds. The service command verified the installed signed activation, dispatched its `accelerator`
 handler, and reported `role exit: turned at Serve`. The desktop `cabal test all` run from `core/`
 passed all 5,965 tests in 2,337.04 seconds. The six covered files have the digest in the gate row.
+
+#### Remaining Work
+
+None.
+
+### Sprint 22.22: Refresh evidence after the service backend builder edits [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/testing.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that the worked-demo sprints edited when a service definition began building its backends from the decoded role (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs` and its `Service` directory).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-08 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed after the worked-demo sprints edited covered sources. The phase's own declared `**Gate**` re-runs once, after the last worked-demo core edit, so the digest is measured and recorded a single time.
+
+On 2026-12-08, after the last worked-demo core edit, the covered-source digest measured `e717636b153fbe2d1bed669ff1abd254ac5804cc363d4bdc62b714890516a331` on the desktop and, over an exact copy of the tree, in the dedicated CPU guest. The declared gate ran: `cabal test all --test-show-details=direct` from `core/` on the desktop (6055 of 6055 cases in 2,320 s) and in the CPU guest (6055 of 6055 cases in 2,074 s, `provider-live: PASS`) and the live `service run` through the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options="--pattern CLISpec --hide-successes"` from guest `core/` (144 cases). The desktop's demo suite (344 of 344), `check_code` and the Python suite (387) also passed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 22.23: Refresh evidence after the Harness close generation repair [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/testing.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that changed when the Harness close began following the broker generation the reverse had moved to (`core/hostbootstrap-core/src/HostBootstrap/Command.hs`).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-10 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed.
+
+On 2026-12-10 the covered-source digest measured `2c81e05a9ff203876ede5c242d817312846ced52ea1412a71f49bffac330119a` on the desktop, and a hash over the covered files matched in the guest copy. The declared gate ran: `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6069 of 6069 cases in 2,329 s, the `provider-live` component passing with its live provider run not requested) and the live `service run` through the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec --hide-successes'` from guest `core/` (145 cases). On the desktop the demo suite (345 of 345), `check_code` and the Python suite (387) passed on the same sources.
 
 #### Remaining Work
 

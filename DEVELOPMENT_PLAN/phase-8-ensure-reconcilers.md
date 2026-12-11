@@ -637,13 +637,13 @@ Focused selections passed on both hosts: `EnsureSpec` 92, `Wsl2Spec` 4, and `Doc
 The opt-in provider-live component reported its explicit `Unsupported` result; no live Windows
 convergence is claimed.
 
-`EnsureSpec`'s `WSL platform status` group contains fourteen independent literal classifier rows and
+`EnsureSpec`'s "WSL platform status" group contains fourteen independent literal classifier rows and
 one structural guard. They cover all six required results, virtualization precedence on successful and
 failed combined reports, uppercase/NUL/stderr normalization, no-distribution success, default version 1,
 and empty exit success. The guard resolves the library source and reads the complete balanced
 `wsl2Ready` definition, pins its one `--status` observation and classifier comparison, and rejects the
-removed helper definition and lexed online argv. Its reason is recorded under `WSL readiness comes
-from platform status` in the rationale.
+removed helper definition and lexed online argv. Its reason is recorded under "WSL readiness comes
+from platform status" in the rationale.
 
 The public provider facade retains its four prerequisite reexports and existing checks. The single
 production module adds one status type and classifier; prerequisite ordering, native observations,
@@ -690,8 +690,8 @@ performs no installation or reboot; live convergence on a bare Windows host belo
   guards inside C and an unconditional Haskell binding to its supported-or-unsupported result. The
   Win32 firmware import and implementation are Windows-only. Host-conditional source registration
   violates the existing portability gate; the Win32 dependency is already declared for Windows.
-- Drive `reconcileWsl2` from the action and remove `powerShellBoolArgs`, `parsePowerShellBool`, and
-  `runPowerShellBool`; the module passes no `-Command` text.
+- Drive `reconcileWsl2` from the action and remove powerShellBoolArgs, parsePowerShellBool, and
+  runPowerShellBool; the module passes no `-Command` text.
 
 #### Validation
 
@@ -776,13 +776,13 @@ no privileged convergence or live provider success is claimed.
 `EnsureSpec`'s `Incus observed convergence` cases pin complete grouped probe and VM-package argv for
 both architectures, all four convergence combinations on each architecture, the resolved absolute
 root-daemon executable, and a configured stale virtiofsd path that still requires `test -x`. The
-`VM-capability combination` rows require QEMU and at least one firmware and virtiofsd result. Forwarding
+"VM-capability combination" rows require QEMU and at least one firmware and virtiofsd result. Forwarding
 and module-order cases pin chain/check/insert vectors and Intel, AMD, then generic KVM attempts.
 
-The balanced-definition guards `Linux observations drive the only convergence plan and refresh every
-installed tool`, `VM capability executes every grouped probe before combining its actual results`,
-`forwarding skips a missing chain and inserts only after its rule check fails`, and `KVM rechecks the
-device after each module attempt and stops when it exists` connect those plans to production flow.
+The balanced-definition guards "Linux observations drive the only convergence plan and refresh every
+installed tool", "VM capability executes every grouped probe before combining its actual results",
+`forwarding skips a missing chain and inserts only after its rule check fails`, and "KVM rechecks the
+device after each module attempt and stops when it exists" connect those plans to production flow.
 The interpreter-absence guard rejects the removed capability helper and both shell tokens.
 `HostToolSpec` pins the appended catalog entry, configured resolution, and the missing-tool diagnostic.
 Both engineering docs and the named convergence rationale match the implementation; the three removed
@@ -831,7 +831,7 @@ provider confirmation belongs to the worked-demo phase.
 On 2026-10-27, `cabal test all --test-options=--hide-successes` from `core/` passed on native
 Windows 11 x86_64 (3,163 core tests, 513.75 seconds) and the native-filesystem Ubuntu 24.04.4 x86_64
 CPU container (3,165 core tests, 387.76 seconds), GHC 9.12.4/Cabal 3.16.1.0, with package `-Werror`.
-Focused selections passed on both hosts: `EnsureSpec` 142, the two `ForgeIncusProvider` fixtures,
+Focused selections passed on both hosts: `EnsureSpec` 142, the two ForgeIncusProvider fixtures,
 and `DocValidatorSpec` 17. The updated provider-live component compiled and reported its opt-in
 `Unsupported` result on both hosts; no live Incus or privileged setup was run.
 
@@ -894,7 +894,7 @@ runtime-tail command lists; no pretend command stands for Haskell work.
   atomic two-file publication or rollback after a publication command fails.
 - Keep `installSteps` as the real runtime tail: apt update, toolkit installation, runtime/default/CDI
   configuration, volume-mount injection setting, and Docker restart. Production consumes that tail
-  after repository setup and verifies the exact nvkind smoke. Remove `repositorySetupScript` and the
+  after repository setup and verifies the exact nvkind smoke. Remove repositorySetupScript and the
   interpreter step entirely.
 
 #### Validation
@@ -906,7 +906,7 @@ Focused selections passed on both hosts: `EnsureSpec` 175 and `DocValidatorSpec`
 component compiled and reported its opt-in `Unsupported` result on both hosts; no live repository,
 privileged publication, GPU, or CDI run is claimed.
 
-`EnsureSpec`'s 33 `NVIDIA repository preparation` cases include eleven literal list controls and
+`EnsureSpec`'s 33 "NVIDIA repository preparation" cases include eleven literal list controls and
 independent path-bearing fetch/publication vectors. The successful production-helper workflow records
 both downloads before publication and observes the actual binary key and rewritten UTF-8 list bytes.
 Fourteen pre-publication refusal cases cover command refusals/nonzero exits, missing/empty files,

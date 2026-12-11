@@ -12,7 +12,7 @@ a container frame that stands up the cluster and the chart. That shape is what
 makes the child-first and pre-descent properties observable rather than
 hypothetical.
 -}
-module TeardownSpec (tests, validPreparation, withNestedRootedCatalog) where
+module TeardownSpec (tests, validPreparation, withNestedRootedCatalog, withNestedRootedCatalogNamed) where
 
 import qualified BudgetSpec as BudgetFixture
 import qualified CompileFailSpec
@@ -104,6 +104,7 @@ import qualified TestFrameExecutor
 import qualified TestHandoffRuntime
 import qualified TestLifecyclePlan
 import qualified TestPreparedGate
+import qualified TestResourceRecord
 import qualified TestReversePolicy
 import qualified TestRootedNode
 import qualified TestRootedPlan
@@ -1520,6 +1521,60 @@ tests =
                                     tested @?= Left "interrupted"
                                     pure (Right ())
                         expectRight brokered >>= expectRight
+            , testCase "a cluster release carries the records of what the cluster hosted" $
+                withPreparedKernelFixture $ \store project root _authority _cursor catalog _prepare _probe _ -> do
+                    signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 43))
+                    brokered <- Handoff.withRootBroker (Handoff.productionHandoffScope project) store signing root $ \broker -> do
+                        runtime <- expectRight (TestHandoffRuntime.rootRecursiveHandoffRuntimeKernel broker (Handoff.productionHandoffScope project) (Handoff.rootBrokerRoute broker) root Authority.ProjectUp)
+                        opening <- expectRight (Rooted.rootedOpenFrameRequestKernel (ByteString.replicate 32 42))
+                        let wire = Rooted.renderRootedLifecycleRequestKernel opening
+                            sign unsigned = do
+                                response <- expectRight =<< Handoff.signRootedLifecycleResponseKernel HandoffInternal.recoverySigningKernel broker wire unsigned
+                                pure (Right (Handoff.renderRootedLifecycleResponse response))
+                            plans = [digest | Just digest <- TestRootedPlan.withRootedPlanCatalogEntriesKernel catalog (\plan _ _ _ (TestRootedPlan.ChildFrameId child) _ _ _ _ _ _ -> if child == "vm-orchestrator-1" then Just (stablePlanSnapshotDigest (renderSnapshot plan)) else Nothing)]
+                        plan <- case plans of [selected] -> pure selected; _ -> assertFailure "fixture did not select a child plan"
+                        TestRootedSession.withRootOpenedFrameSessionKernel runtime catalog store Authority.ProjectUp "vm-orchestrator-1" $ \session ->
+                            TestRootedSession.withRootedFrameOpeningKernel runtime session store ["vm-orchestrator-1"] wire sign $ \attached _ -> do
+                                tested <- TestRootedNode.withRootedFrameJournalKernel runtime root attached catalog store $ \operationSession fence permit -> do
+                                    journal <- TestRootedSession.newRootedOperationJournalKernel attached store (Authority.rootAuthorityEpoch root) operationSession fence permit
+                                    let record resource generation version disposition = ByteString.concat (map frameWire ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 plan, "vm-orchestrator-1", TextEncoding.encodeUtf8 resource, generation, TextEncoding.encodeUtf8 resource, version, "active", "fixture", disposition])
+                                        keyOf resource = expectRight (Reconcile.resourceRecordKey plan "vm-orchestrator-1" resource) >>= expectRight . mkRecordKey
+                                        readBytes resource = do
+                                            key <- keyOf resource
+                                            saved <- expectRight =<< withProtectedEntry store (\protected -> readProtectedRecord protected key)
+                                            pure (fmap protectedRecordBytes saved)
+                                        seed resource bytes = do
+                                            key <- keyOf resource
+                                            _ <- expectRight =<< withProtectedEntry store (\protected -> fmap (fmap (const ())) (compareAndSwapProtectedRecord protected key ExpectAbsent bytes))
+                                            pure ()
+                                        carry = TestRootedSession.releaseHostedResourceRecordsKernel journal attached "cluster" ["hosted", "gone", "never-recorded"]
+                                    seed "hosted" (record "hosted" "7" "1" "owned")
+                                    seed "gone" (record "gone" "3" "1" "released")
+                                    seed "beside" (record "beside" "5" "1" "owned")
+                                    _ <- expectRight =<< TestRootedSession.prepareRootedOperationJournalKernel journal ["cluster"]
+                                    carry >>= (@?= Right ())
+                                    readBytes "hosted" >>= (@?= Just (record "hosted" "7" "1" "released"))
+                                    readBytes "gone" >>= (@?= Just (record "gone" "3" "1" "released"))
+                                    readBytes "beside" >>= (@?= Just (record "beside" "5" "1" "owned"))
+                                    readBytes "never-recorded" >>= (@?= Nothing)
+                                    after <- protectedImage store
+                                    carry >>= (@?= Right ())
+                                    protectedImage store >>= (@?= after)
+                                    -- A second forward run acquires again: only a newer generation succeeds the released record.
+                                    let acquire generation = withProtectedEntry store (\protected -> Right <$> TestResourceRecord.persistResourceSettlementKernel protected plan "vm-orchestrator-1" "hosted" Nothing (record "hosted" generation "1" "owned"))
+                                    same <- expectRight =<< acquire "7"
+                                    assertBool "the released generation was acquired again" (case same of Left _ -> True; Right () -> False)
+                                    newer <- expectRight =<< acquire "8"
+                                    newer @?= Right ()
+                                    readBytes "hosted" >>= (@?= Just (record "hosted" "8" "1" "owned"))
+                                    -- Without the cluster's own prepared gate nothing is released.
+                                    unprepared <- TestRootedSession.releaseHostedResourceRecordsKernel journal attached "another-cluster" ["hosted"]
+                                    unprepared @?= Left "rooted operation journal: the cluster release has no prepared gate"
+                                    readBytes "hosted" >>= (@?= Just (record "hosted" "8" "1" "owned"))
+                                    pure (Left "interrupted" :: Either Text ())
+                                tested @?= Left "interrupted"
+                                pure (Right ())
+                    expectRight brokered >>= expectRight
             , testCase "frame journal validates all resource evidence before any write" $
                 withPreparedKernelFixture $ \store project root _authority _cursor catalog _prepare _probe _ -> do
                     signing <- expectRight (Handoff.projectSigningKeyFromBytes (ByteString.replicate 32 32))
@@ -2217,7 +2272,8 @@ tests =
         , testGroup "the observation codec" observationCodecTests
         , testGroup "settlement" settlementTests
         , testGroup "abandoned rooted release checkpoint" $
-            map (\variant -> testCase variant (abandonedRootedReleaseCase variant))
+            map
+                (\variant -> testCase variant (abandonedRootedReleaseCase variant))
                 ["owned predecessor", "published successor", "missing checkpoint", "conflicting resource", "foreign checkpoint key", "contradictory checkpoints"]
         , testCase "the recorded catalog preserves exact child plan digests and rooted paths" $
             withNestedRootedCatalog $ \store project root catalog -> do
@@ -2229,8 +2285,14 @@ tests =
                         TestRootedPlan.withRootedPlanCatalogRootKernel catalog $ \_ _ plan current _ ->
                             let snapshot = renderSnapshot plan
                              in TestRootedPlan.recordedRootedPlanCatalogFramesKernel
-                                    name (TestLifecyclePlan.projectPlanProfileNameKernel plan) observedGeneration observedStore
-                                    (ProjectPlan.stablePlanSnapshotSpecDigest snapshot) (stablePlanSnapshotDigest snapshot) (currentFrameId current) raw
+                                    name
+                                    (TestLifecyclePlan.projectPlanProfileNameKernel plan)
+                                    observedGeneration
+                                    observedStore
+                                    (ProjectPlan.stablePlanSnapshotSpecDigest snapshot)
+                                    (stablePlanSnapshotDigest snapshot)
+                                    (currentFrameId current)
+                                    raw
                     expectedRoot = TestRootedPlan.withRootedPlanCatalogRootKernel catalog $ \_ _ plan current _ ->
                         (currentFrameId current, stablePlanSnapshotDigest (renderSnapshot plan), [])
                     children = TestRootedPlan.withRootedPlanCatalogEntriesKernel catalog $ \plan _ _ _ (TestRootedPlan.ChildFrameId name) _ _ _ _ _ _ ->
@@ -2264,8 +2326,9 @@ abandonedRootedReleaseCase variant =
                 nonce = ByteString.replicate 32 31
                 attached = ByteString.concat [text "hostbootstrap/rooted-frame-session", number 1, text "attached", frameWire opening, text lineage, text catalog, number 1, text frame, frameWire nonce, text (Text.replicate 64 "f")]
                 scoped = token <> "-" <> Handoff.childConfigDigest nonce
-                record generation disposition = ByteString.concat $
-                    map text ["hostbootstrap/resource-record-bundle", "1", plan, frame, operation, generation, operation, "3", "running", "fixture", disposition]
+                record generation disposition =
+                    ByteString.concat $
+                        map text ["hostbootstrap/resource-record-bundle", "1", plan, frame, operation, generation, operation, "3", "running", "fixture", disposition]
                 predecessor = record "7" "owned"
                 successor = record "7" "released"
                 initialResource = case variant of
@@ -2280,53 +2343,75 @@ abandonedRootedReleaseCase variant =
             report <- expectTeardownRight (renderTeardownObservations [(operation, TeardownReleased)])
             observation <- expectRight (Rooted.renderRootedReverseObservationKernel (Rooted.RootedReverseObservation operation report [Rooted.RootedReverseResource frame operation predecessor successor]))
             let checkpointRow ordinal = TestRootedSession.rootedSettlementHeaderKernel lineage catalog frame scoped operation ordinal <> frameWire observation
-            started <- expectRight =<< withProtectedEntry store (\session -> Right <$> AuthorityFixture.withFreshBrokerEpochKernel session project (\epoch -> do
-                permit <- expectRight =<< Session.openProjectJournal session plan
-                fence <- expectRight =<< Session.establishInitialFence session permit 1
-                (oldSession, opened) <- expectRight =<< Session.openOperationSession session epoch plan (token <> "-f1") permit
-                intent <- expectRight =<< Session.registerOperationIntent session oldSession operation Session.NoHistory opened
-                expectRight =<< Session.withPreparedGate session oldSession epoch fence operation "EffectOutcomeUnknown" intent (\_ _ -> pure (Right ()))
-                openingVersion <- expectRight =<< compareAndSwapProtectedRecord session frameKey ExpectAbsent opening
-                _ <- expectRight =<< compareAndSwapProtectedRecord session frameKey (ExpectVersion openingVersion) attached
-                _ <- expectRight =<< compareAndSwapProtectedRecord session resourceKey ExpectAbsent initialResource
-                when (variant /= "missing checkpoint") $ do
-                    let address = if variant == "foreign checkpoint key" then foreignCheckpoint else checkpoint
-                    _ <- expectRight =<< compareAndSwapProtectedRecord session address ExpectAbsent (checkpointRow 3)
-                    pure ()
-                when (variant == "contradictory checkpoints") $ do
-                    _ <- expectRight =<< compareAndSwapProtectedRecord session secondCheckpoint ExpectAbsent (checkpointRow 4)
-                    pure ()
-                pure (Right ())))
+            started <-
+                expectRight
+                    =<< withProtectedEntry
+                        store
+                        ( \session ->
+                            Right
+                                <$> AuthorityFixture.withFreshBrokerEpochKernel
+                                    session
+                                    project
+                                    ( \epoch -> do
+                                        permit <- expectRight =<< Session.openProjectJournal session plan
+                                        fence <- expectRight =<< Session.establishInitialFence session permit 1
+                                        (oldSession, opened) <- expectRight =<< Session.openOperationSession session epoch plan (token <> "-f1") permit
+                                        intent <- expectRight =<< Session.registerOperationIntent session oldSession operation Session.NoHistory opened
+                                        expectRight =<< Session.withPreparedGate session oldSession epoch fence operation "EffectOutcomeUnknown" intent (\_ _ -> pure (Right ()))
+                                        openingVersion <- expectRight =<< compareAndSwapProtectedRecord session frameKey ExpectAbsent opening
+                                        _ <- expectRight =<< compareAndSwapProtectedRecord session frameKey (ExpectVersion openingVersion) attached
+                                        _ <- expectRight =<< compareAndSwapProtectedRecord session resourceKey ExpectAbsent initialResource
+                                        when (variant /= "missing checkpoint") $ do
+                                            let address = if variant == "foreign checkpoint key" then foreignCheckpoint else checkpoint
+                                            _ <- expectRight =<< compareAndSwapProtectedRecord session address ExpectAbsent (checkpointRow 3)
+                                            pure ()
+                                        when (variant == "contradictory checkpoints") $ do
+                                            _ <- expectRight =<< compareAndSwapProtectedRecord session secondCheckpoint ExpectAbsent (checkpointRow 4)
+                                            pure ()
+                                        pure (Right ())
+                                    )
+                        )
             expectRight started
-            tested <- expectRight =<< withProtectedEntry store (\session -> Right <$> AuthorityFixture.withFreshBrokerEpochKernel session project (\epoch -> do
-                [pending] <- expectRight =<< Session.findUnresolvedSessionOperations session plan
-                let (_, sid, _, _, _, _) = Session.unresolvedOperationFields pending
-                    readCheckpoint = TestRootedSession.readAbandonedRootedReleaseCheckpointKernel session lineage catalog plan frame [frame] sid operation
-                before <- mapM (fmap (fmap (fmap protectedRecordBytes)) . readProtectedRecord session) [frameKey, checkpoint, secondCheckpoint, foreignCheckpoint]
-                result <- Session.reconcileAbandonedRootedReleaseKernel session epoch pending readCheckpoint
-                resource <- expectRight =<< readProtectedRecord session resourceKey
-                phase <- expectRight =<< Session.readManifestOperationPhase session plan sid operation
-                if variant `elem` ["owned predecessor", "published successor"]
-                    then do
-                        result @?= Right ()
-                        phase @?= Just "Released"
-                        fmap protectedRecordBytes resource @?= Just successor
-                        fmap (recordVersionWord . protectedRecordVersion) resource @?= Just (if variant == "owned predecessor" then 2 else 1)
-                        replayed <- Session.reconcileAbandonedRootedReleaseKernel session epoch pending readCheckpoint
-                        case replayed of
-                            Left Session.SessionStaleJournalVersion{} -> pure ()
-                            _ -> assertFailure ("the spent journal row was accepted again: " <> show replayed)
-                    else do
-                        case (variant, result) of
-                            ("missing checkpoint", Right ()) -> pure ()
-                            (_, Left Session.SessionRecordCorrupt{}) -> pure ()
-                            _ -> assertFailure ("unexpected checkpoint result: " <> show result)
-                        fmap protectedRecordBytes resource @?= Just initialResource
-                        fmap (recordVersionWord . protectedRecordVersion) resource @?= Just 1
-                        phase @?= Just "EffectOutcomeUnknown"
-                after <- mapM (fmap (fmap (fmap protectedRecordBytes)) . readProtectedRecord session) [frameKey, checkpoint, secondCheckpoint, foreignCheckpoint]
-                after @?= before
-                pure (Right ())))
+            tested <-
+                expectRight
+                    =<< withProtectedEntry
+                        store
+                        ( \session ->
+                            Right
+                                <$> AuthorityFixture.withFreshBrokerEpochKernel
+                                    session
+                                    project
+                                    ( \epoch -> do
+                                        [pending] <- expectRight =<< Session.findUnresolvedSessionOperations session plan
+                                        let (_, sid, _, _, _, _) = Session.unresolvedOperationFields pending
+                                            readCheckpoint = TestRootedSession.readAbandonedRootedReleaseCheckpointKernel session lineage catalog plan frame [frame] sid operation
+                                        before <- mapM (fmap (fmap (fmap protectedRecordBytes)) . readProtectedRecord session) [frameKey, checkpoint, secondCheckpoint, foreignCheckpoint]
+                                        result <- Session.reconcileAbandonedRootedReleaseKernel session epoch pending readCheckpoint
+                                        resource <- expectRight =<< readProtectedRecord session resourceKey
+                                        phase <- expectRight =<< Session.readManifestOperationPhase session plan sid operation
+                                        if variant `elem` ["owned predecessor", "published successor"]
+                                            then do
+                                                result @?= Right ()
+                                                phase @?= Just "Released"
+                                                fmap protectedRecordBytes resource @?= Just successor
+                                                fmap (recordVersionWord . protectedRecordVersion) resource @?= Just (if variant == "owned predecessor" then 2 else 1)
+                                                replayed <- Session.reconcileAbandonedRootedReleaseKernel session epoch pending readCheckpoint
+                                                case replayed of
+                                                    Left Session.SessionStaleJournalVersion{} -> pure ()
+                                                    _ -> assertFailure ("the spent journal row was accepted again: " <> show replayed)
+                                            else do
+                                                case (variant, result) of
+                                                    ("missing checkpoint", Right ()) -> pure ()
+                                                    (_, Left Session.SessionRecordCorrupt{}) -> pure ()
+                                                    _ -> assertFailure ("unexpected checkpoint result: " <> show result)
+                                                fmap protectedRecordBytes resource @?= Just initialResource
+                                                fmap (recordVersionWord . protectedRecordVersion) resource @?= Just 1
+                                                phase @?= Just "EffectOutcomeUnknown"
+                                        after <- mapM (fmap (fmap (fmap protectedRecordBytes)) . readProtectedRecord session) [frameKey, checkpoint, secondCheckpoint, foreignCheckpoint]
+                                        after @?= before
+                                        pure (Right ())
+                                    )
+                        )
             expectRight tested
 
 -- Build the same two-level catalog used by the recursive process fixture.
@@ -2355,6 +2440,20 @@ withNestedRootedCatalogAtEpoch ::
 withNestedRootedCatalogAtEpoch priorAllocation use =
     Fixture.withFixtureInstalledProject $ \project -> withNestedRootedCatalogForProject priorAllocation project use
 
+-- The directory prefix selects the recursive fixture's variant by name.
+withNestedRootedCatalogNamed ::
+    String ->
+    ( forall projectId planId generation catalogId.
+      ProtectedStore ->
+      Authority.InstalledProjectIdentity projectId ->
+      Authority.RootInvocationAuthority (Production projectId) generation Authority.VerbUp ->
+      TestRootedPlan.RootedPlanCatalog (Production projectId) planId generation catalogId ->
+      IO ()
+    ) ->
+    IO ()
+withNestedRootedCatalogNamed name use =
+    Fixture.withFixtureInstalledProject $ \project -> withNestedRootedCatalogForProjectNamed name False project use
+
 withNestedRootedCatalogForProject ::
     forall projectId.
     Bool ->
@@ -2367,8 +2466,23 @@ withNestedRootedCatalogForProject ::
       IO ()
     ) ->
     IO ()
-withNestedRootedCatalogForProject priorAllocation project use =
-    withSystemTempDirectory "hostbootstrap-nested-rooted" $ \directory -> do
+withNestedRootedCatalogForProject = withNestedRootedCatalogForProjectNamed "hostbootstrap-nested-rooted"
+
+withNestedRootedCatalogForProjectNamed ::
+    forall projectId.
+    String ->
+    Bool ->
+    Authority.InstalledProjectIdentity projectId ->
+    ( forall planId generation catalogId.
+      ProtectedStore ->
+      Authority.InstalledProjectIdentity projectId ->
+      Authority.RootInvocationAuthority (Production projectId) generation Authority.VerbUp ->
+      TestRootedPlan.RootedPlanCatalog (Production projectId) planId generation catalogId ->
+      IO ()
+    ) ->
+    IO ()
+withNestedRootedCatalogForProjectNamed prefix priorAllocation project use =
+    withSystemTempDirectory prefix $ \directory -> do
         rooted <- withCanonicalProjectRoot (directory </> "fixture.dhall") directory $ \root -> do
             let name = Authority.installedProjectName project
                 value = Fixture.defaultProjectConfig name (Text.pack (canonicalProjectRootPath root)) Context.HostOrchestrator
@@ -2544,6 +2658,7 @@ withPreparedKernelFixtureWith includeSecond use =
                                                                                                                                         { Handoff.requestedSpecDigest = "fixture-spec"
                                                                                                                                         , Handoff.requestedPayloadKind = Handoff.NarrowedProjectConfig
                                                                                                                                         , Handoff.requestedPlanRevision = "fixture-plan"
+                                                                                                                                        , Handoff.requestedParentLineage = []
                                                                                                                                         , Handoff.requestedParentFrame = "host-orchestrator-0"
                                                                                                                                         , Handoff.requestedChildFrame = "vm-orchestrator-1"
                                                                                                                                         , Handoff.requestedChildConfigDigest = Handoff.childConfigDigest forwardPayload
@@ -3912,7 +4027,7 @@ forestTests =
                                         >>= (@?= [("core:deploy-chart", ReleaseResource)])
                                     teardownForestOutstanding
                                         (attemptLocalWork local TeardownReleased)
-                                        @?= []
+                                        @?= ["core:deploy-kind"]
                                 )
                                 (\_ -> assertFailure "container-local work became descent")
                         )
@@ -4524,7 +4639,7 @@ reachablePlan reverseEffect =
         , reversedBy reverseEffect (descendsVia localContext (deployVMStep "launch" metalFrame noop))
         , descendsVia localContext (buildPbStep "build" vmFrame noop)
         , deployKindStep "cluster" containerFrame noop
-        , deployChartStep "chart" containerFrame noop
+        , declaredChart "chart" containerFrame noop
         ]
 
 -- | The forest's next offer, when it is a pre-descent reachability step.
@@ -4547,7 +4662,7 @@ demoShapedPlan =
         , descendsVia localContext (deployVMStep "launch" metalFrame noop)
         , descendsVia localContext (buildPbStep "build" vmFrame noop)
         , deployKindStep "cluster" containerFrame noop
-        , deployChartStep "chart" containerFrame noop
+        , declaredChart "chart" containerFrame noop
         ]
 
 -- These local cleanup nodes are siblings under the provider in the reverse
@@ -4572,7 +4687,7 @@ workedDemoReversePlan =
         , descendsVia localContext (copySourceStep "share" metalFrame noop)
         , descendsVia localContext (contextInitStep "context" vmFrame noop)
         , deployKindStep "cluster" containerFrame noop
-        , deployChartStep "chart" containerFrame noop
+        , declaredChart "chart" containerFrame noop
         ]
 
 allPreservedPlan :: StepPlan
@@ -4600,7 +4715,8 @@ emptyIntermediateReversePlan =
         , descendsVia
             localContext
             (projectStep (demoStep "preserved-vm-bridge") PreserveOnReverse "bridge" vmFrame noop)
-        , deployChartStep "chart" containerFrame noop
+        , deployKindStep "cluster" containerFrame noop
+        , declaredChart "chart" containerFrame noop
         ]
 
 executableContainerPlan :: IORef [(Text, TeardownAction)] -> StepPlan
@@ -4608,13 +4724,20 @@ executableContainerPlan observed =
     mkPlan
         [ descendsVia localContext (deployVMStep "launch" metalFrame noop)
         , descendsVia localContext (buildPbStep "build" vmFrame noop)
+        , deployKindStep "cluster" containerFrame noop
         , reversedBy
             ( \_cfg action -> do
                 modifyIORef' observed (++ [("core:deploy-chart", action)])
                 pure TeardownReleased
             )
-            (deployChartStep "chart" containerFrame noop)
+            (declaredChart "chart" containerFrame noop)
         ]
+
+-- | A chart step carrying the workload declaration admission requires.
+declaredChart :: String -> StepFrame -> StepAction -> Step
+declaredChart label frame action =
+    declaresChartWorkloadResource (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "registry.example/demo@sha256:image" "workload/demo" "sha256:workload" "service" "api" ["namespace:demo-system", "deployment:demo"])
+        (deployChartStep label frame action)
 
 mkPlan :: [Step] -> StepPlan
 mkPlan = either (error . show) id . mkStepPlan
@@ -4801,6 +4924,7 @@ privateFailedUpEntrySource =
         , "                    { Handoff.requestedSpecDigest = \"fixture-spec\""
         , "                    , Handoff.requestedPayloadKind = Handoff.NarrowedProjectConfig"
         , "                    , Handoff.requestedPlanRevision = \"fixture-plan\""
+        , "                    , Handoff.requestedParentLineage = []"
         , "                    , Handoff.requestedParentFrame = \"host-orchestrator-0\""
         , "                    , Handoff.requestedChildFrame = \"vm-orchestrator-1\""
         , "                    , Handoff.requestedChildConfigDigest = Handoff.childConfigDigest \"payload\""

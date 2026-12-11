@@ -10,10 +10,12 @@ servant) so a derived project's container build hits the base-image warm store.
 -}
 module HostBootstrapDemo.Web.Server (
     AcceleratorHub,
-    app,
     appAtDurableRoot,
+    appAtMarkerPath,
     acceleratorIngressApp,
     serveWebWithConfig,
+    serveAcceleratorIngress,
+    bindListenerSocket,
     newAcceleratorHub,
     acceleratorDaemonConnected,
     acceleratorDispatch,
@@ -25,8 +27,8 @@ where
 
 import Control.Concurrent (MVar, ThreadId, forkFinally, killThread, myThreadId, newEmptyMVar, newMVar, putMVar, takeMVar, tryPutMVar, tryTakeMVar)
 import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, readTVarIO, writeTVar)
-import Control.Exception (SomeAsyncException, SomeException, finally, fromException, mask, onException, throwIO, tryJust)
-import Control.Monad (join, unless, void, when)
+import Control.Exception (SomeAsyncException, SomeException, bracketOnError, finally, fromException, mask, onException, throwIO, tryJust)
+import Control.Monad (join, void, when)
 import Data.Aeson (encode)
 import qualified Data.ByteString.Char8 as BS8
 import qualified Data.ByteString.Lazy as LBS
@@ -34,6 +36,7 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import HostBootstrap.Network (Port, portNumber)
 import HostBootstrapDemo.Accelerator.Protocol (
     AcceleratorMessage (..),
     AcceleratorResponse (..),
@@ -41,7 +44,7 @@ import HostBootstrapDemo.Accelerator.Protocol (
     decodeAcceleratorMessage,
     encodeAcceleratorMessage,
  )
-import HostBootstrapDemo.Config (AcceleratorPort (..), PublicPort (..), WebServiceConfig (WebServiceConfig), maxAcceleratorRequestTimeoutSeconds, portNumber)
+import HostBootstrapDemo.Config (maxAcceleratorRequestTimeoutSeconds)
 import HostBootstrapDemo.Web.Api (
     AcceleratorAddFailure (..),
     AcceleratorAddRequest,
@@ -52,11 +55,11 @@ import HostBootstrapDemo.Web.Api (
     mkAcceleratorAddRequest,
  )
 import Network.HTTP.Types (Status, hContentType, hOrigin, methodGet, methodPost, status200, status400, status404, status405, status503)
+import Network.Socket (Family (AF_INET), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), bind, close, defaultProtocol, listen, setSocketOption, socket)
 import Network.Wai (Application, Request, Response, pathInfo, queryString, requestMethod, responseFile, responseLBS)
-import Network.Wai.Handler.Warp (run)
+import Network.Wai.Handler.Warp (defaultSettings, runSettingsSocket)
 import Network.Wai.Handler.WebSockets (websocketsOr)
 import qualified Network.WebSockets as WS
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist)
 import System.FilePath ((</>))
 import System.IO.Error (isDoesNotExistError, tryIOError)
 import System.Timeout (timeout)
@@ -68,10 +71,6 @@ config-selected @service run@ runs from
 -}
 bundlePath :: FilePath
 bundlePath = "web/public/app.js"
-
--- | The pod-visible root backed by the kind-node host mount.
-durableRoot :: FilePath
-durableRoot = "/var/lib/hostbootstrap-demo-data/web"
 
 durableMarkerToken :: BS8.ByteString
 durableMarkerToken = "hostbootstrap-destroy-up-v1"
@@ -105,12 +104,19 @@ newAcceleratorHub =
 acceleratorDaemonConnected :: AcceleratorHub -> IO Bool
 acceleratorDaemonConnected hub = isJust <$> readTVarIO (connectedDaemon hub)
 
-app :: Text -> AcceleratorHub -> Application
-app = appAtDurableRoot durableRoot
+{- | The public application over the marker file the engine's durable root names.
 
--- | The public application with an injectable durable root for on-disk tests.
+The caller supplies the one file the @\/api\/durable\/marker@ route reads and writes; in
+production it is a 'HostBootstrap.Service.Program.DurablePath' the role engine's
+durable root minted, so this module owns no durable location of its own and creates
+and checks no directory.
+-}
+appAtMarkerPath :: FilePath -> Text -> AcceleratorHub -> Application
+appAtMarkerPath = httpApp
+
+-- | The public application with a marker directory, for on-disk tests.
 appAtDurableRoot :: FilePath -> Text -> AcceleratorHub -> Application
-appAtDurableRoot = httpApp
+appAtDurableRoot root = appAtMarkerPath (durableMarkerPath root)
 
 {- | The daemon-registration listener. It is deliberately a different WAI
 application and TCP port from 'app': the public web NodePort can never upgrade
@@ -124,13 +130,13 @@ acceleratorIngressApp hub =
         respond (responseLBS status404 [(hContentType, "text/plain")] "not found")
 
 httpApp :: FilePath -> Text -> AcceleratorHub -> Application
-httpApp durableRoot' msg hub req respond = case pathInfo req of
+httpApp markerPath msg hub req respond = case pathInfo req of
     ["api", "budget"] ->
         respond (responseLBS status200 [(hContentType, "application/json")] (encode (budgetView msg)))
     ["api", "accelerator", "add"] ->
         acceleratorAddResponse hub req >>= respond
     ["api", "durable", "marker"] ->
-        durableMarkerResponse durableRoot' req >>= respond
+        durableMarkerResponse markerPath req >>= respond
     ["app.js"] ->
         respond (responseFile status200 [(hContentType, "application/javascript")] bundlePath Nothing)
     [] ->
@@ -139,12 +145,12 @@ httpApp durableRoot' msg hub req respond = case pathInfo req of
         respond (responseLBS status404 [(hContentType, "text/plain")] "not found")
 
 durableMarkerResponse :: FilePath -> Request -> IO Response
-durableMarkerResponse root req
+durableMarkerResponse markerPath req
     | requestMethod req == methodPost = do
-        BS8.writeFile (durableMarkerPath root) durableMarkerToken
+        BS8.writeFile markerPath durableMarkerToken
         pure (markerResponse status200 (LBS.fromStrict durableMarkerToken))
     | requestMethod req == methodGet = do
-        result <- tryIOError (BS8.readFile (durableMarkerPath root))
+        result <- tryIOError (BS8.readFile markerPath)
         case result of
             Right marker -> pure (markerResponse status200 (LBS.fromStrict marker))
             Left err
@@ -343,40 +349,57 @@ indexHtml =
         \</body>\n\
         \</html>\n"
 
-{- | Serve the webservice as the @web@ cluster-service pod, with the public HTTP
-application on the supplied port (normally @8080@) and the daemon-only WebSocket
-ingress on its separate supplied port (normally @8081@). The two listeners share one hub, but only the
-dedicated accelerator Service targets the private port; public NodePort @30080@ therefore cannot
-register a daemon. Binding all interfaces lets the in-cluster Playwright run reach
-the public listener. Reads its own mounted
-@<project>.dhall@ via the core generic loader (the cluster-service config the
-ConfigMap delivers) and serves the config-driven @message@ from it (the worked-demo phase),
-so the served value is whatever the active config carries.
--}
-serveWebWithConfig :: Text -> WebServiceConfig -> IO ()
-serveWebWithConfig msg (WebServiceConfig publicPort' acceleratorPort') = do
-    createDirectoryIfMissing True durableRoot
-    durableRootExists <- doesDirectoryExist durableRoot
-    unless durableRootExists $
-        ioError (userError ("service run: durable root is not a directory: " ++ durableRoot))
-    hub <- newAcceleratorHub
-    putStrLn ("web serve: public HTTP on http://0.0.0.0:" ++ show (portNumber (publicPortValue publicPort')) ++ "; daemon ingress on ws://0.0.0.0:" ++ show (portNumber (acceleratorPortValue acceleratorPort')) ++ "/api/accelerator/daemon; message=" ++ T.unpack msg)
-    runLinkedListeners publicPort' (app msg hub) acceleratorPort' (acceleratorIngressApp hub)
+{- | Bind one listening TCP socket on all IPv4 interfaces at the given port.
 
-{- | Run both listeners as one service lifetime. A bind/runtime failure in either
-listener terminates the other and fails the handler, so Kubernetes can never
-keep a public-ready pod whose private accelerator ingress died silently.
+The role engine's acquire step calls this with a port from the decoded role fields, so the
+listener is a resource the engine acquired and probed before the application is served on it;
+an application never binds a port of its own. Binding all interfaces lets the in-cluster
+Playwright run reach the public listener.
 -}
-runLinkedListeners :: PublicPort -> Application -> AcceleratorPort -> Application -> IO ()
-runLinkedListeners publicRole publicApp acceleratorRole ingressApp =
+bindListenerSocket :: Port -> IO Socket
+bindListenerSocket port =
+    bracketOnError (socket AF_INET Stream defaultProtocol) close $ \sock -> do
+        setSocketOption sock ReuseAddr 1
+        bind sock (SockAddrInet (fromIntegral (portNumber port)) 0)
+        listen sock 1024
+        pure sock
+
+{- | Serve the public HTTP application of the @web@ cluster-service pod on the supplied,
+already-listening socket (normally port @8080@), over the shared accelerator hub. The
+config-driven @message@ is the value the active config carries (the worked-demo phase).
+-}
+serveWebWithConfig :: FilePath -> Text -> AcceleratorHub -> Socket -> IO ()
+serveWebWithConfig markerPath msg hub sock = do
+    putStrLn ("web serve: public HTTP listener acquired; message=" ++ T.unpack msg)
+    runSettingsSocket defaultSettings sock (appAtMarkerPath markerPath msg hub)
+
+{- | Serve the daemon-only WebSocket ingress on its own supplied, already-listening socket
+(normally port @8081@). Only the dedicated accelerator Service targets this port; public NodePort
+@30080@ therefore cannot register a daemon.
+-}
+serveAcceleratorIngress :: AcceleratorHub -> Socket -> IO ()
+serveAcceleratorIngress hub sock = do
+    putStrLn "web serve: daemon ingress listener acquired (ws /api/accelerator/daemon)"
+    runSettingsSocket defaultSettings sock (acceleratorIngressApp hub)
+
+{- | Run the listener applications as one service lifetime. A runtime failure in any of them
+terminates the others and fails the whole, so Kubernetes can never keep a public-ready pod
+whose private accelerator ingress died silently.
+-}
+runLinkedListeners :: [IO ()] -> IO ()
+runLinkedListeners [] = pure ()
+runLinkedListeners listeners =
     mask $ \restore -> do
         finished <- newEmptyMVar
-        publicThread <- forkFinally (run (portNumber (publicPortValue publicRole)) publicApp) (\outcome -> putMVar finished ("public", outcome))
-        ingressThread <-
-            forkFinally (run (portNumber (acceleratorPortValue acceleratorRole)) ingressApp) (\outcome -> putMVar finished ("accelerator", outcome))
-                `onException` killThread publicThread
-        let stop = killThread publicThread >> killThread ingressThread
-        (label, outcome) <- restore (takeMVar finished) `finally` stop
+        let start index listener threads =
+                (: threads) <$> forkFinally listener (\outcome -> putMVar finished (index :: Int, outcome))
+            startAll [] started = pure started
+            startAll ((index, listener) : rest) started = do
+                threads <- start index listener started `onException` mapM_ killThread started
+                startAll rest threads
+        threads <- startAll (zip [0 ..] listeners) []
+        let stop = mapM_ killThread threads
+        (index, outcome) <- restore (takeMVar finished) `finally` stop
         case outcome of
             Left err -> throwIO err
-            Right () -> ioError (userError (label ++ " web listener stopped unexpectedly"))
+            Right () -> ioError (userError ("web listener " ++ show index ++ " stopped unexpectedly"))

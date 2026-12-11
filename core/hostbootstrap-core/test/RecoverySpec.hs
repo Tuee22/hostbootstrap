@@ -93,11 +93,11 @@ import HostBootstrap.Step (
     projectStepId,
     reverseAdapterAt,
  )
-import ResourceRecordSpec (recordFixtureRecoveredResourceReleased, allFrames, replaceFrame, replaceSnapshotField, withAlteredRecoveryFixture, withAlteredSnapshot, withRecoveryDestroyRootFixtureFor, withRecoveryFixture, withRecoveryFixtureFor, withRecoveryRootFixtureFor, withReleasedRecoveryFixture, withReleasedRecoveryFixtureFor, wrongRecoveryMembership)
+import ResourceRecordSpec (allFrames, recordFixtureRecoveredResourceReleased, replaceFrame, replaceSnapshotField, withAlteredRecoveryFixture, withAlteredSnapshot, withRecoveryDestroyRootFixtureFor, withRecoveryFixture, withRecoveryFixtureFor, withRecoveryRootFixtureFor, withReleasedRecoveryFixture, withReleasedRecoveryFixtureFor, wrongRecoveryMembership)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
-import TestRootedSession (RecoveredForestDriveKernel (RecoveredForestDriveKernel))
 import qualified TestLifecyclePlan
+import TestRootedSession (RecoveredForestDriveKernel (RecoveredForestDriveKernel))
 import Unsafe.Coerce (unsafeCoerce)
 
 tests :: TestTree
@@ -125,17 +125,21 @@ tests =
             let frame = StepFrame "empty" "Empty child"
                 draft = declaresEmptyChildFrame frame $ descendsVia localContext $ deployVMStep "provider" hostFrame (const (pure StepChanged))
             plan <- expectRight (mkStepPlan [draft])
-            result <- withAlteredSnapshot plan Just $ \_ canonical _ -> pure $ Right $
-                (TestLifecyclePlan.canonicalPlanRecoveryFramesKernel canonical, TestLifecyclePlan.canonicalPlanRecoveryEdgesKernel canonical)
+            result <- withAlteredSnapshot plan Just $ \_ canonical _ ->
+                pure $
+                    Right $
+                        (TestLifecyclePlan.canonicalPlanRecoveryFramesKernel canonical, TestLifecyclePlan.canonicalPlanRecoveryEdgesKernel canonical)
             (frames, edges) <- expectRight result
             fmap (filter (\(name, _, _, _) -> name == "empty")) frames @?= Right [("empty", [], "preserve", 0)]
             edges @?= Right [("host", "empty")]
         , testCase "a retained container route requires exact placement and strips config delivery" $ do
             let container = ContainerLift "fixture/image" DirectHostContainer [] [] True (Just (ConfigDelivery "/project/config.dhall" "secret config"))
-                plan = either (error . show) id $ mkStepPlan
-                    [ descendsVia (inContainer container emptyVMStack) (buildImageStep "image" hostFrame (const (pure StepChanged)))
-                    , deployKindStep "cluster" ctrFrame (const (pure StepChanged))
-                    ]
+                plan =
+                    either (error . show) id $
+                        mkStepPlan
+                            [ descendsVia (inContainer container emptyVMStack) (buildImageStep "image" hostFrame (const (pure StepChanged)))
+                            , deployKindStep "cluster" ctrFrame (const (pure StepChanged))
+                            ]
             result <- withAlteredSnapshot plan Just (\_ canonical _ -> pure (Right (TestLifecyclePlan.canonicalPlanRecoveryLiftRoutesKernel canonical)))
             [(parent, child, routeWire)] <- expectRight =<< expectRight result
             (parent, child) @?= ("host", "ctr")
@@ -211,8 +215,8 @@ tests =
                                 Left failure -> assertFailure (show failure)
                                 Right (wire, bindingBytes) -> do
                                     let field bytes = word64Bytes (ByteString.length bytes) <> bytes
-                                    wire @?=
-                                        ByteString.concat
+                                    wire
+                                        @?= ByteString.concat
                                             ( map
                                                 field
                                                 [ "hostbootstrap/recovered-frame-adapter"
@@ -237,9 +241,14 @@ tests =
         , testCase "a Destroy broker signs the recovered adapter and rejects signed-coordinate substitutions" $
             withRecoveredDestroyBinding $ \_ plan broker wire binding -> do
                 grant <-
-                    signRecoveryWireKernel HandoffInternal.recoverySigningKernel broker
-                        (pure (Right wire :: Either Text.Text ByteString.ByteString)) binding wire
-                        >>= expectRight >>= expectRight
+                    signRecoveryWireKernel
+                        HandoffInternal.recoverySigningKernel
+                        broker
+                        (pure (Right wire :: Either Text.Text ByteString.ByteString))
+                        binding
+                        wire
+                        >>= expectRight
+                        >>= expectRight
                 let key = rootBrokerVerificationKey broker
                     signature = recoveryWireGrantSignature grant
                 withVerifiedRecoveryWire key binding wire grant verifiedRecoveryWireBytes @?= Right wire
@@ -248,7 +257,8 @@ tests =
                     [ (sha256Hex "another plan", "vm", wire)
                     , (plan, "vm", replaceFrame 2 otherSet wire)
                     , (plan, "another-child", replaceFrame 3 "another-child" wire)
-                    ] $ \(candidatePlan, candidateChild, candidateWire) -> do
+                    ]
+                    $ \(candidatePlan, candidateChild, candidateWire) -> do
                         action <- expectRight $ withRecoveryProjectionBindingInput candidatePlan "host" candidateChild $ \input ->
                             mkRecoveryProjectionBinding broker input candidateWire $ \replacement -> do
                                 replayed <- expectRight (recoveryWireGrantFromSignature replacement signature)

@@ -206,8 +206,6 @@ data
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence
     = PreparedColimaWallCall
@@ -223,14 +221,12 @@ data
             ColimaProvider
             capabilityId
             wallSpecId
-            workloadSetId
-            partitionId
             reservationId
             fence
         )
         (PreparedColimaOperation scope planId providerResourceId)
 
-type role PreparedColimaWallCall nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal
+type role PreparedColimaWallCall nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal
 
 {- | The acquisition journal lineage is existential only in the journal's
 generative operation/call/attempt/version identities.  Its plan and provider
@@ -266,8 +262,6 @@ prepareColimaWallCall ::
         ColimaProvider
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     PreparedGate ->
@@ -284,8 +278,6 @@ prepareColimaWallCall ::
                 budgetId
                 capabilityId
                 wallSpecId
-                workloadSetId
-                partitionId
                 reservationId
                 fence
             )
@@ -322,8 +314,6 @@ prepareColimaWallCallWithGate ::
         ColimaProvider
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     (Word64 -> (Text.Text, Text.Text, Text.Text) -> IO (Either ReconcileError PreparedGate)) ->
@@ -340,8 +330,6 @@ prepareColimaWallCallWithGate ::
                 budgetId
                 capabilityId
                 wallSpecId
-                workloadSetId
-                partitionId
                 reservationId
                 fence
             )
@@ -434,7 +422,7 @@ colimaAcquireCallDigest ::
     String ->
     String ->
     FilePath ->
-    PreparedProviderWallCall scope planId budgetId ColimaProvider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedProviderWallCall scope planId budgetId ColimaProvider capabilityId wallSpecId reservationId fence ->
     Text.Text
 colimaAcquireCallDigest profileName namespaceKey owner recordPath prepared =
     ColimaIdentity.colimaAcquireCallDigest
@@ -512,8 +500,6 @@ preparedColimaProfileName ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     String
@@ -530,8 +516,6 @@ preparedColimaNamespaceKey ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     String
@@ -548,8 +532,6 @@ preparedColimaWallArgs ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     [String]
@@ -580,8 +562,6 @@ expectedWall ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     Either ReconcileError ExpectedColimaWall
@@ -628,8 +608,6 @@ runPreparedColimaWallCall ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     IO ColimaWallObservation
@@ -723,7 +701,7 @@ data ColimaOwnershipBackend = ColimaOwnershipBackend
     }
 
 discoverDirectColimaBackend ::
-    PreparedColimaWallCall scope specDigest planId configId providerResourceId providerFrame budgetId capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedColimaWallCall scope specDigest planId configId providerResourceId providerFrame budgetId capabilityId wallSpecId reservationId fence ->
     IO (Either ReconcileError ColimaOwnershipBackend)
 discoverDirectColimaBackend call = do
     discoverDirectColimaBackendAt
@@ -904,8 +882,6 @@ preparedColimaStateRoot ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     FilePath
@@ -922,8 +898,6 @@ preparedColimaRecordPath ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     FilePath
@@ -940,8 +914,6 @@ preparedColimaOwner ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     String
@@ -989,7 +961,7 @@ acquireObservation backend owner invocationDigest stateRoot recordPath expected 
                 }
 
 preparedColimaInvocation ::
-    PreparedColimaWallCall scope specDigest planId configId providerResourceId providerFrame budgetId capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedColimaWallCall scope specDigest planId configId providerResourceId providerFrame budgetId capabilityId wallSpecId reservationId fence ->
     String
 preparedColimaInvocation (PreparedColimaWallCall _ _ _ _ _ _ (PreparedColimaOperation digest _)) = digest
 
@@ -1031,8 +1003,6 @@ settleColimaWallCall ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     ColimaWallObservation ->
@@ -1127,8 +1097,6 @@ withColimaProviderSettlement ::
         ColimaProvider
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     PreparedProviderStart

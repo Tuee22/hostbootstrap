@@ -24,9 +24,11 @@ module HostBootstrap.Cluster.Budget (
     BudgetCfg (..),
     ValidatedBudget,
     withValidatedBudget,
+    withExecutionValidatedBudget,
     validatedBudgetValue,
     ProviderBudgetCapability,
     withProviderBudgetCapability,
+    withExecutionProviderBudgetCapability,
     ProviderWallSpec,
     EffectiveBudget,
     admitProviderBudget,
@@ -37,6 +39,7 @@ module HostBootstrap.Cluster.Budget (
     workloadFrame,
     PlannedWorkloadSet,
     withPlannedWorkloadSet,
+    withExecutionPlannedWorkloadSet,
     plannedWorkloadSetDeclarationKey,
     plannedWorkloadSetDigest,
     VerifiedWorkloadFit,
@@ -51,12 +54,29 @@ module HostBootstrap.Cluster.Budget (
     withBudgetPartition,
     forResourceSlices,
     withResourceSliceFor,
-    withActionResourceSlice,
+    WorkloadShape (..),
+    workloadShape,
+    workloadSetIdentity,
+    workloadShapesFit,
+    budgetPartitionIdentity,
+    chartDeclarationIdentity,
+    WorkloadQuantity (..),
+    ProviderOverhead,
+    providerKeepsBack,
+    providerKeepsNothing,
+    ClusterBudgetShape (..),
+    ClusterBudgetPlan,
+    clusterBudgetPlan,
+    clusterBudgetPlanSlice,
+    clusterBudgetPlanWorkloadKey,
+    clusterBudgetPlanWorkloadDigest,
+    withExecutionClusterBudget,
     resourceSliceName,
     resourceSliceFrame,
     resourceSliceBudget,
     ProviderWallReservation,
     withProviderWallReservation,
+    withStepProviderWallReservation,
     PreparedProviderWallCall,
     prepareProviderWallCall,
     preparePlanOwnedProviderWallCall,
@@ -83,8 +103,9 @@ module HostBootstrap.Cluster.Budget (
 )
 where
 
+import Control.Monad (join)
 import qualified Crypto.Hash as Hash
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -124,6 +145,8 @@ import HostBootstrap.Cluster.Cordon.Foundation (
 import qualified HostBootstrap.Cluster.Cordon.Foundation as Cordon
 import HostBootstrap.Config.Schema (validatedConfigValue)
 import HostBootstrap.Context (ResourceEnvelope)
+import HostBootstrap.Lifecycle.Execution.Internal (StepExecution, stepExecutionBudgetEnvelope)
+import HostBootstrap.Lifecycle.Execution (stepExecutionOperationKey, stepExecutionPlanDigest)
 import HostBootstrap.Lifecycle.Plan (projectPlanValidatedConfigKernel)
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,
@@ -135,6 +158,7 @@ import HostBootstrap.Lifecycle.Prepared (
     preparedGateSession,
  )
 import HostBootstrap.ProjectPlan (
+    ClusterResource,
     DerivedTopology,
     PlannedResource,
     ProjectPlan,
@@ -197,11 +221,31 @@ withValidatedBudget ::
     (forall budgetId. ValidatedBudget scope planId budgetId -> result) ->
     Either BudgetError result
 withValidatedBudget plan consume =
+    validatedFromEnvelope (budgetResourceEnvelope (validatedConfigValue (projectPlanValidatedConfigKernel plan))) consume
+
+{- | The execution-bound counterpart of 'withValidatedBudget'. A step action
+holds a 'StepExecution' and no plan; core projected the retained configuration's
+resource envelope into that execution when it minted it from the exact admitted
+plan, so the budget is the plan's own and carries the execution's indices. A
+configuration family that retains no envelope refuses.
+-}
+withExecutionValidatedBudget ::
+    StepExecution scope planId ->
+    (forall budgetId. ValidatedBudget scope planId budgetId -> result) ->
+    Either BudgetError result
+withExecutionValidatedBudget execution consume =
+    case stepExecutionBudgetEnvelope execution of
+        Nothing -> Left (InvalidBudget "the admitted configuration retains no resource envelope")
+        Just envelope -> validatedFromEnvelope envelope consume
+
+validatedFromEnvelope ::
+    ResourceEnvelope ->
+    (forall budgetId. ValidatedBudget scope planId budgetId -> result) ->
+    Either BudgetError result
+validatedFromEnvelope envelope consume =
     case budgetFromResources envelope of
         Left err -> Left (InvalidQuantity err)
         Right budget -> Right (consume (ValidatedBudget budget))
-  where
-    envelope = budgetResourceEnvelope (validatedConfigValue (projectPlanValidatedConfigKernel plan))
 
 validatedBudgetValue :: ValidatedBudget scope planId budgetId -> ResourceBudget
 validatedBudgetValue (ValidatedBudget budget) = budget
@@ -221,6 +265,19 @@ withProviderBudgetCapability ::
     (forall capabilityId. ProviderBudgetCapability scope planId provider capabilityId -> result) ->
     result
 withProviderBudgetCapability _plan resource key consume =
+    consume (ProviderBudgetCapability resource key)
+
+{- | The provider capability for the executing node's own planned provider
+resource. The execution fixes the plan indices and the resource shares them, so
+a provider of another plan has no route in.
+-}
+withExecutionProviderBudgetCapability ::
+    StepExecution scope planId ->
+    PlannedResource scope planId resourceId ProviderResource frame ->
+    ProviderKey provider ->
+    (forall capabilityId. ProviderBudgetCapability scope planId provider capabilityId -> result) ->
+    result
+withExecutionProviderBudgetCapability _execution resource key consume =
     consume (ProviderBudgetCapability resource key)
 
 data ProviderWallSpec scope planId budgetId provider capabilityId wallSpecId
@@ -394,18 +451,104 @@ mkWorkload ::
     Integer ->
     Integer ->
     Either BudgetError (Workload scope planId)
-mkWorkload resource replicas cores memoryBytes storageBytes
+mkWorkload resource replicas cores memoryBytes storageBytes =
+    checkWorkloadQuantities name frame replicas cores memoryBytes storageBytes
+        >> Right (Workload resource replicas cores memoryBytes storageBytes)
+  where
+    name = Text.unpack (plannedResourceKey resource)
+    frame = Text.unpack (plannedResourceFrame resource)
+
+-- | The one validity rule for a workload's identity and quantities.
+checkWorkloadQuantities :: String -> String -> Natural -> Natural -> Integer -> Integer -> Either BudgetError ()
+checkWorkloadQuantities name frame replicas cores memoryBytes storageBytes
     | null name = Left (InvalidWorkload "workload name must not be empty")
     | null frame = Left (InvalidWorkload (name ++ ": frame must not be empty"))
     | replicas == 0 = Left (InvalidWorkload (name ++ ": replicas must be positive"))
     | cores == 0 = Left (InvalidWorkload (name ++ ": CPU must be positive"))
     | memoryBytes <= 0 = Left (InvalidWorkload (name ++ ": memory must be positive"))
     | storageBytes <= 0 = Left (InvalidWorkload (name ++ ": storage must be positive"))
-    | otherwise =
-        Right (Workload resource replicas cores memoryBytes storageBytes)
+    | otherwise = Right ()
+
+{- | One planned workload as plain, plan-free data: the owning planned resource's
+key and frame and its per-replica quantities. The generative 'Workload' reduces
+to it ('workloadShape') and every digest below is computed from it, so a
+declaration authored before any plan exists and the set derived from the admitted
+plan are one computation.
+-}
+data WorkloadShape = WorkloadShape
+    { shapeName :: Text.Text
+    , shapeFrame :: Text.Text
+    , shapeReplicas :: Natural
+    , shapeCpu :: Natural
+    , shapeMemory :: Integer
+    , shapeStorage :: Integer
+    }
+    deriving (Eq, Show)
+
+workloadShape :: Workload scope planId -> WorkloadShape
+workloadShape workload =
+    WorkloadShape
+        (Text.pack (workloadName workload))
+        (Text.pack (workloadFrame workload))
+        (workloadReplicas workload)
+        (workloadCpuPerReplica workload)
+        (workloadMemoryPerReplica workload)
+        (workloadStoragePerReplica workload)
+
+-- | The declaration key and digest of one workload set, from plain shapes.
+workloadSetIdentity :: [WorkloadShape] -> (Text.Text, Text.Text)
+workloadSetIdentity shapes =
+    ( "workload-set:" <> canonicalDigest ("workload-key" : concatMap identityFields shapes)
+    , canonicalDigest ("workloads" : concatMap shapeFields shapes)
+    )
   where
-    name = Text.unpack (plannedResourceKey resource)
-    frame = Text.unpack (plannedResourceFrame resource)
+    identityFields shape = [shapeName shape, shapeFrame shape]
+    shapeFields shape =
+        [ shapeName shape
+        , shapeFrame shape
+        , Text.pack (show (shapeReplicas shape))
+        , Text.pack (show (shapeCpu shape))
+        , Text.pack (show (shapeMemory shape))
+        , Text.pack (show (shapeStorage shape))
+        ]
+
+-- | Whether the shapes' summed quantities fit one budget, naming the first dimension that does not.
+workloadShapesFit :: ResourceBudget -> [WorkloadShape] -> Either BudgetError ()
+workloadShapesFit budget shapes = do
+    fits "cpu" totalCpu (toInteger (budgetCpu budget))
+    fits "memory" totalMemory (budgetMemoryBytes budget)
+    fits "storage" totalStorage (budgetStorageBytes budget)
+  where
+    totalCpu = sum [toInteger (shapeReplicas shape) * toInteger (shapeCpu shape) | shape <- shapes]
+    totalMemory = sum [toInteger (shapeReplicas shape) * shapeMemory shape | shape <- shapes]
+    totalStorage = sum [toInteger (shapeReplicas shape) * shapeStorage shape | shape <- shapes]
+    fits dimension wanted allowed
+        | wanted <= allowed = Right ()
+        | otherwise = Left (WorkloadOverflow dimension wanted allowed)
+
+{- | The digest of one partition from its overhead and its requested slices
+(planned resource key, frame, budget).
+-}
+budgetPartitionIdentity :: ProviderOverhead -> [(Text.Text, Text.Text, ResourceBudget)] -> Text.Text
+budgetPartitionIdentity overhead requests =
+    canonicalDigest ("partition" : overheadFields overhead <> concatMap requestFields requests)
+  where
+    -- A kept overhead encodes as its three decimal quantities and no overhead as one non-numeric
+    -- field, so the two encodings cannot collide.
+    overheadFields (KeptByProvider budget) = budgetFields budget
+    overheadFields KeptByNoProvider = ["overhead:none"]
+    requestFields (key, frame, budget) = key : frame : budgetFields budget
+
+{- | The key and digest a chart declaration carries for one workload set and one
+partition digest: the digest 'HostBootstrap.Cluster.Workload.Binding' compares.
+-}
+chartDeclarationIdentity :: [WorkloadShape] -> Text.Text -> (Text.Text, Text.Text)
+chartDeclarationIdentity shapes partitionDigest =
+    ( key
+    , canonicalDigest ["workload-partition", digest, partitionDigest]
+    )
+  where
+    (key, digest) = workloadSetIdentity shapes
 
 data PlannedWorkloadSet scope planId workloadSetId
     = PlannedWorkloadSet (NonEmpty (Workload scope planId)) Text.Text Text.Text
@@ -422,9 +565,7 @@ withPlannedWorkloadSet plan workloads consume =
         Nothing -> Left EmptyWorkloadSet
         Just nonEmpty -> do
             mapM_ validateFrame (NonEmpty.toList nonEmpty)
-            let key = "workload-set:" <> canonicalDigest ("workload-key" : concatMap workloadIdentityFields (NonEmpty.toList nonEmpty))
-                digest = canonicalDigest ("workloads" : concatMap workloadFields (NonEmpty.toList nonEmpty))
-            Right (consume (PlannedWorkloadSet nonEmpty key digest))
+            Right (consumeWorkloadSet consume nonEmpty)
   where
     derivedTopology = topology plan
     validateFrame workload
@@ -438,16 +579,30 @@ withPlannedWorkloadSet plan workloads consume =
                         ++ " is not part of the admitted plan topology"
                     )
                 )
-    workloadFields workload =
-        [ Text.pack (workloadName workload)
-        , Text.pack (workloadFrame workload)
-        , Text.pack (show (workloadReplicas workload))
-        , Text.pack (show (workloadCpuPerReplica workload))
-        , Text.pack (show (workloadMemoryPerReplica workload))
-        , Text.pack (show (workloadStoragePerReplica workload))
-        ]
-    workloadIdentityFields workload =
-        [Text.pack (workloadName workload), Text.pack (workloadFrame workload)]
+
+consumeWorkloadSet ::
+    (forall workloadSetId. PlannedWorkloadSet scope planId workloadSetId -> result) ->
+    NonEmpty (Workload scope planId) ->
+    result
+consumeWorkloadSet consume nonEmpty =
+    consume (PlannedWorkloadSet nonEmpty key digest)
+  where
+    (key, digest) = workloadSetIdentity (map workloadShape (NonEmpty.toList nonEmpty))
+
+{- | The execution-bound counterpart of 'withPlannedWorkloadSet'. Every
+'Workload' is built from a planned resource of the execution's own plan
+(nominal indices), so its frame is already one of that plan's frames and no
+topology is needed here.
+-}
+withExecutionPlannedWorkloadSet ::
+    StepExecution scope planId ->
+    [Workload scope planId] ->
+    (forall workloadSetId. PlannedWorkloadSet scope planId workloadSetId -> result) ->
+    Either BudgetError result
+withExecutionPlannedWorkloadSet _execution workloads consume =
+    case NonEmpty.nonEmpty workloads of
+        Nothing -> Left EmptyWorkloadSet
+        Just nonEmpty -> Right (consumeWorkloadSet consume nonEmpty)
 
 plannedWorkloadSetDeclarationKey :: PlannedWorkloadSet scope planId workloadSetId -> Text.Text
 plannedWorkloadSetDeclarationKey (PlannedWorkloadSet _ key _) = key
@@ -466,33 +621,8 @@ verifyPlannedWorkloadFit ::
     Either
         BudgetError
         (VerifiedWorkloadFit scope planId budgetId provider capabilityId wallSpecId workloadSetId)
-verifyPlannedWorkloadFit (EffectiveBudget budget) (PlannedWorkloadSet workloads _ _) = do
-    fits "cpu" totalCpu (toInteger (budgetCpu budget))
-    fits "memory" totalMemory (budgetMemoryBytes budget)
-    fits "storage" totalStorage (budgetStorageBytes budget)
-    pure VerifiedWorkloadFit
-  where
-    totalCpu =
-        sum
-            [ toInteger (workloadReplicas workload)
-                * toInteger (workloadCpuPerReplica workload)
-            | workload <- NonEmpty.toList workloads
-            ]
-    totalMemory =
-        sum
-            [ toInteger (workloadReplicas workload)
-                * workloadMemoryPerReplica workload
-            | workload <- NonEmpty.toList workloads
-            ]
-    totalStorage =
-        sum
-            [ toInteger (workloadReplicas workload)
-                * workloadStoragePerReplica workload
-            | workload <- NonEmpty.toList workloads
-            ]
-    fits dimension wanted allowed
-        | wanted <= allowed = Right ()
-        | otherwise = Left (WorkloadOverflow dimension wanted allowed)
+verifyPlannedWorkloadFit (EffectiveBudget budget) (PlannedWorkloadSet workloads _ _) =
+    workloadShapesFit budget (map workloadShape (NonEmpty.toList workloads)) >> pure VerifiedWorkloadFit
 
 data SliceRequest scope planId where
     SliceRequest ::
@@ -507,7 +637,15 @@ mkSliceRequest ::
     ResourceBudget ->
     ResourceBudget ->
     Either BudgetError (SliceRequest scope planId)
-mkSliceRequest resource budget requiredMinimum
+mkSliceRequest resource budget requiredMinimum =
+    checkSliceBudget name frame budget requiredMinimum >> Right (SliceRequest resource budget)
+  where
+    name = Text.unpack (plannedResourceKey resource)
+    frame = Text.unpack (plannedResourceFrame resource)
+
+-- | The one validity rule for a requested slice against its provider minimum.
+checkSliceBudget :: String -> String -> ResourceBudget -> ResourceBudget -> Either BudgetError ()
+checkSliceBudget name frame budget requiredMinimum
     | null name = Left (InvalidSlice "slice name must not be empty")
     | null frame = Left (InvalidSlice (name ++ ": frame must not be empty"))
     | budgetCpu budget < budgetCpu requiredMinimum =
@@ -516,10 +654,7 @@ mkSliceRequest resource budget requiredMinimum
         Left (InvalidSlice (name ++ ": memory is below the provider minimum"))
     | budgetStorageBytes budget < budgetStorageBytes requiredMinimum =
         Left (InvalidSlice (name ++ ": storage is below the provider minimum"))
-    | otherwise = Right (SliceRequest resource budget)
-  where
-    name = Text.unpack (plannedResourceKey resource)
-    frame = Text.unpack (plannedResourceFrame resource)
+    | otherwise = Right ()
 
 requestedBudget :: SliceRequest scope planId -> ResourceBudget
 requestedBudget (SliceRequest _resource budget) = budget
@@ -555,13 +690,32 @@ withBudgetPartition ::
       result
     ) ->
     Either BudgetError result
-withBudgetPartition (EffectiveBudget effective) VerifiedWorkloadFit overhead requests consume = do
+withBudgetPartition effective fit overhead =
+    withBudgetPartitionKeeping effective fit (KeptByProvider overhead)
+
+{- | The partition kernel over a declared 'ProviderOverhead'. 'withBudgetPartition'
+is this kernel with an overhead that is always a positive 'ResourceBudget'; the
+no-overhead case is reachable only through 'withExecutionClusterBudget', which
+first checks the provider backend admits it.
+-}
+withBudgetPartitionKeeping ::
+    EffectiveBudget scope planId budgetId provider capabilityId wallSpecId ->
+    VerifiedWorkloadFit scope planId budgetId provider capabilityId wallSpecId workloadSetId ->
+    ProviderOverhead ->
+    NonEmpty (SliceRequest scope planId) ->
+    ( forall partitionId.
+      BudgetPartition scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId ->
+      [SomeResourceSlice scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId] ->
+      result
+    ) ->
+    Either BudgetError result
+withBudgetPartitionKeeping (EffectiveBudget effective) VerifiedWorkloadFit overhead requests consume = do
     check "cpu" totalCpu (toInteger (budgetCpu effective))
     check "memory" totalMemory (budgetMemoryBytes effective)
     check "storage" totalStorage (budgetStorageBytes effective)
     pure
         ( consume
-            (BudgetPartition (canonicalDigest ("partition" : budgetFields overhead <> concatMap requestFields (NonEmpty.toList requests))))
+            (BudgetPartition (budgetPartitionIdentity overhead (map requestIdentity (NonEmpty.toList requests))))
             [ SomeResourceSlice
                 ( ResourceSlice
                     resource
@@ -572,14 +726,15 @@ withBudgetPartition (EffectiveBudget effective) VerifiedWorkloadFit overhead req
         )
   where
     budgets = fmap requestedBudget (NonEmpty.toList requests)
-    totalCpu = toInteger (budgetCpu overhead) + sum (fmap (toInteger . budgetCpu) budgets)
-    totalMemory = budgetMemoryBytes overhead + sum (fmap budgetMemoryBytes budgets)
-    totalStorage = budgetStorageBytes overhead + sum (fmap budgetStorageBytes budgets)
+    (keptCpu, keptMemory, keptStorage) = providerOverheadQuantities overhead
+    totalCpu = keptCpu + sum (fmap (toInteger . budgetCpu) budgets)
+    totalMemory = keptMemory + sum (fmap budgetMemoryBytes budgets)
+    totalStorage = keptStorage + sum (fmap budgetStorageBytes budgets)
     check dimension wanted allowed
         | wanted <= allowed = Right ()
         | otherwise = Left (PartitionOverflow dimension wanted allowed)
-    requestFields (SliceRequest resource budget) =
-        plannedResourceKey resource : plannedResourceFrame resource : budgetFields budget
+    requestIdentity (SliceRequest resource budget) =
+        (plannedResourceKey resource, plannedResourceFrame resource, budget)
 
 budgetPartitionDigest :: BudgetPartition scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId -> Text.Text
 budgetPartitionDigest (BudgetPartition digest) = digest
@@ -650,20 +805,171 @@ withResourceSliceFor planned slices consume =
   where
     name = Text.unpack (plannedResourceKey planned)
 
-{- | Attach an already-validated action-local budget to the executing planned
-resource under fresh partition indices. The caller cannot choose any identity
-index; the resource supplies key/frame and the closed 'ResourceBudget' supplies
-the quantities.
+-- | One workload's per-replica quantities, attributed to a cluster resource.
+data WorkloadQuantity = WorkloadQuantity
+    { quantityReplicas :: Natural
+    , quantityCpu :: Natural
+    , quantityMemoryBytes :: Integer
+    , quantityStorageBytes :: Integer
+    }
+    deriving (Eq, Show)
+
+{- | What the provider keeps back from the effective budget before the cluster
+takes its slice. It is either a positive 'ResourceBudget' ('providerKeepsBack';
+a zero quantity is unrepresentable there) or the explicitly declared absence of
+an overhead ('providerKeepsNothing'), which the chain admits only for a provider
+whose backend has no guest operating system of its own (see
+'backendKeepsNoGuestOverhead'). The constructors are private, so an overhead is
+never an unchecked zero and never a flag.
 -}
-withActionResourceSlice ::
-    PlannedResource scope planId resourceId resource frame ->
+data ProviderOverhead
+    = KeptByProvider ResourceBudget
+    | KeptByNoProvider
+    deriving (Eq, Show)
+
+-- | A provider that keeps this positive budget back for its guest.
+providerKeepsBack :: ResourceBudget -> ProviderOverhead
+providerKeepsBack = KeptByProvider
+
+-- | A provider with no guest to keep anything back; refused for any backend that has one.
+providerKeepsNothing :: ProviderOverhead
+providerKeepsNothing = KeptByNoProvider
+
+providerOverheadQuantities :: ProviderOverhead -> (Integer, Integer, Integer)
+providerOverheadQuantities (KeptByProvider budget) =
+    (toInteger (budgetCpu budget), budgetMemoryBytes budget, budgetStorageBytes budget)
+providerOverheadQuantities KeptByNoProvider = (0, 0, 0)
+
+{- | Whether a backend runs the cluster's nodes directly on a host daemon, with
+no VM guest to keep resources back. Every constructor answers for itself, so
+adding a backend is a compile error here.
+-}
+backendKeepsNoGuestOverhead :: ProviderBackend -> Bool
+backendKeepsNoGuestOverhead backend =
+    case backend of
+        ColimaBackend -> False
+        LimaBackend -> False
+        IncusBackend -> False
+        Wsl2Backend -> False
+        DockerNodeBackend -> True
+        BareLinuxBackend -> True
+
+-- | The refusal for an overhead the backend cannot honestly omit.
+admitProviderOverhead :: ProviderBackend -> ProviderOverhead -> Either BudgetError ()
+admitProviderOverhead backend KeptByNoProvider
+    | backendKeepsNoGuestOverhead backend = Right ()
+    | otherwise = Left (InvalidBudget (show backend ++ " runs a guest that keeps an overhead back; a zero overhead is not admitted"))
+admitProviderOverhead _ (KeptByProvider _) = Right ()
+
+{- | What a project declares about the one cluster it deploys: the overhead
+its provider keeps back, the provider minimum its slice must meet, and the
+workloads the cluster hosts. The cluster's own slice is what the admitted
+effective budget leaves after the overhead, so nothing here restates a quantity
+the plan already holds.
+-}
+data ClusterBudgetShape = ClusterBudgetShape
+    { clusterOverhead :: ProviderOverhead
+    , clusterMinimum :: ResourceBudget
+    , clusterWorkloads :: [WorkloadQuantity]
+    }
+    deriving (Eq, Show)
+
+-- | The plan-free result of 'clusterBudgetPlan'.
+data ClusterBudgetPlan = ClusterBudgetPlan ResourceBudget Text.Text Text.Text
+    deriving (Eq, Show)
+
+-- | The cluster's share of the effective budget.
+clusterBudgetPlanSlice :: ClusterBudgetPlan -> ResourceBudget
+clusterBudgetPlanSlice (ClusterBudgetPlan slice _ _) = slice
+
+-- | The workload-set key a chart declaration for this cluster must carry.
+clusterBudgetPlanWorkloadKey :: ClusterBudgetPlan -> Text.Text
+clusterBudgetPlanWorkloadKey (ClusterBudgetPlan _ key _) = key
+
+-- | The workload-partition digest a chart declaration for this cluster must carry.
+clusterBudgetPlanWorkloadDigest :: ClusterBudgetPlan -> Text.Text
+clusterBudgetPlanWorkloadDigest (ClusterBudgetPlan _ _ digest) = digest
+
+{- | The pure derivation of one cluster's partition: validate the workloads,
+verify they fit the effective budget, take the slice the overhead leaves, and
+check it against the provider minimum. The cluster is named by its planned
+resource's key and frame as plain text, so a declaration authored before a plan
+exists and 'withExecutionClusterBudget' (which runs this same function) agree by
+construction.
+-}
+clusterBudgetPlan ::
     ResourceBudget ->
-    ( forall budgetId provider capabilityId wallSpecId workloadSetId partitionId.
-      ResourceSlice scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId frame resourceId ->
+    ClusterBudgetShape ->
+    Text.Text ->
+    Text.Text ->
+    Either BudgetError ClusterBudgetPlan
+clusterBudgetPlan effective shape clusterKey clusterFrame = do
+    shapes <- traverse toShape (clusterWorkloads shape)
+    case shapes of
+        [] -> Left EmptyWorkloadSet
+        _ -> workloadShapesFit effective shapes
+    let overhead = clusterOverhead shape
+        (keptCpu, keptMemory, keptStorage) = providerOverheadQuantities overhead
+    cpu <- remainder "cpu" (toInteger (budgetCpu effective)) keptCpu
+    memory <- remainder "memory" (budgetMemoryBytes effective) keptMemory
+    storage <- remainder "storage" (budgetStorageBytes effective) keptStorage
+    slice <- either (Left . InvalidQuantity) Right (Cordon.mkResourceBudget (fromInteger cpu) memory storage)
+    checkSliceBudget (Text.unpack clusterKey) (Text.unpack clusterFrame) slice (clusterMinimum shape)
+    let (key, digest) = chartDeclarationIdentity shapes (budgetPartitionIdentity overhead [(clusterKey, clusterFrame, slice)])
+    pure (ClusterBudgetPlan slice key digest)
+  where
+    toShape (WorkloadQuantity replicas cores memoryBytes storageBytes) =
+        checkWorkloadQuantities (Text.unpack clusterKey) (Text.unpack clusterFrame) replicas cores memoryBytes storageBytes
+            >> Right (WorkloadShape clusterKey clusterFrame replicas cores memoryBytes storageBytes)
+    remainder dimension total kept
+        | kept < total = Right (total - kept)
+        | otherwise = Left (PartitionOverflow dimension kept total)
+
+{- | Derive the executing cluster's whole budget chain from its execution: the
+validated budget the execution's admitted plan retained, the provider's
+admission, the verified workload set, the partition, and the cluster's own
+slice. Nothing is chosen by the caller beyond the declared 'ClusterBudgetShape'
+and the two planned resources, whose indices are the execution's. A workload
+set that does not fit, or a slice that is missing or duplicated, refuses before
+the continuation runs.
+-}
+withExecutionClusterBudget ::
+    StepExecution scope planId ->
+    PlannedResource scope planId providerId ProviderResource providerFrame ->
+    ProviderKey provider ->
+    PlannedResource scope planId clusterId ClusterResource clusterFrame ->
+    ClusterBudgetShape ->
+    ( forall budgetId capabilityId wallSpecId workloadSetId partitionId.
+      PlannedWorkloadSet scope planId workloadSetId ->
+      BudgetPartition scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId ->
+      ResourceSlice scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId clusterFrame clusterId ->
       result
     ) ->
-    result
-withActionResourceSlice planned budget consume = consume (ResourceSlice planned budget)
+    Either BudgetError result
+withExecutionClusterBudget execution providerResource providerKey cluster shape consume = do
+    admitProviderOverhead (providerBackend providerKey) (clusterOverhead shape)
+    join $
+        withExecutionValidatedBudget execution $ \validated ->
+            withExecutionProviderBudgetCapability execution providerResource providerKey $ \capability ->
+                join $
+                    admitProviderBudget validated capability $ \_wall effective -> do
+                        planned <-
+                            clusterBudgetPlan
+                                (effectiveBudgetValue effective)
+                                shape
+                                (plannedResourceKey cluster)
+                                (plannedResourceFrame cluster)
+                        workloads <-
+                            traverse
+                                (\(WorkloadQuantity replicas cores memoryBytes storageBytes) -> mkWorkload cluster replicas cores memoryBytes storageBytes)
+                                (clusterWorkloads shape)
+                        request <- mkSliceRequest cluster (clusterBudgetPlanSlice planned) (clusterMinimum shape)
+                        join $
+                            withExecutionPlannedWorkloadSet execution workloads $ \workloadSet -> do
+                                fit <- verifyPlannedWorkloadFit effective workloadSet
+                                join $
+                                    withBudgetPartitionKeeping effective fit (clusterOverhead shape) (request :| []) $ \partition slices ->
+                                        withResourceSliceFor cluster slices (consume workloadSet partition)
 
 resourceSliceName ::
     ResourceSlice scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId frame resourceId ->
@@ -685,19 +991,53 @@ resourceSliceBudget (ResourceSlice _resource budget) = budget
 {- | Mint the pre-call reservation only from the exact plan/provider operation's
 durable prepare gate.  The descriptive budget algebra alone cannot produce
 authority to enter a backend.
+
+The reservation binds a wall call to one plan, provider operation, journal gate,
+and wall spec.  It names no workload partition: a provider node precedes its
+cluster and cannot construct one, and the wall spec already retains the budget.
 -}
 withProviderWallReservation ::
     ProjectPlan scope specDigest planId configId cfg ->
     PlannedResource scope planId providerResourceId ProviderResource providerFrame ->
     ProviderWallSpec scope planId budgetId provider capabilityId wallSpecId ->
-    BudgetPartition scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId ->
     PreparedGate ->
     ( forall reservationId fence.
-      ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+      ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
       result
     ) ->
     Either BudgetError result
-withProviderWallReservation plan providerResource _wall _partition gate consume
+withProviderWallReservation plan =
+    reserveProviderWall (stablePlanSnapshotDigest (renderSnapshot plan))
+
+{- | The same reservation for a running step, from the plan digest its execution
+already carries.  The provider resource must be the executing node's own.
+-}
+withStepProviderWallReservation ::
+    StepExecution scope planId ->
+    PlannedResource scope planId providerResourceId ProviderResource providerFrame ->
+    ProviderWallSpec scope planId budgetId provider capabilityId wallSpecId ->
+    PreparedGate ->
+    ( forall reservationId fence.
+      ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
+      result
+    ) ->
+    Either BudgetError result
+withStepProviderWallReservation execution providerResource wall gate consume
+    | plannedResourceKey providerResource /= stepExecutionOperationKey execution =
+        Left (InvalidWallReservation "the provider resource is not the executing node's own operation")
+    | otherwise = reserveProviderWall (stepExecutionPlanDigest execution) providerResource wall gate consume
+
+reserveProviderWall ::
+    Text.Text ->
+    PlannedResource scope planId providerResourceId ProviderResource providerFrame ->
+    ProviderWallSpec scope planId budgetId provider capabilityId wallSpecId ->
+    PreparedGate ->
+    ( forall reservationId fence.
+      ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
+      result
+    ) ->
+    Either BudgetError result
+reserveProviderWall planDigest providerResource _wall gate consume
     | plannedResourcePlanDigest providerResource /= planDigest =
         invalid "the provider resource does not retain this project's stable plan digest"
     | preparedGatePlan gate /= planDigest =
@@ -725,23 +1065,19 @@ withProviderWallReservation plan providerResource _wall _partition gate consume
                 )
             )
   where
-    snapshot = renderSnapshot plan
-    planDigest = stablePlanSnapshotDigest snapshot
     operationKey = plannedResourceKey providerResource
     invalid = Left . InvalidWallReservation
 
 prepareProviderWallCall ::
     String ->
     ProviderWallSpec scope planId budgetId provider capabilityId wallSpecId ->
-    BudgetPartition scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId ->
-    ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Either
         BudgetError
-        (PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence)
+        (PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence)
 prepareProviderWallCall
     name
     wall@(ProviderWallSpec providerKey _)
-    _partition
     (ProviderWallReservation plan operation session fenceValue attemptValue journalVersion) = do
         args <- providerWallArgs name wall
         pure
@@ -776,11 +1112,11 @@ preparePlanOwnedProviderWallCall ::
     ProviderWallSpec scope planId budgetId provider capabilityId wallSpecId ->
     VerifiedWorkloadFit scope planId budgetId provider capabilityId wallSpecId workloadSetId ->
     BudgetPartition scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId ->
-    ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     String ->
     Either
         BudgetError
-        (PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence)
+        (PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence)
 preparePlanOwnedProviderWallCall
     plan
     providerResource
@@ -789,7 +1125,7 @@ preparePlanOwnedProviderWallCall
     (ProviderBudgetCapability capabilityResource _providerKey)
     wall@(ProviderWallSpec _wallProviderKey wallBudget)
     VerifiedWorkloadFit
-    partition@(BudgetPartition _)
+    (BudgetPartition _)
     reservation@(ProviderWallReservation reservedPlan reservedOperation _session _fenceValue _attempt _journalVersion)
     name = do
         requirePackage
@@ -810,7 +1146,7 @@ preparePlanOwnedProviderWallCall
         requirePackage
             "the provider wall does not retain the exact validated budget"
             (validated == wallBudget)
-        prepareProviderWallCall name wall partition reservation
+        prepareProviderWallCall name wall reservation
       where
         sameTopology left right =
             topologyFrameOrder left == topologyFrameOrder right
@@ -824,7 +1160,7 @@ preparePlanOwnedProviderWallCall
             | otherwise = Left (InvalidProviderPackage detail)
 
 providerWallCallArgs ::
-    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     [String]
 providerWallCallArgs (PreparedProviderWallCall _ args _ _ _ _ _ _) = args
 
@@ -833,7 +1169,7 @@ prepared this call.  It identifies the ownership record namespace but does
 not itself grant mutation or settlement authority.
 -}
 providerWallCallFence ::
-    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Word64
 providerWallCallFence (PreparedProviderWallCall _ _ _ _ _ fenceValue _ _) = fenceValue
 
@@ -873,7 +1209,7 @@ data LiveProviderWall scope planId provider wallSpecId wallEpoch fence where
 type role LiveProviderWall nominal nominal nominal nominal nominal nominal
 
 settleProviderWallCall ::
-    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     ProviderWallSettlementPermit
         scope
         planId
@@ -882,8 +1218,6 @@ settleProviderWallCall ::
         provider
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence
         operationKey
@@ -975,10 +1309,10 @@ prepareStorageWallCall ::
     String ->
     ProviderWallSpec scope planId budgetId provider capabilityId wallSpecId ->
     BudgetPartition scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId ->
-    ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Either
         ReconcileError
-        (PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence)
+        (PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence)
 prepareStorageWallCall
     name
     (ProviderWallSpec providerKey budget)
@@ -1039,10 +1373,10 @@ exactStorageWall ::
     Cordon.StorageCordonMechanism ->
     [String] ->
     Integer ->
-    ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Either
         ReconcileError
-        (PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence)
+        (PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence)
 exactStorageWall mechanism args storageBytes reservation
     | (storageBytes `div` storageGibibyte) * storageGibibyte /= storageBytes =
         Left
@@ -1076,18 +1410,18 @@ storageUnsupportedMessage backend reason =
     "the " <> show backend <> " backend cannot enforce a storage ceiling (" <> show reason <> ")"
 
 storageWallCallArgs ::
-    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     [String]
 storageWallCallArgs (PreparedStorageWallCall _ args _ _) = args
 
 storageWallCallMechanism ::
-    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Cordon.StorageCordonMechanism
 storageWallCallMechanism (PreparedStorageWallCall mechanism _ _ _) = mechanism
 
 -- | The exact declared ceiling in bytes the observation must reproduce.
 storageWallCeilingBytes ::
-    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Integer
 storageWallCeilingBytes (PreparedStorageWallCall _ _ ceiling_ _) = ceiling_
 
@@ -1110,9 +1444,9 @@ silently rounded hard ceiling is exactly the failure this operation exists to
 make impossible (§ O).
 -}
 settleStorageWallCall ::
-    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence ->
-    StorageWallSettlementPermit scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence wallEpoch ->
+    StorageWallSettlementPermit scope planId budgetId provider capabilityId wallSpecId reservationId fence wallEpoch ->
     (AppliedStorageWall scope planId provider wallSpecId wallEpoch fence -> result) ->
     Either ReconcileError result
 settleStorageWallCall prepared authority permit consume =

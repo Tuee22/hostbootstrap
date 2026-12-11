@@ -286,7 +286,7 @@ tests =
                                 (inspectLocalContext (context cfg))
                                 cfg
                                 registry
-                                ( \_ roleCodec request _ _ _ _ -> do
+                                ( \_ roleCodec request _ _ -> do
                                     decoded <-
                                         decodeRoleWire
                                             roleCodec
@@ -664,6 +664,12 @@ tests =
                         (SourceGuard.haskellDefinitionTokens "publishScopedProjectConfigFile" source)
                 assertBool "publisher definition contains BS.writeFile" $
                     not (["BS", ".", "writeFile"] `isInfixOf` tokens)
+        , testCase "a harness config authority names only its own run" $
+            withFixtureHarnessAuthority $ \_project authority -> do
+                let token = V.harnessConfigAuthority authority
+                    run = V.harnessRunName authority
+                V.harnessConfigAuthorityNamesRun token run @?= True
+                V.harnessConfigAuthorityNamesRun token (run <> "-other") @?= False
         , testCase "harness plaintext has no parallel config-run getter" $
             -- DEVELOPMENT_PLAN/rationale.md: "Secret references are scope-indexed".
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
@@ -963,6 +969,7 @@ authenticatedBindingInput payload =
         { requestedSpecDigest = "schema-spec-digest"
         , requestedPayloadKind = NarrowedProjectConfig
         , requestedPlanRevision = "schema-plan-revision"
+        , requestedParentLineage = []
         , requestedParentFrame = "host-orchestrator-0"
         , requestedChildFrame = "vm-project-container-1"
         , requestedChildConfigDigest = childConfigDigest payload

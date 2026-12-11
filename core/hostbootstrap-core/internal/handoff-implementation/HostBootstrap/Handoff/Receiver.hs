@@ -44,6 +44,9 @@ module HostBootstrap.Handoff.Receiver (
     -- * The exchange
     withIsolatedReceivedHandoffEdge,
     withProviderDependencyClientKernel,
+    requireProviderDependencyPackageAdmissionKernel,
+    subtreeDependencyKeysKernel,
+    seedProviderDependencyCarrierKernel,
 
     -- * Failures
     ReceiverError (..),
@@ -136,12 +139,29 @@ import HostBootstrap.Handoff.Protocol (
 import HostBootstrap.Handoff.Receiver.Internal (
     ReceivedEdge,
     ReceivedRecoveryDescent,
+    claimReceivedEdgeClient,
+    closeReceivedEdgeClient,
     mkReceivedEdge,
     mkReceivedRecoveryDescent,
+    newReceivedEdgeClient,
     receivedEdgeChannel,
     receivedEdgeProgressOpen,
     receivedEdgeRequestId,
+    releaseReceivedEdgeClient,
     stopReceivedEdgeAnnouncement,
+ )
+import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
+import HostBootstrap.Lifecycle.Execution.Internal (
+    CarriedOperation (..),
+    ObservationVersion (..),
+    ResourceCarrier,
+    ResourceGeneration (..),
+    mintCarriedPlanBinding,
+    mintTransferredCarriedResource,
+    newStepRuntime,
+    pushCarriedResource,
+    registerStepRuntimeDependencyPackage,
+    replaceStepRuntimeDependencyService,
  )
 import HostBootstrap.Lifecycle.Recovery (decodeRecoveryAdapterWire, isRecoveredFrameBatchWireKernel, isRecoveryAdapterWire, withVerifiedRecoveredFrameWorkKernel)
 
@@ -357,14 +377,18 @@ withProviderDependencyClientKernel ::
     (Maybe [ByteString] -> (ByteString -> Text -> IO (Either ReceiverError (Either Text Word64))) -> IO (Either ReceiverError result)) ->
     IO (Either ReceiverError result)
 withProviderDependencyClientKernel edge use = do
-    case protocolMessage ProviderDependencyPackageTag requestId [ByteString.empty] of
+    claimed <- claimReceivedEdgeClient edge
+    case claimed of
+        Left reason -> pure (Left (ReceiverDeclined reason))
+        Right () -> Exception.finally announcePackage (releaseReceivedEdgeClient edge)
+  where
+    announcePackage = case protocolMessage ProviderDependencyPackageTag requestId [ByteString.empty] of
         Left failure -> pure (Left (ReceiverProtocolFailure failure))
         Right requestMessage -> do
             sent <- sendIfOpen requestMessage
             case sent of
                 Left failure -> pure (Left failure)
                 Right () -> receivePackage
-  where
     channel = receivedEdgeChannel edge
     requestId = receivedEdgeRequestId edge
     sendIfOpen message = do
@@ -440,6 +464,122 @@ withProviderDependencyClientKernel edge use = do
                                             (Left . ReceiverDeclined)
                                             Right
                                             (providerDependencyProbeResponseFromFields packageWire nonce (protocolMessageFields response))
+
+{- | Check one authenticated parent-selected package against the edge it
+arrived on, before the child opens its frame executor. The edge's signed
+lineage lists every frame from the root through the parent with the digest of
+the plan each executes, and must end at the parent frame. The package frame
+must be one of those frames (a package forwarded through several descents
+keeps its producer's frame) and the plan commitment must be exactly that
+frame's own plan digest, which is what the producer stamps; the scope must be
+the edge's authenticated root scope; and the resource must be a dependency key
+of a node placed in the child's frame or a frame below it. The first mismatch
+names its field.
+-}
+requireProviderDependencyPackageAdmissionKernel ::
+    [(Text, Text)] ->
+    Text ->
+    Text ->
+    Text ->
+    [(Text, Text)] ->
+    [(Text, [Text])] ->
+    ByteString ->
+    Either Text ()
+requireProviderDependencyPackageAdmissionKernel lineage scope parentFrame childFrame edges nodes wire = do
+    package <- Dependency.runtimeDependencyPackageFromWire wire
+    refuseUnless
+        (endsAtParent (reverse lineage))
+        "has no authenticated lineage ending at the edge's parent frame"
+    refuseUnless
+        (Dependency.carriedRuntimeDependencyPackageDomain package `elem` ["provider", "provider-share"])
+        "is not a provider or provider-share package"
+    refuseUnless (Dependency.carriedRuntimeDependencyPackageFrame package `elem` map fst lineage) "names a frame outside the authenticated edge's ancestry"
+    refuseUnless
+        ((Dependency.carriedRuntimeDependencyPackageFrame package, Dependency.carriedRuntimeDependencyPackagePlan package) `elem` lineage)
+        "names another plan commitment"
+    refuseUnless (Dependency.carriedRuntimeDependencyPackageScope package == scope) "names another authenticated scope"
+    refuseUnless
+        (Dependency.carriedRuntimeDependencyPackageResource package `elem` subtreeDependencyKeysKernel edges nodes childFrame)
+        "names a resource no admitted local node depends on"
+  where
+    refuseUnless ok detail
+        | ok = Right ()
+        | otherwise = Left ("forward child: the admitted dependency package " <> detail)
+    endsAtParent ((frame, _) : _) = frame == parentFrame
+    endsAtParent [] = False
+
+{- | The dependency keys of every node placed in the named frame or a frame below
+it, given the plan's descent edges and each node's frame with its dependency keys.
+A parent forwards a provider package to a child only when its resource is among
+them, and the child admits one only on the same condition.
+-}
+subtreeDependencyKeysKernel :: [(Text, Text)] -> [(Text, [Text])] -> Text -> [Text]
+subtreeDependencyKeysKernel edges nodes childFrame =
+    [key | (frame, keys) <- nodes, frame `elem` subtree, key <- keys]
+  where
+    subtree = walkDown (length edges) childFrame
+    walkDown fuel frame
+        | fuel < 0 = []
+        | otherwise = frame : concat [walkDown (fuel - 1) child | (parent, child) <- edges, parent == frame]
+
+{- | Seed one admitted package, and only its canonical commitment, into the
+invocation-wide registry. The package transfers ownership evidence without
+the parent frame's settlement, and the hidden client becomes its live service.
+
+The decoded package is carried data: it is rebound under a binding built from
+the edge's signed lineage entry for the package's own frame and the edge's
+authenticated scope, so a package that names another plan or scope is refused
+before it can be registered at the receiving frame's indices.
+-}
+seedProviderDependencyCarrierKernel ::
+    ResourceCarrier scope planId ->
+    ByteString ->
+    [(Text, Text)] ->
+    Text ->
+    (Text -> IO (Either Text (Either Text Word64))) ->
+    IO (Either Text ())
+seedProviderDependencyCarrierKernel carrier packageWire lineage scope client =
+    case Dependency.runtimeDependencyPackageFromWire packageWire >>= rebindAdmitted of
+        Left failure -> pure (Left failure)
+        Right package
+            | Dependency.runtimeDependencyPackageDomain package `notElem` ["provider", "provider-share"] ->
+                pure (Left "forward child: the admitted dependency package is not a provider or provider-share package")
+            | otherwise -> do
+                -- The authenticated package transfers ownership evidence, but
+                -- not the parent frame's settlement.  Version 1 is only the
+                -- descriptive child-side handle version; the package binds the
+                -- exact resource, generation, receipt, and live reprobe.
+                pushCarriedResource
+                    carrier
+                    ( mintTransferredCarriedResource
+                        (Dependency.runtimeDependencyPackageResource package)
+                        (ResourceGeneration (Dependency.runtimeDependencyPackageGeneration package))
+                        (ObservationVersion 1)
+                        (CarriedOperation (Dependency.runtimeDependencyPackageResource package))
+                    )
+                runtime <- newStepRuntime carrier
+                registered <- registerStepRuntimeDependencyPackage runtime package
+                case registered of
+                    Left failure -> pure (Left failure)
+                    Right () -> replaceStepRuntimeDependencyService runtime package $ \requestWire ->
+                        case Dependency.withRuntimeDependencyProbeRequest package requestWire id of
+                            Left failure -> pure (Left failure)
+                            Right nonce -> fmap (encodeOutcome package nonce) (client nonce)
+  where
+    rebindAdmitted carried = do
+        plan <-
+            maybe
+                (Left "forward child: the admitted dependency package names a frame outside the authenticated edge's ancestry")
+                Right
+                (lookup (Dependency.carriedRuntimeDependencyPackageFrame carried) lineage)
+        either
+            (Left . ("forward child: the admitted dependency package is refused: " <>))
+            Right
+            (Dependency.rebindCarriedRuntimeDependencyPackage (mintCarriedPlanBinding carrier plan scope) carried)
+    encodeOutcome package nonce outcome = case outcome of
+        Left failure -> Left failure
+        Right (Left reason) -> Dependency.renderRuntimeDependencyProbeRefusal package nonce reason
+        Right (Right observed) -> Dependency.renderRuntimeDependencyProbeResponse package nonce observed
 
 providerClientRequestLimit :: Int
 providerClientRequestLimit = 64
@@ -713,8 +853,9 @@ classifyVerified authenticated channel requestId active key evidence verified us
             pure
                 ( authenticatedConfigDigest admitted
                 , \sendReport -> do
-                    let edge = mkReceivedEdge authenticated verified channel requestId active
-                    useConfig edge admitted sendReport
+                    client <- newReceivedEdgeClient
+                    let edge = mkReceivedEdge authenticated verified channel requestId active client
+                    useConfig edge admitted (\report -> closeReceivedEdgeClient edge >> sendReport report)
                 )
         RecoveryAdapterWire ->
             case (handoffVerb binding, handoffPhase binding) of
@@ -763,9 +904,7 @@ classifyVerified authenticated channel requestId active key evidence verified us
         rooted <- fromHandoff (withVerifiedRootedPayloadBinding verified rootedBytes id)
         (package, startup, adapter) <-
             fromHandoff
-                ( withVerifiedRecoveryChildPackage verified rooted $ \package childConfig adapter ->
-                    (package, childConfig, adapter)
-                )
+                (withVerifiedRecoveryChildPackage verified rooted (,,))
         if isRecoveredFrameBatchWireKernel adapter
             then
                 if not validBatchScope
@@ -801,6 +940,7 @@ classifyVerified authenticated channel requestId active key evidence verified us
                                             adapter
                                             grant
                                             ( \wire sendReport -> do
+                                                client <- newReceivedEdgeClient
                                                 let edge =
                                                         mkReceivedEdge
                                                             authenticated
@@ -808,6 +948,7 @@ classifyVerified authenticated channel requestId active key evidence verified us
                                                             channel
                                                             requestId
                                                             active
+                                                            client
                                                     descent =
                                                         mkReceivedRecoveryDescent
                                                             edge

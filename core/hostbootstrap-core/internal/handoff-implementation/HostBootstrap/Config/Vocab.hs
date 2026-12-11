@@ -29,6 +29,7 @@ module HostBootstrap.Config.Vocab (
     HarnessAuthority,
     HarnessConfigAuthority,
     harnessConfigAuthority,
+    harnessConfigAuthorityNamesRun,
     harnessRunName,
     TestSecret (..),
     SecretRef,
@@ -57,6 +58,7 @@ import HostBootstrap.Config.Authority.Internal (
     HarnessAuthority,
     HarnessConfigAuthority,
     harnessConfigAuthority,
+    harnessConfigAuthorityNamesRun,
     harnessRunName,
  )
 import HostBootstrap.ProjectScope (Harness, Production)

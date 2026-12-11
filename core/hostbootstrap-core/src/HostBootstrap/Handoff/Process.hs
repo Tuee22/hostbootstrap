@@ -46,9 +46,7 @@ fails. Both rows keep the same protocol, relay, and rooted completion obligation
 -}
 module HostBootstrap.Handoff.Process (
     withForwardLifecycleChildProcess,
-    withProviderDependencyForwardLifecycleChildProcess,
     withCarriedProviderDependencyForwardLifecycleChildProcess,
-    seedProviderDependencyCarrierKernel,
     withCarriedProviderDependencyFromCarrierKernel,
     withPreparedReverseLifecycleChildProcess,
     withReverseLifecycleChildProcess,
@@ -75,9 +73,7 @@ import HostBootstrap.Handoff (
     RecoveryChildPackage,
     handoffErrorMessage,
     providerDependencyPackagesFields,
-    providerDependencyProbeRequestFromFields,
     renderLifecycleAcknowledgement,
-    withProviderDependencyReprobeKernel,
  )
 import HostBootstrap.Handoff.Completion (
     withAcknowledgedBoundReverseLifecycleCompletionKernel,
@@ -96,6 +92,7 @@ import HostBootstrap.Handoff.Relay (
     offerHandoffEdge,
     offerRecoveredFrameBatchKernel,
     offerReverseDescentKernel,
+    providerDependencyCarrierEndpointKernel,
     relayErrorMessage,
     withProviderDependencyReprobeEndpointKernel,
  )
@@ -105,11 +102,7 @@ import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import HostBootstrap.Lifecycle.Execution.Internal (
     ResourceCarrier,
     invokeStepRuntimeDependencyService,
-    mintTransferredCarriedResource,
     newStepRuntime,
-    pushCarriedResource,
-    registerStepRuntimeDependencyPackage,
-    replaceStepRuntimeDependencyService,
     stepRuntimeDependencyPackages,
  )
 import HostBootstrap.Registry (registryDockerForwardEnvironment, writeRegistryHandoffAuth)
@@ -147,51 +140,6 @@ withForwardLifecycleChildProcess config link route request input payload =
             withAcknowledgedForwardLifecycleCompletionKernel offer report persist $
                 \_ -> pure (Right ())
 
-{- | Install one lexical provider reprobe service inside the same Process
-exchange that owns the child. Closing the exchange closes both endpoint and
-kernel; the child receives no probe, handle, or reusable authority.
--}
-withProviderDependencyForwardLifecycleChildProcess ::
-    HostConfig ->
-    BrokerLink scope brokerGeneration ->
-    LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
-    Word64 ->
-    HandoffBindingInput ->
-    ByteString ->
-    ByteString ->
-    Text ->
-    Text ->
-    Text ->
-    Text ->
-    Text ->
-    Word64 ->
-    Text ->
-    Text ->
-    Text ->
-    Word64 ->
-    IO (Either Text Word64) ->
-    IO (Either Text ())
-withProviderDependencyForwardLifecycleChildProcess config link route request input payload packageWire plan scope resource frame origin generation journal receipt providerRoute now probe =
-    withProviderDependencyReprobeKernel
-        packageWire
-        plan
-        scope
-        resource
-        frame
-        origin
-        generation
-        journal
-        receipt
-        providerRoute
-        now
-        probe
-        $ \endpoint ->
-            case Dependency.runtimeDependencyPackageFromWire packageWire >>= Dependency.runtimeDependencyPackageBundleWire . pure of
-                Left failure -> pure (Left failure)
-                Right bundleWire ->
-                    withProviderDependencyReprobeEndpointKernel link bundleWire endpoint $ \installed ->
-                        withForwardLifecycleChildProcess config installed route request input payload
-
 {- | Carry an already registered invocation-local provider package and its
 fixed live service into one authenticated child exchange. The endpoint checks
 the canonical package/request join before invoking the retained service.
@@ -206,64 +154,14 @@ withCarriedProviderDependencyForwardLifecycleChildProcess ::
     [(ByteString, ByteString -> IO (Either Text ByteString))] ->
     IO (Either Text ())
 withCarriedProviderDependencyForwardLifecycleChildProcess config link route request input payload dependencies =
-    case traverse (Dependency.runtimeDependencyPackageFromWire . fst) dependencies >>= Dependency.runtimeDependencyPackageBundleWire of
+    case traverse (Dependency.runtimeDependencyPackageFromWire . fst) dependencies >>= Dependency.carriedRuntimeDependencyPackageBundleWire of
         Left failure -> pure (Left failure)
         Right bundleWire -> case providerDependencyPackagesFields bundleWire of
             Left failure -> pure (Left failure)
-            Right _ ->
+            Right _ -> do
+                endpoint <- providerDependencyCarrierEndpointKernel dependencies
                 withProviderDependencyReprobeEndpointKernel link bundleWire endpoint $ \installed ->
                     withForwardLifecycleChildProcess config installed route request input payload
-  where
-    endpoint fields = case candidates of
-        [] -> pure (Left "provider dependency request names no admitted package")
-        [(_, service)] -> case fields of
-            [requestWire] -> fmap (fmap pure) (service requestWire)
-            _ -> pure (Left "provider dependency request fields changed after validation")
-        _ -> pure (Left "provider dependency request ambiguously names multiple packages")
-      where
-        candidates =
-            [ dependency
-            | dependency@(packageWire, _) <- dependencies
-            , Right _ <- [providerDependencyProbeRequestFromFields packageWire fields]
-            ]
-
-seedProviderDependencyCarrierKernel ::
-    ResourceCarrier scope planId ->
-    ByteString ->
-    (Text -> IO (Either Text (Either Text Word64))) ->
-    IO (Either Text ())
-seedProviderDependencyCarrierKernel carrier packageWire client =
-    case Dependency.runtimeDependencyPackageFromWire packageWire of
-        Left failure -> pure (Left failure)
-        Right package
-            | Dependency.runtimeDependencyPackageDomain package `notElem` ["provider", "provider-share"] ->
-                pure (Left "forward child: the admitted dependency package is not a provider or provider-share package")
-            | otherwise -> do
-                -- The authenticated package transfers ownership evidence, but
-                -- not the parent frame's settlement.  Version 1 is only the
-                -- descriptive child-side handle version; the package binds the
-                -- exact resource, generation, receipt, and live reprobe.
-                pushCarriedResource
-                    carrier
-                    ( mintTransferredCarriedResource
-                        (Dependency.runtimeDependencyPackageResource package)
-                        (Dependency.runtimeDependencyPackageGeneration package)
-                        1
-                        (Dependency.runtimeDependencyPackageResource package)
-                    )
-                runtime <- newStepRuntime carrier
-                registered <- registerStepRuntimeDependencyPackage runtime package
-                case registered of
-                    Left failure -> pure (Left failure)
-                    Right () -> replaceStepRuntimeDependencyService runtime package $ \requestWire ->
-                        case Dependency.withRuntimeDependencyProbeRequest package requestWire id of
-                            Left failure -> pure (Left failure)
-                            Right nonce -> fmap (encodeOutcome package nonce) (client nonce)
-  where
-    encodeOutcome package nonce outcome = case outcome of
-        Left failure -> Left failure
-        Right (Left reason) -> Dependency.renderRuntimeDependencyProbeRefusal package nonce reason
-        Right (Right observed) -> Right (Dependency.renderRuntimeDependencyProbeResponse package nonce observed)
 
 withCarriedProviderDependencyFromCarrierKernel ::
     HostConfig ->
@@ -273,11 +171,19 @@ withCarriedProviderDependencyFromCarrierKernel ::
     HandoffBindingInput ->
     ByteString ->
     ResourceCarrier scope planId ->
+    [Text] ->
     IO (Either Text ())
-withCarriedProviderDependencyFromCarrierKernel config link route request input payload carrier = do
+withCarriedProviderDependencyFromCarrierKernel config link route request input payload carrier forwardable = do
     runtime <- newStepRuntime carrier
     packages <- stepRuntimeDependencyPackages runtime
-    case filter ((`elem` ["provider", "provider-share"]) . Dependency.runtimeDependencyPackageDomain) packages of
+    -- Only a package some node under the child depends on is forwarded; the child
+    -- admits no other, so forwarding the rest would refuse a genuine descent.
+    case filter
+        ( \package ->
+            Dependency.runtimeDependencyPackageDomain package `elem` ["provider", "provider-share"]
+                && Dependency.runtimeDependencyPackageResource package `elem` forwardable
+        )
+        packages of
         [] -> withForwardLifecycleChildProcess config link route request input payload
         dependencies ->
             withCarriedProviderDependencyForwardLifecycleChildProcess
@@ -332,9 +238,13 @@ withPreparedReverseLifecycleChildProcess config link request targetBinary descen
 
 -- | Complete only the report already published by the recovered frame service.
 withRecoveredFrameBatchChildProcessKernel ::
-    HostConfig -> BrokerLink scope brokerGeneration ->
+    HostConfig ->
+    BrokerLink scope brokerGeneration ->
     LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
-    Word64 -> HandoffBindingInput -> RecoveryChildPackage -> IO (Maybe ByteString) ->
+    Word64 ->
+    HandoffBindingInput ->
+    RecoveryChildPackage ->
+    IO (Maybe ByteString) ->
     IO (Either Text ())
 withRecoveredFrameBatchChildProcessKernel config link route request input package readConfirmedReport =
     withLifecycleChild config route $ \channel ->

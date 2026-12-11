@@ -16,7 +16,6 @@ module HostBootstrapDemo.Accelerator.Protocol (
 )
 where
 
-import Control.Applicative (Alternative (..))
 import Control.Monad (replicateM)
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import qualified Data.ByteString as BS
@@ -149,22 +148,28 @@ instance Monad Parser where
             (value, rest) <- runParser parser bytes
             runParser (f value) rest
 
-instance Alternative Parser where
-    empty = Parser (const (Left "empty parser"))
-    parserA <|> parserB =
-        Parser $ \bytes ->
-            case runParser parserA bytes of
-                Right value -> Right value
-                Left _ -> runParser parserB bytes
-
 parseMap :: Parser [(Text, CborValue)]
 parseMap = do
     len <- parseLength 5
     replicateM (fromIntegral len) ((,) <$> parseText <*> parseValue)
 
+{- | Dispatch on the next byte's major type, so a malformed value reports its own error rather than the last
+alternative's: major type 3 is text, @0xfb@ is a double, and any other byte is refused by value.
+-}
 parseValue :: Parser CborValue
-parseValue =
-    (TextValue <$> parseText) <|> (DoubleValue <$> parseDouble)
+parseValue = do
+    next <- peekByte
+    if next `shiftR` 5 == 3
+        then TextValue <$> parseText
+        else
+            if next == 0xfb
+                then DoubleValue <$> parseDouble
+                else failParser ("unsupported accelerator CBOR value byte 0x" <> hexByte next)
+
+hexByte :: Word8 -> Text
+hexByte byte = T.pack [hexDigit (byte `shiftR` 4), hexDigit (byte .&. 0x0f)]
+  where
+    hexDigit digit = "0123456789abcdef" !! fromIntegral digit
 
 parseText :: Parser Text
 parseText = do
@@ -246,6 +251,13 @@ takeByte =
             Nothing -> Left "unexpected end of accelerator CBOR message"
             Just (byte, rest) -> Right (byte, rest)
 
+peekByte :: Parser Word8
+peekByte =
+    Parser $ \bytes ->
+        case BS.uncons bytes of
+            Nothing -> Left "unexpected end of accelerator CBOR message"
+            Just (byte, _) -> Right (byte, bytes)
+
 takeBytes :: Int -> Parser BS.ByteString
 takeBytes count =
     Parser $ \bytes ->
@@ -259,6 +271,7 @@ failParser message = Parser (const (Left message))
 
 messageFromFields :: [(Text, CborValue)] -> Either Text AcceleratorMessage
 messageFromFields fields = do
+    requireDistinctKeys fields
     tag <- requireText "type" fields
     case tag of
         "request" ->
@@ -285,6 +298,13 @@ messageFromFields fields = do
                         <*> requireText "artifactHash" fields
                     )
         other -> Left ("unknown accelerator message type: " <> other)
+
+-- | A map that names one key twice is ambiguous, so it is refused rather than resolved by first match.
+requireDistinctKeys :: [(Text, CborValue)] -> Either Text ()
+requireDistinctKeys fields =
+    case [key | (index, (key, _)) <- zip [0 :: Int ..] fields, key `elem` map fst (take index fields)] of
+        [] -> Right ()
+        duplicate : _ -> Left ("duplicate accelerator CBOR field: " <> duplicate)
 
 requireText :: Text -> [(Text, CborValue)] -> Either Text Text
 requireText key fields =

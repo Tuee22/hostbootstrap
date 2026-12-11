@@ -4,28 +4,31 @@ module WebServerSpec (tests) where
 
 import Control.Concurrent (MVar, ThreadId, forkFinally, forkIO, getNumCapabilities, killThread, newEmptyMVar, putMVar, rtsSupportsBoundThreads, takeMVar, threadDelay)
 import Control.Exception (SomeException, bracket, finally, fromException, try)
-import System.IO.Error (isAlreadyInUseError)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.ByteString.Lazy.Char8 as LBS8
-import Data.List (isInfixOf)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (isInfixOf)
+import qualified Data.Text as T
+import HostBootstrap.Network (Port, mkPort)
 import HostBootstrapDemo.Accelerator (AcceleratorBackend (LinuxCpuBackend), workerSpec)
-import HostBootstrapDemo.Accelerator.Daemon (DaemonClientConfig (DaemonClientConfig), WebSocketEndpoint (WebSocketEndpoint), DaemonEvent (DaemonConnected, DaemonDisconnected), DaemonTransport (onDaemonEvent), runDaemonClientLoop, webSocketDaemonTransportWithShutdown, workerSupervisor)
+import HostBootstrapDemo.Accelerator.Daemon (DaemonClientConfig (DaemonClientConfig), DaemonEvent (DaemonConnected, DaemonDisconnected), DaemonTransport (onDaemonEvent), parseWebSocketEndpoint, runDaemonClientLoop, webSocketDaemonTransportWithShutdown, workerSupervisor)
 import HostBootstrapDemo.Accelerator.Protocol (AcceleratorMessage (..), decodeAcceleratorMessage, encodeAcceleratorMessage)
 import HostBootstrapDemo.Web.Api (AcceleratorAddFailure (AcceleratorAddFailure), AcceleratorAddResult (AcceleratorAddResult), addRequestId, mkAcceleratorAddRequest)
-import HostBootstrap.Network (Port, mkPort)
-import HostBootstrapDemo.Config (AcceleratorPort (..), PublicPort (..))
-import HostBootstrapDemo.Web.Server (parseAcceleratorAddRequest, acceleratorDaemonConnected, acceleratorDispatch, acceleratorIngressApp, app, appAtDurableRoot, newAcceleratorHub, runLinkedListeners)
+import HostBootstrapDemo.Web.Server (AcceleratorHub, acceleratorDaemonConnected, acceleratorDispatch, acceleratorIngressApp, appAtDurableRoot, appAtMarkerPath, bindListenerSocket, newAcceleratorHub, parseAcceleratorAddRequest, runLinkedListeners, serveWebWithConfig)
 import Network.HTTP.Types (Method, methodGet, methodPost, methodPut, status200, status404, status405, status503)
+import Network.Socket (SockAddr (SockAddrInet), Socket, close, getSocketName)
+import qualified Network.Socket as NS
+import Network.Socket.ByteString (recv, sendAll)
 import Network.Wai (Application, Response, defaultRequest, pathInfo, queryString, requestMethod, responseStatus, responseToStream)
-import Network.Wai.Handler.Warp (testWithApplication)
+import Network.Wai.Handler.Warp (openFreePort, testWithApplication)
 import Network.Wai.Internal (ResponseReceived (ResponseReceived))
 import qualified Network.WebSockets as WS
-import System.Directory (createDirectory, getTemporaryDirectory, removeFile, removePathForcibly)
+import System.Directory (createDirectory, doesDirectoryExist, getTemporaryDirectory, listDirectory, removeFile, removePathForcibly)
 import System.FilePath ((</>))
 import System.IO (hClose, openTempFile)
+import System.IO.Error (isAlreadyInUseError)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -60,6 +63,23 @@ tests =
                 fetched <- requestDurableMarker durableApp methodGet
                 responseStatus fetched @?= status200
                 responseBody fetched >>= (@?= LBS.fromStrict expected)
+        , testCase "the marker route reads and writes only the one marker file it is given" $
+            withTemporaryDirectory $ \root -> do
+                hub <- newAcceleratorHub
+                let markerFile = root </> "granted-marker"
+                    durableApp = appAtMarkerPath markerFile "test" hub
+                posted <- requestDurableMarker durableApp methodPost
+                responseStatus posted @?= status200
+                BS.readFile markerFile >>= (@?= "hostbootstrap-destroy-up-v1")
+                listDirectory root >>= (@?= ["granted-marker"])
+                -- A directory the engine never created is the engine's refusal to surface, not a directory this module makes.
+                absent <- try (requestDurableMarker (appAtMarkerPath (root </> "absent" </> "marker") "test" hub) methodPost) :: IO (Either SomeException Response)
+                assertBool "the marker route created a directory of its own" (either (const True) (const False) absent)
+                doesDirectoryExist (root </> "absent") >>= assertBool "the marker route created a directory of its own" . not
+        , testCase "the web server owns no durable location and creates no directory" $ do
+            serverSource <- readFile "src/HostBootstrapDemo/Web/Server.hs"
+            assertBool "the web server names the in-node durable literal" (not ("/var/lib/hostbootstrap-demo-data" `isInfixOf` serverSource))
+            assertBool "the web server creates or checks a directory" (not (any (`isInfixOf` serverSource) ["createDirectoryIfMissing", "doesDirectoryExist"]))
         , testCase "durable marker returns 404 before write and rejects unsupported methods" $
             withTemporaryDirectory $ \root -> do
                 hub <- newAcceleratorHub
@@ -202,11 +222,13 @@ tests =
                 shutdown <- newIORef False
                 events <- newIORef []
                 done <- newEmptyMVar
-                let endpoint = WebSocketEndpoint "127.0.0.1" port "/api/accelerator/daemon"
-                    spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
+                endpoint <-
+                    either (assertFailure . T.unpack) pure $
+                        parseWebSocketEndpoint ("ws://127.0.0.1:" ++ show port ++ "/api/accelerator/daemon")
+                let spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
                     supervisor = workerSupervisor spec (const (pure (Right 0)))
                     base = webSocketDaemonTransportWithShutdown endpoint (readIORef shutdown)
-                    transport = base {onDaemonEvent = \event -> modifyIORef' events (event :) >> onDaemonEvent base event}
+                    transport = base{onDaemonEvent = \event -> modifyIORef' events (event :) >> onDaemonEvent base event}
                 clientThread <-
                     forkFinally
                         -- The reconnect delay is longer than the idle window, so a connection dropped
@@ -231,26 +253,48 @@ tests =
                         assertBool "server cleared the gracefully closed daemon peer" disconnected
                     )
                     `finally` killThread clientThread
-        , testCase "a private-listener bind failure terminates the linked service" $ do
+        , testCase "the public application serves on the socket it is handed and binds no port of its own" $ do
             hub <- newAcceleratorHub
-            testWithApplication (pure (app "occupied" hub)) $ \occupiedPort -> do
-                -- A port that was just free and is released again, so nothing listens on it afterwards.
-                publicPort <- testWithApplication (pure (app "probe" hub)) pure
-                outcome <-
-                    timeout
-                        5000000
-                        ( try (runLinkedListeners (rolePort PublicPort publicPort) (app "public" hub) (rolePort AcceleratorPort occupiedPort) (acceleratorIngressApp hub)) ::
-                            IO (Either SomeException ())
-                        )
-                case outcome of
-                    Nothing -> assertFailure "linked listeners did not fail after the private bind failed"
-                    Just (Right ()) -> assertFailure "linked listeners returned success after the private bind failed"
-                    Just (Left failure) ->
-                        assertBool
-                            ("the linked service failed for a reason other than the occupied private port: " ++ show failure)
-                            (maybe False isAlreadyInUseError (fromException failure))
-                afterwards <- try (WS.runClient "127.0.0.1" publicPort "/" (const (pure ()))) :: IO (Either SomeException ())
-                assertBool "the public listener still accepted a connection after the linked service failed" (either (const True) (const False) afterwards)
+            (port, sock) <- openFreePort
+            served <- newEmptyMVar
+            thread <- forkFinally (serveWebWithConfig "marker" "test" hub sock) (putMVar served)
+            ( do
+                    reply <- httpGetOnce port "/"
+                    assertBool ("the handed socket answered 200 for /, saw " ++ show (BS.take 40 reply)) ("200 OK" `BS.isInfixOf` BS.take 20 reply)
+                    -- The socket is the application's only listener: the port stayed the one handed over.
+                    name <- getSocketName sock
+                    assertBool "the served socket is still the handed socket" (case name of SockAddrInet bound _ -> fromIntegral bound == port; _ -> False)
+                )
+                `finally` (killThread thread >> close sock)
+        , testCase "a listener socket binds the given port and refuses one that is occupied" $ do
+            (port, held) <- openFreePort
+            occupied <- try (bindListenerSocket (rolePort id port)) :: IO (Either SomeException Socket)
+            case occupied of
+                Left failure -> assertBool ("the bind refused for a reason other than the port being in use: " ++ show failure) (maybe False isAlreadyInUseError (fromException failure))
+                Right extra -> close extra >> assertFailure "a second listener bound an occupied port"
+            close held
+            reopened <- bindListenerSocket (rolePort id port)
+            bound <- getSocketName reopened
+            close reopened
+            assertBool "the rebound listener holds the requested port" (case bound of SockAddrInet number _ -> fromIntegral number == port; _ -> False)
+        , testCase "a failed listener terminates the linked service and stops the others" $ do
+            stopped <- newEmptyMVar
+            outcome <-
+                timeout
+                    5000000
+                    ( try
+                        ( runLinkedListeners
+                            [ threadDelay 200000 >> ioError (userError "private listener failed")
+                            , threadDelay 60000000 `finally` putMVar stopped ()
+                            ]
+                        ) ::
+                        IO (Either SomeException ())
+                    )
+            case outcome of
+                Nothing -> assertFailure "linked listeners did not fail after one listener failed"
+                Just (Right ()) -> assertFailure "linked listeners returned success after one listener failed"
+                Just (Left failure) -> assertBool ("unexpected failure: " ++ show failure) ("private listener failed" `isInfixOf` show failure)
+            takeWithin "the surviving listener to be stopped" stopped
         , testCase "the suite runs on the threaded runtime with parallel capabilities available" $ do
             assertBool "warp's timer manager requires the threaded runtime" rtsSupportsBoundThreads
             capabilities <- getNumCapabilities
@@ -277,6 +321,10 @@ responseBody response = do
         streamBody (\chunk -> modifyIORef' chunks (<> chunk)) (pure ())
         Builder.toLazyByteString <$> readIORef chunks
 
+-- | The public application for tests that never reach the marker route.
+app :: T.Text -> AcceleratorHub -> Application
+app = appAtDurableRoot "unused-durable-root"
+
 withTemporaryDirectory :: (FilePath -> IO a) -> IO a
 withTemporaryDirectory = bracket create removePathForcibly
   where
@@ -288,8 +336,9 @@ withTemporaryDirectory = bracket create removePathForcibly
         createDirectory path
         pure path
 
--- | Run a fake daemon so that a protocol defect in it surfaces as its own failure.
--- | A listener port the OS just handed out, admitted as a role type through the one range definition.
+{- | Run a fake daemon so that a protocol defect in it surfaces as its own failure.
+| A listener port the OS just handed out, admitted as a role type through the one range definition.
+-}
 rolePort :: (Port -> listener) -> Int -> listener
 rolePort wrap number = maybe (error ("not a TCP port: " ++ show number)) wrap (mkPort number)
 
@@ -347,3 +396,11 @@ takeWithin label value = do
     case outcome of
         Just found -> pure found
         Nothing -> assertFailure (label ++ " timed out") >> takeMVar value
+
+-- | One HTTP/1.0 GET over a fresh connection, returning the bytes the server answered with.
+httpGetOnce :: Int -> BS.ByteString -> IO BS.ByteString
+httpGetOnce port path =
+    bracket (NS.socket NS.AF_INET NS.Stream NS.defaultProtocol) close $ \client -> do
+        NS.connect client (SockAddrInet (fromIntegral port) (NS.tupleToHostAddress (127, 0, 0, 1)))
+        sendAll client ("GET " <> path <> " HTTP/1.0\r\n\r\n")
+        recv client 4096

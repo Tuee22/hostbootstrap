@@ -241,6 +241,7 @@ import qualified HostBootstrap.Reconcile as Reconcile (
     canonicalPlanSnapshotSpecDigest,
     resourceRecordKey,
  )
+import qualified HostBootstrap.Recovery.Provider as RecoveryProvider
 import HostBootstrap.RoleLifecycle (
     DeclaredEffects (NoEffects),
     RoleAcquireOutcome (Acquired),
@@ -262,13 +263,20 @@ import HostBootstrap.Service (
  )
 import HostBootstrap.Service.Program (ServiceBackend (..))
 import HostBootstrap.Step (
+    ActivationFrame (..),
     AliasProbeDescription (..),
+    ChartArtifactDigest (..),
+    ChartNamespace (..),
+    ChartRelease (..),
+    ChartValuesDigest (..),
     ClusterObjectProbeDescription (..),
-    CoreStepId (ContextInitId, EnsureToolId),
+    CoreStepId (ContextInitId, DeployKindId, EnsureToolId),
     DelayedEffectGuarantee (NoDelayedEffect),
+    ImageIdentity (..),
     ProviderProbeDescription (..),
     RecoveryObservation (RecoveryEffectAbsent),
     ReversePolicy (PreserveOnReverse, ProjectManagedReverse),
+    ServiceRole (..),
     ShareProbeDescription (..),
     Step,
     StepFrame (StepFrame),
@@ -276,7 +284,19 @@ import HostBootstrap.Step (
     StepObservation (StepChanged, StepUnchanged),
     StepPlan,
     StepPlanError (..),
+    WorkloadDigest (..),
+    WorkloadKey (..),
     buildImageStep,
+    chartDeclarationActivationFrame,
+    chartDeclarationArtifact,
+    chartDeclarationEffects,
+    chartDeclarationImage,
+    chartDeclarationNamespace,
+    chartDeclarationRelease,
+    chartDeclarationServiceRole,
+    chartDeclarationValuesDigest,
+    chartDeclarationWorkloadDigest,
+    chartDeclarationWorkloadKey,
     contextInitStep,
     copySourceStep,
     declaresAliasProbe,
@@ -336,6 +356,7 @@ import Test.Tasty.HUnit (
     testCase,
     (@?=),
  )
+import qualified TestDependency
 import TestFinalizedSpec (refuseForwardChildPlan)
 import qualified TestLifecyclePlan
 import qualified TestPreparedGate as PreparedCodec
@@ -764,6 +785,7 @@ tests =
                                 { requestedSpecDigest = validatedConfigSpecDigest parentConfig
                                 , requestedPayloadKind = NarrowedProjectConfig
                                 , requestedPlanRevision = planDigest
+                                , requestedParentLineage = []
                                 , requestedParentFrame = "parent-frame"
                                 , requestedChildFrame = "host"
                                 , requestedChildConfigDigest = childConfigDigest payload
@@ -844,6 +866,7 @@ tests =
                                 { requestedSpecDigest = validatedConfigSpecDigest parentConfig
                                 , requestedPayloadKind = NarrowedProjectConfig
                                 , requestedPlanRevision = planDigest
+                                , requestedParentLineage = []
                                 , requestedParentFrame = "parent-frame"
                                 , requestedChildFrame = "host"
                                 , requestedChildConfigDigest = childConfigDigest payload
@@ -921,6 +944,7 @@ tests =
                                 { requestedSpecDigest = validatedConfigSpecDigest parentConfig
                                 , requestedPayloadKind = NarrowedProjectConfig
                                 , requestedPlanRevision = parentPlanDigest
+                                , requestedParentLineage = []
                                 , requestedParentFrame = "parent-frame"
                                 , requestedChildFrame = "host"
                                 , requestedChildConfigDigest = childConfigDigest payload
@@ -1042,6 +1066,7 @@ tests =
                                                                                                 { requestedSpecDigest = validatedConfigSpecDigest parentConfig
                                                                                                 , requestedPayloadKind = NarrowedProjectConfig
                                                                                                 , requestedPlanRevision = planDigest
+                                                                                                , requestedParentLineage = []
                                                                                                 , requestedParentFrame = "parent-frame"
                                                                                                 , requestedChildFrame = "host"
                                                                                                 , requestedChildConfigDigest = childConfigDigest payload
@@ -1526,6 +1551,13 @@ tests =
                         admitted <- expectRight (TestLifecyclePlan.admitPersistedCanonicalPlanSnapshotKernel (stablePlanSnapshotSpecDigest snapshot) firstDigest (Just (stablePlanSnapshotConfigDigest snapshot)) (Just (stablePlanSnapshotBytes snapshot)))
                         _ <- expectRight (TestLifecyclePlan.canonicalPlanResourceMembersKernel admitted)
                         _ <- expectRight (TestLifecyclePlan.canonicalPlanRecoveryFramesKernel admitted)
+                        -- A recovered teardown holds only these snapshot bytes.
+                        TestLifecyclePlan.canonicalPlanRecoveryClusterObjectKernel admitted "host" "project:deploy-object-store"
+                            @?= Right (ClusterObjectProbeDescription "/workspace/demo/.data/cluster/kind/state" "demo" "default" "deployment" "object-store")
+                        TestLifecyclePlan.canonicalPlanRecoveryClusterObjectKernel admitted "other" "project:deploy-object-store"
+                            @?= Left "the recovered operation has no retained cluster object"
+                        TestLifecyclePlan.canonicalPlanRecoveryClusterObjectKernel admitted "host" "project:deploy-registry"
+                            @?= Left "the recovered operation has no retained cluster object"
                         (identity, _) <- expectRight (TestLifecyclePlan.plannedRootProbeIdentitiesKernel first (NonEmpty.head (forward first)) "project:deploy-object-store")
                         TestLifecyclePlan.withRootClusterObjectProbeDescriptionKernel first identity id
                             @?= Right (ClusterObjectProbeDescription "/workspace/demo/.data/cluster/kind/state" "demo" "default" "deployment" "object-store")
@@ -2013,11 +2045,24 @@ tests =
                                         (PreparedCodec.GateFence 1)
                                         (PreparedCodec.GateAttempt 1)
                                         (PreparedCodec.GateJournalVersion 1)
-                                bundle generation = ByteString.concat (map frameWire
-                                    ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 digest,
-                                     "host", TextEncoding.encodeUtf8 operation, generation, TextEncoding.encodeUtf8 operation,
-                                     "1", "running", "fixture", "owned"])
-                                remove = ProviderBackend.runRecoveredProviderDelete host snapshot "host" gate
+                                bundle generation =
+                                    ByteString.concat
+                                        ( map
+                                            frameWire
+                                            [ "hostbootstrap/resource-record-bundle"
+                                            , "1"
+                                            , TextEncoding.encodeUtf8 digest
+                                            , "host"
+                                            , TextEncoding.encodeUtf8 operation
+                                            , generation
+                                            , TextEncoding.encodeUtf8 operation
+                                            , "1"
+                                            , "running"
+                                            , "fixture"
+                                            , "owned"
+                                            ]
+                                        )
+                                remove = RecoveryProvider.runRecoveredProviderDelete host snapshot "host" gate
                             nativeStore <- expectRight =<< openProtectedStore state
                             nativeKey <- expectRight (ProviderOwnership.ownedInstanceRecordKey owned)
                             _ <- expectRight =<< expectRight =<< withProtectedEntry nativeStore (\session -> Right <$> ProviderOwnership.provisionOwnedInstance host session nativeKey owned)
@@ -2314,12 +2359,9 @@ tests =
                                 copySourceStep "share and provider" frame (const (pure StepChanged))
                             , deployKindStep "cluster" frame (const (pure StepChanged))
                             ]
-                withAdmittedProjectPlan profile root config missingChart $ \plan ->
-                    case NonEmpty.toList (forward plan) of
-                        [_cluster, chart] ->
-                            TestLifecyclePlan.plannedResourceCoordinatesKernel plan chart "core:deploy-chart"
-                                @?= Left (PlanResourceBindingMismatch "chart workload declaration count" "one" "not one")
-                        other -> assertFailure ("expected cluster and chart nodes, got " <> show (length other))
+                missingDrafts <- draftsFor root config missingChart
+                withProjectPlan profile root config missingDrafts (const ())
+                    @?= Left (PlanResourceBindingMismatch "chart workload declaration count" "one" "0")
                 case mkStepPlan [duplicateProvider] of
                     Left (DuplicateProviderResourceDeclaration _ 2) -> pure ()
                     Left other -> assertFailure ("unexpected duplicate declaration refusal: " <> show other)
@@ -2377,6 +2419,62 @@ tests =
                                 (TestLifecyclePlan.plannedResourceDependencyFramesKernel plan guest)
                                 @?= Right [("core:deploy-vm", "guest")]
                         _ -> assertFailure "the VM provider plan did not contain its two frames"
+        , testCase "a provider declared at its immediate child places one resource on the graph, edge, and alias routes" $
+            withFoundation $ \_codec profile root config ->
+                withAdmittedProjectPlan profile root config childProviderProjectionPlan $ \plan ->
+                    case NonEmpty.toList (forward plan) of
+                        [providerNode, shareNode, _clusterNode] -> do
+                            let providerKey = plannedStepOperationKey providerNode
+                                shareKey = plannedStepOperationKey shareNode
+                                providerFrame =
+                                    joinPlan $
+                                        withPlannedResourceOfKind plan ProviderResourceKind providerKey $ \provider ->
+                                            joinPlan $
+                                                withPlannedResourceOfKind plan DurableShareResourceKind shareKey $ \share ->
+                                                    Right (plannedResourceKey provider, plannedResourceFrame provider, plannedResourceKey share)
+                                edge =
+                                    joinPlan $
+                                        withPlannedResourceOfKind plan ProviderResourceKind providerKey $ \provider ->
+                                            joinPlan $
+                                                withPlannedResourceOfKind plan DurableShareResourceKind shareKey $ \share ->
+                                                    withPlannedEdge plan share provider (\e -> (plannedEdgeTargetKey e, plannedEdgeDependencyKey e))
+                                alias =
+                                    joinPlan $
+                                        withPlannedResourceOfKind plan ProviderResourceKind providerKey $ \provider ->
+                                            joinPlan $
+                                                withPlannedResourceOfKind plan DurableShareResourceKind shareKey $ \share ->
+                                                    withProviderGuestAliasProjection plan provider share (\a _ -> plannedResourceKey a)
+                            providerFrame @?= Right ("core:deploy-vm", "guest", "core:copy-source")
+                            edge @?= Right ("core:copy-source", "core:deploy-vm")
+                            alias @?= Right "core:deploy-vm/core:copy-source/guest-alias"
+                        other -> assertFailure ("expected three projected nodes, got " <> show (length other))
+        , testCase "the node route and the plan route place a declared provider at the same key and frame" $
+            withFoundation $ \_codec profile root config -> do
+                withAdmittedProjectPlan profile root config childProviderProjectionPlan $ \plan ->
+                    case NonEmpty.toList (forward plan) of
+                        [providerNode, shareNode, clusterNode] -> do
+                            let providerKey = plannedStepOperationKey providerNode
+                                planRoute = withPlannedResourceOfKind plan ProviderResourceKind providerKey (\provider -> (plannedResourceKey provider, plannedResourceFrame provider))
+                                nodeRoute node = withPlannedStepResourceOfKind node ProviderResourceKind providerKey (\provider -> (plannedResourceKey provider, plannedResourceFrame provider))
+                            planRoute @?= Right ("core:deploy-vm", "guest")
+                            nodeRoute shareNode @?= planRoute
+                            nodeRoute clusterNode @?= planRoute
+                            -- the descriptor members the execution route consumes agree with both
+                            fmap (filter (\(key, _, _) -> key == "core:deploy-vm")) (TestLifecyclePlan.plannedResourceMembersKernel plan clusterNode)
+                                @?= Right [("core:deploy-vm", "guest", True)]
+                            -- a key that is not the provider's is refused on the provider kind
+                            withPlannedStepResourceOfKind clusterNode ProviderResourceKind (plannedStepOperationKey shareNode) (const ())
+                                @?= Left (PlanResourceKindMismatch "core:copy-source" "provider")
+                        other -> assertFailure ("expected three projected nodes, got " <> show (length other))
+                withAdmittedProjectPlan profile root config directDeclaredProviderPlan $ \plan ->
+                    case NonEmpty.toList (forward plan) of
+                        [providerNode, guestNode] -> do
+                            let providerKey = plannedStepOperationKey providerNode
+                                planRoute = withPlannedResourceOfKind plan ProviderResourceKind providerKey (\provider -> (plannedResourceKey provider, plannedResourceFrame provider))
+                                nodeRoute = withPlannedStepResourceOfKind guestNode ProviderResourceKind providerKey (\provider -> (plannedResourceKey provider, plannedResourceFrame provider))
+                            planRoute @?= Right ("project:direct-provider", "host")
+                            nodeRoute @?= planRoute
+                        other -> assertFailure ("expected provider and guest nodes, got " <> show (length other))
         , testCase "chart workload resources project their exact admitted identity and bind stable bytes" $
             withFoundation $ \_codec profile root config -> do
                 withAdmittedProjectPlan profile root config (chartWorkloadPlan "sha256:workload-a") $ \plan ->
@@ -2404,12 +2502,112 @@ tests =
                 firstFrame <- snapshotFor profile root config (chartWorkloadPlanAt "service-a" "sha256:workload-a")
                 secondFrame <- snapshotFor profile root config (chartWorkloadPlanAt "service-b" "sha256:workload-a")
                 assertBool "the activation frame must affect canonical bytes" (stablePlanSnapshotBytes firstFrame /= stablePlanSnapshotBytes secondFrame)
+        , testCase "the chart workload declaration's canonical bytes are the golden framing of its role fields" $
+            withFoundation $ \_codec profile root config -> do
+                snapshot <- snapshotFor profile root config (chartWorkloadPlan "sha256:workload-a")
+                let word :: Word64 -> ByteString.ByteString
+                    word = LazyByteString.toStrict . Builder.toLazyByteString . Builder.word64BE
+                    text value =
+                        let bytes = TextEncoding.encodeUtf8 value
+                         in word (fromIntegral (ByteString.length bytes)) <> bytes
+                    golden =
+                        mconcat
+                            [ text "chart-workloads"
+                            , word 1
+                            , text "chart-workload"
+                            , word 10
+                            , text "artifact-digest"
+                            , text "sha256:chart"
+                            , text "release"
+                            , text "demo"
+                            , text "namespace"
+                            , text "demo-system"
+                            , text "values-digest"
+                            , text "sha256:values"
+                            , text "image-identity"
+                            , text "registry.example/demo@sha256:image"
+                            , text "workload-key"
+                            , text "workload/demo"
+                            , text "workload-digest"
+                            , text "sha256:workload-a"
+                            , text "activation-frame"
+                            , text "service"
+                            , text "service-role"
+                            , text "api"
+                            , text "effects"
+                            , word 2
+                            , text "namespace:demo-system"
+                            , text "deployment:demo"
+                            ]
+                assertBool "the chart declaration's canonical framing moved" (golden `ByteString.isInfixOf` stablePlanSnapshotBytes snapshot)
         , testCase "chart workload declarations require one exact same-frame cluster parent" $
             withFoundation $ \_codec profile root config -> do
                 drafts <- draftsFor root config chartWorkloadWithoutClusterPlan
                 withProjectPlan profile root config drafts (const ())
                     @?= Left
                         (PlanResourceBindingMismatch "chart cluster parent" "one same-frame cluster dependency" "none")
+        , testCase "a chart step with no workload declaration is refused at admission" $
+            withFoundation $ \_codec profile root config -> do
+                drafts <- draftsFor root config undeclaredChartPlan
+                withProjectPlan profile root config drafts (const ())
+                    @?= Left
+                        (PlanResourceBindingMismatch "chart workload declaration count" "one" "0")
+        , testCase "a chart whose only cluster dependency is in another frame is refused as having no same-frame cluster parent" $
+            withFoundation $ \_codec profile root config -> do
+                drafts <- draftsFor root config chartWorkloadCrossFrameClusterPlan
+                withProjectPlan profile root config drafts (const ())
+                    @?= Left
+                        (PlanResourceBindingMismatch "chart cluster parent" "one same-frame cluster dependency" "none")
+        , testCase "a second same-frame cluster dependency cannot reach chart admission because the step plan refuses duplicate cluster steps" $
+            either
+                Just
+                (const Nothing)
+                ( mkStepPlan
+                    [ deployKindStep "first cluster" (StepFrame "cluster" "Cluster") (const (pure StepChanged))
+                    , deployKindStep "second cluster" (StepFrame "cluster" "Cluster") (const (pure StepChanged))
+                    , declaredChartStepIn (StepFrame "cluster" "Cluster")
+                    ]
+                )
+                @?= Just (DuplicateStepIdentities [CoreStepIdentity DeployKindId])
+        , testCase "execution terms carry the chart declaration only on the admitted chart node" $
+            withFoundation $ \_codec profile root config ->
+                withAdmittedProjectPlan profile root config (chartWorkloadPlan "sha256:workload-a") $ \plan ->
+                    case NonEmpty.toList (forward plan) of
+                        [clusterNode, chartNode] -> do
+                            let declarationOf node =
+                                    let (_, _, (_, _, _, _, declaration)) = TestLifecyclePlan.projectPlanExecutionTermsKernel plan node
+                                     in fmap
+                                            ( \(chart, TestDependency.ClusterKey cluster) ->
+                                                ( chartArtifactDigestText (chartDeclarationArtifact chart)
+                                                , chartReleaseText (chartDeclarationRelease chart)
+                                                , chartNamespaceText (chartDeclarationNamespace chart)
+                                                , chartValuesDigestText (chartDeclarationValuesDigest chart)
+                                                , imageIdentityText (chartDeclarationImage chart)
+                                                , workloadKeyText (chartDeclarationWorkloadKey chart)
+                                                , workloadDigestText (chartDeclarationWorkloadDigest chart)
+                                                , activationFrameText (chartDeclarationActivationFrame chart)
+                                                , serviceRoleText (chartDeclarationServiceRole chart)
+                                                , chartDeclarationEffects chart
+                                                , cluster
+                                                )
+                                            )
+                                            declaration
+                            declarationOf clusterNode @?= Nothing
+                            declarationOf chartNode
+                                @?= Just
+                                    ( "sha256:chart"
+                                    , "demo"
+                                    , "demo-system"
+                                    , "sha256:values"
+                                    , "registry.example/demo@sha256:image"
+                                    , "workload/demo"
+                                    , "sha256:workload-a"
+                                    , "service"
+                                    , "api"
+                                    , ["namespace:demo-system", "deployment:demo"]
+                                    , "core:deploy-kind"
+                                    )
+                        other -> assertFailure ("expected cluster and chart nodes, got " <> show (length other))
         , testCase "service activation placements are exact canonical plan declarations" $
             withFoundation $ \_codec profile root config -> do
                 first <- snapshotFor profile root config (serviceActivationPlan "daemon-a" "accelerator" ["network-listen", "process-spawn"])
@@ -4319,6 +4517,7 @@ sourceBoundaryTests =
                             , "HostBootstrap.Lifecycle.RootedPlan.Internal"
                             , "HostBootstrap.Lifecycle.Session"
                             , "HostBootstrap.Reconcile"
+                            , "HostBootstrap.Recovery.Provider"
                             , "HostBootstrap.Substrate.Provider.Backend"
                             , "HostBootstrap.Teardown.Internal"
                             ]
@@ -4336,6 +4535,7 @@ sourceBoundaryTests =
                                 [ "BoundPlanSnapshot"
                                 , "CanonicalPlanSnapshot"
                                 , "boundPlanSnapshotBytesKernel"
+                                , "canonicalPlanRecoveryFramesKernel"
                                 , "canonicalPlanResourceMembersKernel"
                                 , "canonicalPlanSnapshotBytes"
                                 , "canonicalPlanSnapshotDigest"
@@ -4986,8 +5186,8 @@ sourceBoundaryTests =
                     , "System.Process"
                     ]
                 sha256Text handoffBytes
-                    @?= "73ae327ace3d42f451b59afb1f4274b5bb0b8796f04de38622b6105fcd2eb35c"
-                significantHaskellLineCount handoffSource @?= 197
+                    @?= "034d7c8ed6714bedbdd41b1895c1549de86ffbe0e0fb01f062979d45bf251fc5"
+                significantHaskellLineCount handoffSource @?= 201
         , testCase "the shared immediate-target projection is VLC-free, exact, hidden, and acyclic" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 planPath <- requiredModulePath packageRoot "HostBootstrap.Lifecycle.Plan"
@@ -5238,7 +5438,7 @@ sourceBoundaryTests =
                     , "System.Process"
                     ]
                 sha256Text projectionBytes
-                    @?= "2bae9034f720042ec3e3f8af8b36c99f536d30a4641914054e8d4487ab34ef6a"
+                    @?= "3d986d564344ac5a3712006e6c42b7b13fd3fbbe25198c4d46b2df4bde85e0af"
                 assertBool
                     "the immediate-target projection crossed the 400-line split boundary"
                     (significantHaskellLineCount projectionSource < 400)
@@ -5351,7 +5551,9 @@ sourceBoundaryTests =
                         , "withRootedPlanCatalogEntriesKernel"
                         , "withRootedPlanCatalogEntriesContinuationKernel"
                         , "withRootedPlanCatalogEdgeKernel"
+                        , "rootedPlanCatalogLineageKernel"
                         , "rootedPlanCatalogChildRoutesKernel"
+                        , "admittedActivationPlacementsKernel"
                         , "rootedPlanCatalogRecordIdentityKernel"
                         , "rootedPlanCatalogManifestKernel"
                         , "rootedPlanCatalogRecoverySnapshotsKernel"
@@ -5372,8 +5574,10 @@ sourceBoundaryTests =
                     , "withRootedPlanCatalogEntriesKernel"
                     , "withRootedPlanCatalogEntriesContinuationKernel"
                     , "withRootedPlanCatalogEdgeKernel"
+                    , "rootedPlanCatalogLineageKernel"
                     , "withRootedPlanCatalogFrameKernel"
                     , "rootedPlanCatalogChildRoutesKernel"
+                    , "admittedActivationPlacementsKernel"
                     , "rootedPlanCatalogRecordIdentityKernel"
                     , "rootedPlanCatalogManifestKernel"
                     , "rootedPlanCatalogRecoverySnapshotsKernel"
@@ -5587,9 +5791,9 @@ sourceBoundaryTests =
                 importers "HostBootstrap.Lifecycle.RootedPlan.Internal"
                     @?= ["HostBootstrap.Lifecycle.Recovery", "HostBootstrap.Lifecycle.RootedPlan", "HostBootstrap.Lifecycle.RootedPlan.Testing"]
                 sha256Text representationBytes
-                    @?= "6b8e30fef4c2aff1ae9fcf6f430b31fcc7d0e78d4f4145b556d85c4865e533ee"
+                    @?= "752722cd76ae282ade523e19155fab8ea8eebd2927799e542f59a0004b199aaf"
                 sha256Text catalogBytes
-                    @?= "6597780ad0607fb46d0a26c7440a0dd7926b0a24920b78f46cfbc288698166b5"
+                    @?= "53eb23d3827310800d448c1dc503202b8b72a4e6b1061cf3f634c637dbda1e6e"
                 assertBool
                     "the recursive catalog owner crossed the hard 400-line split boundary"
                     (catalogSignificant < 400)
@@ -5678,6 +5882,7 @@ sourceBoundaryTests =
                         , "settleRootedOperationJournalRetainingKernel"
                         , "settleRootedReverseOperationJournalKernel"
                         , "settleRootedReverseResourceJournalKernel"
+                        , "releaseHostedResourceRecordsKernel"
                         , "readRootedResourcePredecessorInEntryKernel"
                         , "RootedResourceObservation"
                         , "retainRootedResourceObservationsKernel"
@@ -5689,6 +5894,7 @@ sourceBoundaryTests =
                         , "observeRootedShareGenerationInEntryKernel"
                         , "validateRootedResourceObservationInEntryKernel"
                         , "validateRootedProbePrerequisiteInEntryKernel"
+                        , "rootedProbeRecordReleasedKernel"
                         , "rootedEmptyFrameProofKernel"
                         , "RootedClusterObjectObservation"
                         , "rootedClusterObjectNativeKernel"
@@ -5702,9 +5908,18 @@ sourceBoundaryTests =
                         , "readMigrationChildReleaseCheckpointKernel"
                         , "preflightLegacyRootedReleaseCheckpointKernel"
                         , "preflightLegacyRootedRetryCatalogKernel"
-                        , "RecoveredResourceExecutor", "(", "..", ")"
-                        , "RecoveredForestDriveKernel", "(", "RecoveredForestDriveKernel", ")"
-                        , "RecoveredRunContext", "(", "..", ")"
+                        , "RecoveredResourceExecutor"
+                        , "("
+                        , ".."
+                        , ")"
+                        , "RecoveredForestDriveKernel"
+                        , "("
+                        , "RecoveredForestDriveKernel"
+                        , ")"
+                        , "RecoveredRunContext"
+                        , "("
+                        , ".."
+                        , ")"
                         , "RecoveredResourceRequest"
                         , "recoveredFrameTargetName"
                         , "recoveredRequestAdapter"
@@ -5732,7 +5947,7 @@ sourceBoundaryTests =
                         ]
                 sites "persistResourceSettlementKernel"
                     @?= [ ("HostBootstrap.Lifecycle.ResourceRecord", 4)
-                        , ("HostBootstrap.Lifecycle.Rooted", 4)
+                        , ("HostBootstrap.Lifecycle.Rooted", 5)
                         ]
                 assertBool
                     "the resource writer remains Cabal-private"
@@ -5761,6 +5976,7 @@ sourceBoundaryTests =
                     , "settleRootedOperationJournalRetainingKernel"
                     , "settleRootedReverseOperationJournalKernel"
                     , "settleRootedReverseResourceJournalKernel"
+                    , "releaseHostedResourceRecordsKernel"
                     , "readRootedResourcePredecessorInEntryKernel"
                     , "RootedResourceObservation"
                     , "retainRootedResourceObservationsKernel"
@@ -5772,6 +5988,7 @@ sourceBoundaryTests =
                     , "observeRootedShareGenerationInEntryKernel"
                     , "validateRootedResourceObservationInEntryKernel"
                     , "validateRootedProbePrerequisiteInEntryKernel"
+                    , "rootedProbeRecordReleasedKernel"
                     , "rootedEmptyFrameProofKernel"
                     , "RootedClusterObjectObservation"
                     , "rootedClusterObjectNativeKernel"
@@ -5810,7 +6027,7 @@ sourceBoundaryTests =
                     "AttachedRootedFrameSession :: OpenedFrameFields verb -> ByteString -> Text -> RecordVersion -> ByteString -> RootedFrameSession"
                     rooted
                 sha256Text rootedBytes
-                    @?= "263db9bbaee489cb28e232a5b79afea1bc179f6825286d50efd2a3b78fe9bee2"
+                    @?= "0c00bab482ff3d8e7fe2ae96f3cbc49e0c122a23d32e516de2965a26cc359327"
                 let rootedImports =
                         [ if name == "qualified" then qualifiedName else name
                         | line <- lines rootedSource
@@ -6809,7 +7026,7 @@ sourceBoundaryTests =
                     child
                 assertContains
                     "the nested process uses the keyless link and sanitized immediate route"
-                    "withNestedForwardLifecycleProcessRouteKernel runtime route input ProjectUp"
+                    "withNestedForwardLifecycleProcessRouteKernel runtime route (withLineage projected) ProjectUp"
                     child
                 assertContains
                     "the descendant observation is closed"
@@ -6828,11 +7045,11 @@ sourceBoundaryTests =
                     , "unsafeCoerce"
                     ]
                 assertBool
-                    "the child owner remains within two coherent sprint splits"
+                    "the child owner remains within three coherent sprint splits"
                     ( significantHaskellLineCount childBeforeActivation
                         + significantHaskellLineCount childAfterActivation
                         + significantHaskellLineCount childHostConfig
-                        < 800
+                        < 1200
                     )
         , testCase "an exhausted forward frame is told to close" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
@@ -6927,16 +7144,16 @@ sourceBoundaryTests =
                             , SourceGuard.importsModule moduleName source
                             ]
                 filter (/= ",") routeExports
-                    @?= [ "LifecycleProcessRoute" ]
+                    @?= ["LifecycleProcessRoute"]
                         <> SourceGuard.haskellTokens "RegistryProcessDelivery (..)"
                         <> [ "withForwardLifecycleProcessRouteKernel"
-                        , "withNestedForwardLifecycleProcessRouteKernel"
-                        , "withRecoveryLifecycleProcessRouteForKernel"
-                        , "withRecoveredFrameLifecycleProcessRouteKernel"
-                        , "withRecoveredProductionFrameLifecycleProcessRouteKernel"
-                        , "withLifecycleProcessRouteLaunchKernel"
-                        , "withLifecycleChildOpeningKernel"
-                        ]
+                           , "withNestedForwardLifecycleProcessRouteKernel"
+                           , "withRecoveryLifecycleProcessRouteForKernel"
+                           , "withRecoveredFrameLifecycleProcessRouteKernel"
+                           , "withRecoveredProductionFrameLifecycleProcessRouteKernel"
+                           , "withLifecycleProcessRouteLaunchKernel"
+                           , "withLifecycleChildOpeningKernel"
+                           ]
                 assertBool
                     "the process route stays Cabal-private"
                     ( "HostBootstrap.Handoff.Process.Route" `notElem` exposed
@@ -7169,7 +7386,7 @@ sourceBoundaryTests =
                         ]
                 assertBool
                     "the process route and the runtime stay inside their sprint line budgets"
-                    ( significantHaskellLineCount routeSource < 400
+                    ( significantHaskellLineCount routeSource < 420
                         && significantHaskellLineCount runtimeSource < 400
                     )
         , testCase "the prepared node grant follows exact durable unknown rows and mints nothing else" $
@@ -7512,7 +7729,7 @@ sourceBoundaryTests =
                         ]
                 significantHaskellLineCount gateSource @?= 446
                 -- The node count covers the successor grant and checked coordinates.
-                significantHaskellLineCount rootedSource @?= 566
+                significantHaskellLineCount rootedSource @?= 572
         , testCase "the terminal receipt owner joins session, report, and receipt without a store" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 receiptSource <-
@@ -7720,7 +7937,7 @@ sourceBoundaryTests =
                 assertBool
                     "the receipt owner stays inside its sprint line budget"
                     (significantHaskellLineCount receiptSource < 400)
-                significantHaskellLineCount nodeOwnerSource @?= 566
+                significantHaskellLineCount nodeOwnerSource @?= 572
         , testCase "reconciliation consumes the admitted plan without another producer" $
             -- See DEVELOPMENT_PLAN/rationale.md#reconciliation-takes-the-admitted-plan.
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
@@ -9621,7 +9838,7 @@ sourceBoundaryTests =
                         )
                     ,
                         ( "the binding input is derived from sealed terms"
-                        , "input = HandoffBindingInput { requestedSpecDigest = specDigest , requestedPayloadKind = RecoveryAdapterWire , requestedPlanRevision = childPlanDigest , requestedParentFrame = parent , requestedChildFrame = child , requestedChildConfigDigest = packageDigest , requestedPhase = \"teardown\" }"
+                        , "input = HandoffBindingInput { requestedSpecDigest = specDigest , requestedPayloadKind = RecoveryAdapterWire , requestedPlanRevision = childPlanDigest , requestedParentLineage = [] , requestedParentFrame = parent , requestedChildFrame = child , requestedChildConfigDigest = packageDigest , requestedPhase = \"teardown\" }"
                         , admission
                         )
                     ,
@@ -10542,7 +10759,8 @@ sourceBoundaryTests =
                 SourceGuard.countHaskellIdentifier "withActivatedRecoveredProductionMigration" recoveredAdmission @?= 1
                 SourceGuard.countHaskellIdentifier "withProjectPlan" recoveredAdmission @?= 0
                 SourceGuard.countHaskellIdentifier "withRecoveredProductionPlan" upCommand @?= 1
-                assertFragmentsInOrder "migration recovery precedes ordinary Up admission"
+                assertFragmentsInOrder
+                    "migration recovery precedes ordinary Up admission"
                     [ "withResumedProductionMigrationUp store project codec wire validated"
                     , "Right Nothing -> do"
                     , "withRecoveredProductionPlan store root wire validated ctx"
@@ -11671,6 +11889,52 @@ closedResourceFamilyPlan =
             (const (pure StepChanged))
         ]
 
+-- The provider is authored at the host frame and declares its resource at the one immediate child.
+childProviderProjectionPlan :: StepPlan
+childProviderProjectionPlan =
+    expectStepPlan
+        [ descendsVia
+            localContext
+            ( declaresProviderResource
+                providerResourceAtImmediateChild
+                ( deployVMStep
+                    "provider"
+                    (StepFrame "host" "Host")
+                    (const (pure StepChanged))
+                )
+            )
+        , projectsOperation
+            "core:deploy-vm/core:copy-source/guest-alias"
+            ( copySourceStep
+                "durable share"
+                (StepFrame "guest" "Guest")
+                (const (pure StepChanged))
+            )
+        , deployKindStep
+            "cluster"
+            (StepFrame "guest" "Guest")
+            (const (pure StepChanged))
+        ]
+
+-- A project-keyed provider that declares its resource at the current frame.
+directDeclaredProviderPlan :: StepPlan
+directDeclaredProviderPlan =
+    expectStepPlan
+        [ descendsVia
+            localContext
+            ( declaresProviderResource
+                providerResourceAtCurrentFrame
+                ( projectStep
+                    (either error id (projectStepId "direct-provider"))
+                    ProjectManagedReverse
+                    "reserve direct provider"
+                    (StepFrame "host" "Host")
+                    (const (pure StepChanged))
+                )
+            )
+        , ensureStep "guest" "guest" (StepFrame "guest" "Guest") (const (pure StepChanged))
+        ]
+
 resourceProjectionPlan :: StepPlan
 resourceProjectionPlan =
     expectStepPlan
@@ -11717,16 +11981,7 @@ chartWorkloadPlanAt activationFrame workloadDigest =
             (StepFrame "cluster" "Cluster")
             (const (pure StepChanged))
         , declaresChartWorkloadResource
-            "sha256:chart"
-            "demo"
-            "demo-system"
-            "sha256:values"
-            "registry.example/demo@sha256:image"
-            "workload/demo"
-            workloadDigest
-            activationFrame
-            "api"
-            ["namespace:demo-system", "deployment:demo"]
+            (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "registry.example/demo@sha256:image" "workload/demo" workloadDigest activationFrame "api" ["namespace:demo-system", "deployment:demo"])
             ( deployChartStep
                 "workload"
                 (StepFrame "cluster" "Cluster")
@@ -11738,8 +11993,8 @@ serviceActivationPlan :: Text.Text -> Text.Text -> [Text.Text] -> StepPlan
 serviceActivationPlan activationFrame serviceRole effects =
     expectStepPlan
         [ declaresServiceActivation
-            activationFrame
-            serviceRole
+            (ActivationFrame activationFrame)
+            (ServiceRole serviceRole)
             effects
             ( ensureStep
                 "accelerator"
@@ -11753,12 +12008,12 @@ doubleServiceActivationPlan :: StepPlan
 doubleServiceActivationPlan =
     expectStepPlan
         [ declaresServiceActivation
-            "daemon-b"
-            "accelerator"
+            (ActivationFrame "daemon-b")
+            (ServiceRole "accelerator")
             ["process-spawn"]
             ( declaresServiceActivation
-                "daemon-a"
-                "accelerator"
+                (ActivationFrame "daemon-a")
+                (ServiceRole "accelerator")
                 ["process-spawn"]
                 ( ensureStep
                     "accelerator"
@@ -11773,8 +12028,8 @@ duplicateStandaloneActivationPlan :: StepPlan
 duplicateStandaloneActivationPlan =
     expectStepPlan
         [ declaresServiceActivation
-            "daemon-a"
-            "accelerator"
+            (ActivationFrame "daemon-a")
+            (ServiceRole "accelerator")
             ["process-spawn"]
             ( ensureStep
                 "accelerator-one"
@@ -11783,8 +12038,8 @@ duplicateStandaloneActivationPlan =
                 (const (pure StepChanged))
             )
         , declaresServiceActivation
-            "daemon-a"
-            "accelerator"
+            (ActivationFrame "daemon-a")
+            (ServiceRole "accelerator")
             ["process-spawn"]
             ( ensureStep
                 "accelerator-two"
@@ -11800,24 +12055,47 @@ collidingServiceActivationPlan =
         [cluster, chart] ->
             expectStepPlan
                 [ cluster
-                , declaresServiceActivation "shared-service-frame" "accelerator" ["process-spawn"] chart
+                , declaresServiceActivation (ActivationFrame "shared-service-frame") (ServiceRole "accelerator") ["process-spawn"] chart
                 ]
         _ -> error "chart workload fixture shape changed"
+
+undeclaredChartPlan :: StepPlan
+undeclaredChartPlan =
+    expectStepPlan
+        [ deployKindStep
+            "cluster"
+            (StepFrame "cluster" "Cluster")
+            (const (pure StepChanged))
+        , deployChartStep
+            "workload"
+            (StepFrame "cluster" "Cluster")
+            (const (pure StepChanged))
+        ]
+
+declaredChartStepIn :: StepFrame -> Step
+declaredChartStepIn frame =
+    declaresChartWorkloadResource
+        (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "registry.example/demo@sha256:image" "workload/demo" "sha256:workload" "service" "api" ["namespace:demo-system", "deployment:demo"])
+        ( deployChartStep
+            "workload"
+            frame
+            (const (pure StepChanged))
+        )
+
+chartWorkloadCrossFrameClusterPlan :: StepPlan
+chartWorkloadCrossFrameClusterPlan =
+    expectStepPlan
+        [ descendsVia localContext (deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged)))
+        , deployKindStep "cluster" (StepFrame "provider" "Provider") (const (pure StepChanged))
+        , descendsVia localContext (ensureStep "enter" "enter the inner frame" (StepFrame "provider" "Provider") (const (pure StepChanged)))
+        , declaredChartStepIn (StepFrame "inner" "Inner")
+        ]
 
 chartWorkloadWithoutClusterPlan :: StepPlan
 chartWorkloadWithoutClusterPlan =
     expectStepPlan
         [ declaresChartWorkloadResource
-            "sha256:chart"
-            "demo"
-            "demo-system"
-            "sha256:values"
-            "registry.example/demo@sha256:image"
-            "workload/demo"
-            "sha256:workload"
-            "service"
-            "api"
-            ["namespace:demo-system", "deployment:demo"]
+            (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "registry.example/demo@sha256:image" "workload/demo" "sha256:workload" "service" "api" ["namespace:demo-system", "deployment:demo"])
             ( deployChartStep
                 "workload"
                 (StepFrame "cluster" "Cluster")

@@ -65,8 +65,9 @@ module HostBootstrap.Handoff.Relay (
     withRootedPostOpenResponseKernel,
 
     -- * Provider dependency reprobe service kernel
-    withProviderDependencyReprobeServiceKernel,
     withProviderDependencyReprobeEndpointKernel,
+    providerDependencyCarrierEndpointKernel,
+    carryProviderDependencyThroughLink,
 
     -- * Failures
     RelayError (..),
@@ -74,6 +75,7 @@ module HostBootstrap.Handoff.Relay (
 ) where
 
 import Control.Concurrent.MVar (
+    MVar,
     modifyMVar,
     modifyMVar_,
     newEmptyMVar,
@@ -95,6 +97,7 @@ import Control.Exception (
 import Data.Bits (shiftL, (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as ByteString
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -137,6 +140,7 @@ import HostBootstrap.Handoff (
     brokerRouteVerificationKeyDigest,
     challengeBytes,
     childConfigDigest,
+    consumeProviderProbeNonce,
     eliminateLifecycleReport,
     frameWire,
     grantHandoff,
@@ -160,6 +164,9 @@ import HostBootstrap.Handoff (
     mkRecoveryProjectionBindingFromRoute,
     prepareLifecycleAcknowledgementKernel,
     providerDependencyPackagesFields,
+    providerDependencyProbeRefusalFields,
+    providerDependencyProbeRequestFromFields,
+    providerProbeMicros,
     publishLifecycleReportKernel,
     receiveLifecycleAcknowledgementKernel,
     recoveryRequestFields,
@@ -199,7 +206,6 @@ import HostBootstrap.Handoff (
     verifiedHandoffBinding,
     verifiedHandoffRoute,
     verifyLifecycleAcknowledgement,
-    withProviderDependencyReprobeKernel,
     withRecoveryProjectionBindingInput,
     withVerifiedRootedLifecycleResponse,
  )
@@ -274,23 +280,6 @@ import HostBootstrap.Protected (ProtectedStore)
 import HostBootstrap.Teardown (teardownErrorMessage)
 import HostBootstrap.Teardown.Internal (ReverseDescent, withBoundReverseDescentKernel)
 import System.Timeout (timeout)
-
-withProviderDependencyReprobeServiceKernel ::
-    ByteString ->
-    Text ->
-    Text ->
-    Text ->
-    Text ->
-    Text ->
-    Word64 ->
-    Text ->
-    Text ->
-    Text ->
-    Word64 ->
-    IO (Either Text Word64) ->
-    (([ByteString] -> IO (Either Text [ByteString])) -> IO result) ->
-    IO result
-withProviderDependencyReprobeServiceKernel = withProviderDependencyReprobeKernel
 
 -- ---------------------------------------------------------------------------
 -- Reaching the root
@@ -619,22 +608,25 @@ rootReverseBrokerLink broker scope admits admitsRecovery retainOffer serveRooted
 rootRecoveredFrameBrokerLinkKernel ::
     RootBroker scope brokerGeneration verb ->
     HandoffScope scope ->
-    HandoffBindingInput -> Recovery.RecoveryChildPackage ->
+    HandoffBindingInput ->
+    Recovery.RecoveryChildPackage ->
     (HandoffOffer scope brokerGeneration -> IO (Either Text ())) ->
     RootedLifecycleService ->
     IO (Either RelayError (BrokerLink scope brokerGeneration))
 rootRecoveredFrameBrokerLinkKernel broker scope exact package =
     rootReverseBrokerLink broker scope admitOpen admitRecovery
   where
-    admitOpen input = pure $
-        if requestedPayloadKind exact `elem` [RecoveredFrameAdapterWire, ProductionMigrationFrameWire] && renderHandoffBindingInput input == renderHandoffBindingInput exact
-            then Right ()
-            else Left "the recovery broker admits only its prepared resource batch"
-    admitRecovery input = pure $
-        if (requestedRecoveryPlanDigest input, requestedRecoveryParentFrame input, requestedRecoveryChildFrame input)
-            == (requestedPlanRevision exact, requestedParentFrame exact, requestedChildFrame exact)
-            then Recovery.withRecoveryChildPackageKernel package (\_ descriptor -> Right descriptor)
-            else Left "the recovered batch signing request names another frame or plan"
+    admitOpen input =
+        pure $
+            if requestedPayloadKind exact `elem` [RecoveredFrameAdapterWire, ProductionMigrationFrameWire] && renderHandoffBindingInput input == renderHandoffBindingInput exact
+                then Right ()
+                else Left "the recovery broker admits only its prepared resource batch"
+    admitRecovery input =
+        pure $
+            if (requestedRecoveryPlanDigest input, requestedRecoveryParentFrame input, requestedRecoveryChildFrame input)
+                == (requestedPlanRevision exact, requestedParentFrame exact, requestedChildFrame exact)
+                then Recovery.withRecoveryChildPackageKernel package (\_ descriptor -> Right descriptor)
+                else Left "the recovered batch signing request names another frame or plan"
 
 -- | Root link scoped to the prepared failed-Up reverse descent.
 rootFailedUpReverseBrokerLink ::
@@ -802,14 +794,66 @@ withProviderDependencyReprobeEndpointKernel ::
     BrokerLink scope brokerGeneration ->
     ByteString ->
     ([ByteString] -> IO (Either Text [ByteString])) ->
-    (BrokerLink scope brokerGeneration -> IO result) ->
-    IO result
+    (BrokerLink scope brokerGeneration -> IO (Either Text ())) ->
+    IO (Either Text ())
 withProviderDependencyReprobeEndpointKernel link packageWire endpoint use =
     use
         link
             { linkProviderDependencyRaw = fmap (either (Left . RelayEdgeNotPlanned) Right) . endpoint
             , linkProviderDependencyPackage = Just packageWire
             }
+
+{- | The one data-only endpoint a carrier installs for its registered provider
+services. Each request must name exactly one registered package; it then holds
+the caller-free kernel's bounds: one nonce is spent per request (a replay and
+the 65th distinct nonce refuse), the retained service runs under the kernel's
+probe deadline, and every refusal after the package matches is answered
+through the package's canonical nonce-bound refusal rather than raw text. A
+request that names no registered package, or more than one, refuses before any
+service runs.
+-}
+providerDependencyCarrierEndpointKernel ::
+    [(ByteString, ByteString -> IO (Either Text ByteString))] ->
+    IO ([ByteString] -> IO (Either Text [ByteString]))
+providerDependencyCarrierEndpointKernel dependencies = do
+    spent <- traverse (\dependency -> (,) dependency <$> newMVar Set.empty) dependencies
+    pure (endpoint spent)
+  where
+    endpoint spent fields = case candidates spent fields of
+        [] -> pure (Left "provider dependency request names no admitted package")
+        [(packageWire, service, consumed, requestWire, nonce)] ->
+            answer packageWire service consumed requestWire nonce
+        _ -> pure (Left "provider dependency request ambiguously names multiple packages")
+    candidates spent fields =
+        [ (packageWire, service, consumed, requestWire, nonce)
+        | ((packageWire, service), consumed) <- spent
+        , [requestWire] <- [fields]
+        , Right nonce <- [providerDependencyProbeRequestFromFields packageWire fields]
+        ]
+    answer :: ByteString -> (ByteString -> IO (Either Text ByteString)) -> MVar (Set.Set Text) -> ByteString -> Text -> IO (Either Text [ByteString])
+    answer packageWire service consumed requestWire nonce = do
+        admitted <- consumeProviderProbeNonce consumed nonce
+        case admitted of
+            Left reason -> refusal reason
+            Right () -> do
+                observed <- timeout providerProbeMicros (service requestWire)
+                case observed of
+                    Nothing -> refusal "provider dependency probe timed out"
+                    Just (Left reason) -> refusal reason
+                    Just (Right response) -> pure (Right [response])
+      where
+        refusal = pure . providerDependencyProbeRefusalFields packageWire nonce
+
+{- | Carry one exact provider request through a link toward the owning
+endpoint and wait for its single answer. A keyless link only relays the
+canonical fields, with no deadline of its own: the time bound is the owning
+endpoint's.
+-}
+carryProviderDependencyThroughLink ::
+    BrokerLink scope brokerGeneration ->
+    [ByteString] ->
+    IO (Either RelayError [ByteString])
+carryProviderDependencyThroughLink = linkProviderDependencyRaw
 
 {- | Open a keyless child route only inside the exact config-kind branch.
 
@@ -2825,15 +2869,10 @@ relayProviderDependency edge fields = do
     sent <- transmit channel ProviderDependencyProbeRequestTag request fields
     case sent of
         Left failure -> pure (Left failure)
-        Right () -> do
-            answered <- timeout providerRelayMicros (awaitReceived edge ProviderDependencyProbeResponseTag)
-            pure (maybe (Left RelayControlFrameTimeout) id answered)
+        Right () -> awaitReceived edge ProviderDependencyProbeResponseTag
   where
     channel = receivedEdgeChannel edge
     request = receivedEdgeRequestId edge
-
-providerRelayMicros :: Int
-providerRelayMicros = 1000000
 
 serveProviderDependencyPackage ::
     BrokerLink scope brokerGeneration ->
@@ -3555,11 +3594,17 @@ splitPair raw = do
 
 -- | Send one already prepared configless batch over the existing reverse channel.
 offerRecoveredFrameBatchKernel ::
-    BrokerLink scope brokerGeneration -> HandoffChannel -> Word64 ->
-    HandoffBindingInput -> Recovery.RecoveryChildPackage ->
-    ( HandoffOffer scope brokerGeneration -> ByteString ->
-      (ByteString -> ByteString -> IO (Either Text ())) -> IO (Either Text ())
-    ) -> IO (Either RelayError ())
+    BrokerLink scope brokerGeneration ->
+    HandoffChannel ->
+    Word64 ->
+    HandoffBindingInput ->
+    Recovery.RecoveryChildPackage ->
+    ( HandoffOffer scope brokerGeneration ->
+      ByteString ->
+      (ByteString -> ByteString -> IO (Either Text ())) ->
+      IO (Either Text ())
+    ) ->
+    IO (Either RelayError ())
 offerRecoveredFrameBatchKernel _ _ 0 _ _ _ = pure (Left (RelayProtocolFailure ProtocolZeroRequestId))
 offerRecoveredFrameBatchKernel link channel request input package terminal =
     case admission of

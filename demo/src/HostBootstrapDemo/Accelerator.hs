@@ -9,9 +9,15 @@ artifact hashes, and pure build-command builders for the four accelerator lanes.
 module HostBootstrapDemo.Accelerator (
     AcceleratorBackend (..),
     WorkerKind (..),
-    WorkerSpec (..),
+    WorkerSpec,
     backendName,
     backendWorkerKind,
+    workerArtifactHash,
+    workerBackend,
+    workerExecutablePath,
+    workerKind,
+    workerSourcePath,
+    workerSourceText,
     workerSource,
     workerSpec,
     cppBuildArgs,
@@ -39,15 +45,38 @@ data AcceleratorBackend
 data WorkerKind = SwiftMetalWorker | CppWorker | CudaWorker
     deriving (Eq, Show)
 
+{- | One worker's identity: its source, the hash of that source, and the hash-addressed
+paths derived from it. The constructor and the fields are private, so 'workerSpec' is
+the only producer and no caller can pair one source's text with another source's hash
+and path by record update; the read-only accessors below are the whole surface.
+-}
 data WorkerSpec = WorkerSpec
-    { workerBackend :: AcceleratorBackend
-    , workerKind :: WorkerKind
-    , workerSourcePath :: FilePath
-    , workerExecutablePath :: FilePath
-    , workerArtifactHash :: Text
-    , workerSourceText :: Text
+    { specBackend :: AcceleratorBackend
+    , specKind :: WorkerKind
+    , specSourcePath :: FilePath
+    , specExecutablePath :: FilePath
+    , specArtifactHash :: Text
+    , specSourceText :: Text
     }
     deriving (Eq, Show)
+
+workerBackend :: WorkerSpec -> AcceleratorBackend
+workerBackend = specBackend
+
+workerKind :: WorkerSpec -> WorkerKind
+workerKind = specKind
+
+workerSourcePath :: WorkerSpec -> FilePath
+workerSourcePath = specSourcePath
+
+workerExecutablePath :: WorkerSpec -> FilePath
+workerExecutablePath = specExecutablePath
+
+workerArtifactHash :: WorkerSpec -> Text
+workerArtifactHash = specArtifactHash
+
+workerSourceText :: WorkerSpec -> Text
+workerSourceText = specSourceText
 
 backendName :: AcceleratorBackend -> Text
 backendName AppleMetalBackend = "apple-metal"
@@ -64,12 +93,12 @@ backendWorkerKind WindowsGpuBackend = CudaWorker
 workerSpec :: FilePath -> AcceleratorBackend -> WorkerSpec
 workerSpec root backend =
     WorkerSpec
-        { workerBackend = backend
-        , workerKind = kind
-        , workerSourcePath = sourcePath
-        , workerExecutablePath = exePath
-        , workerArtifactHash = stableSourceHash source
-        , workerSourceText = source
+        { specBackend = backend
+        , specKind = kind
+        , specSourcePath = sourcePath
+        , specExecutablePath = exePath
+        , specArtifactHash = stableSourceHash source
+        , specSourceText = source
         }
   where
     kind = backendWorkerKind backend

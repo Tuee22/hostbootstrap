@@ -66,7 +66,7 @@ publication's [compatibility smoke](base_image.md#republishing) also starts both
 | Where | Driven by | Sources read | Style files read |
 |---|---|---|---|
 | Base source preflight on the maintainer's host | `base build` or `base build-and-push` in [`hostbootstrap/cli.py`](../../hostbootstrap/cli.py) | Formatter covers every core Cabal source root, including `provider-live`, with the named CPP exceptions below. Linter covers the core libraries and app. | Committed root files |
-| Derived image build | the `RUN` step that invokes `<project> check-code` | The project's own roots. The demo checks `app` and `src` before a warning-clean build. | The [demo Dockerfile](../../demo/docker/Dockerfile) copies both files to `/workspace` and runs `check-code` from `/workspace/demo`. |
+| Derived image build | the `RUN` step that invokes `<project> check-code` | The project's own roots. The demo formats `app`, `src`, and `test` and lints `app` and `src` before a warning-clean build. | The [demo Dockerfile](../../demo/docker/Dockerfile) copies both files to `/workspace` and runs `check-code` from `/workspace/demo`. |
 | Base image build | the smoke `RUN` step in [`docker/basecontainer.Dockerfile`](../../docker/basecontainer.Dockerfile) | Warm-store samples `core/app` and `daemon/app` | The Dockerfile copies both files to `/opt/basecontainer/haskell-deps` before the smoke. |
 
 The repository source gate needs both tools on the maintainer's `PATH`, at versions compatible with the
@@ -153,11 +153,13 @@ source gate precedes the Docker build.
 
 ## Current Status
 
-The publisher currently includes demo style and Cabal jobs in its preflight. It also reports core
-style findings. The [base-image and warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
-owns the preflight boundary and publication evidence. Source conformance belongs to the phases that
-own the checked declarations, including the
-[worked demo](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) for its own files.
+The publisher's preflight runs the Python checks and tests, the core Fourmolu and HLint gates, and the core
+Cabal build and tests, in that order and before any Docker build. It reads no consumer source, so an unrelated
+consumer with a formatting error does not change what it runs. The core style gates cover every core Cabal source
+root and `provider-live`; a source the formatter cannot parse is named in the publisher's exclusions rather than
+skipped silently. The [base-image and warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
+owns the preflight boundary and publication evidence. Source conformance belongs to the phases that own the checked
+declarations, including the [worked demo](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) for its own files.
 
 ## Validation
 
@@ -165,7 +167,7 @@ own the checked declarations, including the
   warning overrides and module options pragmas, including suite and provider-live sources. These
   structural checks run in the host static gate; the formatter and linter retain the execution sites
   listed above.
-- The publication boundary cases belong in `tests/test_cli.py`. Exercise the preflight in a fixture
+- The publication boundary cases belong in `tests/python_floor/test_cli.py`. Exercise the preflight in a fixture
   with only Python and core sources and in one with a failing unrelated demo. Core formatting and
   Cabal failures still stop publication before Docker in both fixtures. The worked demo exercises
   its own Cabal and derived-image checks.

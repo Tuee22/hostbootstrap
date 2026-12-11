@@ -1,11 +1,12 @@
 # Phase 1 — Python pre-binary floor
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 0 (governance and documentation standards)
 **Substrates**: linux-cpu
 **Gate**: `poetry run python -m hostbootstrap.check_code --floor` and
 `poetry run python -m hostbootstrap.test_all tests/python_floor` from the repository root
 **Gate kind**: deferred
+**Gate evidence**: 2026-12-07 ; native x86_64 Ubuntu 24.04 desktop (Linux 7.0.0-44-generic), Python 3.12.3 with the Poetry environment installed in a Python-only checkout (no `core/` and no `demo/`) ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` from the repository root ; pass ; covers d5b485244e75b599fad49223c4c5a3fcd14aebbc8f0aa3217967bf6d889503a5
 **Evidence covers**: `hostbootstrap/__init__.py` `hostbootstrap/bootstrap.py` `hostbootstrap/check_code.py`
 `hostbootstrap/cli.py` `hostbootstrap/prereqs.py` `hostbootstrap/process.py` `hostbootstrap/resources.py`
 `hostbootstrap/self_update.py` `hostbootstrap/substrate.py` `hostbootstrap/test_all.py`
@@ -62,18 +63,18 @@ Refuse early and legibly when the host cannot host the build.
 
 `poetry run python -m hostbootstrap.test_all` executes these cases:
 
-- In `tests/test_prereqs.py`, `test_passwordless_sudo_checks` pins the exact probe and root early return;
+- In `tests/python_floor/test_prereqs.py`, `test_passwordless_sudo_checks` pins the exact probe and root early return;
   `test_ubuntu_check` accepts Ubuntu 24.04 and refuses the other distro/version rows.
   `test_xcode_clt_check`, `test_homebrew_check`, `test_curl_check`, `test_winget_check`, and
   `test_powershell_check` assert prerequisite remedies.
 - `test_git_long_paths_enabled_reads_config` pins Git's bool-normalizing argv;
   `test_run_doctor_dispatches_by_substrate` covers every constructor, and
   `test_doctor_stops_at_first_missing_prerequisite` proves fail-fast ordering.
-- In `tests/test_substrate.py`, `test_has_nvidia_gpu_from_marker` excludes an executable probe, while
+- In `tests/python_floor/test_substrate.py`, `test_has_nvidia_gpu_from_marker` excludes an executable probe, while
   `test_windows_gpu_detection_does_not_read_linux_markers` proves the Windows marker exemption.
   `test_unknown_arch_raises`, `test_detect_darwin_intel_rejected`, and `test_detect_unknown_system`
   pin the three refusal messages.
-- In `tests/test_resources.py`, `test_assert_build_minimums_passes_above_floor` includes the exact
+- In `tests/python_floor/test_resources.py`, `test_assert_build_minimums_passes_above_floor` includes the exact
   CPU and memory floors; `test_assert_build_minimums_rejects_below_floor` includes the one-byte-below
   total and available memory rows.
 
@@ -115,7 +116,7 @@ Build the project binary host-native and invoke it.
 
 #### Validation
 
-`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/test_bootstrap.py`:
+`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/python_floor/test_bootstrap.py`:
 
 - `test_discover_project_rejects_every_identity_mismatch` includes the stem-only mismatch, and
   `test_discover_project_accepts_cabal_section_keyword_case` accepts `Executable demo`.
@@ -179,13 +180,13 @@ Expose exactly the surfaces that must exist outside a project binary.
 
 #### Validation
 
-`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/test_cli.py`:
+`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/python_floor/test_cli.py`:
 
 - `test_maintainer_authority_requires_each_repository_condition` covers the synthetic passing checkout
   and each individual refusal. `test_base_authority_architecture_and_quality_precede_docker` pins both
   commands' ordered preflight; `test_base_preflight_failure_makes_no_docker_mutation` covers each refusal.
 - `test_native_architecture_requires_request_host_and_engine_match` includes the engine mismatch.
-  `test_quality_gates_run_all_python_core_and_demo_commands` pins literal labels, argv, and cwd;
+  `test_quality_gates_run_the_python_and_core_commands` pins literal labels, argv, and cwd;
   `test_style_gates_run_before_the_cabal_legs` pins style ordering.
 - `test_formatter_argv_is_chunked_under_the_windows_budget` covers quoted lengths, source membership,
   chunk labels, and an oversized path. Single chunks retain their labels in
@@ -244,7 +245,7 @@ Make the Python half's gate one command with no bypass.
 
 #### Validation
 
-`tests/test_dev_runners.py` contains these cases under the supported Python runner:
+`tests/python_floor/test_dev_runners.py` contains these cases under the supported Python runner:
 
 - `test_check_code_main_success_and_fail_fast` pins the locked interpreter's exact module argv;
   `test_check_code_run_returns_the_tool_exit_code` pins repository-root cwd.
@@ -359,10 +360,10 @@ than re-deriving validity from text.
 
 #### Validation
 
-`tests/test_substrate.py`'s `test_one_alias_table_serves_the_host_and_the_docker_engine` applies every
-architecture alias to both boundaries. `tests/test_prereqs.py`'s parametrized `test_macos_checks`
+`tests/python_floor/test_substrate.py`'s `test_one_alias_table_serves_the_host_and_the_docker_engine` applies every
+architecture alias to both boundaries. `tests/python_floor/test_prereqs.py`'s parametrized `test_macos_checks`
 accepts ARM64 aliases, including uppercase and padded spellings, and refuses `x86_64` with the
-Apple Silicon message. `tests/test_bootstrap.py`'s
+Apple Silicon message. `tests/python_floor/test_bootstrap.py`'s
 `test_verified_ghcup_download_rejects_unpinned_platform_arch` proves the pinned-download boundary.
 `poetry run python -m hostbootstrap.check_code` checks the narrowed signatures under strict mypy.
 The dated Python gate and line-and-branch coverage evidence are recorded in Sprint 1.4.
@@ -397,7 +398,7 @@ whether it failed, and saying which kind of failure it was.
 
 #### Validation
 
-`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/test_process.py`:
+`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/python_floor/test_process.py`:
 
 - `test_probe_reports_a_timeout_distinct_from_an_unavailable_command` exercises both stdio rows with
   a real timed-out child, including the checked-runner outcome.
@@ -411,9 +412,9 @@ whether it failed, and saying which kind of failure it was.
   `test_run_reaps_the_child_when_the_mirror_fails` observes the real child's exit;
   `test_run_awaits_an_already_exited_child_on_drain_failure` covers the completed-child branch.
 
-`tests/test_cli.py`'s `test_missing_docker_launch_has_its_install_hint` pins the operator hint.
-`tests/test_prereqs.py`'s `test_required_probe_timeout_reports_timeout` and
-`tests/test_self_update.py`'s `test_self_update_renders_timeout` pin timeout-specific refusal text.
+`tests/python_floor/test_cli.py`'s `test_missing_docker_launch_has_its_install_hint` pins the operator hint.
+`tests/python_floor/test_prereqs.py`'s `test_required_probe_timeout_reports_timeout` and
+`tests/python_floor/test_self_update.py`'s `test_self_update_renders_timeout` pin timeout-specific refusal text.
 The dated Python gate and 100% line-and-branch coverage evidence are recorded in Sprint 1.4.
 
 #### Remaining Work
@@ -479,7 +480,7 @@ message, never a traceback.
 
 #### Validation
 
-`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/test_self_update.py`:
+`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/python_floor/test_self_update.py`:
 
 - `test_parse_direct_url_rejects_malformed` pairs malformed JSON and metadata shapes with their
   specific refusal text.
@@ -491,7 +492,7 @@ message, never a traceback.
   `test_check_status_selects_the_installed_or_explicit_ref` covers the installed revision, `main`
   fallback, and explicit override.
 
-In `tests/test_cli.py`, `test_update_check_reports_up_to_date` and
+In `tests/python_floor/test_cli.py`, `test_update_check_reports_up_to_date` and
 `test_update_check_reports_available_update` assert the compared ref is printed for both results.
 The dated Python gate evidence is recorded in Sprint 1.4.
 
@@ -499,11 +500,11 @@ The dated Python gate evidence is recorded in Sprint 1.4.
 
 None.
 
-### Sprint 1.9: Python-only floor validation [Active]
+### Sprint 1.9: Python-only floor validation [Done]
 
-**Status**: Active
-**Implementation**: `hostbootstrap/check_code.py`, `hostbootstrap/test_all.py`, `tests/test_cli.py`, `tests/test_packaging.py`,
-`tests/test_bootstrap.py`, `tests/test_prereqs.py`
+**Status**: Done
+**Implementation**: `hostbootstrap/check_code.py`, `tests/python_floor`, `tests/conftest.py`,
+`tests/test_haskell_source_guards.py`
 **Substrates**: none
 **Docs to update**: `documents/engineering/testing.md`
 
@@ -513,32 +514,42 @@ Exercise the early Python bootstrapper with Python fixtures and the supported su
 
 #### Deliverables
 
-- The Python-floor suite owns the host floor, CLI and handoff fixtures, toolchain and process
-  behavior, Python packaging metadata, self-update, and suite-runner checks. It has an explicit test
-  directory for selection by the existing Python runner.
+- The Python-floor suite is the directory `tests/python_floor`. It owns the host floor, CLI and handoff
+  fixtures, toolchain and process behavior, Python packaging metadata, self-update, and suite-runner checks,
+  and the existing Python runner selects it by path.
+- The cases that read Haskell provider or consumer source (`tests/test_haskell_source_guards.py`) sit outside
+  the floor directory, so the floor test path needs neither `core/` nor `demo/`.
 - The full-checkout no-argument runner retains its coverage threshold. Each new surface adds its
-  tests when its implementation exists. Provider and consumer source assertions belong to their
-  own adoption gates.
-- The floor's code-check invocation scopes Ruff, Black, and mypy to the floor source. The unqualified
-  invocation checks the whole Python package for the complete-checkout gate.
+  tests when its implementation exists.
+- `hostbootstrap.check_code --floor` scopes Ruff, Black, and mypy to `check_code.FLOOR_SOURCES`, the floor
+  source files. The unqualified invocation checks the whole Python package for the complete-checkout gate.
 
 #### Validation
 
-Run the declared Python-floor gate with governed files, Python implementation, and Python
-fixtures. Prove collection and execution with the core package and worked consumer absent.
-Keep the full-checkout coverage check independent of this focused invocation.
+`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/python_floor/test_dev_runners.py`:
+
+- `test_check_code_floor_scopes_every_tool_to_the_floor_sources` runs `main(["--floor"])` and requires Ruff,
+  Black, and mypy to run in order over exactly `FLOOR_SOURCES` and not over the package directory.
+- `test_check_code_rejects_unknown_arguments` requires a usage error before any tool runs.
+- `test_floor_sources_agree_with_the_phase_one_evidence_set` requires the floor source list to equal the
+  `hostbootstrap/` paths of this phase's `**Evidence covers**` and requires `tests/python_floor`,
+  `tests/conftest.py`, and `pyproject.toml` to be named there as well.
+- `test_check_code_main_success_and_fail_fast` keeps the unqualified invocation scoped to the whole package.
+
+On 2026-12-07 a Python-only copy of the checkout, built without `core/` and `demo/` and with its own
+`poetry install` environment, ran `poetry run python -m hostbootstrap.check_code --floor` (ruff, black, and
+mypy over 10 source files, all clean) and `poetry run python -m hostbootstrap.test_all tests/python_floor`
+(321 passed). In the full checkout the complete-checkout legs also passed: the unqualified `check_code` over
+12 source files, and `poetry run python -m hostbootstrap.test_all` with 387 tests at 100% coverage.
 
 #### Remaining Work
 
-- Group the Python-floor tests under the explicit suite directory. Remove the application and
-  provider source requirements from the floor test path, keeping the Python-owned assertions.
-- Add the floor code-check target and verify that the selected files agree with the floor scope.
-- Run the declared Python commands in the Python-only checkout fixture and record the digest.
+None.
 
 ### Sprint 1.10: The CLI help renders on a cp1252 console [Done]
 
 **Status**: Done
-**Implementation**: `hostbootstrap/cli.py`, `tests/test_cli.py`
+**Implementation**: `hostbootstrap/cli.py`, `tests/python_floor/test_cli.py`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/languages/python.md`
 
@@ -560,7 +571,7 @@ does not depend on the console's encoding to show its own usage.
 
 #### Validation
 
-`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/test_cli.py`:
+`poetry run python -m hostbootstrap.test_all` executes these cases in `tests/python_floor/test_cli.py`:
 
 - `test_help_renders_under_cp1252` enables maintainer commands and renders top-level, base-group,
   base-build, and base-build-and-push help through `CliRunner(charset="cp1252")`. Every invocation exits
@@ -605,7 +616,7 @@ None.
 
 ## Remaining Work
 
-- Sprint 1.9 establishes the Python-only gate and records current validation evidence.
+None.
 
 ## Documentation Requirements
 

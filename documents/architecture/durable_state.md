@@ -194,14 +194,18 @@ guest alias.
 Two gaps stand against the target contract in [root authority and alias target](#root-authority-and-alias-target)
 and [production and test profiles](#production-and-test-profiles):
 
-- The plan projects only the canonical host durable root. The guest alias, kind-node, and pod paths
-  (`/var/tmp/hostbootstrap-demo-data`, `/var/lib/hostbootstrap-demo-data`) are fixed demo constants, not
-  projections of the admitted plan.
-- Demo cluster, provider, mount, and teardown consumers compute the profile as `clusterProfileOf` of the
-  config and the durable root from the filesystem root (for example `runVmUp` and `runCopySource` call
-  `ensureProfileDataPath` over the process working directory) rather than taking one exact plan projection.
-  The digest check in `demoExactPlanSlices` binds the cluster config consumer's config to the retained plan's
-  config digest, but it does not replace those independent derivations.
+- The kind-node and pod path (`/var/lib/hostbootstrap-demo-data`) is one value, `demoInNodeDurablePath`,
+  which the exact plan projection (`demoScopeProjection`) carries and the Kind node mount target, the chart's
+  `durable.nodePath` values, the accelerator daemon manifest, and the node-readback diagnostics render from. The
+  guest alias (`/var/tmp/hostbootstrap-demo-data`) is the projection's alias target, and the guest-alias spec, the
+  share-mount restore, the provider mount, and the guest-alias probe description render from it.
+- The demo's provider, mount, and teardown consumers read the cluster profile from the projection: a step that holds
+  an execution takes the digest-checked `demoScopeProjection` through it, and plan authoring and reverse callbacks,
+  which run before or apart from a retained plan, take `demoAuthoredScopeProjection` of the configuration the plan is
+  built from. `HostBootstrapDemo.Commands` names no `clusterProfileOf`. The host durable root those consumers create
+  and share is still `ensureProfileDataPath` over the process working directory (`runVmUp`, `runCopySource`, and
+  `withHostAcceleratorExposure`) rather than the projection's `scopeHostDurableRoot`, which derives from the
+  configuration's source root.
 
 The [worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns those consumers.
 

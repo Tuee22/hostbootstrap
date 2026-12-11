@@ -588,7 +588,7 @@ is distinct from Reconcile's family-specific persisted-graph edges.
   physical-version gate, then require the exact category refusal. This adversarial fixture neither adds
   a producer nor closes that existing producer's separately scheduled legacy boundary; a CAS after an
   old gate would only prove stale-version refusal.
-- Replace `prepareCloseRaceCase` with deterministic permit-only exclusions. After prepare with P1 and
+- Replace prepareCloseRaceCase with deterministic permit-only exclusions. After prepare with P1 and
   acknowledgement as Committed yielding P2, close with P1 refuses `SessionStaleProjectPermit v1` while
   the session stays Open; close with P2 succeeds. After closing with P2 yielding P3, prepare with retained
   P2 refuses `SessionStaleProjectPermit v2` and leaves the operation unchanged. Observe each winner's
@@ -959,7 +959,7 @@ refuses descriptors that do not belong to its plan or exact target states.
 - Add Applying-descriptor refusals for an out-of-plan target, a role order inconsistent with TxnKind,
   and a target in a third state. Ordinary `openProjectJournal` returns the exact mapped
   `TransactionInvalidTargets` or `TransactionTargetConflict` detail via `SessionTransactionFailure`,
-  with no target mutation. `applyProductionTarget` receives/reports the descriptor's real sequence n,
+  with no target mutation. applyProductionTarget receives/reports the descriptor's real sequence n,
   not 0, in its conflict; canonical malformed-record mapping remains supplied by Sprint 10.9.
   For the seeded Production third-state control, materialize the valid earlier project-target prefix
   before the preservation baseline, then change the exact lease's physical version without changing

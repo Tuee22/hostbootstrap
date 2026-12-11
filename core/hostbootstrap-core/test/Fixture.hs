@@ -48,6 +48,7 @@ module Fixture (
     withFixtureInstalledProject,
     withFixtureProjectRoot,
     withFixtureProjectPlan,
+    chartWorkloadFixture,
     withFixtureProjectPlanPair,
     withFixtureProjectPlanConfigPair,
     withFixtureRootChainEvidence,
@@ -166,13 +167,24 @@ import HostBootstrap.ProjectRoot (
 import HostBootstrap.Protected (ProtectedStore, openProtectedStore, withProtectedEntry)
 import HostBootstrap.Reconcile (CanonicalPlanSnapshot)
 import HostBootstrap.Step (
+    ActivationFrame (ActivationFrame),
+    ChartArtifactDigest (ChartArtifactDigest),
+    ChartNamespace (ChartNamespace),
+    ChartRelease (ChartRelease),
+    ChartValuesDigest (ChartValuesDigest),
+    ChartWorkloadDeclaration,
+    ImageIdentity (ImageIdentity),
+    ServiceRole (ServiceRole),
     Step,
     StepFrame (StepFrame),
     StepObservation (StepChanged),
     StepPlan,
+    WorkloadDigest (WorkloadDigest),
+    WorkloadKey (WorkloadKey),
     contextInitStep,
     descendsVia,
     ensureStep,
+    mkChartWorkloadDeclaration,
     mkStepPlan,
  )
 import Numeric.Natural (Natural)
@@ -998,6 +1010,7 @@ instance ProjectCfg ProjectConfig where
     withHarnessProjectCodec _ =
         withProjectCodec "fixture/Harness" projectConfigCodec
     cfgContext = context
+    cfgResourceEnvelope = Just . budgetResourceEnvelope
 
 instance BudgetCfg ProjectConfig where
     budgetResourceEnvelope value =
@@ -1490,3 +1503,24 @@ checkedRootedOpened digest path session stage ordinal = do
     checkedStage <- Rooted.mkLifecycleStage stage
     checkedOrdinal <- Rooted.mkLifecycleOrdinal ordinal
     Rooted.rootedOpenedResponseUnsignedKernel checkedDigest path checkedSession checkedStage checkedOrdinal
+
+{- | A chart workload declaration over its nine coordinates in declaration
+order, then its effects. A coordinate the producer refuses fails the fixture.
+-}
+chartWorkloadFixture :: Text -> Text -> Text -> Text -> Text -> Text -> Text -> Text -> Text -> [Text] -> ChartWorkloadDeclaration
+chartWorkloadFixture artifact release namespace valuesDigest image workloadKey workloadDigest activationFrame serviceRole effects =
+    either
+        (error . T.unpack)
+        id
+        ( mkChartWorkloadDeclaration
+            (ChartArtifactDigest artifact)
+            (ChartRelease release)
+            (ChartNamespace namespace)
+            (ChartValuesDigest valuesDigest)
+            (ImageIdentity image)
+            (WorkloadKey workloadKey)
+            (WorkloadDigest workloadDigest)
+            (ActivationFrame activationFrame)
+            (ServiceRole serviceRole)
+            effects
+        )

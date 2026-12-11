@@ -123,8 +123,8 @@ import HostBootstrap.Step (
     ensureStep,
     mkStepPlan,
  )
-import qualified SourceGuard
 import PrivateFile (writePrivateFile)
+import qualified SourceGuard
 import System.Directory (doesFileExist, getCurrentDirectory, removeFile, withCurrentDirectory)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import System.Exit (ExitCode (ExitFailure))
@@ -2049,7 +2049,7 @@ renderSiblingServiceWire projectName = do
                 (inspectLocalContext (Fixture.context cfg))
                 cfg
                 finalized
-                ( \_ codec selected _ _ _ _ -> do
+                ( \_ codec selected _ _ -> do
                     decoded <- decodeRoleWire codec Dhall.defaultInputSettings (renderValidatedServiceRequest codec selected)
                     wire <- either assertFailure pure decoded
                     pure (renderRoleWire codec wire)

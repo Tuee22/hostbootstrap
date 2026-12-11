@@ -521,14 +521,30 @@ requestAdmissionTests =
     [testGroup "consume" (map (guardCase False) mismatches), testGroup "reopen" (map (guardCase True) mismatches)]
   where
     mismatches =
-        [ ("configuration digest", "the decoded role wire does not have the activation's config digest", Context.Daemon,
-            \input -> input{manifestInputConfigDigest = "another-config"})
-        , ("specification digest", "the decoded role wire does not have the activation's specification digest", Context.Daemon,
-            \input -> input{manifestInputSpecDigest = "another-specification"})
-        , ("selected service", "the decoded role definition is not the service selected by the activation", Context.Daemon,
-            \input -> input{manifestInputService = "another-service"})
-        , ("frame", "the decoded role wire does not name the activation's frame", Context.Daemon,
-            \input -> input{manifestInputFrame = "another-frame"})
+        [
+            ( "configuration digest"
+            , "the decoded role wire does not have the activation's config digest"
+            , Context.Daemon
+            , \input -> input{manifestInputConfigDigest = "another-config"}
+            )
+        ,
+            ( "specification digest"
+            , "the decoded role wire does not have the activation's specification digest"
+            , Context.Daemon
+            , \input -> input{manifestInputSpecDigest = "another-specification"}
+            )
+        ,
+            ( "selected service"
+            , "the decoded role definition is not the service selected by the activation"
+            , Context.Daemon
+            , \input -> input{manifestInputService = "another-service"}
+            )
+        ,
+            ( "frame"
+            , "the decoded role wire does not name the activation's frame"
+            , Context.Daemon
+            , \input -> input{manifestInputFrame = "another-frame"}
+            )
         , ("service-leaf context", "the decoded role wire is not a service-leaf context", Context.HostOrchestrator, id)
         ]
 
@@ -537,40 +553,49 @@ requestAdmissionTests =
             withFixtureRoleWire "accelerator" "daemon-3" kind $ \spec wire ->
                 withBaseMeasurement $ \measurement -> do
                     let specDigest = projectCodecSpecDigest (finalizedProjectCodec spec)
-                        input = alterManifest
-                            ( baseManifestInput
-                                { manifestInputSpecDigest = specDigest
-                                , manifestInputConfigDigest = sha256Hex wire
-                                }
-                            )
+                        input =
+                            alterManifest
+                                ( baseManifestInput
+                                    { manifestInputSpecDigest = specDigest
+                                    , manifestInputConfigDigest = sha256Hex wire
+                                    }
+                                )
                         measured = measurement{measuredConfigDigest = manifestInputConfigDigest input}
                     withSignedFixtureActivation input measured servingEffects listenerDraft $ \store activation ->
                         withVerifiedDraft activation listenerDraft $ \verified -> do
                             -- Keep the decoded specification text independent of the signed manifest.
                             -- The test chooses the shared phantom so it can exercise the value check.
-                            reindexed <- expectRight =<< expectRight
-                                (withRecoverySpecReindexKernel specDigest specDigest (\token -> reindexFinalizedProjectSpecKernel token spec))
-                            decodeFixtureRoleRequest "accelerator" wire (\selected requestInput ->
-                                entry store $ \session -> do
-                                    (admission, key, reserved) <- reserveFixtureAdmission session activation verified
-                                    let expectedRow = TextEncoding.encodeUtf8
-                                            ((if reopen then "consumed " else "reserved ") <> rolePlanDraftDigest listenerDraft)
-                                    if reopen
-                                        then do
-                                            _ <- expectRight =<< compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion reserved)) expectedRow
-                                            pure ()
-                                        else pure ()
-                                    before <- expectRight =<< readProtectedRecord session key
-                                    fmap protectedRecordBytes before @?= Just expectedRow
-                                    let unexpected _ _ _ _ = assertFailure "a mismatched request opened a role plan"
-                                    result <- if reopen
-                                        then resumeRuntimeRolePlanOpenForRequest session activation verified selected requestInput unexpected
-                                        else withRuntimeRolePlanForRequest session activation verified admission selected requestInput unexpected
-                                    case result of
-                                        Left (RoleActivationRequestMismatch observed) -> observed @?= detail
-                                        other -> assertFailure ("expected a request mismatch, got " <> describePlan other)
-                                    readProtectedRecord session key >>= (@?= Right before)
-                                ) reindexed
+                            reindexed <-
+                                expectRight
+                                    =<< expectRight
+                                        (withRecoverySpecReindexKernel specDigest specDigest (\token -> reindexFinalizedProjectSpecKernel token spec))
+                            decodeFixtureRoleRequest
+                                "accelerator"
+                                wire
+                                ( \selected requestInput ->
+                                    entry store $ \session -> do
+                                        (admission, key, reserved) <- reserveFixtureAdmission session activation verified
+                                        let expectedRow =
+                                                TextEncoding.encodeUtf8
+                                                    ((if reopen then "consumed " else "reserved ") <> rolePlanDraftDigest listenerDraft)
+                                        if reopen
+                                            then do
+                                                _ <- expectRight =<< compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion reserved)) expectedRow
+                                                pure ()
+                                            else pure ()
+                                        before <- expectRight =<< readProtectedRecord session key
+                                        fmap protectedRecordBytes before @?= Just expectedRow
+                                        let unexpected _ _ _ _ = assertFailure "a mismatched request opened a role plan"
+                                        result <-
+                                            if reopen
+                                                then resumeRuntimeRolePlanOpenForRequest session activation verified selected requestInput unexpected
+                                                else withRuntimeRolePlanForRequest session activation verified admission selected requestInput unexpected
+                                        case result of
+                                            Left (RoleActivationRequestMismatch observed) -> observed @?= detail
+                                            other -> assertFailure ("expected a request mismatch, got " <> describePlan other)
+                                        readProtectedRecord session key >>= (@?= Right before)
+                                )
+                                reindexed
 
 foreignAdmissionTests :: [TestTree]
 foreignAdmissionTests =
@@ -590,18 +615,18 @@ foreignAdmissionTests =
                     readProtectedRecord session key >>= (@?= Right before)
     | state <- ["reserved", "consumed"]
     ]
-    <> [ testCase "a directory at the admission address produces an unknown admission" $
-            withActivationFor servingEffects listenerDraft $ \store activation ->
-                withVerifiedDraft activation listenerDraft $ \verified -> do
-                    (admission, _, _) <- entry store $ \session -> reserveFixtureAdmission session activation verified
-                    let path = protectedStoreRoot store </> "records" </> (Text.unpack (reservedRoleAdmissionKey admission) <> ".rec")
-                    renameFile path (path <> ".previous")
-                    createDirectory path
-                    outcome <- entry store $ \session -> withRoleLifecycleAdmission session activation verified
-                    case outcome of
-                        RoleAdmissionUnknown _ -> pure ()
-                        other -> assertFailure ("expected an unreadable admission, got " <> describeAdmission other)
-       ]
+        <> [ testCase "a directory at the admission address produces an unknown admission" $
+                withActivationFor servingEffects listenerDraft $ \store activation ->
+                    withVerifiedDraft activation listenerDraft $ \verified -> do
+                        (admission, _, _) <- entry store $ \session -> reserveFixtureAdmission session activation verified
+                        let path = protectedStoreRoot store </> "records" </> (Text.unpack (reservedRoleAdmissionKey admission) <> ".rec")
+                        renameFile path (path <> ".previous")
+                        createDirectory path
+                        outcome <- entry store $ \session -> withRoleLifecycleAdmission session activation verified
+                        case outcome of
+                            RoleAdmissionUnknown _ -> pure ()
+                            other -> assertFailure ("expected an unreadable admission, got " <> describeAdmission other)
+           ]
 
 {- | The declared effect row and its authorization against the signed ceiling
 (§ AA).
@@ -1406,13 +1431,14 @@ withFixtureRoleWire service frame kind use = do
         context = (Fixture.context config){Context.currentFrame = frame}
     withProductionProjectCodec @Fixture.ProjectConfig @Fixture.FixtureProject $ \baseCodec ->
         withFinalizedProjectSpec baseCodec (singletonServiceRegistry definition) (\_ _ -> mkStepPlan []) refuseForwardChildPlan $ \spec -> do
-            wire <- either assertFailure pure $
-                withSelectedServiceProgram
-                    "fixture projection"
-                    (inspectLocalContext context)
-                    config
-                    (finalizedProjectServices spec)
-                    (\_ codec selected _ _ _ _ -> renderValidatedServiceRequest codec selected)
+            wire <-
+                either assertFailure pure $
+                    withSelectedServiceProgram
+                        "fixture projection"
+                        (inspectLocalContext context)
+                        config
+                        (finalizedProjectServices spec)
+                        (\_ codec selected _ _ -> renderValidatedServiceRequest codec selected)
             use spec (TextEncoding.encodeUtf8 wire)
 
 withFixtureActivationInputs ::
@@ -1436,11 +1462,12 @@ withFixtureRoleRequest ::
     IO result
 withFixtureRoleRequest activation use =
     withFixtureRoleWire (activationService activation) (activationFrame activation) Context.Daemon $ \spec wire -> do
-        reindexed <- expectRight $
-            withRecoverySpecReindexKernel
-                (activationSpecDigest activation)
-                (projectCodecSpecDigest (finalizedProjectCodec spec))
-                (\token -> reindexFinalizedProjectSpecKernel token spec)
+        reindexed <-
+            expectRight $
+                withRecoverySpecReindexKernel
+                    (activationSpecDigest activation)
+                    (projectCodecSpecDigest (finalizedProjectCodec spec))
+                    (\token -> reindexFinalizedProjectSpecKernel token spec)
         decodeFixtureRoleRequest (activationService activation) wire use =<< expectRight reindexed
 
 decodeFixtureRoleRequest ::

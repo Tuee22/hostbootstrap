@@ -330,9 +330,9 @@ For that case, `observeRecordedClusterExposure` opens the protected store under 
 reads the exact `<cluster>.exposure` row inside the store's exclusive entry without writing it, admits only a
 canonical managed record with one requested service, and re-inspects the recorded Docker relay's name,
 immutable identity, operation, specification, and complete loopback mapping set before returning the selected
-port. Opening the store creates it when the state directory holds none, so an observation of a cluster that
-never recorded an exposure leaves an empty store behind; the target creates nothing and refuses with the
-absent-record answer before any store is opened (see [Current gaps](#current-gaps)).
+port. The observation creates nothing: a state directory with no `store.identity` is reported as
+`the exact exposure record is absent` before any store is opened, and over an existing store it takes that
+store's lock for the read only.
 `HostBootstrap.Cluster.Shipped` carries that observation through the unauthenticated frame-child transaction
 of `HostBootstrap.Handoff.Transaction` into the provider frame that owns Docker: the request carries no
 authority, so its vocabulary admits observations only. Its bounded response is only the freshly observed
@@ -460,14 +460,14 @@ The library's `ClusterProfile` has two constructors:
 | `Production` | `.data` | fixed project name |
 | `TestCase runName` | `.test_data/<runName>` | run-scoped Harness name |
 
-The demo's `RunProfile` (`ProductionRun` or `HarnessRun`) is a configuration field that `clusterProfileOf`
-projects onto those constructors.
+The demo's `RunProfile` (`ProductionRun` or `HarnessRun`) is a configuration field that the demo's exact plan
+projection maps onto those constructors.
 
 The Harness command admits an exact `ProjectPlan (Harness projectId runId) ...` and owns the generated
 config and `.test_data/<runId>` root. The core reverse derives its cluster profile from the plan's own profile
-name. The demo's cluster, provider, mount, and teardown consumers instead compute the `ClusterProfile` as
-`clusterProfileOf` of the working configuration and the durable root through `ensureProfileDataPath` over
-the process working directory, independently of the retained plan (see [Current gaps](#current-gaps)); see
+name. The demo's cluster, provider, mount, and teardown consumers read the `ClusterProfile` from the exact plan
+projection and create the durable root through `ensureProfileDataPath` over the process working directory (see
+[Current gaps](#current-gaps)); see
 [harness workflow](../architecture/harness_workflow.md).
 
 The target uses an opaque, scope-indexed `LifecycleProfile`. The
@@ -507,15 +507,10 @@ check the actual ownership import and the hidden backend capability's exact fiel
 
 ## Current gaps
 
-- `observeRecordedClusterExposure` opens, and so creates, the protected store before it finds no exposure
-  record. The non-creating observation is owed by
-  [the worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md).
-- The demo's cluster, provider, mount, and teardown consumers take their `ClusterProfile` from
-  `clusterProfileOf` of the working configuration and their durable root from `ensureProfileDataPath` over
-  the process working directory (`runVmUp`, `runCopySource`, and `withHostAcceleratorExposure` each do
-  both), `containerPlan` takes that profile with the context's source root, and the guest-alias, kind-node,
-  and pod durable paths are fixed demo constants, rather than every term being a projection of the retained
-  exact plan. Those consumers belong to
+- The demo's cluster, provider, mount, and teardown consumers take their `ClusterProfile` and their guest-alias,
+  kind-node, and pod durable paths from the exact plan projection, but their host durable root from
+  `ensureProfileDataPath` over the process working directory (`runVmUp`, `runCopySource`, and
+  `withHostAcceleratorExposure` each do), rather than every term being a projection of the retained exact plan. Those consumers belong to
   [the worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md).
 
 ## Validation

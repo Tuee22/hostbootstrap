@@ -70,8 +70,8 @@ Harness run. The import targets the same image and cluster on each attempt.
 Like the pull retries, it mitigates the observed transient failures without
 explaining them.
 
-Before Kind starts, WSL2 bootstrap exports the newly built project image to
-`/dev/null` with `docker save`. This checks every local layer, including base
+Before Kind starts, WSL2 bootstrap exports the newly built project image to a
+temporary guest file with `docker save --output` (removed afterwards, both as plain argument vectors). This checks every local layer, including base
 files outside the runtime smoke test. If Docker reports the observed
 `file integrity checksum failed` corruption, bootstrap requires an empty
 container inventory, removes the guest's unused images and builder cache,

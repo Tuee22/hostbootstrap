@@ -44,7 +44,12 @@
   `.activation.key` and its public half `.activation.pub`. Each file is published with no-replace semantics,
   so the set is completed idempotently by a re-run rather than written atomically as a whole. Valid
   identities are retained across rebuilds, a missing public half is repaired only from its retained seed, and
-  a public half without its seed, malformed material, or a mismatched pair is refused. Two callers reach it:
+  a public half without its seed, malformed material, or a mismatched pair is refused. Each publication
+  fsyncs the temporary before it is linked and the directory after, so a crash leaves no published empty or
+  truncated key, and sets the new secret to mode 0600 on POSIX; a retained seed with any group or other
+  mode bit is refused. A failed link that leaves the destination absent returns its own cause, and only a
+  synchronous `IOException` is caught, so an asynchronous exception aborts the install. The Windows
+  owner-only DACL on new secrets, and the refusal of a wider one, is not yet implemented. Two callers reach it:
   the Python bootstrapper's `--hostbootstrap-install-identity` entry after it installs a newly built binary,
   and a default-role `project init` whose output resolves to the executable's sibling config, whether it
   writes that file or keeps it under `--if-missing`. Child-role init,
@@ -289,12 +294,6 @@ assembled Web/Accelerator fields with no fallback values. See the
 
 These gaps between the tree and the contract this page states are open:
 
-- The demo's `main` intercepts `--hostbootstrap-direct-cluster-release-v1` before it calls
-  `runHostBootstrapCLI` (see [Entries before the parser](#entries-before-the-parser)). That is a per-project
-  pre-parser entry, which
-  [development_plan_standards.md § P](../../DEVELOPMENT_PLAN/development_plan_standards.md) forbids. The
-  [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owes its deletion and the release of the
-  Direct cluster through the authenticated reverse child.
 - `HostBootstrap.Chain` exports no argument-vector descent. The interpreter that launched `<self> project up` at a
   descent through `liftSubcommandWithStdin`, and its renderer, were deleted: a descent is handed to the rooted
   coordinator, and `ChainSpec` pins that the export list carries none of them. The
@@ -637,13 +636,9 @@ These six are the closed set
 [development_plan_standards.md § P](../../DEVELOPMENT_PLAN/development_plan_standards.md) admits; a seventh
 entry is a change to § P, not to a module. A project adds no pre-parser entry: an argument vector a
 project's own `main` intercepts before it calls `runHostBootstrapCLI` is a per-project verb under § P, and
-core neither sees nor bounds it. The demo departs from that once: `demo/app/Main.hs` routes exactly
-`--hostbootstrap-direct-cluster-release-v1 PROFILE` to `runDirectClusterReleaseChild`, which the Direct
-lane's own declared cluster reverse launches inside the project image to release a retained direct (nvkind)
-cluster for the closed `production` or `harness:<run>` profile, and it refuses the marker with any other
-argument count. The [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) deletes this entry
-and releases the Direct cluster through the authenticated reverse child instead; see
-[Current Status](#current-status).
+core neither sees nor bounds it. The demo follows that rule: `demo/app/Main.hs` passes every argument vector to
+`runHostBootstrapCLI`, and the Direct lane releases its retained nvkind cluster through the authenticated reverse
+child's core-managed reverse in the Direct container frame.
 
 Each core entry owns its complete argument-vector grammar and opens no route to a `ProjectSpec`
 extension stream. Malformed arguments to a recognized parameterized marker refuse within its owner.

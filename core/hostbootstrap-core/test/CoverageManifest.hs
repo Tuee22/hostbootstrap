@@ -110,6 +110,15 @@ manifest =
         , familyReason = "the migration-interruption fixture checks owned resources on the Linux POSIX row"
         }
     , ConditionalFamily
+        { familyPath = ["ClusterShippedSpec", "the far-frame observation"]
+        , familyCases = 2
+        , familyRowCases = 2
+        , familyRowHolds = os /= "mingw32"
+        , familyReason =
+            "the far-frame request wire carries only an absolute POSIX state path, and no path is both POSIX-absolute and absolute under the native Windows rule;"
+                ++ " the Windows rows assert the far side's actual native absolute-path refusal"
+        }
+    , ConditionalFamily
         { familyPath = ["ColimaSpec"]
         , familyCases = 300
         , familyRowCases = 31
@@ -268,8 +277,8 @@ manifest =
         }
     , ConditionalFamily
         { familyPath = ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"]
-        , familyCases = 36
-        , familyRowCases = 33
+        , familyCases = 47
+        , familyRowCases = 44
         , familyRowHolds = posixOwnershipSupported
         , familyReason =
             "local guest execution needs the POSIX row and its canonical path grammar;"

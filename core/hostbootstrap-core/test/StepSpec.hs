@@ -35,7 +35,59 @@ tests =
         , testGroup "step observations" observationCases
         , testGroup "recovery observers" recoveryObserverCases
         , testGroup "effect preflight" effectPreflightCases
+        , testGroup "chart workload declarations" chartDeclarationCases
         ]
+
+chartDeclarationCases :: [TestTree]
+chartDeclarationCases =
+    [ testCase "the producer admits a fully named declaration and reads each role back" $
+        case declare "artifact" "release" "namespace" "values" "image" "key" "digest" "frame" "role" of
+            Right declaration -> do
+                chartArtifactDigestText (chartDeclarationArtifact declaration) @?= "artifact"
+                chartReleaseText (chartDeclarationRelease declaration) @?= "release"
+                chartNamespaceText (chartDeclarationNamespace declaration) @?= "namespace"
+                chartValuesDigestText (chartDeclarationValuesDigest declaration) @?= "values"
+                imageIdentityText (chartDeclarationImage declaration) @?= "image"
+                workloadKeyText (chartDeclarationWorkloadKey declaration) @?= "key"
+                workloadDigestText (chartDeclarationWorkloadDigest declaration) @?= "digest"
+                activationFrameText (chartDeclarationActivationFrame declaration) @?= "frame"
+                serviceRoleText (chartDeclarationServiceRole declaration) @?= "role"
+                chartDeclarationEffects declaration @?= ["deployment:demo"]
+            Left refusal -> assertFailure ("a fully named declaration was refused: " <> Text.unpack refusal)
+    , testCase "the producer refuses each empty coordinate and names it" $
+        mapM_
+            ( \(label, refused) ->
+                refused @?= Left ("chart workload declaration " <> label <> " is empty")
+            )
+            [ ("artifact digest", declare "" "r" "n" "v" "i" "k" "d" "f" "s")
+            , ("release", declare "a" "" "n" "v" "i" "k" "d" "f" "s")
+            , ("namespace", declare "a" "r" "" "v" "i" "k" "d" "f" "s")
+            , ("values digest", declare "a" "r" "n" "" "i" "k" "d" "f" "s")
+            , ("image identity", declare "a" "r" "n" "v" "" "k" "d" "f" "s")
+            , ("workload key", declare "a" "r" "n" "v" "i" "" "d" "f" "s")
+            , ("workload digest", declare "a" "r" "n" "v" "i" "k" "" "f" "s")
+            , ("activation frame", declare "a" "r" "n" "v" "i" "k" "d" "" "s")
+            , ("service role", declare "a" "r" "n" "v" "i" "k" "d" "f" "")
+            ]
+    , testCase "a declaration carries exactly the step it was declared on" $ do
+        declared <- either (assertFailure . Text.unpack) pure (declare "a" "r" "n" "v" "i" "k" "d" "f" "s")
+        let step = deployChartStep "chart" (StepFrame "cluster" "Cluster") (const (pure StepChanged))
+        stepChartWorkloadResourceDeclarations step @?= []
+        stepChartWorkloadResourceDeclarations (declaresChartWorkloadResource declared step) @?= [declared]
+    ]
+  where
+    declare artifact release namespace values image key digest frame role =
+        mkChartWorkloadDeclaration
+            (ChartArtifactDigest artifact)
+            (ChartRelease release)
+            (ChartNamespace namespace)
+            (ChartValuesDigest values)
+            (ImageIdentity image)
+            (WorkloadKey key)
+            (WorkloadDigest digest)
+            (ActivationFrame frame)
+            (ServiceRole role)
+            ["deployment:demo"]
 
 effectPreflightCases :: [TestTree]
 effectPreflightCases =
@@ -646,8 +698,10 @@ validationCases =
             Right _ -> assertFailure "a step declaring two descents was validated"
     , testCase "one frame can declare two different named children" $ do
         let sibling = StepFrame "peer" "Peer"
-            author = descendsTo (frameId vmFrame) localContext $ descendsTo (frameId sibling) localContext $
-                deployVMStep "two descents" metal noop
+            author =
+                descendsTo (frameId vmFrame) localContext $
+                    descendsTo (frameId sibling) localContext $
+                        deployVMStep "two descents" metal noop
         case mkStepPlan [author, contextInitStep "child" vmFrame noop, copySourceStep "peer" sibling noop] of
             Left failure -> assertFailure (show failure)
             Right plan -> do

@@ -4,6 +4,9 @@
 module HostBootstrap.Lifecycle.Execution.Internal (
     ExecutionNode (..),
     PlanExecutionPackage,
+    ExecutionSpecDigest (..),
+    ExecutionPlanDigest (..),
+    ExecutionConfigDigest (..),
     mintPlanExecutionPackage,
     planExecutionPackagePlanDigest,
     planExecutionPackageSpecDigest,
@@ -17,8 +20,11 @@ module HostBootstrap.Lifecycle.Execution.Internal (
     planExecutionPackageResourceDependencies,
     planExecutionPackageResourceMembers,
     planExecutionPackageFrameContext,
+    planExecutionPackageBudgetEnvelope,
     StepExecution,
     mintStepExecution,
+    mintPlanBinding,
+    mintCarriedPlanBinding,
     stepExecutionHostConfig,
     stepExecutionPlanDigest,
     stepExecutionSpecDigest,
@@ -29,6 +35,7 @@ module HostBootstrap.Lifecycle.Execution.Internal (
     stepExecutionNode,
     stepExecutionRuntime,
     stepExecutionPackage,
+    stepExecutionBudgetEnvelope,
     installStepEffectSuccessorKernel,
     requestStepEffectSuccessorKernel,
     requestStepPendingEffectKernel,
@@ -56,6 +63,10 @@ module HostBootstrap.Lifecycle.Execution.Internal (
     ResourceCarrier,
     newResourceCarrier,
     CarriedResource,
+    ResourceGeneration (..),
+    ObservationVersion (..),
+    CarriedFrame (..),
+    CarriedOperation (..),
     mintTransferredCarriedResource,
     mintSettledCarriedResource,
     carriedResourceKey,
@@ -74,17 +85,24 @@ import Data.IORef (atomicModifyIORef', readIORef)
 import Data.List (find)
 import Data.Text (Text)
 import Data.Word (Word64)
-import HostBootstrap.Context (BinaryContext)
+import HostBootstrap.Context (BinaryContext, ResourceEnvelope)
 import HostBootstrap.HostConfig (HostConfig)
 import HostBootstrap.Lifecycle.Dependency.Internal (
+    ChartWorkloadDeclaration,
+    ClusterKey,
+    PlanBinding (MintedPlanBinding),
     RuntimeDependencyPackage,
     runtimeDependencyPackageCommitment,
     runtimeDependencyPackageKey,
     runtimeDependencyPackageRoute,
  )
 import HostBootstrap.Lifecycle.Execution.Core (
+    CarriedFrame (..),
+    CarriedOperation (..),
     CarriedResource,
+    ObservationVersion (..),
     ResourceCarrierCore,
+    ResourceGeneration (..),
     StepRuntimeCore,
     carriedResourceGeneration,
     carriedResourceIsOwned,
@@ -144,12 +162,30 @@ data ExecutionNode = ExecutionNode
     the keys it relates and is therefore nobody's own key, so this is the
     only route by which a node can reach one.
     -}
-    , executionNodeChartWorkload :: Maybe (Text, Text, Text, Text, Text, Text, Text, Text, Text, [Text], Text)
+    , executionNodeChartWorkload :: Maybe (ChartWorkloadDeclaration, ClusterKey)
+    {- ^ The chart workload this node declares and the cluster resource key it
+    deploys into, or 'Nothing' for a node that is not a chart.
+    -}
     }
     deriving (Eq, Show)
 
 executionNodeDependencyKeys :: ExecutionNode -> [Text]
 executionNodeDependencyKeys = map fst . executionNodeDependencies
+
+{- | The specification digest an execution package was projected under. A role
+newtype: the specification, plan, and configuration digests are all digest
+text, so only distinct types keep one from standing in for another.
+-}
+newtype ExecutionSpecDigest = ExecutionSpecDigest {executionSpecDigestText :: Text}
+    deriving (Eq, Show)
+
+-- | The stable digest of the exact admitted plan an execution package binds.
+newtype ExecutionPlanDigest = ExecutionPlanDigest {executionPlanDigestText :: Text}
+    deriving (Eq, Show)
+
+-- | The digest of the configuration an execution package was projected under.
+newtype ExecutionConfigDigest = ExecutionConfigDigest {executionConfigDigestText :: Text}
+    deriving (Eq, Show)
 
 {- | Canonical, backend-neutral metadata projected from one exact admitted plan
 for one executing node. The nominal indices bind it to that plan and scope;
@@ -158,9 +194,9 @@ resource.
 -}
 data PlanExecutionPackage scope planId
     = PlanExecutionPackage
-        Text
-        Text
-        Text
+        ExecutionSpecDigest
+        ExecutionPlanDigest
+        ExecutionConfigDigest
         Text
         Text
         Word64
@@ -170,49 +206,57 @@ data PlanExecutionPackage scope planId
         (Either Text [(Text, Bool)])
         (Either Text [(Text, Text, Bool)])
         (Maybe BinaryContext)
+        (Maybe ResourceEnvelope)
     deriving (Eq, Show)
 
 type role PlanExecutionPackage nominal nominal
 
 mintPlanExecutionPackage ::
-    Text -> Text -> Text -> Text -> Text -> Word64 -> Text -> FilePath -> ExecutionNode -> Either Text [(Text, Bool)] -> Either Text [(Text, Text, Bool)] -> Maybe BinaryContext -> PlanExecutionPackage scope planId
+    ExecutionSpecDigest -> ExecutionPlanDigest -> ExecutionConfigDigest -> Text -> Text -> Word64 -> Text -> FilePath -> ExecutionNode -> Either Text [(Text, Bool)] -> Either Text [(Text, Text, Bool)] -> Maybe BinaryContext -> Maybe ResourceEnvelope -> PlanExecutionPackage scope planId
 mintPlanExecutionPackage = PlanExecutionPackage
 
-planExecutionPackageSpecDigest :: PlanExecutionPackage scope planId -> Text
-planExecutionPackageSpecDigest (PlanExecutionPackage value _ _ _ _ _ _ _ _ _ _ _) = value
+planExecutionPackageSpecDigest :: PlanExecutionPackage scope planId -> ExecutionSpecDigest
+planExecutionPackageSpecDigest (PlanExecutionPackage value _ _ _ _ _ _ _ _ _ _ _ _) = value
 
-planExecutionPackagePlanDigest :: PlanExecutionPackage scope planId -> Text
-planExecutionPackagePlanDigest (PlanExecutionPackage _ value _ _ _ _ _ _ _ _ _ _) = value
+planExecutionPackagePlanDigest :: PlanExecutionPackage scope planId -> ExecutionPlanDigest
+planExecutionPackagePlanDigest (PlanExecutionPackage _ value _ _ _ _ _ _ _ _ _ _ _) = value
 
-planExecutionPackageConfigDigest :: PlanExecutionPackage scope planId -> Text
-planExecutionPackageConfigDigest (PlanExecutionPackage _ _ value _ _ _ _ _ _ _ _ _) = value
+planExecutionPackageConfigDigest :: PlanExecutionPackage scope planId -> ExecutionConfigDigest
+planExecutionPackageConfigDigest (PlanExecutionPackage _ _ value _ _ _ _ _ _ _ _ _ _) = value
 
 planExecutionPackageNodeIdentity :: PlanExecutionPackage scope planId -> Text
-planExecutionPackageNodeIdentity (PlanExecutionPackage _ _ _ value _ _ _ _ _ _ _ _) = value
+planExecutionPackageNodeIdentity (PlanExecutionPackage _ _ _ value _ _ _ _ _ _ _ _ _) = value
 
 planExecutionPackageProfile :: PlanExecutionPackage scope planId -> Text
-planExecutionPackageProfile (PlanExecutionPackage _ _ _ _ value _ _ _ _ _ _ _) = value
+planExecutionPackageProfile (PlanExecutionPackage _ _ _ _ value _ _ _ _ _ _ _ _) = value
 
 planExecutionPackageGeneration :: PlanExecutionPackage scope planId -> Word64
-planExecutionPackageGeneration (PlanExecutionPackage _ _ _ _ _ value _ _ _ _ _ _) = value
+planExecutionPackageGeneration (PlanExecutionPackage _ _ _ _ _ value _ _ _ _ _ _ _) = value
 
 planExecutionPackageProject :: PlanExecutionPackage scope planId -> Text
-planExecutionPackageProject (PlanExecutionPackage _ _ _ _ _ _ value _ _ _ _ _) = value
+planExecutionPackageProject (PlanExecutionPackage _ _ _ _ _ _ value _ _ _ _ _ _) = value
 
 planExecutionPackageRoot :: PlanExecutionPackage scope planId -> FilePath
-planExecutionPackageRoot (PlanExecutionPackage _ _ _ _ _ _ _ value _ _ _ _) = value
+planExecutionPackageRoot (PlanExecutionPackage _ _ _ _ _ _ _ value _ _ _ _ _) = value
 
 planExecutionPackageNode :: PlanExecutionPackage scope planId -> ExecutionNode
-planExecutionPackageNode (PlanExecutionPackage _ _ _ _ _ _ _ _ value _ _ _) = value
+planExecutionPackageNode (PlanExecutionPackage _ _ _ _ _ _ _ _ value _ _ _ _) = value
 
 planExecutionPackageResourceDependencies :: PlanExecutionPackage scope planId -> Either Text [(Text, Bool)]
-planExecutionPackageResourceDependencies (PlanExecutionPackage _ _ _ _ _ _ _ _ _ value _ _) = value
+planExecutionPackageResourceDependencies (PlanExecutionPackage _ _ _ _ _ _ _ _ _ value _ _ _) = value
 
 planExecutionPackageResourceMembers :: PlanExecutionPackage scope planId -> Either Text [(Text, Text, Bool)]
-planExecutionPackageResourceMembers (PlanExecutionPackage _ _ _ _ _ _ _ _ _ _ value _) = value
+planExecutionPackageResourceMembers (PlanExecutionPackage _ _ _ _ _ _ _ _ _ _ value _ _) = value
 
 planExecutionPackageFrameContext :: PlanExecutionPackage scope planId -> Maybe BinaryContext
-planExecutionPackageFrameContext (PlanExecutionPackage _ _ _ _ _ _ _ _ _ _ _ context) = context
+planExecutionPackageFrameContext (PlanExecutionPackage _ _ _ _ _ _ _ _ _ _ _ context _) = context
+
+{- | The resource envelope of the configuration admitted with the plan, projected
+by core when it minted the package ('cfgResourceEnvelope'), or 'Nothing' for a
+configuration family that retains none.
+-}
+planExecutionPackageBudgetEnvelope :: PlanExecutionPackage scope planId -> Maybe ResourceEnvelope
+planExecutionPackageBudgetEnvelope (PlanExecutionPackage _ _ _ _ _ _ _ _ _ _ _ _ envelope) = envelope
 
 {- | Plan-minted authority to execute one exact step.
 
@@ -248,18 +292,36 @@ mintStepExecution ::
     StepExecution scope planId
 mintStepExecution cfg package runtime = StepExecution cfg package runtime Nothing
 
+{- | The only mint of a 'PlanBinding': the plan digest of this execution's own
+package, paired with the scope commitment its producer states.  The indices are
+the execution's, so a package minted from the binding cannot be registered in
+another plan's runtime.
+-}
+mintPlanBinding :: StepExecution scope planId -> Text -> PlanBinding scope planId
+mintPlanBinding execution = MintedPlanBinding (stepExecutionPlanDigest execution)
+
+{- | The binding a receiving frame builds for the plan a carried package's
+producer executed.  Both texts must already be authenticated by the caller: the
+plan digest is the producer frame's entry in the edge's signed lineage and the
+scope is the edge's authenticated root scope.  The carrier fixes the receiving
+frame's indices, and 'rebindCarriedRuntimeDependencyPackage' refuses a package
+that names any other plan or scope.
+-}
+mintCarriedPlanBinding :: ResourceCarrier scope planId -> Text -> Text -> PlanBinding scope planId
+mintCarriedPlanBinding _ = MintedPlanBinding
+
 stepExecutionHostConfig :: StepExecution scope planId -> HostConfig
 stepExecutionHostConfig (StepExecution cfg _ _ _) = cfg
 
 stepExecutionPlanDigest :: StepExecution scope planId -> Text
-stepExecutionPlanDigest (StepExecution _ package _ _) = planExecutionPackagePlanDigest package
+stepExecutionPlanDigest (StepExecution _ package _ _) = executionPlanDigestText (planExecutionPackagePlanDigest package)
 
 stepExecutionSpecDigest :: StepExecution scope planId -> Text
-stepExecutionSpecDigest (StepExecution _ package _ _) = planExecutionPackageSpecDigest package
+stepExecutionSpecDigest (StepExecution _ package _ _) = executionSpecDigestText (planExecutionPackageSpecDigest package)
 
 -- | The stable digest of the exact configuration admitted with the plan.
 stepExecutionConfigDigest :: StepExecution scope planId -> Text
-stepExecutionConfigDigest (StepExecution _ package _ _) = planExecutionPackageConfigDigest package
+stepExecutionConfigDigest (StepExecution _ package _ _) = executionConfigDigestText (planExecutionPackageConfigDigest package)
 
 {- | Reporting view of the exact stable node identity retained by the plan.
 
@@ -286,6 +348,10 @@ stepExecutionRuntime (StepExecution _ _ runtime _) = runtime
 
 stepExecutionPackage :: StepExecution scope planId -> PlanExecutionPackage scope planId
 stepExecutionPackage (StepExecution _ package _ _) = package
+
+-- | The resource envelope core projected from the exact admitted configuration.
+stepExecutionBudgetEnvelope :: StepExecution scope planId -> Maybe ResourceEnvelope
+stepExecutionBudgetEnvelope = planExecutionPackageBudgetEnvelope . stepExecutionPackage
 
 -- | Install the interpreter service for the exact running node.
 installStepEffectSuccessorKernel :: StepEffectSuccessor -> StepExecution scope planId -> StepExecution scope planId
@@ -500,7 +566,10 @@ registerStepRuntimeDependencyService runtime package service = do
 
 {- | Install or replace the live closure for one already-registered exact
 package. The closure is held only in the separate live tuple and is never a
-field of the canonical package.
+field of the canonical package. A route is bound to exactly one registered
+package: installing under a route already held under another package's
+commitment refuses, and only an entry with the same commitment is replaced, so
+a second package can never evict the first package's closure.
 -}
 replaceStepRuntimeDependencyService ::
     StepRuntime scope planId ->
@@ -514,11 +583,13 @@ replaceStepRuntimeDependencyService runtime package service = do
     canonical <- readIORef packages
     if package `notElem` canonical
         then pure (Left "runtime dependency live service has no exact canonical package")
-        else do
-            atomicModifyIORef'
-                services
-                (\current -> (filter (\(existingRoute, _, _) -> existingRoute /= route) current ++ [(route, commitment, service)], ()))
-            pure (Right ())
+        else atomicModifyIORef' services $ \current ->
+            if any (\(existingRoute, observed, _) -> existingRoute == route && observed /= commitment) current
+                then (current, Left "runtime dependency live route is bound to another package")
+                else
+                    ( filter (\(existingRoute, _, _) -> existingRoute /= route) current ++ [(route, commitment, service)]
+                    , Right ()
+                    )
 
 {- | Invoke the separately retained live closure only after the exact package,
 route, and canonical commitment all match. A refusal returns before the closure

@@ -286,8 +286,9 @@ withRootedFrameJournalKernel runtime root session catalog store use =
     open plan token =
         openPhysicalFrameJournal root store (stablePlanSnapshotDigest (renderSnapshot plan)) token use
 
--- | Attach a journal to the exact physical plan selected by the recovered
--- frame's own opening, under the live Destroy broker and protected store.
+{- | Attach a journal to the exact physical plan selected by the recovered
+frame's own opening, under the live Destroy broker and protected store.
+-}
 withRecoveredRootedFrameJournalKernel ::
     RecursiveHandoffRuntime scope brokerGeneration verb ->
     RootInvocationAuthority scope brokerGeneration verb ->
@@ -299,31 +300,37 @@ withRecoveredRootedFrameJournalKernel ::
       FenceEpoch scope childPlanId ->
       ProjectPermit scope childPlanId ->
       IO (Either Text ())
-    ) -> IO (Either Text ())
+    ) ->
+    IO (Either Text ())
 withRecoveredRootedFrameJournalKernel runtime root session selected store use =
     withRootedFrameSessionKernel session $ \attached verbName _lineage catalog frame path token _stage _ordinal _predecessor ->
         withRecoveredFrameJournalSelectionKernel selected $ \plan selectedStore selectedCatalog selectedFrame expectedToken ->
             withRecursiveHandoffRuntimeKernel runtime $ \atRoot project _tag runtimeStore generation runtimeVerb _keyDigest current ->
                 let expectedVerb = projectVerbName (rootAuthorityVerb root)
-                 in if attached && atRoot && isNothing current
-                    && (catalog, frame, path, token) == (selectedCatalog, selectedFrame, [selectedFrame], expectedToken)
-                    && (runtimeStore, project, generation, runtimeVerb, verbName) == (selectedStore, rootAuthorityProjectName root, brokerEpochWord (rootAuthorityEpoch root), expectedVerb, expectedVerb)
-                    && expectedVerb `elem` ["down", "destroy"]
-                    && selectedStore == protectedStoreIdentityText (protectedStoreIdentity store)
-                    && selectedStore == rootAuthorityStoreIdentity root
-                    then openPhysicalFrameJournal root store plan token use
-                    else pure (Left (nodeFailure "the recovery journal names another admitted frame or broker"))
+                 in if attached
+                        && atRoot
+                        && isNothing current
+                        && (catalog, frame, path, token) == (selectedCatalog, selectedFrame, [selectedFrame], expectedToken)
+                        && (runtimeStore, project, generation, runtimeVerb, verbName) == (selectedStore, rootAuthorityProjectName root, brokerEpochWord (rootAuthorityEpoch root), expectedVerb, expectedVerb)
+                        && expectedVerb `elem` ["down", "destroy"]
+                        && selectedStore == protectedStoreIdentityText (protectedStoreIdentity store)
+                        && selectedStore == rootAuthorityStoreIdentity root
+                        then openPhysicalFrameJournal root store plan token use
+                        else pure (Left (nodeFailure "the recovery journal names another admitted frame or broker"))
 
 openPhysicalFrameJournal ::
     forall scope brokerGeneration verb.
     RootInvocationAuthority scope brokerGeneration verb ->
-    ProtectedStore -> Text -> Text ->
+    ProtectedStore ->
+    Text ->
+    Text ->
     ( forall childPlanId.
       OperationSession scope childPlanId ->
       FenceEpoch scope childPlanId ->
       ProjectPermit scope childPlanId ->
       IO (Either Text ())
-    ) -> IO (Either Text ())
+    ) ->
+    IO (Either Text ())
 openPhysicalFrameJournal root store digest token use = do
     entered <- withProtectedEntry store $ \protected -> do
         live <- validateAllocatedBrokerEpochKernel protected (rootAuthorityEpoch root)

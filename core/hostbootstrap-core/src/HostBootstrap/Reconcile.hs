@@ -67,6 +67,8 @@ module HostBootstrap.Reconcile (
     withObservedProjectResource,
     withPreparedChartWorkloadOperation,
     withPreparedStepChartWorkloadOperation,
+    withPreparedRegistryDeployment,
+    withPreparedDockerDaemon,
     OwnershipReceipt,
     ownershipReceiptOperationKey,
     validateOwnershipReceipt,
@@ -125,6 +127,7 @@ module HostBootstrap.Reconcile (
     advancePersistedJournalRecord,
     VerifiedJournalRecord,
     verifyPersistedJournalRecord,
+    verifyChartPersistedJournalRecord,
     PriorCommitProof,
     withPriorCommitProof,
     completePreparedUnchanged,
@@ -152,22 +155,27 @@ where
 
 import Data.ByteString (ByteString)
 import Data.List (find)
+import Data.Maybe (fromMaybe)
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
 import GHC.TypeLits (KnownSymbol, Symbol, symbolVal)
-import HostBootstrap.Config.Class (ProjectCfg (cfgContext))
+import HostBootstrap.Config.Class (ProjectCfg (cfgContext, cfgResourceEnvelope))
 import HostBootstrap.Config.Schema (validatedConfigValue)
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.HostConfig (HostConfig)
 import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import HostBootstrap.Lifecycle.Execution (withStepExecutionEffectSuccessor)
 import HostBootstrap.Lifecycle.Execution.Internal (
+    CarriedFrame (..),
+    CarriedOperation (..),
     CarriedResource,
     ExecutionNode (..),
+    ObservationVersion (..),
     PlanExecutionPackage,
+    ResourceGeneration (..),
     StepExecution,
     StepRuntime,
     carriedResourceGeneration,
@@ -279,7 +287,7 @@ digests, node identity, frame, operation key, ordered dependency prefix, and
 declared projected operations.
 -}
 stepExecutionFor ::
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     ProjectPlan scope specDigest planId configId cfg ->
     HostConfig ->
     StepRuntime scope planId ->
@@ -317,6 +325,7 @@ stepExecutionFor plan cfg runtime plannedStep =
             (either (Left . Text.pack . show) Right (plannedResourceDependencyKindsKernel plan plannedStep))
             (either (Left . Text.pack . show) Right (plannedResourceMembersKernel plan plannedStep))
             frameContext
+            (cfgResourceEnvelope (validatedConfigValue (projectPlanValidatedConfigKernel plan)))
 
 -- | The one low-level descriptor constructor path.
 mintProjectedStepExecution ::
@@ -430,7 +439,7 @@ carryResourceSettlementAt execution handle receipt expected version phase adapte
                 OwnershipReceipt _ generation operation -> do
                     pushCarriedResource
                         (stepRuntimeCarrier (stepExecutionRuntime execution))
-                        (mintSettledCarriedResource key generation version frame operation owned expected bytes)
+                        (mintSettledCarriedResource key (ResourceGeneration generation) (ObservationVersion version) (CarriedFrame frame) (CarriedOperation operation) owned expected bytes)
                     pure (Right ())
   where
     key = resourceHandleKey handle
@@ -537,8 +546,8 @@ withCarriedManagedResource execution dependencyKey consume
                     ( consume
                         ( ResourceHandle
                             (carriedResourceKey entry)
-                            (carriedResourceGeneration entry)
-                            (carriedResourceObservationVersion entry)
+                            (resourceGenerationWord (carriedResourceGeneration entry))
+                            (observationVersionWord (carriedResourceObservationVersion entry))
                         )
                     )
 
@@ -565,7 +574,7 @@ withCarriedManagedResourceOfKind execution planned consume
         pure $ case carried of
             [entry] ->
                 Right
-                    (consume (ResourceHandle (carriedResourceKey entry) (carriedResourceGeneration entry) (carriedResourceObservationVersion entry)))
+                    (consume (ResourceHandle (carriedResourceKey entry) (resourceGenerationWord (carriedResourceGeneration entry)) (observationVersionWord (carriedResourceObservationVersion entry))))
             [] -> Left (Failure (FailureDetail "adopt carried dependency" "the exact managed dependency is absent" ReprobeBeforeRetry))
             _ -> Left (Conflict (ConflictDetail (plannedResourceKey planned) "one carried managed dependency" "duplicate carried entries" "retain one settlement per planned resource"))
 
@@ -604,19 +613,19 @@ withCarriedManagedResourceReceipt execution dependencyKey consume
         pure $ case carried of
             [] -> missing "no settled managed resource has been carried for the plan dependency"
             [entry]
-                | Text.null (carriedResourceOwnershipOperation entry) -> missing "the carried ownership operation is empty"
+                | Text.null (carriedOperationText (carriedResourceOwnershipOperation entry)) -> missing "the carried ownership operation is empty"
                 | otherwise ->
                     Right
                         ( consume
                             ( ResourceHandle
                                 (carriedResourceKey entry)
-                                (carriedResourceGeneration entry)
-                                (carriedResourceObservationVersion entry)
+                                (resourceGenerationWord (carriedResourceGeneration entry))
+                                (observationVersionWord (carriedResourceObservationVersion entry))
                             )
                             ( OwnershipReceipt
                                 (carriedResourceKey entry)
-                                (carriedResourceGeneration entry)
-                                (carriedResourceOwnershipOperation entry)
+                                (resourceGenerationWord (carriedResourceGeneration entry))
+                                (carriedOperationText (carriedResourceOwnershipOperation entry))
                             )
                         )
             _ -> missing "the carried ownership registry contains duplicate resource keys"
@@ -1047,6 +1056,7 @@ withPreparedChartWorkloadOperation ::
     ResourceHandle scope planId clusterId ClusterResource Managed clusterPhase ->
     DependencyProbe scope planId clusterId ClusterResource readiness ->
     Text ->
+    Maybe (PriorCommitProof scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame)) ->
     PreparedGate ->
     ( forall operationKey callDigest attempt journalVersion.
       [Text] ->
@@ -1065,6 +1075,7 @@ withPreparedStepChartWorkloadOperation ::
     ResourceHandle scope planId clusterId ClusterResource Managed clusterPhase ->
     DependencyProbe scope planId clusterId ClusterResource readiness ->
     Text ->
+    Maybe (PriorCommitProof scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame)) ->
     PreparedGate ->
     ( forall operationKey callDigest attempt journalVersion.
       [Text] ->
@@ -1082,6 +1093,7 @@ withPreparedChartOperation ::
     ResourceHandle scope planId clusterId ClusterResource Managed clusterPhase ->
     DependencyProbe scope planId clusterId ClusterResource readiness ->
     Text ->
+    Maybe (PriorCommitProof scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame)) ->
     PreparedGate ->
     ( forall operationKey callDigest attempt journalVersion.
       [Text] ->
@@ -1091,7 +1103,7 @@ withPreparedChartOperation ::
       result
     ) ->
     IO (Either ReconcileError result)
-withPreparedChartOperation execution chart cluster probe callDigest gate consume
+withPreparedChartOperation execution chart cluster probe callDigest prior gate consume
     | Text.null callDigest = pure (Left (Failure (FailureDetail "prepare chart workload" "call digest must be non-empty" DoNotRetry)))
     | preparedGateFence gate == 0 = pure (Left (Failure (FailureDetail "prepare chart workload" "gate fence must be positive" DoNotRetry)))
     | preparedGateJournalVersion gate == 0 = pure (Left (Failure (FailureDetail "prepare chart workload" "gate journal version must be positive" DoNotRetry)))
@@ -1104,7 +1116,7 @@ withPreparedChartOperation execution chart cluster probe callDigest gate consume
                         snapshot = withDependencySnapshotEntry cluster probe emptyDependencySnapshot
                         deliver active =
                             withPreparedOperation descriptor snapshot active $ \prepared exact ->
-                                let observed = ResourceHandle operationKey (preparedGateFence active) (preparedGateJournalVersion active)
+                                let observed = ResourceHandle operationKey chartGeneration (preparedGateJournalVersion active)
                                  in consume (operationDescriptorDependencies descriptor) observed prepared exact
                      in case (execution, preparedGateEffect gate) of
                             (Just step, Just (GateUnknownPhase phase, _))
@@ -1113,6 +1125,119 @@ withPreparedChartOperation execution chart cluster probe callDigest gate consume
                             _ -> deliver gate
   where
     operationKey = chartWorkloadResourceKeyKernel chart
+    -- The chart's generation is its own: the prior committed record's, else the
+    -- first. It never follows the lease, whose fence only rotates upward.
+    chartGeneration = case prior of
+        Just (PriorCommitProof (OwnershipReceipt _ generation _)) -> generation
+        Nothing -> 1
+
+{- | Prepare the acquisition of the registry Deployment this node owns.
+
+The registry is a cluster-hosted object (§ CC), so its one plan dependency is the
+ready cluster it is applied to, exactly as a chart's is: the descriptor names that
+single 'ProbeKernel.ClusterApiKind' edge and the snapshot carries the supplied
+managed cluster handle and probe, which the traversal re-runs at prepare time. The
+registry and cluster planned resources must come from this node's own plan, the
+registry must be this node's own operation, and the cluster must be a member of the
+node's plan prefix whose key is the supplied handle's; each mismatch refuses before
+any probe runs.
+
+The observed handle carries the live Deployment's @metadata.generation@ when one
+exists (the first generation when the Deployment is absent) and the first record
+version, so a repeated @project up@ against an unchanged Deployment renders the
+record it already holds. Settlement can tell a repaired Deployment, whose generation
+holds, from a newly created or respecified one.
+-}
+withPreparedRegistryDeployment ::
+    StepExecution scope planId ->
+    PlannedResource scope planId registryId RegistryResource registryFrame ->
+    PlannedResource scope planId clusterId ClusterResource clusterFrame ->
+    ResourceHandle scope planId clusterId ClusterResource Managed clusterPhase ->
+    DependencyProbe scope planId clusterId ClusterResource readiness ->
+    Maybe Word64 ->
+    Text ->
+    PreparedGate ->
+    ( forall operationKey callDigest attempt journalVersion.
+      ResourceHandle scope planId registryId RegistryResource Unclassified Observed ->
+      PreparedOperation scope planId registryId RegistryResource operationKey callDigest attempt journalVersion ->
+      PreparedPreconditions scope planId registryId RegistryResource operationKey callDigest attempt journalVersion ->
+      result
+    ) ->
+    IO (Either ReconcileError result)
+withPreparedRegistryDeployment execution registry clusterPlanned cluster probe prior callDigest gate consume
+    | Text.null callDigest =
+        refusal "call digest must be non-empty"
+    | plannedResourcePlanDigest registry /= digest || plannedResourcePlanDigest clusterPlanned /= digest =
+        pure (Left (conflict registryKey ("planned resources from plan " <> digest) "a planned resource from another plan" "resolve both resources through this node's own descriptor"))
+    | registryKey /= stepExecutionOperationKey execution =
+        pure (Left (conflict registryKey ("this node's own operation " <> stepExecutionOperationKey execution) "another node's operation" "prepare the registry from the node that owns it"))
+    | clusterKey /= resourceHandleKey cluster =
+        pure (Left (conflict clusterKey ("the planned cluster " <> clusterKey) ("the managed cluster " <> resourceHandleKey cluster) "supply the handle of the plan's own ready cluster"))
+    | clusterKey `notElem` map fst (nodeResources execution) =
+        pure (Left (conflict clusterKey "a cluster in this node's plan prefix" "a cluster this node does not depend on" "declare the cluster dependency in the plan"))
+    | otherwise = case preparedGateEffect gate of
+        Just (GateUnknownPhase phase, _)
+            | phase == effectBindingPendingPhase ->
+                withStepExecutionOperationEffect execution descriptor deliver
+        _ -> deliver gate
+  where
+    digest = stepExecutionPlanDigest execution
+    registryKey = plannedResourceKey registry
+    clusterKey = plannedResourceKey clusterPlanned
+    recordVersion = 1
+    descriptor =
+        OperationDescriptor digest registryKey callDigest ReservationEffect [(clusterKey, Just ProbeKernel.ClusterApiKind)]
+    snapshot = withDependencySnapshotEntry cluster probe emptyDependencySnapshot
+    refusal reason = pure (Left (Failure (FailureDetail "prepare registry deployment" reason DoNotRetry)))
+    conflict key expected observed remedy = Conflict (ConflictDetail key expected observed remedy)
+    deliver active =
+        case withNodeObservedResource execution registry (fromMaybe 1 prior) recordVersion id of
+            Left failure -> pure (Left failure)
+            Right observed ->
+                withPreparedOperation descriptor snapshot active $ \prepared exact ->
+                    consume observed prepared exact
+
+{- | Prepare the in-frame Docker daemon's acquisition from the node that owns it.
+The daemon has no dependency in its own frame, so the operation is a checked
+zero-dependency one. The prior generation, when the daemon was already running,
+is the start observed before the install.
+-}
+withPreparedDockerDaemon ::
+    StepExecution scope planId ->
+    PlannedResource scope planId dockerId DockerResource dockerFrame ->
+    Maybe Word64 ->
+    Text ->
+    PreparedGate ->
+    ( forall operationKey callDigest attempt journalVersion.
+      ResourceHandle scope planId dockerId DockerResource Unclassified Observed ->
+      PreparedOperation scope planId dockerId DockerResource operationKey callDigest attempt journalVersion ->
+      PreparedPreconditions scope planId dockerId DockerResource operationKey callDigest attempt journalVersion ->
+      result
+    ) ->
+    IO (Either ReconcileError result)
+withPreparedDockerDaemon execution docker prior callDigest gate consume
+    | Text.null callDigest =
+        pure (Left (Failure (FailureDetail "prepare docker daemon" "call digest must be non-empty" DoNotRetry)))
+    | plannedResourcePlanDigest docker /= digest =
+        conflict ("a planned resource from plan " <> digest) "a planned resource from another plan" "resolve the daemon through this node's own descriptor"
+    | dockerKey /= stepExecutionOperationKey execution =
+        conflict ("this node's own operation " <> stepExecutionOperationKey execution) "another node's operation" "prepare the daemon from the node that owns it"
+    | otherwise = case preparedGateEffect gate of
+        Just (GateUnknownPhase phase, _)
+            | phase == effectBindingPendingPhase ->
+                withStepExecutionOperationEffect execution descriptor deliver
+        _ -> deliver gate
+  where
+    digest = stepExecutionPlanDigest execution
+    dockerKey = plannedResourceKey docker
+    recordVersion = 1
+    descriptor = OperationDescriptor digest dockerKey callDigest ReservationEffect []
+    conflict expected observed remedy = pure (Left (Conflict (ConflictDetail dockerKey expected observed remedy)))
+    deliver active =
+        case withNodeObservedResource execution docker (fromMaybe 1 prior) recordVersion id of
+            Left failure -> pure (Left failure)
+            Right observed ->
+                pure (withPreparedZeroDependencyOperation descriptor active $ \prepared exact -> consume observed prepared exact)
 
 withObservedPlannedResourceValues ::
     PlannedResource scope planId id resource frame ->
@@ -2531,11 +2656,48 @@ verifyPersistedJournalRecord ::
     Text ->
     PersistedJournalRecord ->
     Either ReconcileError (VerifiedJournalRecord scope planId id resource)
-verifyPersistedJournalRecord plan planned handle expectedOperation record
-    | plannedResourcePlanDigest planned /= planDigest =
-        mismatch "planned resource plan digest" planDigest (plannedResourcePlanDigest planned)
-    | plannedResourceKey planned /= resourceHandleKey handle =
-        mismatch "planned resource key" (resourceHandleKey handle) (plannedResourceKey planned)
+verifyPersistedJournalRecord plan planned handle =
+    verifyJournalRecordAt
+        plan
+        (plannedResourcePlanDigest planned)
+        (plannedResourceKey planned)
+        (plannedResourceFrame planned)
+        handle
+
+{- | The chart resource is not a 'PlannedResource', so its journal record is
+bound to the same exact plan digest, resource key, and frame through the
+nominal chart value.
+-}
+verifyChartPersistedJournalRecord ::
+    ProjectPlan scope specDigest planId configId cfg ->
+    ChartWorkloadResource scope planId chartId chartFrame ->
+    ResourceHandle scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) ownership phase ->
+    Text ->
+    PersistedJournalRecord ->
+    Either ReconcileError (VerifiedJournalRecord scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame))
+verifyChartPersistedJournalRecord plan chart handle =
+    withChartWorkloadResourceDetailsKernel chart $ \_ _ _ _ _ _ _ _ _ _ planDigest _ ->
+        verifyJournalRecordAt
+            plan
+            planDigest
+            (chartWorkloadResourceKeyKernel chart)
+            (ProjectPlan.chartWorkloadResourceFrame chart)
+            handle
+
+verifyJournalRecordAt ::
+    ProjectPlan scope specDigest planId configId cfg ->
+    Text ->
+    Text ->
+    Text ->
+    ResourceHandle scope planId id resource ownership phase ->
+    Text ->
+    PersistedJournalRecord ->
+    Either ReconcileError (VerifiedJournalRecord scope planId id resource)
+verifyJournalRecordAt plan plannedDigest plannedKey plannedFrame handle expectedOperation record
+    | plannedDigest /= planDigest =
+        mismatch "planned resource plan digest" planDigest plannedDigest
+    | plannedKey /= resourceHandleKey handle =
+        mismatch "planned resource key" (resourceHandleKey handle) plannedKey
     | persistedPlanDigest record /= planDigest =
         mismatch "plan digest" planDigest (persistedPlanDigest record)
     | persistedResourceKey record /= resourceHandleKey handle =
@@ -2548,8 +2710,8 @@ verifyPersistedJournalRecord plan planned handle expectedOperation record
         Left (Failure (FailureDetail "verify journal" "record version must be positive" DoNotRetry))
     | nullText (persistedFrameKey record) || nullText (persistedOperationKey record) =
         Left (Failure (FailureDetail "verify journal" "stable frame/operation keys are required" DoNotRetry))
-    | persistedFrameKey record /= plannedResourceFrame planned =
-        mismatch "frame key" (plannedResourceFrame planned) (persistedFrameKey record)
+    | persistedFrameKey record /= plannedFrame =
+        mismatch "frame key" plannedFrame (persistedFrameKey record)
     | otherwise = Right (VerifiedJournalRecord record)
   where
     planDigest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)

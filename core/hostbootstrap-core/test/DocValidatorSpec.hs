@@ -645,6 +645,42 @@ identifierCase = withSystemTempDirectory "hb-identifier" $ \root -> do
     assertBool ("the undeclared snake_case name is refused: " ++ unlines rootRefusals) (any ((" no_such_name " `isInfixOf`)) rootRefusals)
     assertBool "the refusals name the root document" (all ("README.md" `isInfixOf`) rootRefusals)
 
+    -- The plan documents are read too. A Done sprint's citation is a claim about the tree; a Planned sprint's and the
+    -- phase's Remaining Work name what is still to be built, and the rationale is the home of rejected names. A
+    -- double-backtick span does not invert the reading of what follows it, and an async def declares its name.
+    writeUtf8 (root </> "README.md") (unlines ["# hostbootstrap"])
+    writeUtf8 (root </> "hostbootstrap" </> "runner.py") (unlines ["async def run_tool():", "    return None"])
+    createDirectoryIfMissing True (root </> "DEVELOPMENT_PLAN")
+    writeUtf8 (root </> "DEVELOPMENT_PLAN" </> "rationale.md") (unlines ["# Rationale", "", "No `rejectedShape`."])
+    let sprint label status name =
+            [ "### Sprint " ++ label ++ ": Work [" ++ status ++ "]"
+            , ""
+            , "**Status**: " ++ status
+            , ""
+            , "#### Validation"
+            , ""
+            , "``a ` tick`` precedes `run_tool` and `" ++ name ++ "`."
+            , ""
+            ]
+        phaseDoc = root </> "DEVELOPMENT_PLAN" </> "phase-1-example.md"
+    writeUtf8
+        phaseDoc
+        ( unlines
+            ( ["# Phase 1", ""]
+                ++ sprint "1.1" "Done" "deadProducer"
+                ++ sprint "1.2" "Planned" "deadProducer"
+                ++ sprint "1.3" "Active" "unbuiltProducer"
+                ++ ["## Remaining Work", "", "Build `owedProducer`."]
+            )
+        )
+    planRefusals <- map renderViolation <$> checkIdentifierResolution root
+    length planRefusals @?= 1
+    assertBool
+        ("the Done sprint's dead name is refused: " ++ unlines planRefusals)
+        (all (\message -> "phase-1-example.md" `isInfixOf` message && " deadProducer " `isInfixOf` message) planRefusals)
+    writeUtf8 phaseDoc (unlines (["# Phase 1", ""] ++ sprint "1.2" "Planned" "deadProducer"))
+    checkIdentifierResolution root >>= (@?= [])
+
 {- | A Remaining Work section states only what this phase owes. A later phase named in prose, or linked with a leading
 @./@, is the same forbidden claim as a bare @phase-NN-@ link, so each is refused; an earlier phase is not.
 -}

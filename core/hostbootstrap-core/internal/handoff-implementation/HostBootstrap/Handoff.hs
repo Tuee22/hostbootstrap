@@ -79,6 +79,7 @@ module HostBootstrap.Handoff (
     handoffScope,
     handoffStoreIdentity,
     handoffPlanRevision,
+    handoffParentLineage,
     handoffBrokerGeneration,
     handoffParentFrame,
     handoffChildFrame,
@@ -122,6 +123,8 @@ module HostBootstrap.Handoff (
     providerDependencyProbeResponseFromFields,
     withAuthenticatedProviderDependencyProbeRequest,
     withProviderDependencyReprobeKernel,
+    providerProbeMicros,
+    consumeProviderProbeNonce,
 
     -- * Recovery-wire projection
     RecoveryHandoff,
@@ -442,7 +445,9 @@ renderReverseCompletedLifecycleReport origin observations = do
 -- | Report the completed batch for its exact authorized offer and attachment.
 renderRecoveredFrameCompletedReportKernel ::
     HandoffOffer scope brokerGeneration ->
-    Text -> [Text] -> Either HandoffError ByteString
+    Text ->
+    [Text] ->
+    Either HandoffError ByteString
 renderRecoveredFrameCompletedReportKernel offer attached operations = do
     let origin = ByteString.concat (map frameWire [recoveredFrameReportDomain, "1", renderHandoffBinding (handoffOfferBinding offer), TextEncoding.encodeUtf8 attached])
     observations <- renderLifecycleObservations [(operation, "released", "none") | operation <- operations]
@@ -606,8 +611,9 @@ recoveredFrameOrigin raw = do
             case handoffPayloadKind opened of
                 RecoveredFrameAdapterWire -> do
                     requireLifecycle (handoffVerb opened == "destroy") "the recovered frame report does not bind Harness Destroy"
-                    run <- maybe (Left (HandoffBindingMismatch "the recovered frame report does not name a Harness run")) Right $
-                        Text.stripPrefix (harnessScopeTagFor "") (handoffScope opened)
+                    run <-
+                        maybe (Left (HandoffBindingMismatch "the recovered frame report does not name a Harness run")) Right $
+                            Text.stripPrefix (harnessScopeTagFor "") (handoffScope opened)
                     validateAuthenticatedRootScopeKindRun "harness" run
                 ProductionMigrationFrameWire ->
                     requireLifecycle
@@ -935,6 +941,7 @@ rehydrateAdoptedLifecycleReportKernel kernel =
             , handoffScope expected == handoffScope observed
             , handoffStoreIdentity expected == handoffStoreIdentity observed
             , handoffPlanRevision expected == handoffPlanRevision observed
+            , handoffParentLineage expected == handoffParentLineage observed
             , handoffBrokerGeneration expected == handoffBrokerGeneration observed
             , handoffParentFrame expected == handoffParentFrame observed
             , handoffChildFrame expected == handoffChildFrame observed
@@ -1302,8 +1309,9 @@ encoding must serve both sides.
 productionScopeTag :: Text
 productionScopeTag = "Production"
 
--- | The descriptive tag a Harness binding carries for one named run.
--- | The stable mode spelling (@production@, @harness:<run>@) of a signed handoff scope tag.
+{- | The descriptive tag a Harness binding carries for one named run.
+| The stable mode spelling (@production@, @harness:<run>@) of a signed handoff scope tag.
+-}
 stableScopeFromHandoffScope :: Text -> Either Text Text
 stableScopeFromHandoffScope scope
     | scope == productionScopeTag = Right "production"
@@ -1595,6 +1603,10 @@ data HandoffBindingInput = HandoffBindingInput
     { requestedSpecDigest :: Text
     , requestedPayloadKind :: HandoffPayloadKind
     , requestedPlanRevision :: Text
+    , requestedParentLineage :: [(Text, Text)]
+    {- ^ every frame from the root through the parent, root first, each paired with the digest
+    of the plan that frame executes; empty for an edge that admits no parent package
+    -}
     , requestedParentFrame :: Text
     , requestedChildFrame :: Text
     , requestedChildConfigDigest :: Text
@@ -1611,6 +1623,7 @@ data HandoffBinding scope brokerGeneration = HandoffBinding
     , bindingStoreIdentityValue :: Text
     -- ^ the durable protected-store identity that owns the root broker
     , bindingPlanRevisionValue :: Text
+    , bindingParentLineageValue :: [(Text, Text)]
     , bindingBrokerGenerationValue :: Word64
     , bindingParentFrameValue :: Text
     , bindingChildFrameValue :: Text
@@ -1641,6 +1654,14 @@ handoffStoreIdentity = bindingStoreIdentityValue
 
 handoffPlanRevision :: HandoffBinding scope brokerGeneration -> Text
 handoffPlanRevision = bindingPlanRevisionValue
+
+{- | The signed lineage of the parent: every frame from the root through the parent,
+root first, with the digest of the plan each executes. A parent-produced package
+names its producer's frame and that frame's plan digest, so a child admits it only
+when the pair appears here.
+-}
+handoffParentLineage :: HandoffBinding scope brokerGeneration -> [(Text, Text)]
+handoffParentLineage = bindingParentLineageValue
 
 handoffBrokerGeneration :: HandoffBinding scope brokerGeneration -> Word64
 handoffBrokerGeneration = bindingBrokerGenerationValue
@@ -1702,6 +1723,7 @@ mkHandoffBinding broker input token = do
             , bindingScopeValue = brokerScopeTag broker
             , bindingStoreIdentityValue = brokerStoreIdentity broker
             , bindingPlanRevisionValue = requestedPlanRevision input
+            , bindingParentLineageValue = requestedParentLineage input
             , bindingBrokerGenerationValue = brokerEpochValue broker
             , bindingParentFrameValue = requestedParentFrame input
             , bindingChildFrameValue = requestedChildFrame input
@@ -1729,6 +1751,7 @@ renderHandoffBindingInput input =
         , field (requestedChildFrame input)
         , field (requestedChildConfigDigest input)
         , field (requestedPhase input)
+        , lineageWire (requestedParentLineage input)
         ]
   where
     field = frameWire . TextEncoding.encodeUtf8
@@ -1742,7 +1765,8 @@ handoffBindingInputFromWire raw = do
     (parentFrame, afterParent) <- bindingTextField afterRevision
     (childFrame, afterChild) <- bindingTextField afterParent
     (configDigest, afterConfig) <- bindingTextField afterChild
-    (phase, trailing) <- bindingTextField afterConfig
+    (phase, afterPhase) <- bindingTextField afterConfig
+    (lineage, trailing) <- bindingLineageField afterPhase
     if not (ByteString.null trailing)
         then Left (HandoffWireTrailingBytes (ByteString.length trailing))
         else do
@@ -1752,6 +1776,7 @@ handoffBindingInputFromWire raw = do
                     { requestedSpecDigest = specDigest
                     , requestedPayloadKind = kind
                     , requestedPlanRevision = planRevision
+                    , requestedParentLineage = lineage
                     , requestedParentFrame = parentFrame
                     , requestedChildFrame = childFrame
                     , requestedChildConfigDigest = configDigest
@@ -1786,6 +1811,7 @@ renderHandoffBinding binding =
         , field (handoffVerb binding)
         , field (handoffPhase binding)
         , field (handoffTokenCommitment binding)
+        , lineageWire (handoffParentLineage binding)
         ]
   where
     field = frameWire . TextEncoding.encodeUtf8
@@ -1834,7 +1860,8 @@ decodeHandoffBinding raw = do
     (configDigest, afterConfig) <- bindingTextField afterChild
     (verb, afterVerb) <- bindingTextField afterConfig
     (phase, afterPhase) <- bindingTextField afterVerb
-    (commitment, trailing) <- bindingTextField afterPhase
+    (commitment, afterCommitment) <- bindingTextField afterPhase
+    (lineage, trailing) <- bindingLineageField afterCommitment
     if not (ByteString.null trailing)
         then Left (HandoffWireTrailingBytes (ByteString.length trailing))
         else do
@@ -1859,6 +1886,7 @@ decodeHandoffBinding raw = do
                     , bindingScopeValue = scope
                     , bindingStoreIdentityValue = storeIdentity
                     , bindingPlanRevisionValue = planRevision
+                    , bindingParentLineageValue = lineage
                     , bindingBrokerGenerationValue = generation
                     , bindingParentFrameValue = parentFrame
                     , bindingChildFrameValue = childFrame
@@ -1867,6 +1895,28 @@ decodeHandoffBinding raw = do
                     , bindingPhaseValue = phase
                     , bindingTokenCommitmentValue = commitment
                     }
+
+{- | One lineage field: a single frame holding the alternating frame names and plan
+digests, each length-prefixed, so a frame name cannot be read as a digest.
+-}
+lineageWire :: [(Text, Text)] -> ByteString
+lineageWire pairs =
+    frameWire (ByteString.concat [frameWire (TextEncoding.encodeUtf8 frame) <> frameWire (TextEncoding.encodeUtf8 digest) | (frame, digest) <- pairs])
+
+bindingLineageField :: ByteString -> Either HandoffError ([(Text, Text)], ByteString)
+bindingLineageField raw = do
+    (body, rest) <- takeFrame raw
+    pairs <- pairsFrom body
+    pure (pairs, rest)
+  where
+    pairsFrom body
+        | ByteString.null body = Right []
+        | otherwise = do
+            (frame, afterFrame) <- bindingTextField body
+            (digest, afterDigest) <- bindingTextField afterFrame
+            requireBindingField "lineage frame" frame
+            requireBindingField "lineage plan digest" digest
+            ((frame, digest) :) <$> pairsFrom afterDigest
 
 bindingTextField :: ByteString -> Either HandoffError (Text, ByteString)
 bindingTextField raw = do
@@ -2168,77 +2218,78 @@ recoveryProjectionBindingFromWire broker expected raw use = do
 -- | The single canonical provider dependency-package request field.
 providerDependencyPackageFields :: ByteString -> Either Text [ByteString]
 providerDependencyPackageFields wire = do
-    package <- Dependency.runtimeDependencyPackageFromWire wire :: Either Text (Dependency.RuntimeDependencyPackage () ())
+    package <- Dependency.runtimeDependencyPackageFromWire wire
     requireProviderPackage package
-    pure [Dependency.runtimeDependencyPackageWire package]
+    pure [Dependency.carriedRuntimeDependencyPackageWire package]
 
 providerDependencyPackageFromFields :: [ByteString] -> Either Text ByteString
 providerDependencyPackageFromFields fields = case fields of
     [wire] -> do
-        package <- Dependency.runtimeDependencyPackageFromWire wire :: Either Text (Dependency.RuntimeDependencyPackage () ())
+        package <- Dependency.runtimeDependencyPackageFromWire wire
         requireProviderPackage package
-        pure (Dependency.runtimeDependencyPackageWire package)
+        pure (Dependency.carriedRuntimeDependencyPackageWire package)
     _ -> Left "provider dependency package field count differs"
 
 providerDependencyPackagesFields :: ByteString -> Either Text [ByteString]
 providerDependencyPackagesFields bundleWire = do
-    packages <- Dependency.runtimeDependencyPackagesFromBundleWire bundleWire :: Either Text [Dependency.RuntimeDependencyPackage () ()]
+    packages <- Dependency.runtimeDependencyPackagesFromBundleWire bundleWire
     mapM_ requireCarriedProviderDependencyPackage packages
-    canonical <- Dependency.runtimeDependencyPackageBundleWire packages
+    canonical <- Dependency.carriedRuntimeDependencyPackageBundleWire packages
     pure [canonical]
 
 providerDependencyPackagesFromFields :: [ByteString] -> Either Text [ByteString]
 providerDependencyPackagesFromFields fields = case fields of
     [bundleWire] -> do
-        packages <- Dependency.runtimeDependencyPackagesFromBundleWire bundleWire :: Either Text [Dependency.RuntimeDependencyPackage () ()]
+        packages <- Dependency.runtimeDependencyPackagesFromBundleWire bundleWire
         mapM_ requireCarriedProviderDependencyPackage packages
-        pure (map Dependency.runtimeDependencyPackageWire packages)
+        pure (map Dependency.carriedRuntimeDependencyPackageWire packages)
     _ -> Left "provider dependency package bundle field count differs"
 
 providerDependencyProbeRequestFields :: ByteString -> Text -> Either Text [ByteString]
 providerDependencyProbeRequestFields packageWire nonce = do
-    package <- Dependency.runtimeDependencyPackageFromWire packageWire :: Either Text (Dependency.RuntimeDependencyPackage () ())
+    package <- Dependency.runtimeDependencyPackageFromWire packageWire
     requireCarriedProviderDependencyPackage package
-    request <- Dependency.runtimeDependencyProbeRequest package nonce
+    request <- Dependency.carriedRuntimeDependencyProbeRequest package nonce
     pure [request]
 
 providerDependencyProbeRequestFromFields :: ByteString -> [ByteString] -> Either Text Text
 providerDependencyProbeRequestFromFields packageWire fields = do
-    package <- Dependency.runtimeDependencyPackageFromWire packageWire :: Either Text (Dependency.RuntimeDependencyPackage () ())
+    package <- Dependency.runtimeDependencyPackageFromWire packageWire
     requireCarriedProviderDependencyPackage package
     case fields of
-        [request] -> Dependency.withRuntimeDependencyProbeRequest package request id
+        [request] -> Dependency.withCarriedRuntimeDependencyProbeRequest package request id
         _ -> Left "provider dependency probe request field count differs"
 
 providerDependencyProbeResponseFields :: ByteString -> Text -> Word64 -> Either Text [ByteString]
 providerDependencyProbeResponseFields packageWire nonce generation = do
-    package <- Dependency.runtimeDependencyPackageFromWire packageWire :: Either Text (Dependency.RuntimeDependencyPackage () ())
+    package <- Dependency.runtimeDependencyPackageFromWire packageWire
     requireCarriedProviderDependencyPackage package
-    pure [Dependency.renderRuntimeDependencyProbeResponse package nonce generation]
+    (: []) <$> Dependency.renderCarriedRuntimeDependencyProbeResponse package nonce generation
 
 providerDependencyProbeRefusalFields :: ByteString -> Text -> Text -> Either Text [ByteString]
 providerDependencyProbeRefusalFields packageWire nonce reason = do
-    package <- Dependency.runtimeDependencyPackageFromWire packageWire :: Either Text (Dependency.RuntimeDependencyPackage () ())
+    package <- Dependency.runtimeDependencyPackageFromWire packageWire
     requireCarriedProviderDependencyPackage package
-    response <- Dependency.renderRuntimeDependencyProbeRefusal package nonce reason
+    response <- Dependency.renderCarriedRuntimeDependencyProbeRefusal package nonce reason
     pure [response]
 
 providerDependencyProbeResponseFromFields :: ByteString -> Text -> [ByteString] -> Either Text (Either Text Word64)
 providerDependencyProbeResponseFromFields packageWire nonce fields = do
-    package <- Dependency.runtimeDependencyPackageFromWire packageWire :: Either Text (Dependency.RuntimeDependencyPackage () ())
+    package <- Dependency.runtimeDependencyPackageFromWire packageWire
     requireCarriedProviderDependencyPackage package
     case fields of
-        [response] -> Dependency.verifyRuntimeDependencyProbeOutcome package nonce response
+        [response] -> Dependency.verifyCarriedRuntimeDependencyProbeOutcome package nonce response
         _ -> Left "provider dependency probe response field count differs"
 
 {- | Admit one provider probe request against every coordinate journaled by
-the owning frame.  The package and nonce remain data; only the lexical
+the owning frame.  The decoded package is rebound under the owner's own plan
+binding before any coordinate is opened, so a package naming another plan or
+scope is refused first.  The package and nonce remain data; only the lexical
 continuation supplied by the live owner can perform a probe.
 -}
 withAuthenticatedProviderDependencyProbeRequest ::
     ByteString ->
-    Text ->
-    Text ->
+    Dependency.PlanBinding scope planId ->
     Text ->
     Text ->
     Text ->
@@ -2250,16 +2301,17 @@ withAuthenticatedProviderDependencyProbeRequest ::
     [ByteString] ->
     (Text -> result) ->
     Either Text result
-withAuthenticatedProviderDependencyProbeRequest packageWire plan scope resource frame origin generation journal receipt route now fields use = do
-    package <- Dependency.runtimeDependencyPackageFromWire packageWire :: Either Text (Dependency.RuntimeDependencyPackage () ())
-    requireProviderPackage package
+withAuthenticatedProviderDependencyProbeRequest packageWire binding resource frame origin generation journal receipt route now fields use = do
+    carried <- Dependency.runtimeDependencyPackageFromWire packageWire
+    requireProviderPackage carried
+    package <- Dependency.rebindCarriedRuntimeDependencyPackage binding carried
     request <- case fields of
         [single] -> Right single
         _ -> Left "provider dependency probe request field count differs"
     _ <-
         Dependency.withProviderRuntimeDependencyPackage
-            plan
-            scope
+            (Dependency.planBindingPlanDigest binding)
+            (Dependency.planBindingScopeCommitment binding)
             resource
             frame
             origin
@@ -2278,8 +2330,7 @@ only a bounded data request handler, never the probe or backend authority.
 -}
 withProviderDependencyReprobeKernel ::
     ByteString ->
-    Text ->
-    Text ->
+    Dependency.PlanBinding scope planId ->
     Text ->
     Text ->
     Text ->
@@ -2291,15 +2342,14 @@ withProviderDependencyReprobeKernel ::
     IO (Either Text Word64) ->
     (([ByteString] -> IO (Either Text [ByteString])) -> IO result) ->
     IO result
-withProviderDependencyReprobeKernel packageWire plan scope resource frame origin generation journal receipt route now probe use = do
+withProviderDependencyReprobeKernel packageWire binding resource frame origin generation journal receipt route now probe use = do
     consumed <- newMVar Set.empty
     use (answer consumed)
   where
     answer consumed fields =
         case withAuthenticatedProviderDependencyProbeRequest
             packageWire
-            plan
-            scope
+            binding
             resource
             frame
             origin
@@ -2312,13 +2362,7 @@ withProviderDependencyReprobeKernel packageWire plan scope resource frame origin
             id of
             Left failure -> pure (Left failure)
             Right nonce -> do
-                admitted <- modifyMVar consumed $ \nonces ->
-                    if Set.member nonce nonces
-                        then pure (nonces, Left "provider dependency probe nonce was replayed")
-                        else
-                            if Set.size nonces >= providerProbeRequestLimit
-                                then pure (nonces, Left "provider dependency probe request limit was reached")
-                                else pure (Set.insert nonce nonces, Right ())
+                admitted <- consumeProviderProbeNonce consumed nonce
                 case admitted of
                     Left reason -> pure (providerDependencyProbeRefusalFields packageWire nonce reason)
                     Right () -> do
@@ -2330,21 +2374,35 @@ withProviderDependencyReprobeKernel packageWire plan scope resource frame origin
                                 | actual == generation -> pure (providerDependencyProbeResponseFields packageWire nonce actual)
                                 | otherwise -> pure (providerDependencyProbeRefusalFields packageWire nonce "provider dependency generation changed")
 
+{- | Spend one bracket-local nonce, refusing a replay and the request past
+the 64-nonce capacity. Both the caller-free kernel and the Process-owned
+carrier endpoint use this one rule.
+-}
+consumeProviderProbeNonce :: MVar (Set.Set Text) -> Text -> IO (Either Text ())
+consumeProviderProbeNonce consumed nonce = modifyMVar consumed $ \nonces ->
+    if Set.member nonce nonces
+        then pure (nonces, Left "provider dependency probe nonce was replayed")
+        else
+            if Set.size nonces >= providerProbeRequestLimit
+                then pure (nonces, Left "provider dependency probe request limit was reached")
+                else pure (Set.insert nonce nonces, Right ())
+
 providerProbeRequestLimit :: Int
 providerProbeRequestLimit = 64
 
+-- | The probe deadline held at the owning endpoint, in microseconds.
 providerProbeMicros :: Int
 providerProbeMicros = 100000
 
-requireProviderPackage :: Dependency.RuntimeDependencyPackage scope planId -> Either Text ()
+requireProviderPackage :: Dependency.CarriedRuntimeDependencyPackage -> Either Text ()
 requireProviderPackage package =
-    if Dependency.runtimeDependencyPackageDomain package == "provider"
+    if Dependency.carriedRuntimeDependencyPackageDomain package == "provider"
         then Right ()
         else Left "provider dependency package domain mismatch"
 
-requireCarriedProviderDependencyPackage :: Dependency.RuntimeDependencyPackage scope planId -> Either Text ()
+requireCarriedProviderDependencyPackage :: Dependency.CarriedRuntimeDependencyPackage -> Either Text ()
 requireCarriedProviderDependencyPackage package =
-    if Dependency.runtimeDependencyPackageDomain package `elem` ["provider", "provider-share"]
+    if Dependency.carriedRuntimeDependencyPackageDomain package `elem` ["provider", "provider-share"]
         then Right ()
         else Left "carried provider dependency package domain mismatch"
 
@@ -2901,9 +2959,10 @@ validateRecoveryChildPackageSigning broker offer package =
             "a recovery child package requires a recovery-adapter-wire edge"
         if Recovery.isRecoveredFrameBatchWireKernel adapter
             then requireRecoveryBatchBroker broker (handoffPayloadKind binding)
-            else requireRooted
-                (handoffPayloadKind binding /= ProductionMigrationFrameWire)
-                "a Production migration frame binding requires an exact resource batch"
+            else
+                requireRooted
+                    (handoffPayloadKind binding /= ProductionMigrationFrameWire)
+                    "a Production migration frame binding requires an exact resource batch"
         requireRooted
             (offerPayload offer == packageBytes)
             "the recovery offer does not carry the exact canonical package"
@@ -3506,6 +3565,7 @@ brokerRelayFromRouteWire route expected raw = do
             requireRouteField "child frame" (handoffChildFrame binding == requestedChildFrame input)
             requireRouteField "child config digest" (handoffChildConfigDigest binding == requestedChildConfigDigest input)
             requireRouteField "phase" (handoffPhase binding == requestedPhase input)
+            requireRouteField "parent lineage" (handoffParentLineage binding == requestedParentLineage input)
     pure (BrokerRelay binding)
   where
     requireRouteField _ True = Right ()

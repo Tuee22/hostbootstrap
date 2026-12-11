@@ -44,6 +44,7 @@ tests =
         , testCase "backend keys identify every distinct readiness kind" backendProbeKindsCase
         , testCase "indexed readiness retains its backend readiness kind" backendProbeRetainsKindCase
         , testCase "indexed readiness retains versions reported at await time" indexedReadinessCase
+        , testCase "the public probe mint is the kind-checked kernel mint and yields only the polling transition's Ready" publicProbeMintCase
         , testGroup "zero reported versions" invalidIndexedProbeCases
         , testGroup "managed dependency readiness" dependencyReadinessCases
         , testCase "polling has no second driver or partial named-policy builder" pollingDefinitionsCase
@@ -187,6 +188,14 @@ backendProbeRetainsKindCase =
     runPlannedProbe $ \planned ->
         withBackendProbe ProviderRespondingProbe planned (const (pure (ProbeReady (BackendReady 1 2 3 ())))) $ \probe ->
             backendProbeKind probe @?= ProviderRespondingKind
+
+publicProbeMintCase :: IO ()
+publicProbeMintCase =
+    runPlannedProbe $ \planned ->
+        withPlanProbe ProviderRespondingProbe planned (const (pure (ProbeReady (BackendReady 3 5 8 ())))) $ \probe -> do
+            backendProbeKind probe @?= ProviderRespondingKind
+            result <- awaitPlanReady zeroDelayPolicy "provider" probe fixtureHostConfig
+            fmap readyVersions result @?= Right (3, 5, 8)
 
 indexedReadinessCase :: IO ()
 indexedReadinessCase =

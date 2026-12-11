@@ -50,14 +50,16 @@ import HostBootstrap.HostTool (AbsExe, absExePath, mkAbsExe)
 import qualified SourceGuard
 import System.Directory (
     canonicalizePath,
+    createDirectoryIfMissing,
     doesDirectoryExist,
     doesFileExist,
     getCurrentDirectory,
     makeAbsolute,
+    removePathForcibly,
  )
 import System.Environment (getArgs, getEnvironment, getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitSuccess))
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.IO (Handle, hFlush, hPutStrLn, stderr, stdin, stdout)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
@@ -66,7 +68,7 @@ import System.Process (proc, readCreateProcessWithExitCode)
 import System.Posix.Signals (Handler (Ignore), installHandler, sigTERM)
 #endif
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (HUnitFailure, assertBool, assertEqual, assertFailure, testCase, (@?=))
 
 -- | The argv this test executable answers as a detached child.
 childProbeFlag :: String
@@ -421,28 +423,54 @@ sealed is an obligation, not a property the type system maintains on its own.
 -}
 noProductionModuleClosesADescriptor :: TestTree
 noProductionModuleClosesADescriptor =
-    testCase "no production module outside the boundary names the descriptor-closing disposition" $ do
-        cwd <- getCurrentDirectory
-        root <-
-            findRepoRoot cwd
-                >>= maybe (assertFailure ("could not locate repo root from " ++ cwd)) pure
-        sources <- fmap concat . forM productionSourceRoots $ \relative -> do
-            let directory = root </> relative
-            present <- doesDirectoryExist directory
-            assertBool ("production source root is absent: " <> relative) present
-            paths <- SourceGuard.listHaskellSources directory
-            assertBool ("production source root contains no Haskell modules: " <> relative) (not (null paths))
-            pure paths
-        offenders <-
-            filterM
-                (fmap (isInfixOf "NoStream") . readFile)
-                (filter (not . admitted root) sources)
-        assertEqual
-            "a production module outside HostBootstrap.Detached names NoStream"
-            []
-            (sort (map (SourceGuard.repoRelativePath root) offenders))
+    testGroup
+        "the descriptor-closing disposition stays inside the boundary"
+        [ testCase "no production module outside the boundary names the descriptor-closing disposition" $ do
+            cwd <- getCurrentDirectory
+            root <-
+                findRepoRoot cwd
+                    >>= maybe (assertFailure ("could not locate repo root from " ++ cwd)) pure
+            offenders <- noStreamOffenders root
+            assertEqual
+                "a production module outside HostBootstrap.Detached names NoStream"
+                []
+                offenders
+        , testCase "an owned root that is absent or holds no module is refused and consumer source is not read" $
+            withSystemTempDirectory "hostbootstrap-detached-roots" $ \root -> do
+                let write relative contents = do
+                        createDirectoryIfMissing True (takeDirectory (root </> relative))
+                        writeFile (root </> relative) contents
+                forM_ productionSourceRoots $ \relative ->
+                    write (relative </> "Owned.hs") "module Owned where\n"
+                write "consumer/src/Consumer.hs" "module Consumer where\nuses = NoStream\n"
+                noStreamOffenders root >>= assertEqual "consumer source is outside the core verdict" []
+                write ("core" </> "hostbootstrap-core" </> "src" </> "Leaky.hs") "module Leaky where\nuses = NoStream\n"
+                noStreamOffenders root
+                    >>= assertEqual "a core module naming the constructor is reported" ["core/hostbootstrap-core/src/Leaky.hs"]
+                removePathForcibly (root </> "core" </> "hostbootstrap-core" </> "app")
+                refused <- try (noStreamOffenders root)
+                case refused of
+                    Left (_ :: HUnitFailure) -> pure ()
+                    Right other -> assertFailure ("an absent owned root was not refused: " <> show other)
+        ]
+
+-- | Every core production module outside the sealed boundary that names @NoStream@, repo-relative and sorted.
+noStreamOffenders :: FilePath -> IO [FilePath]
+noStreamOffenders root = do
+    sources <- fmap concat . forM productionSourceRoots $ \relative -> do
+        let directory = root </> relative
+        present <- doesDirectoryExist directory
+        assertBool ("production source root is absent: " <> relative) present
+        paths <- SourceGuard.listHaskellSources directory
+        assertBool ("production source root contains no Haskell modules: " <> relative) (not (null paths))
+        pure paths
+    offenders <-
+        filterM
+            (fmap (isInfixOf "NoStream") . readFile)
+            (filter (not . admitted) sources)
+    pure (sort (map (SourceGuard.repoRelativePath root) offenders))
   where
-    admitted root path =
+    admitted path =
         SourceGuard.repoRelativePath root path
             `elem` [ "core/hostbootstrap-core/src/HostBootstrap/Detached.hs"
                    ]
@@ -452,8 +480,6 @@ productionSourceRoots =
     [ "core" </> "hostbootstrap-core" </> "src"
     , "core" </> "hostbootstrap-core" </> "internal"
     , "core" </> "hostbootstrap-core" </> "app"
-    , "demo" </> "src"
-    , "demo" </> "app"
     ]
 
 -- Wiring -------------------------------------------------------------------

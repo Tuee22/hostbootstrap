@@ -2,22 +2,35 @@
 # check=skip=InvalidDefaultArgInFrom
 #
 # The idiomatic hostbootstrap-demo project container — the reference shape every
-# derived project copies (see documents/engineering/derived_dockerfile.md). It
-# inherits the warm-store base, authenticates a separate builder, builds and installs the project binary
-# (opportunistically reusing matching inherited artifacts), creates the project-local container
-# config, runs the in-Dockerfile `check-code` quality gate, then builds the web
-# bundle (purescript-bridge -> spago -> esbuild). tini is PID 1.
+# derived project copies (see documents/engineering/derived_dockerfile.md). The
+# body runs in this order. It inherits the warm-store base, then installs the
+# coordinator-selected builder and the secret-supplied config. It runs the
+# authenticated `check-code` quality gate, then the warning-clean Cabal build
+# of the project source (checked, not shipped). It builds the web bundle
+# (purescript-bridge -> spago -> esbuild). The final layer materializes the
+# builder bytes as the runtime binary, with the config, both public keys and the
+# bundle, and requires each to be non-empty. tini is PID 1 under plain
+# `docker run`; the chart's pod `command` replaces this ENTRYPOINT, so there
+# the demo binary is PID 1.
+#
+# Only the build coordinator (build #3) builds this image: it supplies the
+# `hostbootstrap-builder` named context, the four BuildKit secrets
+# (`hostbootstrap-build-config`, `-channel`, `-verification`, `-coordinator`)
+# and the two 64-hex key arguments below. A bare `docker build` lacks them and
+# fails by design; see
+# documents/engineering/derived_dockerfile.md#the-check-code-gate.
 #
 # Build context is the REPO ROOT (so the L0-direct demo can reach
-# hostbootstrap-core's source); build with:
-#   docker build -f demo/docker/Dockerfile --build-arg BASE_IMAGE=<tag> .
+# hostbootstrap-core's source).
 
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
-# The verification key is public but is provisioned independently of source,
-# config, and the signed handoff envelope.  Build #3 supplies the exact public
-# half installed beside the root binary.
+# The handoff and activation verification keys are public, and are shipped
+# intentionally: each is installed beside /usr/local/bin/hostbootstrap-demo as
+# hostbootstrap-demo.handoff.pub and hostbootstrap-demo.activation.pub. They are
+# provisioned independently of source, config, and the signed handoff envelope;
+# build #3 supplies the exact public halves.
 ARG HANDOFF_VERIFICATION_KEY_HEX
 ARG ACTIVATION_VERIFICATION_KEY_HEX
 
@@ -56,7 +69,8 @@ RUN --mount=type=secret,id=hostbootstrap-build-config,required=true \
     && chmod 0644 /usr/local/libexec/hostbootstrap-demo.handoff.pub /usr/local/libexec/hostbootstrap-demo.activation.pub
 
 # The mandatory code-check quality gate accepts only the signed, one-RUN secret
-# presentation. No channel or verification key is persisted in the image.
+# presentation. The signed build channel and the `hostbootstrap-build-verification`
+# secret are mounted for this one RUN only and are not persisted in the image.
 RUN --mount=type=secret,id=hostbootstrap-build-channel,required=true \
     --mount=type=secret,id=hostbootstrap-build-verification,required=true \
     --mount=type=secret,id=hostbootstrap-build-coordinator,required=true \

@@ -50,6 +50,9 @@ module FakeCluster (
     armHelmUninstallFails,
     armHelmStatusStuck,
     armHelmStatusError,
+    armHelmExistingRelease,
+    recordedHelmCommands,
+    recordedHelmUninstalls,
     armCreateRefusal,
     armDeleteRefusal,
     armDeleteThenRefusal,
@@ -203,6 +206,15 @@ armHelmUninstallFails root = writeFile (root </> "helm-uninstall-fails") "always
 armHelmStatusStuck root = writeFile (root </> "helm-status-stuck") "always\n"
 armHelmStatusError root = writeFile (root </> "helm-status-error") "always\n"
 
+{- | Arm an existing Helm release the plan did not install, as another writer would.
+
+The label is the one @key=value@ release label it carries, or none at all.
+-}
+armHelmExistingRelease :: FilePath -> String -> Maybe String -> IO ()
+armHelmExistingRelease root release label = do
+    writeFile (root </> ("helm-release-" <> release)) "installed\n"
+    writeFile (root </> ("helm-owner-" <> release)) (maybe "none" id label)
+
 apiUnreadyPath :: FilePath -> FilePath
 apiUnreadyPath root = root </> "api-unready"
 
@@ -287,6 +299,23 @@ readRelays root = do
 writeRelays :: FilePath -> [FakeRelay] -> IO ()
 writeRelays root = writeFile (relaysPath root) . show
 
+{- | Every command the Helm fixture was asked to serve, as its arguments after the
+kubeconfig pair, in order; empty when it served none.
+-}
+recordedHelmCommands :: FilePath -> IO [String]
+recordedHelmCommands root = recordedLines (root </> "helm-commands")
+
+{- | The @release namespace@ of every uninstall that removed an installed release;
+an uninstall that found nothing to remove is not recorded.
+-}
+recordedHelmUninstalls :: FilePath -> IO [String]
+recordedHelmUninstalls root = recordedLines (root </> "helm-uninstalls")
+
+recordedLines :: FilePath -> IO [String]
+recordedLines path = do
+    present <- doesFileExist path
+    if present then lines <$> readFile' path else pure []
+
 -- | The mutating verbs this fixture's tools performed, in order.
 recordedClusterMutations :: FilePath -> IO [String]
 recordedClusterMutations root = lines <$> readFile' (clusterMutationsPath root)
@@ -331,7 +360,9 @@ runFakeClusterClient root argv = do
         Just expected
             | actual /= expected ->
                 refuse ("fixture wrong tool: expected " <> expected <> ", got " <> actual)
-        _ -> serveFakeClusterClient root argv
+        family -> do
+            when (family == Just "helm") (appendFile (root </> "helm-commands") (unwords (drop 2 argv) <> "\n"))
+            serveFakeClusterClient root argv
 
 -- | Classification of this fixture's own supported vector families.
 fixtureToolFamily :: [String] -> Maybe String
@@ -340,6 +371,7 @@ fixtureToolFamily ("get" : _) = Just "kind"
 fixtureToolFamily ("create" : "cluster" : _) = Just "kind"
 fixtureToolFamily ("delete" : "cluster" : _) = Just "kind"
 fixtureToolFamily ("cluster" : "create" : _) = Just "nvkind"
+fixtureToolFamily ("--kubeconfig" : _ : "get" : "metadata" : _) = Just "helm"
 fixtureToolFamily ("--kubeconfig" : _ : command : _)
     | command `elem` ["upgrade", "uninstall", "status"] = Just "helm"
     | otherwise = Just "kubectl"
@@ -401,6 +433,12 @@ serveFakeClusterClient root argv = case argv of
                 replaceIfArmed root "delete" (name <> "-control-plane")
                 failedAfter <- consumeRelayArm root "delete-then-refusal"
                 when failedAfter (refuse "the modeled delete completed before its client refused")
+    -- One namespaced object delete, as the registry release asks for it
+    ("--kubeconfig" : _ : "delete" : object : "--namespace" : namespace : _) -> do
+        refusing <- doesFileExist (root </> "object-delete-refusal")
+        if refusing
+            then refuse "the API server did not answer the object delete"
+            else recordMutation root ("delete-object " <> namespace <> "/" <> object)
     -- The container runtime
     ["container", "ls", "--all", "--filter", label, "--format", "{{.Names}}"]
         | Just cluster <- stripPrefix "label=io.x-k8s.kind.cluster=" label -> do
@@ -514,46 +552,48 @@ serveFakeClusterClient root argv = case argv of
         case held of
             [] -> pure ()
             ((name, _) : _) -> replaceIfArmed root "nodes" name
-    ["--kubeconfig", _kubeconfig, "upgrade", "--install", release, _artifact, "--namespace", _namespace, "--create-namespace=false", "--values", "-", "--set-string", _image, "--rollback-on-failure", "--wait"] -> do
-        let noChanges = root </> "helm-no-changes"
-            malformed = root </> "helm-malformed"
-            legacy = root </> "helm-legacy-install"
-            installed = root </> ("helm-release-" <> release)
-        ifM
-            (doesFileExist noChanges)
-            (removeFile noChanges >> emitLine "no changes")
-            ( ifM
-                (doesFileExist legacy)
-                ( do
-                    removeFile legacy
-                    writeFile installed "installed\n"
-                    emitLine ("Release \"" <> release <> "\" has been installed")
-                )
+    "--kubeconfig" : _kubeconfig : "upgrade" : "--install" : release : _artifact : "--namespace" : _namespace : "--create-namespace=false" : "--values" : "-" : "--set-string" : _image : upgradeFlags
+        | Just labels <- upgradeLabels upgradeFlags -> do
+            forM_ labels (writeFile (root </> ("helm-owner-" <> release)))
+            let noChanges = root </> "helm-no-changes"
+                malformed = root </> "helm-malformed"
+                legacy = root </> "helm-legacy-install"
+                installed = root </> ("helm-release-" <> release)
+            ifM
+                (doesFileExist noChanges)
+                (removeFile noChanges >> emitLine "no changes")
                 ( ifM
-                (doesFileExist malformed)
-                ( do
-                    removeFile malformed
-                    emitLine ("Release \"" <> release <> "\" does not exist. Installing it now.")
-                    emitLine ("NAME: " <> release)
-                    emitLine "STATUS: deployed"
-                    emitLine "REVISION: 1"
-                )
-                ( do
-                    alreadyInstalled <- doesFileExist installed
-                    writeFile installed "installed\n"
-                    if alreadyInstalled
-                        then emitLine ("Release \"" <> release <> "\" has been upgraded")
-                        else do
+                    (doesFileExist legacy)
+                    ( do
+                        removeFile legacy
+                        writeFile installed "installed\n"
+                        emitLine ("Release \"" <> release <> "\" has been installed")
+                    )
+                    ( ifM
+                        (doesFileExist malformed)
+                        ( do
+                            removeFile malformed
                             emitLine ("Release \"" <> release <> "\" does not exist. Installing it now.")
                             emitLine ("NAME: " <> release)
-                            emitLine "LAST DEPLOYED: Thu Jan  1 00:00:00 1970"
-                            emitLine "NAMESPACE: fixture"
                             emitLine "STATUS: deployed"
                             emitLine "REVISION: 1"
-                            emitLine "DESCRIPTION: Install complete"
+                        )
+                        ( do
+                            alreadyInstalled <- doesFileExist installed
+                            writeFile installed "installed\n"
+                            if alreadyInstalled
+                                then emitLine ("Release \"" <> release <> "\" has been upgraded")
+                                else do
+                                    emitLine ("Release \"" <> release <> "\" does not exist. Installing it now.")
+                                    emitLine ("NAME: " <> release)
+                                    emitLine "LAST DEPLOYED: Thu Jan  1 00:00:00 1970"
+                                    emitLine "NAMESPACE: fixture"
+                                    emitLine "STATUS: deployed"
+                                    emitLine "REVISION: 1"
+                                    emitLine "DESCRIPTION: Install complete"
+                        )
+                    )
                 )
-                )
-            )
     ["--kubeconfig", _kubeconfig, "get", target, "--namespace", namespace, "-o", "jsonpath={.metadata.uid} {.metadata.resourceVersion}"] -> do
         let answer = root </> ("cluster-object-" <> namespace <> "-" <> map (\character -> if character == '/' then '-' else character) target)
         ifM (doesFileExist answer) (readFile' answer >>= writeUtf8 stdout) (refuse ("Error from server (NotFound): " <> target))
@@ -564,7 +604,17 @@ serveFakeClusterClient root argv = case argv of
                 (doesFileExist refusal)
                 (removeFile refusal >> refuse "deployment did not become ready")
                 (emitLine "deployment successfully rolled out")
-    ["--kubeconfig", _kubeconfig, "uninstall", release, "--namespace", _namespace, "--wait"] -> do
+    ["--kubeconfig", _kubeconfig, "get", "metadata", release, "--namespace", _namespace, "--output", "json"] -> do
+        present <- doesFileExist (root </> ("helm-release-" <> release))
+        if present
+            then do
+                owner <- doesFileExist (root </> ("helm-owner-" <> release))
+                label <- if owner then readFile' (root </> ("helm-owner-" <> release)) else pure "none"
+                emitLine $ case break (== '=') label of
+                    (key, '=' : value) -> "{\"name\":\"" <> release <> "\",\"labels\":{\"" <> key <> "\":\"" <> value <> "\"}}"
+                    _ -> "{\"name\":\"" <> release <> "\"}"
+            else refuse ("release: not found")
+    ["--kubeconfig", _kubeconfig, "uninstall", release, "--namespace", namespace, "--wait"] -> do
         let malformed = root </> "helm-cleanup-malformed"
             installed = root </> ("helm-release-" <> release)
         ifM
@@ -574,10 +624,13 @@ serveFakeClusterClient root argv = case argv of
                 (doesFileExist (root </> "helm-uninstall-fails"))
                 (refuse "Error: uninstall failed: the cluster is unreachable")
                 ( do
-                present <- doesFileExist installed
-                if present
-                    then removeFile installed >> emitLine ("release \"" <> release <> "\" uninstalled")
-                    else refuse ("release " <> release <> " not found")
+                    present <- doesFileExist installed
+                    if present
+                        then do
+                            removeFile installed
+                            appendFile (root </> "helm-uninstalls") (release <> " " <> namespace <> "\n")
+                            emitLine ("release \"" <> release <> "\" uninstalled")
+                        else refuse ("release " <> release <> " not found")
                 )
             )
     ["--kubeconfig", _kubeconfig, "status", release, "--namespace", _namespace] -> do
@@ -588,6 +641,17 @@ serveFakeClusterClient root argv = case argv of
             then refuse "Error: Kubernetes cluster unreachable: connection refused"
             else if present || stuck then emitLine "deployed" else refuse ("release " <> release <> " not found")
     _ -> refuse ("the cluster fixture does not recognize " <> show argv)
+
+{- | The tail of a Helm upgrade vector: any @--set-string@ pairs, one @--labels@
+assignment, and the closing rollback and wait flags. The assignment is returned,
+absent when the vector carries no label; any other shape is not a recognized vector.
+-}
+upgradeLabels :: [String] -> Maybe (Maybe String)
+upgradeLabels flags = case flags of
+    ["--rollback-on-failure", "--wait"] -> Just Nothing
+    "--set-string" : _ : rest -> upgradeLabels rest
+    "--labels" : assignment : rest@["--rollback-on-failure", "--wait"] -> upgradeLabels rest >> Just (Just assignment)
+    _ -> Nothing
 
 createRelay :: FilePath -> [String] -> IO ()
 createRelay root arguments = case parseRelayRun arguments of

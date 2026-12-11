@@ -5,12 +5,12 @@ synopsis: The worked hostbootstrap consumer (L0-direct)
 category: Development
 description:
   hostbootstrap-demo is the canonical worked consumer of hostbootstrap-core. It
-  extends the core command tree directly (L0-direct, like mcts) via
-  @runHostBootstrapCLI@ and exercises the four-stream extension contract: the
-  CLI tree (appended noun-first project verbs), the schema-gen registry
-  (@coreArtifacts ++ demoArtifacts@), and the test-harness @Seams@ (its own case
-  matrix). The live in-VM / kind / Harbor / web / Playwright surface is driven by
-  the verbs and exercised during a real demo run; see
+  extends hostbootstrap-core through @runHostBootstrapCLI@ and the five
+  extension streams (step fragments, the Dhall vocabulary, the schema-gen
+  @coreArtifacts ++ demoArtifacts@ registry, the test-harness @Seams@, and the
+  service runtime seam) and adds no command to the fixed surface. The live
+  in-VM / Kind / in-cluster registry / web / Playwright surface is driven by the
+  fixed @project up@ and @test run@ commands; see
   documents/operations/demo_runbook.md.
 license: MIT
 author: hostbootstrap contributors
@@ -54,6 +54,7 @@ executable hostbootstrap-demo
     , filepath
     , hostbootstrap-core
     , http-types
+    , network
     , optparse-applicative
     , process
     , purescript-bridge
@@ -79,6 +80,8 @@ test-suite hostbootstrap-demo-test
       CommandsSpec
       ClusterConfigSpec
       ConfigSpec
+      PackageSpec
+      SourceGuard
       WebServerSpec
       HostBootstrapDemo.Accelerator
       HostBootstrapDemo.Accelerator.Daemon
@@ -100,6 +103,7 @@ test-suite hostbootstrap-demo-test
     , filepath
     , hostbootstrap-core
     , http-types
+    , network
     , optparse-applicative
     , process
     , purescript-bridge

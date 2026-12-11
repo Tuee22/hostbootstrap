@@ -23,6 +23,7 @@ the installed project identity.
 module HostBootstrap.Identity.Install (
     provisionInstalledIdentity,
     validateInstalledIdentity,
+    publishNoReplaceWith,
 ) where
 
 import Control.Exception (IOException, SomeException, finally, try)
@@ -261,7 +262,14 @@ publishIfAbsent destination bytes = do
 -- and the directory after, so a crash cannot leave a published empty or truncated key. Only a
 -- synchronous 'IOException' from the link is reported; an asynchronous exception aborts.
 publishNoReplace :: FilePath -> ByteString -> IO (Either String ())
-publishNoReplace destination bytes = do
+publishNoReplace = publishNoReplaceWith linkNoReplace
+
+{- | The publisher with its link step supplied. Exported so a test can make the link throw an
+'IOException' (reported as a 'Left') or an asynchronous exception (which aborts the install);
+production always passes 'linkNoReplace'.
+-}
+publishNoReplaceWith :: (FilePath -> FilePath -> IO ()) -> FilePath -> ByteString -> IO (Either String ())
+publishNoReplaceWith link destination bytes = do
     let directory = takeDirectory destination
         template = "." <> takeFileName destination <> ".install"
     (temporary, handle) <- openBinaryTempFile directory template
@@ -276,7 +284,7 @@ publishNoReplace destination bytes = do
             hClose handle
             restrictToOwner temporary
             syncPublishedFile temporary
-            linked <- try (linkNoReplace temporary destination) :: IO (Either IOException ())
+            linked <- try (link temporary destination) :: IO (Either IOException ())
             case linked of
                 Left err -> pure (Left (firstLine (show err)))
                 Right () -> Right <$> syncPublishedParent destination

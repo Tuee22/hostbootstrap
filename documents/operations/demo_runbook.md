@@ -176,6 +176,13 @@ reachable child config and admits its canonical bytes and digests into one `Root
 rebuilds its config and plan and exact-matches them against that catalog (see
 [generic project model](../architecture/generic_project_model.md)).
 
+The metal frame's VM segment has three plan nodes after the provider launch: the host-native binary build in the guest
+(`build-pb`), the guest Docker install and daemon wait (`ensure-docker`), and the project image build (`build-image`). The
+in-VM daemon is a resource of the plan, and the image build mints its plan-indexed readiness by polling `docker info` through
+the plan's own Docker resource before it builds, so the build cannot run before the install node or against another plan's
+daemon. The Direct lane has no in-VM daemon: its host Docker is the project's tool, not a planned resource, and its image
+build takes no Docker readiness witness.
+
 ## Inspect Before Mutating
 
 The read-only context surface is:
@@ -216,16 +223,18 @@ renders canonical config bytes. VM-backed lanes select Kind and preserve their p
 durable target. The Direct Linux GPU lane selects nvkind, adds its GPU worker, and contains no VM/share/alias
 fiction. The renderer carries only the semantic exposure intents of its lane. It keeps the accelerator
 ingress intent only for Kind with a host-resident daemon placement, which the demo selects for every
-Lima or WSL2 provider (`acceleratorPlacementForContext`):
+Lima or WSL2 provider on a lane that runs a daemon (`acceleratorPlacementForContext`, which takes the lane's
+substrate and answers no placement for `windows-cpu`):
 
 | Lane | Driver | Runtime-exposed services |
 |---|---|---|
-| Apple Silicon (Lima), Windows CPU and Windows GPU (WSL2) | Kind | registry, web, accelerator ingress, S3 store |
+| Apple Silicon (Lima), Windows GPU (WSL2) | Kind | registry, web, accelerator ingress, S3 store |
+| Windows CPU (WSL2) | Kind | registry, web, S3 store |
 | Linux CPU (Incus) | Kind | registry, web, S3 store |
 | Linux GPU (Direct) | nvkind | registry, web, S3 store |
 
-The Windows CPU lane publishes the accelerator ingress although its chain starts no accelerator daemon
-(see [accelerator placement](#accelerator-placement)).
+The Windows CPU lane starts no accelerator daemon and publishes no accelerator ingress: its chart renders the
+accelerator Service as `ClusterIP` with no node port (see [accelerator placement](#accelerator-placement)).
 
 The cluster action accepts neither a selected executable nor a cluster name. VM/container lanes open the
 carried `core:deploy-vm` provider through `runtime://provider/demo-vm-readiness`; Direct opens its admitted
@@ -256,6 +265,10 @@ authority store at its fixed runtime coordinate. A dedicated service account has
 uses it to read its own real restart count, combines that with its downward-API pod UID, and then executes
 `service run`. A missing/malformed revision, key, instance identity, role wire, measurement, or effect grant
 refuses before the service program acquires a listener.
+
+The web role's two listeners are acquired resources. Its backend binds the public and the accelerator-ingress sockets from the
+decoded role's ports when the engine acquires them, and serves each application on the socket acquired under its resource name;
+neither application binds a port of its own, so a port that is already in use refuses at acquisition, before the role is Ready.
 
 Stable Kubernetes Service/NodePort targets remain cluster-internal. They are not copied into host publication.
 After cluster readiness, Docker assigns a distinct host port to every relay listener while binding it to
@@ -391,18 +404,12 @@ On a VM-backed lane, `destroy` deletes the provider VM and its disk. The canonic
 outside that disk and is never in either verb's cluster-teardown removal set. Same-run reattachment/readback is a required
 worked-demo acceptance assertion on every lane.
 
-On Direct Linux GPU, reverse first releases any recorded host exposure, then starts the project image with the
-Docker socket and only the exact profile data bind. The demo's own `main` intercepts
-`--hostbootstrap-direct-cluster-release-v1 PROFILE` before `runHostBootstrapCLI` and routes it to
-`runDirectClusterReleaseChild`, which authenticates the recorded nvkind node identities, deletes and proves
-them absent, and releases those records. The parent proves the declared nodes absent again before Harness
-permission restoration and removal; Production data permissions are never normalized by this route.
-
-That entry is not a pattern for a derived project. It is a per-project pre-parser verb that
-[development_plan_standards.md § P](../../DEVELOPMENT_PLAN/development_plan_standards.md#p-fixed-command-surface-and-the-extension-streams)
-forbids: a lane that retains a cluster releases it through the authenticated reverse child's core-managed
-reverse in that cluster's frame. The [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owes
-moving the Direct lane onto that reverse and deleting the entry; the canonical inventory of pre-parser entries
+On Direct Linux GPU, the `deploy-kind` node declares no reverse of its own: `project down`, `project destroy`, and the
+Harness reverse release the recorded exposure and the retained nvkind cluster through the authenticated reverse child's
+core-managed reverse in the Direct container frame, and the demo's `main` passes every argument vector to
+`runHostBootstrapCLI`. The Direct `direct-data-root` node precedes `deploy-kind` in that frame, so its reverse runs after the
+cluster release and restores removability of a Harness run's root-created descendants in place; Production data
+permissions are never normalized by this route. The canonical inventory of pre-parser entries
 is [hostbootstrap_core_library § Entries before the parser](../architecture/hostbootstrap_core_library.md#entries-before-the-parser).
 
 ## Demo Harness
@@ -523,11 +530,13 @@ the Apple phase's matrix leg against unchanged inputs. Validate the worked-demo 
 shared run under the Apple phase's own evidence scope and complete its separate Colima leg below.
 
 Before starting the matrix, verify that free storage on the canonical host root's filesystem satisfies
-`testResources.storage` in the generated test config. If forward work refuses before creating the provider,
-reverse reachability reports the absent frame as a failure and leaves its children outstanding. It neither
-starts a default guest nor attempts guest cleanup. A capacity refusal can therefore leave retained Harness
-authority; preserve the protected store after such a refusal. Harness recovery
-runs at the next selected `test run`; `project destroy` is a Production command.
+`testResources.storage` in the generated test config. The metal-host budget preflight raises a safety refusal
+before anything is acquired: each variant reports `REFUSED`, no reverse runs, no guest is entered or started,
+and the run's lease and Harness mode close. Any other forward failure before creating the provider still runs
+the reverse, where reachability reports the absent frame as a failure and leaves its children outstanding
+without starting a default guest or attempting guest cleanup. Preserve the protected store whenever a report
+says a close did not complete. Harness recovery runs at the next selected `test run`; `project destroy` is a
+Production command.
 
 Under the generated two-variant test config, the complete matrix performs four fresh Lima bring-ups and
 four terminal destroys. Allow at least two hours

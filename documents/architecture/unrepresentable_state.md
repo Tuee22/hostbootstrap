@@ -225,6 +225,14 @@ requires the private-unit visibility refusal and compiles when only the selected
 `CoerceResourceCarrierCoreRoles.hs` runs with that private unit visible and checks all three roles using
 representationally equal newtypes. The six public execution-role controls remain independent.
 
+A runtime-dependency package is no longer polymorphic in the plan it binds. The three package producers take
+a `PlanBinding scope planId`, which only `mintPlanBinding` produces from a `StepExecution`, so the plan digest
+and scope commitment stored in a package come from the same execution whose indices the package carries.
+
+A chart workload declaration is no longer ten positional `Text`s: each coordinate is a role newtype, and the
+declaration record is built only by a producer that refuses an empty coordinate, so a swapped release and
+namespace, or a swapped activation frame and service role, does not compile.
+
 The same unit owns `StepRuntimeCore`, whose scope, plan, gate and dependency payload are all nominal.
 Its actual factory initializes the own, available and taken gate references plus the shared carrier;
 main keeps the real prepared-gate operation comparison and state transitions. `CoerceStepRuntimeCoreRoles.hs`
@@ -606,9 +614,9 @@ Generic reconciliation can still produce a managed provider `ResourceHandle`, in
 the owning backend's managed wrapper or guest-execution authority. The prepared-start package's
 opacity is separate from that generic route.
 
-`CallerFenceProviderWallReservation.hs` and `CrossPartitionProviderWallReservation.hs` pin the related
-pre-call rules: a wall, partition, and caller-chosen positive number are not a journal reservation, and a
-reservation from another constructive partition cannot enter the call. `ForgeProviderWallReservation.hs`
+`CallerFenceProviderWallReservation.hs` pins the related pre-call rule: a wall, partition, and
+caller-chosen positive number are not a journal reservation. The reservation names no partition, because a
+provider node precedes its cluster; the wall spec retains the budget. `ForgeProviderWallReservation.hs`
 and `CoerceProviderWallReservationRoles.hs` pin its hidden constructor and nominal plan/fence indices.
 
 Provider-wall settlement permits store only the private success sum `SettledWallObservation`.
@@ -715,7 +723,7 @@ version, and variant frames, not the fields of the Haskell constructor.
 | Readiness (§ CC) | `Ready`, `PollPolicy`, and `Micros` are public abstract types; the public `Probe` synonym exposes no `Probe` term constructor | `RawReadiness.hs` independently pins `PollPolicy`, `Micros`, and `Ready`; `RawProbe.hs` pins the unavailable public `Probe` term spelling |
 | Capabilities and lifecycle state (§ EE) | `PreparedGate`, ownership receipts, `UnboundRunLease` and `BoundRunLease`. `PreparedGate`'s coordinates are typed one role each — plan digest, operation key, session, fence, attempt, journal version, and for a rooted package the catalog identity, frame, and supersession generation — so two adjacent coordinates of the same underlying type cannot be transposed between the producer and the canonical renderer | `ForgePreparedGate.hs`, `ForgeRunLease.hs` |
 | The interrupted-transaction seam (§ NN) | The private `lifecycle-transaction-internal` unit exposes only `Session.Testing`'s coordinator DATA vocabulary, which mints no authority. `Lifecycle.Transaction` is hidden in that unit's `other-modules`; its distinct production copy is hidden in `handoff-implementation-internal`, which imports neither DATA unit. The rendered bytes are still the coordinator's own | Required controls: `ForgeTransactionPermitFromDescriptor.hs` for public hidden-package refusal and testing-unit DATA access; `ImportTransactionRunnerFromTestingUnit.hs` for testing-unit hidden-module refusal; `SessionSpec` stanza guard |
-| Provider-wall admission and settlement (§ EE) | journal-derived `ProviderWallReservation`; nominal backend-produced `ProviderWallSettlementPermit`; journal-bound provider start completed only by a hidden owning adapter | `CallerFenceProviderWallReservation.hs`, `CrossPartitionProviderWallReservation.hs`, `ForgeProviderWallSettlementPermit.hs`, `RawObservationProviderWallSettlement.hs`, `ImportBudgetInternal.hs`, `ImportColimaSettlementInternal.hs`, `ForgePreparedProviderStart.hs`, `ImportProviderStartInternal.hs`, `CoerceProviderWallSettlementPermitRoles.hs`, `CoercePreparedProviderStartRoles.hs` |
+| Provider-wall admission and settlement (§ EE) | journal-derived `ProviderWallReservation`; nominal backend-produced `ProviderWallSettlementPermit`; journal-bound provider start completed only by a hidden owning adapter | `CallerFenceProviderWallReservation.hs`, `ForgeProviderWallSettlementPermit.hs`, `RawObservationProviderWallSettlement.hs`, `ImportBudgetInternal.hs`, `ImportColimaSettlementInternal.hs`, `ForgePreparedProviderStart.hs`, `ImportProviderStartInternal.hs`, `CoerceProviderWallSettlementPermitRoles.hs`, `CoercePreparedProviderStartRoles.hs` |
 | Storage-wall settlement | The private `StorageWallSettlementPermit` joins the exact prepared call, journal lineage, and live provider wall; the applied proof retains that wall epoch. Storage tokens come from the production provider sizing renderers. Raw storage observations cannot be constructed through the public budget facade | `RawStorageWallObservation.hs` |
 | Exact direct-Colima ownership (§ EE/§ HH) | opaque `PreparedColimaWallCall`, backend-minted `ColimaWallObservation`, `LiveColimaWall`, `ColimaCleanupAuthority`, and journal-bound `PreparedColimaCleanupCall`; private resolver/backend/settlement constructors and mutation arguments on the `HostBootstrap.Ensure.Colima` facade. The owning driver and raw observation constructors are confined to the private `colima-ownership-internal` library; public mutations use the sealed facade | `CrossPlanColimaConsumer.hs`, `ForgeColimaAuthorities.hs`, `CoerceColimaAuthorityRoles.hs`, `ImportColimaOwnership.hs`, `ImportColimaObservation.hs`, `ImportColimaBackendRunner.hs`, `ImportColimaResolverTesting.hs`, `ImportColimaResolverInstall.hs`, `ImportColimaSettlementInternal.hs`, `OpenColimaOwnershipBackend.hs`, `OpenPreparedColimaMutationArgs.hs`, `ColimaAcquireCallAsCleanupGate.hs`, `WrongColimaCleanupPhase.hs` |
 | Installed and broker identity (§ X) | `InstalledProjectIdentity`, `BrokerEpoch` | `EscapeInstalledProjectIdentity.hs`, `ForgeInstalledProjectIdentity.hs`, `CoerceInstalledProjectIdentity.hs`, `CoerceBrokerEpoch.hs` |

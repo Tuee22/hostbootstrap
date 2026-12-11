@@ -178,19 +178,21 @@ renderRecoveredFrameWorkKernel work = do
     members = recoveredWorkMembers work
     operations = [operation | RecoveredFrameMember operation _ <- members]
     valid (RecoveredFrameMember operation predecessor) = not (Text.null operation || ByteString.null predecessor)
-    rendered = ByteString.concat $
-        map recoveryFrame
-            [ recoveredFrameDomain
-            , "1"
-            , TextEncoding.encodeUtf8 (recoveredWorkPlan work)
-            , TextEncoding.encodeUtf8 (recoveredWorkSpec work)
-            , TextEncoding.encodeUtf8 (recoveredWorkConfigDigest work)
-            , TextEncoding.encodeUtf8 (recoveredWorkFrame work)
-            , TextEncoding.encodeUtf8 (recoveredWorkSetDigest work)
-            , recoveredWorkSnapshot work
-            , ByteString.pack (word64BigEndian (fromIntegral (length members)))
-            ]
-            <> concatMap memberFrames members
+    rendered =
+        ByteString.concat $
+            map
+                recoveryFrame
+                [ recoveredFrameDomain
+                , "1"
+                , TextEncoding.encodeUtf8 (recoveredWorkPlan work)
+                , TextEncoding.encodeUtf8 (recoveredWorkSpec work)
+                , TextEncoding.encodeUtf8 (recoveredWorkConfigDigest work)
+                , TextEncoding.encodeUtf8 (recoveredWorkFrame work)
+                , TextEncoding.encodeUtf8 (recoveredWorkSetDigest work)
+                , recoveredWorkSnapshot work
+                , ByteString.pack (word64BigEndian (fromIntegral (length members)))
+                ]
+                <> concatMap memberFrames members
     memberFrames (RecoveredFrameMember operation predecessor) =
         map recoveryFrame [TextEncoding.encodeUtf8 operation, predecessor]
 

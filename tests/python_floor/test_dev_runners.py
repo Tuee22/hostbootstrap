@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import re
 import subprocess
 import sys
 import warnings
 from pathlib import Path
 
 import pytest
-
 from hostbootstrap import bootstrap, check_code, cli, process, substrate, test_all
 
 
@@ -80,6 +80,49 @@ def test_check_code_main_success_and_fail_fast(monkeypatch: pytest.MonkeyPatch) 
     assert [cmd[2] for cmd in calls] == ["ruff", "black"]
 
 
+def test_check_code_floor_scopes_every_tool_to_the_floor_sources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def _ok(cmd: tuple[str, ...]) -> int:
+        calls.append(cmd)
+        return 0
+
+    monkeypatch.setattr(check_code, "_run", _ok)
+    assert check_code.main(["--floor"]) == 0
+    assert [cmd[2] for cmd in calls] == ["ruff", "black", "mypy"]
+    for cmd in calls:
+        assert cmd[-len(check_code.FLOOR_SOURCES) :] == check_code.FLOOR_SOURCES
+        assert "hostbootstrap" not in cmd
+
+
+def test_check_code_rejects_unknown_arguments(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def _unreachable(cmd: tuple[str, ...]) -> int:
+        raise AssertionError(cmd)
+
+    monkeypatch.setattr(check_code, "_run", _unreachable)
+    assert check_code.main(["--ceiling"]) == check_code._USAGE_ERROR
+    assert "--floor" in capsys.readouterr().out
+
+
+def test_floor_sources_agree_with_the_phase_one_evidence_set() -> None:
+    """The floor code-check scope and the floor phase's evidence set name the same files."""
+    root = Path(check_code.__file__).resolve().parents[1]
+    plan = (root / "DEVELOPMENT_PLAN/phase-1-python-pre-binary-floor.md").read_text(
+        encoding="utf-8"
+    )
+    header = plan.split("**Evidence covers**:", 1)[1].split("\n\n", 1)[0]
+    covered = set(re.findall(r"`([^`]+)`", header))
+    package_files = {path for path in covered if path.startswith("hostbootstrap/")}
+    assert package_files == set(check_code.FLOOR_SOURCES)
+    assert all((root / path).is_file() for path in check_code.FLOOR_SOURCES)
+    assert {"tests/python_floor", "tests/conftest.py", "pyproject.toml"} <= covered - package_files
+    assert (root / "tests/python_floor").is_dir()
+
+
 def test_test_all_main_sets_sentinel_and_forwards_args(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 
@@ -106,12 +149,13 @@ def test_module_entrypoints_exit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", _fake_run)
     monkeypatch.setattr(test_all, "_pytest_main", _fake_pytest_main)
     monkeypatch.setattr(pytest, "main", _fake_pytest_main)
-    monkeypatch.setattr("sys.argv", ["runner", "-q"])
+    monkeypatch.setattr("sys.argv", ["runner"])
 
     with pytest.raises(SystemExit) as check_exit:
         _exec_file_as_main(Path(check_code.__file__), "hostbootstrap")
     assert check_exit.value.code == 0
 
+    monkeypatch.setattr("sys.argv", ["runner", "-q"])
     with pytest.raises(SystemExit) as test_exit:
         _exec_file_as_main(Path(test_all.__file__), "hostbootstrap")
     assert test_exit.value.code == 0

@@ -21,6 +21,7 @@ import qualified Data.Text.Encoding as TextEncoding
 import qualified Data.Text.IO as TIO
 import Data.Word (Word64)
 import qualified Fixture
+import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import HostBootstrap.Activation (
     ActivationError (..),
     ActivationManifestInput (..),
@@ -28,7 +29,6 @@ import HostBootstrap.Activation (
     activationSecretDigestFromBytes,
     selectActivationPlacementKernel,
  )
-import GHC.IO.Handle (hDuplicate, hDuplicateTo)
 import HostBootstrap.Authority (
     ExecutePhase,
     InstalledProjectIdentity,
@@ -47,6 +47,7 @@ import qualified HostBootstrap.Config.Schema as Schema
 import qualified HostBootstrap.Config.Vocab as V
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.DocValidator (findRepoRoot)
+import HostBootstrap.DockerDaemon (DockerDaemonObservation (DockerDaemonActive), dockerDaemonResourceAdapter, settleDockerDaemon)
 import qualified HostBootstrap.Harness as Harness
 import HostBootstrap.HostConfig (HostConfig, buildHostConfig)
 import HostBootstrap.Incus (IncusVM (..))
@@ -130,7 +131,7 @@ import HostBootstrap.Protected (
 import HostBootstrap.Reconcile (
     BackendReconcileObservation (BackendCreated),
     FailureDetail (FailureDetail),
-    PlannedResourceKind (ClusterResourceKind),
+    PlannedResourceKind (ClusterResourceKind, DockerResourceKind),
     ReconcileError (Conflict, Failure, SafetyRefusal, Unsupported),
     RecoveryDisposition (DoNotRetry, ReprobeBeforeRetry),
     carryManagedResourcePhaseSettlement,
@@ -150,6 +151,7 @@ import HostBootstrap.Reconcile (
     withCarriedManagedResource,
     withNodeObservedResource,
     withNodeResourceOfKind,
+    withPreparedDockerDaemon,
     withPreparedPhaseTransition,
     withPreparedZeroDependencyOperation,
     withReconcileResult,
@@ -165,10 +167,12 @@ import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, (</>))
 import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hSeek, stderr)
 import System.IO.Temp (withSystemTempDirectory, withSystemTempFile)
+import qualified TeardownSpec
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 import TestExecutionInternal (requestStepPendingEffectKernel)
 import qualified TestPreparedGate as PreparedEffect
+import qualified TestRootedPlan
 import Unsafe.Coerce (unsafeCoerce)
 
 tests :: TestTree
@@ -211,6 +215,30 @@ activationPlacementCases =
         let refusal = Left (ActivationManifestInvalid "the manifest service/effect placement is absent from the admitted root plan")
         selectActivationPlacementKernel [("frame-a", "digest-a", "api", ["network-listen"])] manifest @?= refusal
         selectActivationPlacementKernel [("frame-a", "digest-a", "web", ["process-spawn"])] manifest @?= refusal
+    , testCase "a child plan's declared placement is the one placement the catalog admits" $
+        TeardownSpec.withNestedRootedCatalogNamed "hostbootstrap-recursive-activation" $ \_ _ _ catalog -> do
+            case TestRootedPlan.admittedActivationPlacementsKernel catalog of
+                [(frame, digest, service, effects)] -> do
+                    (frame, service, effects) @?= ("fixture-service-frame", "fixture-service", ["service-port"])
+                    assertBool "the placement carries its plan digest" (not (T.null digest))
+                    manifest <- fixtureManifest frame digest service effects
+                    selectActivationPlacementKernel (TestRootedPlan.admittedActivationPlacementsKernel catalog) manifest @?= Right ()
+                    wrong <- fixtureManifest frame (digest <> "-foreign") service effects
+                    selectActivationPlacementKernel (TestRootedPlan.admittedActivationPlacementsKernel catalog) wrong
+                        @?= Left (ActivationManifestInvalid "the manifest plan digest differs from its admitted frame plan")
+                placements -> assertFailure ("expected exactly one admitted placement, saw " <> show placements)
+    , testCase "a root plan and an admitted child plan declaring one frame refuse as duplicates" $
+        TeardownSpec.withNestedRootedCatalogNamed "hostbootstrap-recursive-activation-duplicate" $ \_ _ _ catalog -> do
+            let placements = TestRootedPlan.admittedActivationPlacementsKernel catalog
+            map (\(frame, _, service, effects) -> (frame, service, effects)) placements
+                @?= replicate 2 ("fixture-service-frame", "fixture-service", ["service-port"])
+            case placements of
+                [(_, rootDigest, _, _), (_, childDigest, _, _)] -> do
+                    assertBool "the two plans have distinct digests" (rootDigest /= childDigest)
+                    manifest <- fixtureManifest "fixture-service-frame" childDigest "fixture-service" ["service-port"]
+                    selectActivationPlacementKernel placements manifest
+                        @?= Left (ActivationManifestInvalid "the manifest frame is duplicated in the admitted rooted plan catalog")
+                _ -> assertFailure "expected the root and child placements"
     ]
   where
     fixtureManifest frame planDigest service effects =
@@ -449,10 +477,7 @@ admissionCases =
                 , "use ( RootUpLifecycleEntry rootAuthority verb plan lifecycleContext journal executeCursor authority catalog )"
                 , "runRootProjectUpLifecycleEntry cfg self scope loadSigningKey loadActivationSigningKey runFailedLocal entry@(RootUpLifecycleEntry rootAuthority verb plan lifecycleContext journal cursor authority catalog)"
                 , "selectActivationPlacementKernel admittedActivationPlacements manifest"
-                , "activationPlacementsFor plan"
-                , "withRootedPlanCatalogEntriesKernel catalog (\\childPlan _ _ _ _ _ _ _ _ _ _ -> activationPlacementsFor childPlan)"
-                , "withChartWorkloadResource admittedPlan (plannedStepOperationKey planned)"
-                , "(activationFrame, planDigest, role, filter (not . Text.isPrefixOf \"deployment:\") effects)"
+                , "admittedActivationPlacements = admittedActivationPlacementsKernel catalog"
                 , "(launchChild activationSigningKey link)"
                 , "replaceStepRuntimeActivationSigningService activationRuntime"
                 , "signed <- signActivation signingKey manifest"
@@ -1042,6 +1067,58 @@ transactionCases =
             readOnlyResourceRecord store >>= (@?= expected)
             phases <- withProtectedEntry store readOperationPhases
             either (assertFailure . show) (@?= ["EffectOutcomeUnknown"]) phases
+    , testCase "a project up after destroy keeps the daemon record and a restarted daemon replaces it" $
+        withChainStore $ \store project -> do
+            started <- newIORef 100
+            let daemonUp =
+                    runFrom
+                        store
+                        project
+                        [ declaresEffectPreflight pendingReconcileEffects $ ensureStep "docker" "acquire the daemon" executionFrame $ \execution -> do
+                            readIORef started >>= carryDaemonHandle dockerDaemonResourceAdapter execution
+                            pure StepChanged
+                        , reversibleStep
+                        ]
+                daemonDestroy =
+                    runVerbFrom "destroy" store project [ensureStep "docker" "acquire the daemon" executionFrame (const (pure StepChanged)), reversibleStep]
+                        >>= (@?= Right ())
+            daemonUp >>= (@?= Right ())
+            first <- readOnlyResourceRecord store
+            daemonDestroy
+            daemonUp >>= (@?= Right ())
+            readOnlyResourceRecord store >>= (@?= first)
+            writeIORef started 160
+            daemonDestroy
+            daemonUp >>= (@?= Right ())
+            restarted <- readOnlyResourceFields store
+            restarted !! 5 @?= "160"
+            restarted !! 10 @?= "owned"
+            replaced <- readOnlyResourceRecord store
+            writeIORef started 130
+            daemonDestroy
+            daemonUp >>= assertFailureContains "conflicting resource settlement"
+            readOnlyResourceRecord store >>= (@?= replaced)
+    , testCase "an owned record is not replaced for a newer start under another adapter" $
+        withChainStore $ \store project -> do
+            started <- newIORef 100
+            let daemonUp =
+                    runFrom
+                        store
+                        project
+                        [ declaresEffectPreflight pendingReconcileEffects $ ensureStep "docker" "acquire the daemon" executionFrame $ \execution -> do
+                            readIORef started >>= carryDaemonHandle "cluster-adapter-1" execution
+                            pure StepChanged
+                        , reversibleStep
+                        ]
+                daemonDestroy =
+                    runVerbFrom "destroy" store project [ensureStep "docker" "acquire the daemon" executionFrame (const (pure StepChanged)), reversibleStep]
+                        >>= (@?= Right ())
+            daemonUp >>= (@?= Right ())
+            first <- readOnlyResourceRecord store
+            writeIORef started 160
+            daemonDestroy
+            daemonUp >>= assertFailureContains "conflicting resource settlement"
+            readOnlyResourceRecord store >>= (@?= first)
     , testCase "release keeps the stable member and advances it to a tombstone" $
         withChainStore $ \store project -> do
             outcome <-
@@ -1605,6 +1682,27 @@ carryClusterHandleAt generation execution = do
     unexpectedForeign =
         Failure (FailureDetail "acquire cluster" "unexpected foreign cluster" DoNotRetry)
 
+-- | A node whose release gives @project down@ something to remove.
+reversibleStep :: Step
+reversibleStep =
+    reversedBy (\_ _ -> pure TeardownReleased) $
+        projectStep (fixtureProjectStepId "daemon-workload") ProjectManagedReverse "workload" executionFrame (const (pure StepChanged))
+
+-- | Acquire, settle, and carry the daemon exactly as a project's node would.
+carryDaemonHandle :: T.Text -> StepExecution scope planId -> Word64 -> IO ()
+carryDaemonHandle adapter execution started = do
+    gate <- stepExecutionPreparedGate execution >>= maybe (assertFailure "the interpreter opened no gate for this node") pure
+    resolved <-
+        either (assertFailure . show) pure $
+            withNodeResourceOfKind execution DockerResourceKind "core:ensure-docker" $ \docker ->
+                withPreparedDockerDaemon execution docker Nothing "docker-call" gate $ \observed operation preconditions -> do
+                    settled <- either (assertFailure . show) pure (settleDockerDaemon observed operation preconditions Nothing (DockerDaemonActive started))
+                    withReconcileResult
+                        settled
+                        (\managed receipt _ -> carryManagedResourceSettlement execution managed receipt adapter >>= either (assertFailure . show) pure)
+                        (\_ _ -> assertFailure "the daemon became foreign")
+    resolved >>= either (assertFailure . show) id
+
 carryReleasedClusterHandle :: StepExecution scope planId -> IO ()
 carryReleasedClusterHandle execution = do
     gate <- stepExecutionPreparedGate execution
@@ -1898,13 +1996,22 @@ runFrom ::
     InstalledProjectIdentity projectId ->
     [Step] ->
     IO (Either String ())
-runFrom store project steps = do
+runFrom = runVerbFrom "up"
+
+runVerbFrom ::
+    forall projectId.
+    String ->
+    ProtectedStore ->
+    InstalledProjectIdentity projectId ->
+    [Step] ->
+    IO (Either String ())
+runVerbFrom verb store project steps = do
     let authorityRoot =
             takeDirectory
                 (takeDirectory (takeDirectory (protectedStoreRoot store)))
     (attempted, diagnostic) <-
         captureCLIExitStderr $
-            withArgs ["project", "up"] $
+            withArgs ["project", verb] $
                 CLI.runHostBootstrapCLI
                     (T.unpack (installedProjectName project))
                     (chainProjectSpec authorityRoot steps)
@@ -2200,7 +2307,7 @@ sourceShapeCases =
             signatures =
                 [ "renderChain :: ProjectPlan scope specDigest planId configId cfg -> String"
                 , "nextFrameAfter :: DerivedTopology scope planId -> Text -> Maybe (Text, LiftContext)"
-                , "runChainFromFrameWithDescentFailure :: forall scope specDigest planId configId cfg frame brokerGeneration. ProjectCfg cfg => HostConfig -> SelfRef -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg -> CommandAuthority scope planId frame brokerGeneration VerbUp ExecutePhase -> LifecycleCursor scope planId frame brokerGeneration VerbUp ExecutePhase -> (ResourceCarrier scope planId -> Text -> Text -> LiftContext -> IO (Either String ())) -> IO (Either (String, [Text], [Text]) ())"
+                , "runChainFromFrameWithDescentFailure :: forall scope specDigest planId configId cfg frame brokerGeneration. (ProjectCfg cfg) => HostConfig -> SelfRef -> ProtectedStore -> ProjectPlan scope specDigest planId configId cfg -> CommandAuthority scope planId frame brokerGeneration VerbUp ExecutePhase -> LifecycleCursor scope planId frame brokerGeneration VerbUp ExecutePhase -> (ResourceCarrier scope planId -> Text -> Text -> LiftContext -> IO (Either String ())) -> IO (Either (String, [Text], [Text]) ())"
                 ]
         mapM_
             ( \signature ->
@@ -2297,24 +2404,37 @@ sourceShapeCases =
     , testCase "authenticated child admission seeds only the shared canonical provider dependency registries" $ do
         child <- publicModuleSource ("Command" </> "Child.hs")
         process <- publicModuleSource ("Handoff" </> "Process.hs")
+        receiver <- handoffImplementationSource ("Handoff" </> "Receiver.hs")
         let normalizedChild = T.unwords (T.words child)
             normalizedProcess = T.unwords (T.words process)
+            normalizedReceiver = T.unwords (T.words receiver)
         mapM_
             (\fragment -> assertBool ("missing authenticated provider admission: " <> T.unpack fragment) (T.isInfixOf fragment normalizedChild))
             [ "withProviderDependencyClientKernel edge"
             , "seedProviderDependencyCarrierKernel carrier admittedPackage"
             , "withCarriedProviderDependencyFromCarrierKernel host link processRoute"
             ]
+        let positionIn needle = T.length (fst (T.breakOn needle normalizedChild))
+        assertBool
+            "package admission must refuse before the carrier is seeded and before the frame executor opens"
+            ( positionIn "traverse admitPackage admittedPackages"
+                < positionIn "seedProviderDependencyCarrierKernel carrier admittedPackage"
+                && positionIn "seedProviderDependencyCarrierKernel carrier admittedPackage"
+                    < positionIn "Right _ -> fmap (either (Left . ReceiverDeclined) Right) opened"
+            )
         mapM_
             (\fragment -> assertBool ("missing Process-owned provider carriage: " <> T.unpack fragment) (T.isInfixOf fragment normalizedProcess))
-            [ "providerDependencyProbeRequestFromFields packageWire fields"
+            [ "providerDependencyCarrierEndpointKernel dependencies"
             , "withProviderDependencyReprobeEndpointKernel link bundleWire endpoint"
             , "withForwardLifecycleChildProcess config installed"
-            , "runtimeDependencyPackageDomain package `notElem` [\"provider\", \"provider-share\"]"
-            , "runtimeDependencyPackageBundleWire"
+            , "carriedRuntimeDependencyPackageBundleWire"
+            , "stepRuntimeDependencyPackages runtime"
+            ]
+        mapM_
+            (\fragment -> assertBool ("missing package-only child seeding: " <> T.unpack fragment) (T.isInfixOf fragment normalizedReceiver))
+            [ "runtimeDependencyPackageDomain package `notElem` [\"provider\", \"provider-share\"]"
             , "registerStepRuntimeDependencyPackage runtime package"
             , "replaceStepRuntimeDependencyService runtime package"
-            , "stepRuntimeDependencyPackages runtime"
             ]
         mapM_
             (\forbidden -> assertBool ("child admission mints a forbidden witness: " <> T.unpack forbidden) (not (T.isInfixOf forbidden normalizedChild)))
@@ -2351,6 +2471,22 @@ publicModuleSource moduleName = do
             </> "core"
             </> "hostbootstrap-core"
             </> "src"
+            </> "HostBootstrap"
+            </> moduleName
+        )
+
+handoffImplementationSource :: FilePath -> IO T.Text
+handoffImplementationSource moduleName = do
+    cwd <- getCurrentDirectory
+    root <-
+        findRepoRoot cwd
+            >>= maybe (assertFailure ("could not locate repo root from " ++ cwd)) pure
+    TIO.readFile
+        ( root
+            </> "core"
+            </> "hostbootstrap-core"
+            </> "internal"
+            </> "handoff-implementation"
             </> "HostBootstrap"
             </> moduleName
         )

@@ -11,23 +11,29 @@ module HostBootstrapDemo.Accelerator.Daemon (
     DaemonClientConfig (..),
     DaemonConnection (..),
     DaemonEvent (..),
+    DaemonFrame (..),
     DaemonTransport (..),
-    WebSocketEndpoint (..),
+    WebSocketEndpoint,
     WorkerSession (..),
     WorkerSupervisor (..),
     acceleratorBackendForSubstrate,
     buildWorkerArtifact,
     buildWorkerWithHostConfig,
+    classifyDaemonFrame,
     defaultDaemonClientConfig,
+    endpointHost,
+    endpointPath,
+    endpointPort,
     parseWebSocketEndpoint,
     persistentWorkerSupervisor,
     runDaemonClientLoop,
-    runWorkerProcess,
     runWorkerRequest,
-    serveAcceleratorDaemonWithConfig,
+    acquireAcceleratorWorker,
+    runAcceleratorIngress,
     startWorkerSession,
     updateDaemonReadiness,
     webSocketDaemonTransport,
+    webSocketDaemonTransportBounded,
     webSocketDaemonTransportWithShutdown,
     webSocketEndpointFromEnv,
     workerSupervisor,
@@ -38,23 +44,21 @@ import Control.Concurrent (forkIO, killThread, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, newMVar, takeMVar, tryPutMVar, withMVar)
 import Control.Exception (IOException, SomeAsyncException, SomeException, finally, fromException, mask, onException, throwIO, try, tryJust)
 import Control.Monad (unless, void, when)
+import qualified Data.ByteString as BS
+import Data.Char (isDigit)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (stripPrefix)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
-import HostBootstrap.Effect (
-    CapturedRun (CapturedRun),
-    renderRunFailure,
-    runCaptured,
- )
 import HostBootstrap.Ensure (runEnsure, runTool)
 import qualified HostBootstrap.Ensure.AppleMetal as AppleMetal
 import qualified HostBootstrap.Ensure.CudaWin as CudaWin
 import HostBootstrap.HostConfig (HostConfig (..), buildHostConfig, resolveMaybe)
 import HostBootstrap.HostTool (HostTool (Clangxx, MsvcCl, Nvcc, Swiftc, Xcrun), absExePath)
-import HostBootstrap.Substrate (Substrate, SubstrateName (..), detect, substrateName)
+import HostBootstrap.Network (Port, mkPort, portNumber)
+import HostBootstrap.Substrate (Substrate, SubstrateName (..), substrateName)
 import HostBootstrapDemo.Accelerator (
     AcceleratorBackend (..),
     WorkerSpec,
@@ -114,8 +118,17 @@ defaultDaemonClientConfig =
         , requestTimeoutMicros = 30000000
         }
 
+{- | What one received frame turned out to be. A clean close and a frame the
+daemon cannot act on are different faults, so they are different outcomes.
+-}
+data DaemonFrame
+    = FrameRequest AcceleratorAddRequest
+    | FrameClosed
+    | FrameMalformed Text
+    deriving (Eq, Show)
+
 data DaemonConnection = DaemonConnection
-    { receiveRequest :: IO (Maybe AcceleratorAddRequest)
+    { receiveRequest :: IO DaemonFrame
     , sendResponse :: AcceleratorResponse -> IO ()
     , closeConnection :: IO ()
     }
@@ -130,6 +143,7 @@ data DaemonEvent
     = DaemonConnected
     | DaemonConnectFailed Text
     | DaemonDisconnected
+    | DaemonProtocolError Text
     | DaemonRequestHandled Text
     | DaemonRequestTimedOut Text
     | DaemonRequestFailed Text Text
@@ -138,7 +152,8 @@ data DaemonEvent
 
 {- | Maintain the optional Kubernetes readiness marker from connection events.
 The worker artifact is built before the loop starts, and only a live WebSocket
-connection creates the marker. Disconnect, retry failure, and shutdown clear it.
+connection creates the marker. Disconnect, protocol error, retry failure, and
+shutdown clear it.
 -}
 updateDaemonReadiness :: Maybe FilePath -> DaemonEvent -> IO ()
 updateDaemonReadiness Nothing _ = pure ()
@@ -149,6 +164,7 @@ updateDaemonReadiness (Just path) event =
             writeFile path "ready\n"
         DaemonConnectFailed _ -> removeReadinessMarker path
         DaemonDisconnected -> removeReadinessMarker path
+        DaemonProtocolError _ -> removeReadinessMarker path
         DaemonStopping -> removeReadinessMarker path
         _ -> pure ()
 
@@ -158,7 +174,7 @@ removeReadinessMarker path = do
     when present (removeFile path)
 
 data ReceiveOutcome
-    = ReceiveCompleted (Maybe AcceleratorAddRequest)
+    = ReceiveCompleted DaemonFrame
     | ReceiveFailed SomeException
     | ReceiveShutdown
 
@@ -255,11 +271,14 @@ runSessionAttempt startSession sessionRef request = do
 closeSessionQuiet :: Maybe WorkerSession -> IO ()
 closeSessionQuiet Nothing = pure ()
 closeSessionQuiet (Just session) =
-    void (try (stopWorkerSession session) :: IO (Either SomeException ()))
+    void (trySynchronous (stopWorkerSession session))
 
+{- | A validated @ws://@ endpoint. The constructor is private, so 'parseWebSocketEndpoint'
+is the only producer and the port is always an admitted 'Port'.
+-}
 data WebSocketEndpoint = WebSocketEndpoint
     { endpointHost :: String
-    , endpointPort :: Int
+    , endpointPort :: Port
     , endpointPath :: String
     }
     deriving (Eq, Show)
@@ -279,14 +298,23 @@ parseWebSocketEndpoint raw = do
         else do
             port <-
                 case portPart0 of
-                    "" -> Right 80
-                    ':' : portText ->
-                        maybe
-                            (Left ("accelerator daemon endpoint port is invalid: " <> T.pack portText))
-                            Right
-                            (readMaybe portText)
+                    "" -> parseEndpointPort "80"
+                    ':' : portText -> parseEndpointPort portText
                     _ -> Left "accelerator daemon endpoint is malformed"
             Right (WebSocketEndpoint hostPart port path)
+
+{- | Decimal digits only (no sign, no @0x@ prefix, no second colon), read as an
+unbounded integer so an over-long digit string cannot wrap into range, then admitted
+through 'mkPort' so the one definition of a port's range stays in the core.
+-}
+parseEndpointPort :: String -> Either Text Port
+parseEndpointPort portText
+    | null portText || not (all isDigit portText) = invalid
+    | number > 65535 = invalid
+    | otherwise = maybe invalid Right (mkPort (fromInteger number))
+  where
+    invalid = Left ("accelerator daemon endpoint port is invalid: " <> T.pack portText)
+    number = read portText :: Integer
 
 webSocketEndpointFromEnv :: IO WebSocketEndpoint
 webSocketEndpointFromEnv = do
@@ -485,38 +513,17 @@ runSessionRequest inputHandle outputHandle (AcceleratorAddRequest _ leftVal righ
 
 stopProcessSession :: Handle -> Handle -> ProcessHandle -> IO ()
 stopProcessSession inputHandle outputHandle processHandle = do
-    void (try (hClose inputHandle) :: IO (Either SomeException ()))
+    void (trySynchronous (hClose inputHandle))
     graceful <- timeout 1000000 (waitForProcess processHandle)
     case graceful of
         Just _ -> pure ()
         Nothing -> terminateQuiet processHandle
-    void (try (hClose outputHandle) :: IO (Either SomeException ()))
+    void (trySynchronous (hClose outputHandle))
 
 terminateQuiet :: ProcessHandle -> IO ()
 terminateQuiet processHandle = do
-    void (try (terminateProcess processHandle) :: IO (Either SomeException ()))
-    void (timeout 5000000 (try (waitForProcess processHandle) :: IO (Either SomeException ExitCode)))
-
-runWorkerProcess :: WorkerSpec -> AcceleratorAddRequest -> IO (Either Text Float)
-runWorkerProcess spec (AcceleratorAddRequest _ leftVal rightVal) = do
-    mExe <- firstExisting (workerBinaryCandidates spec)
-    case mExe of
-        Nothing ->
-            pure (Left ("accelerator worker executable not found near " <> T.pack (workerExecutablePath spec)))
-        Just exe -> do
-            outcome <- runCaptured exe [] (show leftVal ++ " " ++ show rightVal ++ "\n")
-            pure $ case outcome of
-                Left failure -> Left (T.pack (renderRunFailure failure))
-                Right (CapturedRun ExitSuccess out _) ->
-                    maybe
-                        (Left ("accelerator worker returned non-numeric output: " <> T.pack out))
-                        Right
-                        (readMaybe (headDef "" (words out)))
-                Right (CapturedRun (ExitFailure n) out err) ->
-                    Left ("accelerator worker failed (exit " <> T.pack (show n) <> "): " <> T.pack (out <> err))
-  where
-    headDef def [] = def
-    headDef _ (x : _) = x
+    void (trySynchronous (terminateProcess processHandle))
+    void (timeout 5000000 (trySynchronous (waitForProcess processHandle)))
 
 runWorkerRequest :: WorkerSupervisor -> AcceleratorAddRequest -> IO AcceleratorResponse
 runWorkerRequest supervisor request@(AcceleratorAddRequest rid _ _) = do
@@ -585,11 +592,15 @@ runDaemonClientLoop clientConfig supervisor transport =
                         closeQuiet connection
                         pure (Just False)
                     ReceiveFailed err -> throwIO err
-                    ReceiveCompleted Nothing -> do
+                    ReceiveCompleted FrameClosed -> do
                         closeQuiet connection
                         onDaemonEvent transport DaemonDisconnected
                         pure (Just True)
-                    ReceiveCompleted (Just request@(AcceleratorAddRequest rid _ _)) -> do
+                    ReceiveCompleted (FrameMalformed reason) -> do
+                        closeQuiet connection
+                        onDaemonEvent transport (DaemonProtocolError reason)
+                        pure (Just True)
+                    ReceiveCompleted (FrameRequest request@(AcceleratorAddRequest rid _ _)) -> do
                         response <- timeout (requestTimeoutMicros clientConfig) (runWorkerRequest supervisor request)
                         case response of
                             Nothing -> do
@@ -613,7 +624,7 @@ receiveDaemonRequest transport connection = do
     receiverThread <- forkIO $ do
         result <- trySynchronous (receiveRequest connection)
         void . tryPutMVar resultVar $
-            case (result :: Either SomeException (Maybe AcceleratorAddRequest)) of
+            case (result :: Either SomeException DaemonFrame) of
                 Left err -> ReceiveFailed err
                 Right received -> ReceiveCompleted received
     shutdownThread <- forkIO (watchForShutdown resultVar)
@@ -654,22 +665,34 @@ webSocketDaemonTransport :: WebSocketEndpoint -> DaemonTransport
 webSocketDaemonTransport endpoint =
     webSocketDaemonTransportWithShutdown endpoint (pure False)
 
+-- | The bound on one connect-and-handshake attempt when the caller names none.
+defaultConnectDeadlineMicros :: Int
+defaultConnectDeadlineMicros = 10000000
+
 webSocketDaemonTransportWithShutdown :: WebSocketEndpoint -> IO Bool -> DaemonTransport
-webSocketDaemonTransportWithShutdown endpoint shutdownCheck =
+webSocketDaemonTransportWithShutdown =
+    webSocketDaemonTransportBounded defaultConnectDeadlineMicros
+
+{- | A WebSocket transport whose every connect attempt is bounded by a deadline and
+abandoned as soon as the shutdown check turns true, so a peer that accepts the TCP
+connection and never completes the handshake cannot hold the daemon past shutdown.
+-}
+webSocketDaemonTransportBounded :: Int -> WebSocketEndpoint -> IO Bool -> DaemonTransport
+webSocketDaemonTransportBounded deadlineMicros endpoint shutdownCheck =
     DaemonTransport
-        { connectDaemon = connectWebSocket endpoint
+        { connectDaemon = connectWebSocket deadlineMicros shutdownCheck endpoint
         , shouldShutdown = shutdownCheck
         , onDaemonEvent = print
         }
 
-connectWebSocket :: WebSocketEndpoint -> IO (Either Text DaemonConnection)
-connectWebSocket endpoint = do
+connectWebSocket :: Int -> IO Bool -> WebSocketEndpoint -> IO (Either Text DaemonConnection)
+connectWebSocket deadlineMicros shutdownCheck endpoint = do
     resultVar <- newEmptyMVar
     doneVar <- newEmptyMVar
     clientThread <- forkIO $ do
         outcome <-
             trySynchronous $
-                WS.runClient (endpointHost endpoint) (endpointPort endpoint) (endpointPath endpoint) $ \conn -> do
+                WS.runClient (endpointHost endpoint) (portNumber (endpointPort endpoint)) (endpointPath endpoint) $ \conn -> do
                     let connection =
                             DaemonConnection
                                 { receiveRequest = receiveWebSocketRequest conn
@@ -684,7 +707,38 @@ connectWebSocket endpoint = do
             Right _ -> pure ()
             Left (err :: SomeException) ->
                 void (tryPutMVar resultVar (Left (T.pack (show err))))
-    takeMVar resultVar `onException` killThread clientThread
+    watcherThread <- forkIO (watchConnect resultVar 0)
+    result <-
+        takeMVar resultVar
+            `onException` (stopThread watcherThread >> stopThread clientThread)
+    stopThread watcherThread
+    -- A refused attempt leaves nothing to keep, so its client thread goes too; an
+    -- established connection's thread owns the session and ends through 'doneVar'.
+    either (const (stopThread clientThread)) (const (pure ())) result
+    pure result
+  where
+    slice = 50000
+
+    -- Asynchronous, like the receive path: the client may be parked in a socket
+    -- read that is not interruptible on every platform, and the loop must not wait
+    -- for the exception to land before it can act on shutdown.
+    stopThread = void . forkIO . killThread
+
+    watchConnect resultVar elapsed
+        | elapsed >= deadlineMicros =
+            void
+                ( tryPutMVar
+                    resultVar
+                    (Left ("accelerator daemon connect did not complete within " <> T.pack (show deadlineMicros) <> " microseconds"))
+                )
+        | otherwise = do
+            stopping <- trySynchronous shutdownCheck
+            case stopping of
+                Left err -> void (tryPutMVar resultVar (Left (T.pack (show err))))
+                Right True -> void (tryPutMVar resultVar (Left "accelerator daemon connect abandoned for shutdown"))
+                Right False -> do
+                    threadDelay slice
+                    watchConnect resultVar (elapsed + slice)
 
 trySynchronous :: IO a -> IO (Either SomeException a)
 trySynchronous = tryJust $ \err ->
@@ -692,13 +746,20 @@ trySynchronous = tryJust $ \err ->
         Just _ -> Nothing
         Nothing -> Just err
 
-receiveWebSocketRequest :: WS.Connection -> IO (Maybe AcceleratorAddRequest)
-receiveWebSocketRequest conn = do
-    raw <- WS.receiveData conn
+receiveWebSocketRequest :: WS.Connection -> IO DaemonFrame
+receiveWebSocketRequest conn = classifyDaemonFrame <$> WS.receiveData conn
+
+{- | Read one wire frame as a request, or as the specific reason it is not one: bytes
+that do not decode, or a well-formed message of a type only the daemon sends. Neither
+is a disconnect, and the peer that sent it is still connected.
+-}
+classifyDaemonFrame :: BS.ByteString -> DaemonFrame
+classifyDaemonFrame raw =
     case decodeAcceleratorMessage raw of
-        Right (AcceleratorRequest request) -> pure (Just request)
-        Right _ -> pure Nothing
-        Left _ -> pure Nothing
+        Right (AcceleratorRequest request) -> FrameRequest request
+        Right (AcceleratorResult _) -> FrameMalformed "unexpected accelerator message type: result"
+        Right (AcceleratorFailure _) -> FrameMalformed "unexpected accelerator message type: failure"
+        Left reason -> FrameMalformed reason
 
 sendWebSocketResponse :: WS.Connection -> AcceleratorResponse -> IO ()
 sendWebSocketResponse conn response =
@@ -708,47 +769,52 @@ responseMessage :: AcceleratorResponse -> AcceleratorMessage
 responseMessage (AcceleratorSucceeded result) = AcceleratorResult result
 responseMessage (AcceleratorFailed failure) = AcceleratorFailure failure
 
-{- | Registered accelerator-handler body selected by config-driven @service run@.
+{- | Build or reuse the substrate-specific worker under the role's source root and supervise it.
 
-The handler loads its daemon context, builds or reuses the substrate-specific
-worker, then connects to the web service's accelerator ingress over CBOR
-WebSocket.
+The substrate is the role's own field, as its deploy step stated it: nothing here detects the
+host or reads the process environment. The result is the worker the role's @work@ operation
+asks and the ingress session answers requests with.
 -}
-serveAcceleratorDaemonWithConfig :: FilePath -> AcceleratorServiceConfig -> IO ()
-serveAcceleratorDaemonWithConfig sourceRoot acceleratorConfig = do
-    readinessFile <- lookupEnv "HOSTBOOTSTRAP_ACCELERATOR_READY_FILE"
+acquireAcceleratorWorker :: Substrate -> FilePath -> IO (Either Text WorkerSupervisor)
+acquireAcceleratorWorker sub sourceRoot =
+    case acceleratorBackendForSubstrate sub of
+        Left refusal -> pure (Left refusal)
+        Right backend -> do
+            hostCfg <- buildHostConfig sub
+            spec <- buildWorkerWithHostConfig hostCfg (sourceRoot </> ".build" </> "accelerator") backend
+            Right <$> persistentWorkerSupervisor spec (startWorkerSession spec)
+
+{- | Connect to the web service's accelerator ingress over CBOR WebSocket and answer its
+requests with the supervised worker until the shutdown file appears.
+
+The readiness file, shutdown file, and endpoint are the role's own fields, handed in by the
+caller; the readiness marker is removed before the session and after it, so a stale marker
+never advertises a connection this session did not make.
+-}
+runAcceleratorIngress :: AcceleratorServiceConfig -> Maybe FilePath -> Maybe FilePath -> WebSocketEndpoint -> WorkerSupervisor -> IO ()
+runAcceleratorIngress acceleratorConfig readinessFile shutdownFile endpoint supervisor = do
     maybe (pure ()) removeReadinessMarker readinessFile
-    serveWithReadiness readinessFile
-        `finally` maybe (pure ()) removeReadinessMarker readinessFile
+    session `finally` maybe (pure ()) removeReadinessMarker readinessFile
   where
-    serveWithReadiness readinessFile = do
+    session = do
         let timeoutSeconds = timeoutSecondsNat (requestTimeoutSeconds acceleratorConfig)
-        detected <- detect
-        sub <- either die pure detected
-        backend <- either (die . T.unpack) pure (acceleratorBackendForSubstrate sub)
-        hostCfg <- buildHostConfig sub
-        let workerRoot = sourceRoot </> ".build" </> "accelerator"
-        spec <- buildWorkerWithHostConfig hostCfg workerRoot backend
-        endpoint <- webSocketEndpointFromEnv
-        shutdownFile <- lookupEnv "HOSTBOOTSTRAP_ACCELERATOR_SHUTDOWN_FILE"
-        let shutdownCheck = maybe (pure False) doesFileExist shutdownFile
+            shutdownCheck = maybe (pure False) doesFileExist shutdownFile
         putStrLn
             ( "accelerator daemon: connecting to ws://"
                 ++ endpointHost endpoint
                 ++ ":"
-                ++ show (endpointPort endpoint)
+                ++ show (portNumber (endpointPort endpoint))
                 ++ endpointPath endpoint
                 ++ " as "
-                ++ T.unpack (backendName backend)
+                ++ T.unpack (supervisedBackend supervisor)
                 ++ " artifact "
-                ++ T.unpack (workerArtifactHash spec)
+                ++ T.unpack (supervisedArtifactHash supervisor)
             )
-        supervisor <- persistentWorkerSupervisor spec (startWorkerSession spec)
         let clientConfig =
                 defaultDaemonClientConfig
                     { requestTimeoutMicros = fromIntegral timeoutSeconds * 1000000
                     }
-        let baseTransport = webSocketDaemonTransportWithShutdown endpoint shutdownCheck
+            baseTransport = webSocketDaemonTransportWithShutdown endpoint shutdownCheck
             readinessTransport =
                 baseTransport
                     { onDaemonEvent = \event -> do

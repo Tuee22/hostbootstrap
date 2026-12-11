@@ -1,4 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RoleAnnotations #-}
 
 {- | Total polling plus sealed, resource-indexed readiness evidence.
@@ -62,11 +63,13 @@ module HostBootstrap.Readiness (
     BackendReady (..),
     ProbeVersionError (..),
     Probe,
+    withPlanProbe,
     Ready,
     readyGeneration,
     readyPhaseVersion,
     readyObservationVersion,
     planDependencyProbe,
+    awaitManagedPlanReady,
     awaitPlanReady,
     awaitPlanReadyWith,
 )
@@ -78,6 +81,7 @@ import qualified Data.Text as Text
 import Data.Word (Word64)
 import HostBootstrap.HostConfig (HostConfig)
 import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
+import HostBootstrap.Plan.Resource (PlannedResource)
 import HostBootstrap.Readiness.Kernel (
     BackendProbeKey (..),
     BackendReady (..),
@@ -284,6 +288,27 @@ identity indices retain the private kernel's nominal roles.
 type Probe scope planId id resource dependency probeId a =
     ProbeKernel.Probe scope planId id resource dependency probeId HostConfig a
 
+{- | Mint a plan-indexed probe for one planned resource from the project's own
+observation of it.
+
+The closed 'BackendProbeKey' fixes which resource family and readiness type the
+probe can serve, so a Docker-daemon probe cannot be minted for a registry
+resource and a registry probe cannot yield a Docker readiness; the 'PlannedResource'
+fixes the scope, plan, and resource identity, so the resulting 'Ready' cannot
+authorize another plan or resource.  The project supplies only the observation
+and its reported versions: it receives no 'Ready' here, because only the polling
+transition ('awaitPlanReady') can return one.  A resource the project does not
+track by generation reports the first generation, and such a probe is not
+registered against a managed handle.
+-}
+withPlanProbe ::
+    BackendProbeKey resource dependency ->
+    PlannedResource scope planId id resource frame ->
+    (HostConfig -> IO (ProbeResult (BackendReady a))) ->
+    (forall probeId. Probe scope planId id resource dependency probeId a -> r) ->
+    r
+withPlanProbe = ProbeKernel.withBackendProbe
+
 data ProbeVersionError
     = ZeroProbeGeneration
     | ZeroProbePhaseVersion
@@ -324,16 +349,39 @@ planDependencyProbe policy label handle probe cfg =
     Dependency.dependencyProbeWithKind (ProbeKernel.backendProbeKind probe) $ do
         outcome <- awaitPlanReady policy label probe cfg
         pure $ case outcome of
-            Left err ->
-                Left
-                    ( Failure
-                        ( FailureDetail
-                            ("probe dependency " <> Text.pack label)
-                            (Text.pack (renderPollError err))
-                            ReprobeBeforeRetry
-                        )
-                    )
+            Left err -> Left (pollFailure label err)
             Right ready -> readyPhaseVersionFor handle ready
+
+{- | Poll a backend probe and hold the resulting 'Ready' to the managed handle
+it is consumed for.
+
+This is the consumer-side peer of 'planDependencyProbe' for a step that owns no
+resource, so no prepared operation of its own can run a snapshot: it applies the
+same freshness checks, so the generation and observation version the backend
+reported must equal the handle's, and a 'Ready' observed against a replaced or
+re-recorded resource refuses as a 'Conflict' instead of reaching the consumer.
+-}
+awaitManagedPlanReady ::
+    PollPolicy ->
+    String ->
+    ResourceHandle scope planId id resource Managed phase ->
+    Probe scope planId id resource dependency probeId a ->
+    HostConfig ->
+    IO (Either ReconcileError (Ready scope planId id resource dependency))
+awaitManagedPlanReady policy label handle probe cfg = do
+    outcome <- awaitPlanReady policy label probe cfg
+    pure $ case outcome of
+        Left err -> Left (pollFailure label err)
+        Right ready -> ready <$ readyPhaseVersionFor handle ready
+
+pollFailure :: String -> PollError -> ReconcileError
+pollFailure label err =
+    Failure
+        ( FailureDetail
+            ("probe dependency " <> Text.pack label)
+            (Text.pack (renderPollError err))
+            ReprobeBeforeRetry
+        )
 
 {- | Recheck a freshly observed 'Ready' against the managed handle it was
 registered for, and yield the phase version the sealed observation carries.

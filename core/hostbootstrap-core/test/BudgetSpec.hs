@@ -6,19 +6,23 @@ module BudgetSpec (tests, withRoutedReservationFixture) where
 import CompileFailSpec (withPrivateBudgetKernel)
 import Control.Monad (forM, forM_)
 import qualified Data.ByteString as ByteString
-import Data.List (sort)
+import Data.List (isInfixOf, sort)
 import Data.List.NonEmpty (NonEmpty (..))
 import qualified Data.List.NonEmpty as NonEmpty
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word64)
 import qualified Fixture
+import qualified HostBootstrap.CLI.Bare as Bare
 import HostBootstrap.Cluster.Budget
 import HostBootstrap.Cluster.Cordon
 import qualified HostBootstrap.Cluster.Cordon.Foundation as BudgetRenderer
-import HostBootstrap.Cluster.Workload.Binding (withMatchingChartWorkloadDeclaration)
+import HostBootstrap.Cluster.Workload.Binding (withChartWorkloadBindingDetails, withMatchingChartWorkloadDeclaration)
 import HostBootstrap.Config.Vocab (Production)
 import HostBootstrap.Context (ResourceEnvelope (..))
+import HostBootstrap.HostConfig (HostConfig (..))
+import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (newResourceCarrierCore, newStepRuntimeCore)
 import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateCommitment)
 import HostBootstrap.Lift (localContext)
 import HostBootstrap.ProjectPlan (
@@ -42,6 +46,7 @@ import HostBootstrap.ProjectPlan (
 import HostBootstrap.Reconcile (
     ReconcileError (..),
     UnsupportedDetail (..),
+    stepExecutionFor,
  )
 import HostBootstrap.Step (
     ReversePolicy (ProjectManagedReverse),
@@ -60,6 +65,7 @@ import HostBootstrap.Step (
     projectStepId,
     providerResourceAtCurrentFrame,
  )
+import HostBootstrap.Substrate (Arch (Arm64), Substrate (Substrate), SubstrateName (LinuxCpu), substrateArch, substrateName)
 import Numeric.Natural (Natural)
 import PrepareFixture (gateFor, gateForValues)
 import SealedExportInventory (pinnedPrivateExportLists)
@@ -364,6 +370,26 @@ tests =
             case drifted of
                 Left reason -> assertBool "the mismatch did not identify partition drift" ("chart declaration digest differs" `Text.isInfixOf` reason)
                 Right _ -> assertFailure "a substituted chart declaration digest matched"
+        , testCase "the execution-bound cluster budget is the plan-free derivation and the plan-bound budget" $ do
+            outcome <- executionClusterBudgetSummary clusterShape
+            case outcome of
+                Left failure -> assertFailure (show failure)
+                Right (slice, key, digest, planBound, planned, _identity) -> do
+                    slice @?= (7, 15 * gib, 99 * gib)
+                    (key, digest) @?= (clusterBudgetPlanWorkloadKey planned, clusterBudgetPlanWorkloadDigest planned)
+                    (budgetCpu (clusterBudgetPlanSlice planned), budgetMemoryBytes (clusterBudgetPlanSlice planned), budgetStorageBytes (clusterBudgetPlanSlice planned)) @?= slice
+                    planBound @?= (8, 16 * gib, 100 * gib)
+        , testCase "an execution-bound workload set that exceeds the budget refuses and names the exceeded resource" $ do
+            outcome <- executionClusterBudgetSummary clusterShape{clusterWorkloads = [WorkloadQuantity 9 1 gib gib]}
+            case outcome of
+                Left failure -> failure @?= WorkloadOverflow "cpu" 9 8
+                Right _ -> assertFailure "an oversized workload set was admitted"
+        , testCase "an overhead that leaves no effective budget refuses before any slice is minted" $ do
+            outcome <- executionClusterBudgetSummary clusterShape{clusterOverhead = providerKeepsBack (fixtureBudget 8 gib gib)}
+            fmap (const ()) outcome @?= Left (PartitionOverflow "cpu" 8 8)
+        , testCase "a cluster slice below the provider minimum refuses before any slice is minted" $ do
+            outcome <- executionClusterBudgetSummary clusterShape{clusterOverhead = providerKeepsBack (fixtureBudget 7 gib gib), clusterMinimum = fixtureBudget 2 gib gib}
+            fmap (const ()) outcome @?= Left (InvalidSlice "core:deploy-kind: CPU is below the provider minimum")
         , testCase "workload and slice identity are projected from the admitted plan" $ do
             result <- projectedIdentitySummary
             case result of
@@ -371,14 +397,55 @@ tests =
                     workloadIdentity @?= projectedWorkloadIdentity
                     sliceIdentities @?= [projectedSliceIdentity]
                 other -> assertFailure ("expected projected workload and slice identities, got " ++ show other)
-        , testCase "an action-local slice retains the exact planned resource and closed budget" $ do
-            budget <- either (assertFailure . show) pure (mkResourceBudget 3 (4 * gib) (20 * gib))
-            result <-
-                withBudgetProjectPlan $ \_plan _provider cluster ->
-                    pure $
-                        withActionResourceSlice cluster budget $ \slice ->
-                            (resourceSliceName slice, resourceSliceFrame slice, budgetCpu (resourceSliceBudget slice))
-            result @?= ("core:deploy-kind", "provider", 3)
+        , testCase "a partition slice retains the exact planned resource and its closed budget" $ do
+            outcome <- executionClusterBudgetSummary clusterShape
+            case outcome of
+                Left failure -> assertFailure (show failure)
+                Right (slice, _key, _digest, _planBound, _planned, identity) -> do
+                    slice @?= (7, 15 * gib, 99 * gib)
+                    identity @?= ("core:deploy-kind", "provider")
+        , testCase "a cluster that declares no provider overhead takes the whole effective budget on a host Docker backend" $ do
+            outcome <- executionClusterBudgetSummaryOn exactEnvelope DockerNodeBackend clusterShape{clusterOverhead = providerKeepsNothing}
+            kept <- executionClusterBudgetSummaryOn exactEnvelope DockerNodeBackend clusterShape
+            case (outcome, kept) of
+                (Right (slice, key, digest, planBound, planned, _), Right (_, keptKey, keptDigest, _, _, _)) -> do
+                    slice @?= planBound
+                    slice @?= (8, 16 * gib, 100 * gib)
+                    (key, digest) @?= (clusterBudgetPlanWorkloadKey planned, clusterBudgetPlanWorkloadDigest planned)
+                    key @?= keptKey
+                    assertBool "the no-overhead partition shares an identity with the kept-overhead partition" (digest /= keptDigest)
+                (Left failure, _) -> assertFailure (show failure)
+                (_, Left failure) -> assertFailure (show failure)
+        , testCase "a declared zero overhead is refused for every backend that runs a guest" $
+            forM_ [ColimaBackend, LimaBackend, IncusBackend, Wsl2Backend] $ \backend -> do
+                outcome <- executionClusterBudgetSummaryOn exactEnvelope backend clusterShape{clusterOverhead = providerKeepsNothing}
+                case outcome of
+                    Left (InvalidBudget reason) ->
+                        assertBool ("the refusal names the backend: " ++ reason) (show backend `isInfixOf` reason)
+                    Left other -> assertFailure (show backend ++ " refused with the wrong error: " ++ show other)
+                    Right _ -> assertFailure (show backend ++ " admitted a zero overhead")
+        , testCase "a no-overhead cluster still refuses an overflowing workload set and an unusable slice" $ do
+            overflow <- executionClusterBudgetSummaryOn exactEnvelope DockerNodeBackend clusterShape{clusterOverhead = providerKeepsNothing, clusterWorkloads = [WorkloadQuantity 9 1 gib gib]}
+            fmap (const ()) overflow @?= Left (WorkloadOverflow "cpu" 9 8)
+            tooSmall <- executionClusterBudgetSummaryOn exactEnvelope DockerNodeBackend clusterShape{clusterOverhead = providerKeepsNothing, clusterMinimum = fixtureBudget 9 gib gib}
+            fmap (const ()) tooSmall @?= Left (InvalidSlice "core:deploy-kind: CPU is below the provider minimum")
+        , testCase "the overhead encodes into the partition identity without collision" $ do
+            let requests = [("core:deploy-kind", "provider", fixtureBudget 2 gib gib)]
+                kept = budgetPartitionIdentity (providerKeepsBack (fixtureBudget 1 gib gib)) requests
+            budgetPartitionIdentity providerKeepsNothing requests == kept @?= False
+            budgetPartitionIdentity providerKeepsNothing requests @?= budgetPartitionIdentity providerKeepsNothing requests
+        , testCase "the Bare route's cluster takes its whole configured envelope through the execution budget chain" $ do
+            bareShape <- either assertFailure pure Bare.bareClusterBudgetShape
+            let bareEnvelope = ResourceEnvelope 2 "2GiB" "8GiB"
+            outcome <- executionClusterBudgetSummaryOn bareEnvelope Bare.bareProviderBackendKind bareShape
+            case outcome of
+                Left failure -> assertFailure (show failure)
+                Right (slice, _key, _digest, planBound, _planned, _identity) -> do
+                    slice @?= (2, 2 * gib, 8 * gib)
+                    slice @?= planBound
+            -- a smaller configured envelope than the control plane needs refuses before any slice is minted
+            smaller <- executionClusterBudgetSummaryOn (ResourceEnvelope 1 "512MiB" "8GiB") Bare.bareProviderBackendKind bareShape
+            fmap (const ()) smaller @?= Left (WorkloadOverflow "memory" gib (512 * 1024 * 1024))
         , testCase "partition rejects slices plus overhead above effective budget" $ do
             result <- overflowingPartition
             result @?= Left (PartitionOverflow "cpu" 9 8)
@@ -536,6 +603,10 @@ tests =
                         assertBool
                             (identifier <> " is defined or used by " <> name <> " at " <> SourceGuard.repoRelativePath packageRoot path)
                             (SourceGuard.countHaskellIdentifier identifier source == 0)
+        , testCase "a step reserves the provider wall only from the provider's own node" $ do
+            (own, other) <- stepProviderReservationSummary
+            own @?= Right ()
+            other @?= Left (InvalidWallReservation "the provider resource is not the executing node's own operation")
         , testCase "an inexact declared ceiling never reaches the storage wall" $ do
             result <-
                 storageWallSummaryFor
@@ -549,7 +620,7 @@ tests =
 
 -- | The prepared storage wall's mechanism, argv, and exact declared ceiling.
 storageWallShape ::
-    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Either ReconcileError (StorageCordonMechanism, [String], Integer)
 storageWallShape prepared =
     Right
@@ -706,6 +777,30 @@ quantityAdmissionSummary memoryText =
     withBudgetProjectPlanFor (ResourceEnvelope 8 memoryText "100GiB") $ \plan _provider _cluster ->
         pure (withValidatedBudget plan (const ()))
 
+{- | Mint the reservation from a step execution: once from the provider's own
+node, and once from the cluster's node, which does not own the provider.
+-}
+stepProviderReservationSummary :: IO (Either BudgetError (), Either BudgetError ())
+stepProviderReservationSummary =
+    withBudgetProjectPlan $ \plan provider _cluster -> do
+        carrier <- ExecutionCore.newResourceCarrierCore
+        runtime <- ExecutionCore.newStepRuntimeCore carrier
+        gate <- exactProviderGate plan provider
+        case NonEmpty.toList (forward plan) of
+            providerNode : clusterNode : _ -> do
+                let attempt node =
+                        joinBudget $ withValidatedBudget plan $ \validated ->
+                            withProviderBudgetCapability plan provider LimaProviderKey $ \capability ->
+                                joinBudget $ admitProviderBudget validated capability $ \wall _effective ->
+                                    withStepProviderWallReservation
+                                        (stepExecutionFor plan budgetExecutionHostConfig runtime node)
+                                        provider
+                                        wall
+                                        gate
+                                        (const ())
+                pure (attempt providerNode, attempt clusterNode)
+            _ -> assertFailure "the budget plan has no provider and cluster nodes"
+
 providerPackageSummary :: IO (Either BudgetError (Either BudgetError (), Either BudgetError ()))
 providerPackageSummary =
     Fixture.withFixtureProjectPlanPair budgetPlan alternativePlan $ \plan otherPlan -> do
@@ -730,7 +825,7 @@ providerPackageSummary =
                                                 joinBudget $ withPlannedWorkloadSet plan [workload] $ \workloads -> do
                                                     fit <- verifyPlannedWorkloadFit effective workloads
                                                     joinBudget $ withBudgetPartition effective fit overhead (request :| []) $ \partition _slices ->
-                                                        withProviderWallReservation plan provider wall partition gate $ \reservation ->
+                                                        withProviderWallReservation plan provider wall gate $ \reservation ->
                                                             let prepare supplied =
                                                                     ()
                                                                         <$ preparePlanOwnedProviderWallCall
@@ -794,8 +889,8 @@ crossProviderReservationSummary =
                                                                                 partition
                                                                                 reservation
                                                                                 "demo"
-                                                                matched <- withProviderWallReservation plan secondProvider wall partition secondGate prepare
-                                                                crossed <- withProviderWallReservation plan firstProvider wall partition firstGate prepare
+                                                                matched <- withProviderWallReservation plan secondProvider wall secondGate prepare
+                                                                crossed <- withProviderWallReservation plan firstProvider wall firstGate prepare
                                                                 pure (matched, crossed)
             nodes -> assertFailure ("expected two providers and one cluster, got " <> show (length nodes))
   where
@@ -832,8 +927,8 @@ providerAdmissionSummary envelope backend =
 
 storageWallSummary ::
     ProviderBackend ->
-    ( forall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence.
-      PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    ( forall scope planId budgetId provider capabilityId wallSpecId reservationId fence.
+      PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
       Either ReconcileError result
     ) ->
     IO (Either BudgetError (Either ReconcileError result))
@@ -845,8 +940,8 @@ can hand the wall a value admission would have refused.
 storageWallSummaryFor ::
     ResourceEnvelope ->
     ProviderBackend ->
-    ( forall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence.
-      PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    ( forall scope planId budgetId provider capabilityId wallSpecId reservationId fence.
+      PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
       Either ReconcileError result
     ) ->
     IO (Either BudgetError (Either ReconcileError result))
@@ -870,7 +965,7 @@ storageWallSummaryFor envelope backend consume =
                                         joinBudget $
                                             withBudgetPartition effective fit overhead (request :| []) $ \partition _slices ->
                                                 joinBudget $
-                                                    withProviderWallReservation plan providerResource wall partition gate $ \reservation ->
+                                                    withProviderWallReservation plan providerResource wall gate $ \reservation ->
                                                         Right
                                                             ( prepareStorageWallCall "demo" wall partition reservation
                                                                 >>= consume
@@ -896,11 +991,11 @@ admissionSummary envelope backend =
                                         withPlannedWorkloadSet plan [workload] $ \workloads -> do
                                             fit <- verifyPlannedWorkloadFit effective workloads
                                             joinBudget $
-                                                withBudgetPartition effective fit overhead (request :| []) $ \partition _slices ->
+                                                withBudgetPartition effective fit overhead (request :| []) $ \_partition _slices ->
                                                     joinBudget $
-                                                        withProviderWallReservation plan providerResource wall partition gate $ \reservation ->
+                                                        withProviderWallReservation plan providerResource wall gate $ \reservation ->
                                                             providerWallCallArgs
-                                                                <$> prepareProviderWallCall "demo" wall partition reservation
+                                                                <$> prepareProviderWallCall "demo" wall reservation
 
 successfulPartition :: IO (Either BudgetError [(String, String, (Integer, Integer, Integer))])
 successfulPartition =
@@ -1057,11 +1152,11 @@ reservationGateSummary gateCase =
                                 withPlannedWorkloadSet plan [workload] $ \workloads -> do
                                     fit <- verifyPlannedWorkloadFit effective workloads
                                     joinBudget $
-                                        withBudgetPartition effective fit overhead (request :| []) $ \partition _slices ->
+                                        withBudgetPartition effective fit overhead (request :| []) $ \_partition _slices ->
                                             joinBudget $
-                                                withProviderWallReservation plan providerResource wall partition gate $ \reservation ->
+                                                withProviderWallReservation plan providerResource wall gate $ \reservation ->
                                                     providerWallCallFence
-                                                        <$> prepareProviderWallCall "demo" wall partition reservation
+                                                        <$> prepareProviderWallCall "demo" wall reservation
 
 -- | Supply an actual fence-dependent provider reservation to a routed-gate test.
 withRoutedReservationFixture :: (Text.Text -> Text.Text -> (PreparedGate -> Either BudgetError Word64) -> IO result) -> IO result
@@ -1078,9 +1173,9 @@ withRoutedReservationFixture consume =
                         joinBudget $ admitProviderBudget validated capability $ \wall effective ->
                             joinBudget $ withPlannedWorkloadSet plan [workload] $ \workloads -> do
                                 fit <- verifyPlannedWorkloadFit effective workloads
-                                joinBudget $ withBudgetPartition effective fit overhead (request :| []) $ \partition _slices ->
-                                    joinBudget $ withProviderWallReservation plan providerResource wall partition gate $ \reservation ->
-                                        providerWallCallFence <$> prepareProviderWallCall "demo" wall partition reservation
+                                joinBudget $ withBudgetPartition effective fit overhead (request :| []) $ \_partition _slices ->
+                                    joinBudget $ withProviderWallReservation plan providerResource wall gate $ \reservation ->
+                                        providerWallCallFence <$> prepareProviderWallCall "demo" wall reservation
         consume (stablePlanSnapshotDigest (renderSnapshot plan)) (plannedResourceKey providerResource) reserve
 
 exactProviderGate ::
@@ -1125,16 +1220,7 @@ chartBudgetPlan digest =
                 (deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged)))
             , deployKindStep "cluster" (StepFrame "provider" "Provider") (const (pure StepChanged))
             , declaresChartWorkloadResource
-                "sha256:chart"
-                "demo"
-                "demo-system"
-                "sha256:values"
-                "image@sha256:digest"
-                "workload-set:743653e5cbea58631accf95218253ec81fa73f5111d68e219c09791116d4b395"
-                digest
-                "service"
-                "api"
-                ["deployment:demo"]
+                (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "image@sha256:digest" "workload-set:743653e5cbea58631accf95218253ec81fa73f5111d68e219c09791116d4b395" digest "service" "api" ["deployment:demo"])
                 (deployChartStep "chart" (StepFrame "provider" "Provider") (const (pure StepChanged)))
             ]
         )
@@ -1175,9 +1261,67 @@ chartBindingSummary digest =
                                                                                                         joinText $
                                                                                                             mapLeftShow $
                                                                                                                 withBudgetPartition effective fit overhead (request :| []) $ \partition _ ->
-                                                                                                                    withMatchingChartWorkloadDeclaration chart cluster workloads partition $ \artifact release namespace values image _key role effects _planDigest ->
-                                                                                                                        pure (artifact, release, namespace, values, image, role, effects)
+                                                                                                                    withMatchingChartWorkloadDeclaration chart cluster workloads partition $ \binding ->
+                                                                                                                        withChartWorkloadBindingDetails binding $ \artifact release namespace values image _key role effects _planDigest ->
+                                                                                                                            pure (artifact, release, namespace, values, image, role, effects)
             _ -> pure (Left "chart binding fixture has the wrong node count")
+
+clusterShape :: ClusterBudgetShape
+clusterShape =
+    ClusterBudgetShape
+        { clusterOverhead = providerKeepsBack (fixtureBudget 1 gib gib)
+        , clusterMinimum = fixtureBudget 1 gib gib
+        , clusterWorkloads = [WorkloadQuantity 1 1 gib gib, WorkloadQuantity 2 1 gib (2 * gib)]
+        }
+
+fixtureBudget :: Natural -> Integer -> Integer -> ResourceBudget
+fixtureBudget cores memoryBytes storageBytes =
+    either (error . show) id (mkResourceBudget cores memoryBytes storageBytes)
+
+{- | Derive the cluster budget from the cluster node's own execution, with no
+plan in hand: the slice, the declaration key and digest the partition yields,
+the plan-bound validated budget, and the plan-free derivation of the same shape.
+-}
+executionClusterBudgetSummary ::
+    ClusterBudgetShape ->
+    IO (Either BudgetError ((Natural, Integer, Integer), Text.Text, Text.Text, (Natural, Integer, Integer), ClusterBudgetPlan, (String, String)))
+executionClusterBudgetSummary = executionClusterBudgetSummaryOn exactEnvelope LimaBackend
+
+-- | The same derivation for a named envelope and provider backend.
+executionClusterBudgetSummaryOn ::
+    ResourceEnvelope ->
+    ProviderBackend ->
+    ClusterBudgetShape ->
+    IO (Either BudgetError ((Natural, Integer, Integer), Text.Text, Text.Text, (Natural, Integer, Integer), ClusterBudgetPlan, (String, String)))
+executionClusterBudgetSummaryOn envelope backend shape =
+    withBudgetProjectPlanFor envelope $ \plan provider cluster -> do
+        carrier <- ExecutionCore.newResourceCarrierCore
+        runtime <- ExecutionCore.newStepRuntimeCore carrier
+        clusterNode <- case drop 1 (NonEmpty.toList (forward plan)) of
+            node : _ -> pure node
+            [] -> assertFailure "the budget plan has no cluster node"
+        let execution = stepExecutionFor plan budgetExecutionHostConfig runtime clusterNode
+            planBound = either (const (0, 0, 0)) id (withValidatedBudget plan (\validated -> let b = validatedBudgetValue validated in (budgetCpu b, budgetMemoryBytes b, budgetStorageBytes b)))
+        pure $ do
+            pureBudget <- either (Left . InvalidQuantity) Right (budgetFromResources envelope)
+            planned <- clusterBudgetPlan pureBudget shape (plannedResourceKey cluster) (plannedResourceFrame cluster)
+            withProviderKeyForBackend backend $ \providerKey ->
+                withExecutionClusterBudget execution provider providerKey cluster shape $ \workloadSet partition slice ->
+                    let budget = resourceSliceBudget slice
+                     in ( (budgetCpu budget, budgetMemoryBytes budget, budgetStorageBytes budget)
+                        , plannedWorkloadSetDeclarationKey workloadSet
+                        , workloadPartitionDigest workloadSet partition
+                        , planBound
+                        , planned
+                        , (resourceSliceName slice, resourceSliceFrame slice)
+                        )
+
+budgetExecutionHostConfig :: HostConfig
+budgetExecutionHostConfig =
+    HostConfig
+        { hcSubstrate = Substrate{substrateName = LinuxCpu, substrateArch = Arm64}
+        , hcToolPaths = Map.empty
+        }
 
 mapLeftShow :: (Show failure) => Either failure value -> Either Text.Text value
 mapLeftShow = either (Left . Text.pack . show) Right

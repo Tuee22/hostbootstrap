@@ -2,7 +2,7 @@
   "name": "hostbootstrap-demo-e2e",
   "version": "0.1.0",
   "private": true,
-  "description": "Playwright e2e for the hostbootstrap-demo webservice (run against the in-cluster NodePort).",
+  "description": "Playwright e2e for the hostbootstrap-demo web Service (run against the Kind node NodePort 30080). The harness runs the base image's global Playwright via NODE_PATH; nothing here is installed, and the devDependency below is advisory only.",
   "scripts": {
     "test": "playwright test"
   },

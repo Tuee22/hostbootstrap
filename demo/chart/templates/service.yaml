@@ -16,7 +16,8 @@ spec:
 ---
 # The accelerator ingress is a distinct Service so its exposure follows daemon
 # placement independently of the public web NodePort: ClusterIP for Linux
-# in-cluster daemons; local-only NodePort for Apple/Windows host daemons.
+# in-cluster daemons; NodePort, exposed to the host only through the loopback
+# relay, for Apple/Windows host daemons.
 apiVersion: v1
 kind: Service
 metadata:

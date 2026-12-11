@@ -1,18 +1,18 @@
 # Phase 19 — Test harness and exclusive run ownership
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 18 (recovery and migration)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, plus on a realized linux-cpu host
 `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'`
 from `core/`
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and
-dedicated realized linux-cpu guest with Linux 6.8.0-151, both GHC 9.12.4 and Cabal 3.16.1.0 ;
+**Gate evidence**: 2026-12-07 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic
+and dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, both GHC 9.12.4 and Cabal 3.16.1.0 ;
 `cabal test all --test-show-details=direct` from desktop `core/`, then
 `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption' --test-show-details=direct`
-from `core/` in the CPU guest ; pass ; covers
-864feceafcbed2b7712219a382024f535deaf7be98276fe3f57ac2b562741780
+from `core/` in the CPU guest (21 cases) ; pass ; covers
+d9282f356968e3b0ba70976425b0b4cf8411aff01e6c97b1c26b5c99dbd1326b
 **Evidence covers**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs` `core/hostbootstrap-core/src/HostBootstrap/Harness` `core/hostbootstrap-core/internal/harness-lifecycle` `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`
 
 > **Purpose**: Make a test run an exclusively owned transaction whose failures are isolated per variant and
@@ -440,7 +440,7 @@ Record the dated recovery-interruption selection on a realized linux-cpu host.
 
 On 2026-09-06, the recovery-interruption selection passed `6/6` on a realized `linux-cpu` host: the
 published `basecontainer-cpu-arm64` base at digest `sha256:3634916e85b1fda411ae671a4bca2f72745e0bd106e2e9efebccc25415e0bc49`,
-reporting `Linux aarch64` with GHC 9.12.4 and Cabal 3.16.1.0, the pinned toolchain the outer host also
+reporting "Linux aarch64" with GHC 9.12.4 and Cabal 3.16.1.0, the pinned toolchain the outer host also
 carries. The five interruption cases — `owned-resource-settled`, `migration-frozen`,
 `migration-committed`, `closing-persisted`, and `destroy-settled` — each survived a real process death
 and converged, the last with a terminal lease and mode. The sixth is `CoverageManifest`'s declaration
@@ -568,9 +568,9 @@ gate passed all 5,731 tests (1,801 s), the demo workspace the same 5,731 (1,801 
 
 None.
 
-### Sprint 19.10: Harness module contracts state what the code does [Active]
+### Sprint 19.10: Harness module contracts state what the code does [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
@@ -599,7 +599,7 @@ code has, and the `Case` record carries its ID and lifecycle. The
 
 #### Validation
 
-A `HarnessSpec` source guard asserts `caseWeight` and `caseIndivisible` are absent from `Harness.hs`, and
+A `HarnessSpec` source guard asserts caseWeight and caseIndivisible are absent from `Harness.hs`, and
 `cabal test all` from `core/` passes with the bare suite and the core fixtures. The source guards
 check the pure variant and lifecycle boundaries with the generic fixtures.
 
@@ -610,7 +610,7 @@ authoritative recheck and itself as the acquisition-time refusal; the `Refused` 
 acquisition; the `TestSuite` and `emptySuite` Haddocks name `bareClusterLiveSuite`; and `Case` carries an id and a
 `CaseLifecycle` only, with every construction updated (`CLI.Bare`, `HarnessSpec`, `CLISpec`, `ContextSpec`,
 `ChainSpec`, `RecursiveLifecycleSpec`, and the demo's cases and `CommandsSpec`). `HarnessSpec` "a Case carries an id
-and a lifecycle only, with no per-case budget fields" asserts `caseWeight` and `caseIndivisible` are absent from
+and a lifecycle only, with no per-case budget fields" asserts caseWeight and caseIndivisible are absent from
 `Harness.hs`. The warning-clean `cabal test all` from `core/` and from `demo/` passed.
 
 On 2026-11-27, the `HostBootstrap.Harness.Ownership` header and the `resolveBoundRun` Haddock were rewritten to match
@@ -618,10 +618,19 @@ the branches the code now takes (pre-effect close, persisted `Closing` finalizat
 recovery-scope refusal for any migration kind), after the harness sweep stopped resuming or discarding migrations.
 The core gate then passed all 5,731 tests (1,789 s), the demo workspace the same 5,731 (1,799 s), and the demo suite 178.
 
+On 2026-12-07 the two core source guards read the core package only: the `HarnessSpec` guards use the generic
+fixtures and `Harness.hs`, `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`, and `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`, and no core test reads `demo/` source, config, or
+commands. The demo's own `CommandsSpec` holds the demo's config and test registration to these interfaces. The static leg
+(`cabal test all` from the desktop `core/`) and the realized `recovery-interruption` leg (21 cases, 61.76 s in the CPU
+guest) ran against the digest `d9282f356968e3b0ba70976425b0b4cf8411aff01e6c97b1c26b5c99dbd1326b`.
+
+The desktop's single full `cabal test all` passed 5,971 of 5,972 cases; its one failure was the plan-document
+validator while these plan edits were in progress, and `DocValidatorSpec` then passed 39 of 39 alone. The same tree's full
+run in the CPU guest passed 5,972 of 5,972 cases in 2,273 s.
+
 #### Remaining Work
 
-- Remove the demo config and command reads from the two core source guards. Keep the generic
-  fixture and core ownership assertions, then run the declared static and realized recovery legs.
+None.
 
 ### Sprint 19.11: A multi-frame Harness test run crosses the authenticated child boundary [Done]
 
@@ -916,7 +925,7 @@ None.
 
 ## Remaining Work
 
-- Sprint 19.10 validates the harness engine with its own source and fixtures.
+None.
 
 ## Documentation Requirements
 

@@ -279,8 +279,9 @@ The project config is a family `cfg :: Type -> Type`. Production init/decode/dis
 declare their project and run indices nominal in
 [`Config.Authority.Internal`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Authority/Internal.hs),
 so `coerce` cannot transfer authority between runs. Their constructors and minting functions remain
-private. `HarnessConfigAuthority` is a nullary proof with no stored run name; `HarnessAuthority` retains
-the descriptive name that public `harnessRunName` observes without recreating authority.
+private. `HarnessConfigAuthority` yields no run name: it only answers
+`harnessConfigAuthorityNamesRun` for a candidate, which a Harness codec uses to refuse another run's config.
+`HarnessAuthority` retains the descriptive name that public `harnessRunName` observes without recreating authority.
 The single default-bearing seam is `psAssemble`:
 `ProductionAssembly args` and `HarnessAssembly authority root tcfg draft` are the disjoint constructors of
 that sole closed `AssemblyRequest`. `ProductionAssembly` carries only the parsed `InitArgs`; an omitted
@@ -551,6 +552,13 @@ service role, and exact non-empty effect set. Admission also requires exactly on
 `core:deploy-kind` dependency in the same frame, so the existing canonical dependency record binds the exact
 cluster resource without accepting a second caller-authored cluster key.
 
+Each coordinate of the declaration is its own type (`ChartArtifactDigest`, `ChartRelease`, `ChartNamespace`,
+`ChartValuesDigest`, `ImageIdentity`, `WorkloadKey`, `WorkloadDigest`, `ActivationFrame`, `ServiceRole`), and
+`declaresChartWorkloadResource` takes a `ChartWorkloadDeclaration` whose constructor is private and whose
+producer, `mkChartWorkloadDeclaration`, refuses an empty coordinate. A swapped release and namespace is a type
+error (`SwapChartDeclarationRoles.hs`), not a sealed plan. `declaresServiceActivation` takes the same
+`ActivationFrame` and `ServiceRole`. The canonical bytes are unchanged.
+
 The public `ChartWorkloadResource` constructor is hidden. A generative fold projects it only from the exact
 admitted chart operation and exposes descriptive operation/frame identity plus the release, namespace, and
 workload key needed for reverse identity. Those projections carry no executable, gate, backend, or live-listing
@@ -567,14 +575,11 @@ The exact forward projection also supplies only neutral canonical terms for the 
 finalized codec and match the package's retained configuration digest; independently supplied configuration is
 not package authority.
 
-The demo now performs that pure join before any backend call. It partitions every admitted `PlannedStep` by
-closed `CoreStepId` or smart-constructed `ProjectStepId` into provider, cluster, chart/workload, service, and
-assertion subsequences; unknown identities refuse rather than falling through a textual operation-key rule.
-Every returned member remains the original nominal plan/config-indexed `PlannedStep` and is paired with the
-one retained config digest. The same projection requires a unique provider-to-cluster immediate edge, one
-cluster operation, one chart, one assertion, non-empty provider/service slices, exact dependency prefixes, and
-cluster-frame-local workloads. Its config companion re-renders canonical bytes and matches the retained digest
-before exposing only the refined resources, replica count, cluster-internal service targets, and profile-owned durable root.
+The demo keeps no whole-plan role partition of its own. Each action reads only its admitted `StepExecution`:
+the cluster action admits the execution's dependency keys (`core:deploy-vm` always, `core:copy-source` unless the
+lane is Direct) before any backend work, and a typed action that needs its project configuration re-renders canonical
+bytes and matches the execution's retained digest before exposing only the refined resources, replica count,
+cluster-internal service targets, and profile-owned durable root.
 
 Cluster consumption then proceeds through two indexed joins. `withPlanOwnedCluster` joins the admitted cluster
 resource to its unique immediate provider, topology, and budget slice without runtime dependency or rendered
@@ -584,6 +589,14 @@ intents, driver-derived node mapping, and workload slice to that same base ident
 arrive later only as runtime-owned resolved exposures. Reconcile preparation consumes the
 completed package directly; it has no parallel driver, profile, root, path, or config argument. The runtime
 provider dependency is consulted only after this pure package is complete.
+
+An action holds its `StepExecution` and never the `ProjectPlan`, so the plan-indexed budget and workload
+capabilities are minted from the execution: when core mints it from the exact admitted plan it projects the
+retained configuration's resource envelope (`cfgResourceEnvelope`) into the execution package, and
+`withExecutionClusterBudget` derives the validated budget, provider admission, verified workload set, partition, and
+the executing cluster's own slice with the execution's indices. The chart declaration's workload key and digest are
+the plain-data form of that same derivation (`clusterBudgetPlan`), and the chart preparer requires the
+`ChartWorkloadBinding` that proves they match. No accessor returns a plan.
 
 ## Validation
 

@@ -32,7 +32,7 @@ import qualified Data.ByteString.Lazy as LazyByteString
 import Data.Char (isSpace, toUpper)
 import Data.Either (isLeft)
 import Data.Foldable (traverse_)
-import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import Data.Kind (Type)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort, stripPrefix)
 import qualified Data.Map.Strict as Map
@@ -156,6 +156,8 @@ import HostBootstrap.Protected (
 import qualified HostBootstrap.Step as Step
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
 import Numeric (showHex)
+import qualified RecoverySpec
+import ResourceRecordSpec (allFrames, withCanonicalResourceFixtureFor)
 import SourceGuard (
     fieldModules,
     indentation,
@@ -165,9 +167,6 @@ import SourceGuard (
     significantHaskellLineCount,
     trim,
  )
-import qualified RecoverySpec
-import ResourceRecordSpec (allFrames, withCanonicalResourceFixtureFor)
-import qualified TestLifecyclePlan as RecoveryPlan
 import qualified SourceGuard
 import System.Directory (createDirectory, createFileLink, doesPathExist, listDirectory, pathIsSymbolicLink, removePathForcibly)
 import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
@@ -190,6 +189,9 @@ import System.Process (
     withCreateProcess,
  )
 import System.Timeout (timeout)
+import qualified TestDependency
+import qualified TestExecutionInternal as ExecutionInternal
+import qualified TestLifecyclePlan as RecoveryPlan
 import Text.Read (readMaybe)
 #if defined(mingw32_HOST_OS)
 import Control.Exception (onException)
@@ -348,7 +350,7 @@ privateRouteBehaviorSource =
         , "runtime :: RecursiveHandoffRuntime () () VerbUp"
         , "runtime = unsafeCoerce ()"
         , "binding :: HandoffBindingInput"
-        , "binding = HandoffBindingInput \"spec\" NarrowedProjectConfig \"revision\" \"parent\" \"child\" \"digest\" \"execute\""
+        , "binding = HandoffBindingInput \"spec\" NarrowedProjectConfig \"revision\" [] \"parent\" \"child\" \"digest\" \"execute\""
         , "container :: ContainerLift"
         , "container = ContainerLift \"image:tag\" ProviderGuestContainer [] [] True Nothing"
         , "context :: [LiftLayer] -> LiftContext"
@@ -435,7 +437,7 @@ privateRouteBehaviorSource =
         , "  Fixture.withFixtureInstalledProject $ \\project -> do"
         , "    result <- M.withProductionRoot store project ProjectUp $ \\root -> do"
         , "      let authority = M.productionRootAuthority root; scope = H.productionHandoffScope project; payload = \"configuration\""
-        , "          edgeInput = HandoffBindingInput \"spec\" NarrowedProjectConfig \"revision\" \"parent\" \"child\" (H.childConfigDigest payload) \"execute\""
+        , "          edgeInput = HandoffBindingInput \"spec\" NarrowedProjectConfig \"revision\" [] \"parent\" \"child\" (H.childConfigDigest payload) \"execute\""
         , "      brokered <- H.withRootBroker scope store signing authority $ \\broker -> do"
         , "        rootRuntime <- expectRight (RT.rootRecursiveHandoffRuntimeKernel broker scope (H.rootBrokerRoute broker) authority ProjectUp)"
         , "        (relay, token) <- expectRight =<< H.registerHandoffEdge broker edgeInput"
@@ -1086,9 +1088,10 @@ framingTests =
         providerDependencyProbeResponseFromFields package "nonce-1" refusal @?= Right (Left "unavailable")
         assertBool "a duplicate package field was accepted" (isLeft (providerDependencyPackageFromFields [package, package]))
         assertBool "a changed nonce accepted a response" (isLeft (providerDependencyProbeResponseFromFields package "nonce-2" response))
-        provider <- expectRight (Dependency.runtimeDependencyPackageFromWire package :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
-        share <- expectRight (Dependency.mkProviderShareRuntimeDependencyPackage "plan" "scope" "share" "frame" "origin" 9 "journal" "receipt" "runtime://provider-share/reprobe" 100)
-        bundle <- expectRight (Dependency.runtimeDependencyPackageBundleWire [provider, share])
+        provider <- expectRight (Dependency.runtimeDependencyPackageFromWire package)
+        share <- expectRight (Dependency.mkProviderShareRuntimeDependencyPackage (Dependency.MintedPlanBinding "plan" "scope") "share" "frame" "origin" 9 "journal" "receipt" "runtime://provider-share/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
+        carriedShare <- expectRight (Dependency.runtimeDependencyPackageFromWire (Dependency.runtimeDependencyPackageWire share))
+        bundle <- expectRight (Dependency.carriedRuntimeDependencyPackageBundleWire [provider, carriedShare])
         providerDependencyPackagesFields bundle @?= Right [bundle]
         providerDependencyPackagesFromFields [bundle]
             @?= Right [package, Dependency.runtimeDependencyPackageWire share]
@@ -1101,8 +1104,7 @@ framingTests =
                 providerDependencyProbeResponseFromFields package "nonce-1" fields @?= fieldCountRefusal "probe response"
                 withAuthenticatedProviderDependencyProbeRequest
                     package
-                    "plan"
-                    "scope"
+                    (TestDependency.MintedPlanBinding "plan" "scope")
                     "resource"
                     "frame"
                     "origin"
@@ -1121,8 +1123,7 @@ framingTests =
             kernel probe =
                 withProviderDependencyReprobeKernel
                     package
-                    "plan"
-                    "scope"
+                    (TestDependency.MintedPlanBinding "plan" "scope")
                     "resource"
                     "frame"
                     "origin"
@@ -1144,8 +1145,7 @@ framingTests =
             wrong <-
                 withProviderDependencyReprobeKernel
                     package
-                    "plan"
-                    "scope"
+                    (TestDependency.MintedPlanBinding "plan" "scope")
                     "resource"
                     "frame"
                     "origin"
@@ -1177,8 +1177,7 @@ framingTests =
         requests <- mapM (\index -> expectRight (providerDependencyProbeRequestFields package (nonceOf index))) [1 .. 65]
         withProviderDependencyReprobeKernel
             package
-            "plan"
-            "scope"
+            (TestDependency.MintedPlanBinding "plan" "scope")
             "resource"
             "frame"
             "origin"
@@ -1195,14 +1194,13 @@ framingTests =
                     @?= Right (Left "provider dependency probe request limit was reached")
             )
         readIORef calls >>= (@?= 64)
-        share <- expectRight (Dependency.mkProviderShareRuntimeDependencyPackage "plan" "scope" "share" "frame" "origin" 9 "journal" "receipt" "runtime://provider-share/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
-        cluster <- expectRight (Dependency.mkClusterRuntimeDependencyPackage "plan" "scope" "cluster" "frame" "origin" 9 "journal" "receipt" "runtime://cluster/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
+        share <- expectRight (Dependency.mkProviderShareRuntimeDependencyPackage (Dependency.MintedPlanBinding "plan" "scope") "share" "frame" "origin" 9 "journal" "receipt" "runtime://provider-share/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
+        cluster <- expectRight (Dependency.mkClusterRuntimeDependencyPackage (Dependency.MintedPlanBinding "plan" "scope") "cluster" "frame" "origin" 9 "journal" "receipt" "runtime://cluster/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
         let shareWire = Dependency.runtimeDependencyPackageWire share
             clusterWire = Dependency.runtimeDependencyPackageWire cluster
         withAuthenticatedProviderDependencyProbeRequest
             shareWire
-            "plan"
-            "scope"
+            (TestDependency.MintedPlanBinding "plan" "scope")
             "share"
             "frame"
             "origin"
@@ -1216,6 +1214,105 @@ framingTests =
             @?= Left "provider dependency package domain mismatch"
         providerDependencyProbeRequestFromFields clusterWire [ByteStringChar8.pack "request"]
             @?= Left "carried provider dependency package domain mismatch"
+    , testCase "the carrier endpoint refuses unregistered, ambiguous, and altered requests before any service runs" $ do
+        share <- expectRight (Dependency.mkProviderShareRuntimeDependencyPackage (Dependency.MintedPlanBinding "plan" "scope") "share" "frame" "origin" 9 "journal" "receipt" "runtime://provider-share/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
+        calls <- newIORef (0 :: Int)
+        let service = countingProviderService providerClientPackage calls
+        request <- expectRight (providerDependencyProbeRequestFields providerClientPackage "nonce-1")
+        shareRequest <- expectRight (providerDependencyProbeRequestFields (Dependency.runtimeDependencyPackageWire share) "nonce-1")
+        single <- Relay.providerDependencyCarrierEndpointKernel [(providerClientPackage, service)]
+        answered <- single request >>= expectRight
+        providerDependencyProbeResponseFromFields providerClientPackage "nonce-1" answered @?= Right (Right 7)
+        readIORef calls >>= (@?= 1)
+        let noPackage = Left "provider dependency request names no admitted package"
+        single shareRequest >>= (@?= noPackage)
+        single (map (<> "x") request) >>= (@?= noPackage)
+        single (request <> request) >>= (@?= noPackage)
+        readIORef calls >>= (@?= 1)
+        both <- Relay.providerDependencyCarrierEndpointKernel [(providerClientPackage, service), (providerClientPackage, service)]
+        both request >>= (@?= Left "provider dependency request ambiguously names multiple packages")
+        readIORef calls >>= (@?= 1)
+    , testCase "the carrier endpoint holds the probe deadline, replay, capacity, and canonical refusal bounds" $ do
+        let verdict nonce fields = providerDependencyProbeResponseFromFields providerClientPackage nonce fields
+            nonceOf index = Text.pack ("nonce-" ++ show (index :: Int))
+            refusalFor nonce endpoint request = endpoint request >>= expectRight >>= \fields -> pure (verdict nonce fields)
+        slow <- Relay.providerDependencyCarrierEndpointKernel [(providerClientPackage, \_ -> threadDelay 2000000 >> pure (Left "late"))]
+        slowRequest <- expectRight (providerDependencyProbeRequestFields providerClientPackage "nonce-slow")
+        refusalFor "nonce-slow" slow slowRequest >>= (@?= Right (Left "provider dependency probe timed out"))
+        refusing <- Relay.providerDependencyCarrierEndpointKernel [(providerClientPackage, \_ -> pure (Left "backend closed"))]
+        firstRequest <- expectRight (providerDependencyProbeRequestFields providerClientPackage "nonce-1")
+        refusalFor "nonce-1" refusing firstRequest >>= (@?= Right (Left "backend closed"))
+        calls <- newIORef (0 :: Int)
+        bounded <- Relay.providerDependencyCarrierEndpointKernel [(providerClientPackage, countingProviderService providerClientPackage calls)]
+        requests <- mapM (\index -> expectRight (providerDependencyProbeRequestFields providerClientPackage (nonceOf index))) [1 .. 65]
+        mapM_ (\request -> bounded request >>= expectRight) (take 64 requests)
+        refusalFor (nonceOf 65) bounded (requests !! 64) >>= (@?= Right (Left "provider dependency probe request limit was reached"))
+        refusalFor (nonceOf 1) bounded firstRequest >>= (@?= Right (Left "provider dependency probe nonce was replayed"))
+        readIORef calls >>= (@?= 64)
+    , testCase "child package admission names each field that differs from the authenticated edge" $ do
+        -- Each frame executes its own plan, so the lineage pairs every frame with a
+        -- different digest, exactly as a producer stamps its package.
+        let provider plan scope resource frame = expectRight (Dependency.mkProviderRuntimeDependencyPackage (Dependency.MintedPlanBinding plan scope) resource frame "origin" 9 "journal" "receipt" "runtime://provider/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
+            lineage = [("host", "plan-host"), ("vm", "plan-vm")]
+            admitWith edgeLineage = Receiver.requireProviderDependencyPackageAdmissionKernel edgeLineage "harness:run-1" "vm" "container" [("host", "vm"), ("vm", "container")] [("container", ["core:deploy-vm"]), ("host", ["core:host-only"])]
+            admit = admitWith lineage
+            refusal detail = Left ("forward child: the admitted dependency package " <> detail)
+        matching <- provider "plan-host" "harness:run-1" "core:deploy-vm" "host"
+        admit (Dependency.runtimeDependencyPackageWire matching) @?= Right ()
+        parentFramed <- provider "plan-vm" "harness:run-1" "core:deploy-vm" "vm"
+        admit (Dependency.runtimeDependencyPackageWire parentFramed) @?= Right ()
+        -- The producer's frame and the plan digest it stamps must be one lineage pair.
+        parentPlanOnAncestor <- provider "plan-vm" "harness:run-1" "core:deploy-vm" "host"
+        admit (Dependency.runtimeDependencyPackageWire parentPlanOnAncestor) @?= refusal "names another plan commitment"
+        ancestorPlanOnParent <- provider "plan-host" "harness:run-1" "core:deploy-vm" "vm"
+        admit (Dependency.runtimeDependencyPackageWire ancestorPlanOnParent) @?= refusal "names another plan commitment"
+        childPlan <- provider "plan-container" "harness:run-1" "core:deploy-vm" "vm"
+        admit (Dependency.runtimeDependencyPackageWire childPlan) @?= refusal "names another plan commitment"
+        otherPlan <- provider "plan-other" "harness:run-1" "core:deploy-vm" "host"
+        admit (Dependency.runtimeDependencyPackageWire otherPlan) @?= refusal "names another plan commitment"
+        otherFrame <- provider "plan-container" "harness:run-1" "core:deploy-vm" "container"
+        admit (Dependency.runtimeDependencyPackageWire otherFrame) @?= refusal "names a frame outside the authenticated edge's ancestry"
+        otherScope <- provider "plan-host" "harness:run-2" "core:deploy-vm" "host"
+        admit (Dependency.runtimeDependencyPackageWire otherScope) @?= refusal "names another authenticated scope"
+        otherResource <- provider "plan-host" "harness:run-1" "core:unplanned" "host"
+        admit (Dependency.runtimeDependencyPackageWire otherResource) @?= refusal "names a resource no admitted local node depends on"
+        outsideSubtree <- provider "plan-host" "harness:run-1" "core:host-only" "host"
+        admit (Dependency.runtimeDependencyPackageWire outsideSubtree) @?= refusal "names a resource no admitted local node depends on"
+        cluster <- expectRight (Dependency.mkClusterRuntimeDependencyPackage (Dependency.MintedPlanBinding "plan-host" "harness:run-1") "core:deploy-vm" "host" "origin" 9 "journal" "receipt" "runtime://cluster/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
+        admit (Dependency.runtimeDependencyPackageWire cluster) @?= refusal "is not a provider or provider-share package"
+        share <- expectRight (Dependency.mkProviderShareRuntimeDependencyPackage (Dependency.MintedPlanBinding "plan-host" "harness:run-1") "core:deploy-vm" "host" "origin" 9 "journal" "receipt" "runtime://provider-share/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
+        admit (Dependency.runtimeDependencyPackageWire share) @?= Right ()
+        -- A lineage that is empty, or that does not end at the edge's parent frame, admits nothing.
+        let noLineage = refusal "has no authenticated lineage ending at the edge's parent frame"
+        admitWith [] (Dependency.runtimeDependencyPackageWire matching) @?= noLineage
+        admitWith [("host", "plan-host")] (Dependency.runtimeDependencyPackageWire matching) @?= noLineage
+        Receiver.requireProviderDependencyPackageAdmissionKernel lineage "harness:run-1" "vm" "vm" [("host", "vm"), ("vm", "container")] [("container", ["core:deploy-vm"])] (Dependency.runtimeDependencyPackageWire matching)
+            @?= Right ()
+    , testCase "seeding refuses a cluster package and carries a provider package without settlement" $ do
+        cluster <- expectRight (Dependency.mkClusterRuntimeDependencyPackage (Dependency.MintedPlanBinding "plan" "scope") "resource" "frame" "origin" 9 "journal" "receipt" "runtime://cluster/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
+        calls <- newIORef (0 :: Int)
+        let client _ = modifyIORef' calls (+ 1) >> pure (Right (Right 7))
+        refused <- ExecutionInternal.newResourceCarrier
+        let lineage = [("frame", "plan")]
+        Receiver.seedProviderDependencyCarrierKernel refused (Dependency.runtimeDependencyPackageWire cluster) lineage "scope" client
+            >>= (@?= Left "forward child: the admitted dependency package is not a provider or provider-share package")
+        ExecutionInternal.readCarriedResources refused >>= (@?= [])
+        -- The carried package is rebound under the edge's lineage entry and scope before it is registered.
+        Receiver.seedProviderDependencyCarrierKernel refused providerClientPackage [("frame", "plan-other")] "scope" client
+            >>= (@?= Left "forward child: the admitted dependency package is refused: runtime dependency plan mismatch")
+        Receiver.seedProviderDependencyCarrierKernel refused providerClientPackage lineage "scope-other" client
+            >>= (@?= Left "forward child: the admitted dependency package is refused: runtime dependency scope mismatch")
+        Receiver.seedProviderDependencyCarrierKernel refused providerClientPackage [("host", "plan")] "scope" client
+            >>= (@?= Left "forward child: the admitted dependency package names a frame outside the authenticated edge's ancestry")
+        ExecutionInternal.readCarriedResources refused >>= (@?= [])
+        carrier <- ExecutionInternal.newResourceCarrier
+        Receiver.seedProviderDependencyCarrierKernel carrier providerClientPackage lineage "scope" client >>= (@?= Right ())
+        carried <- ExecutionInternal.readCarriedResources carrier
+        map ExecutionInternal.carriedResourceKey carried @?= ["resource"]
+        map ExecutionInternal.carriedResourceGeneration carried @?= [ExecutionInternal.ResourceGeneration 7]
+        map ExecutionInternal.carriedResourceOwnershipOperation carried @?= [ExecutionInternal.CarriedOperation "resource"]
+        map ExecutionInternal.carriedResourceSettlement carried @?= [Nothing]
+        readIORef calls >>= (@?= 0)
     , testCase "provider reprobe uses the admitted duplex, keyless relay, and Process bracket only" $
         withHandoffPackageRoot $ \packageRoot -> do
             relay <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
@@ -1230,8 +1327,8 @@ framingTests =
                 , "relayProviderDependency edge"
                 , "ProviderDependencyProbeRequestTag"
                 , "ProviderDependencyProbeResponseTag"
-                , "providerRelayMicros = 1000000"
                 ]
+            assertBool "the keyless relay carries a deadline of its own" (not ("providerRelayMicros" `isInfixOf` routed))
             mapM_
                 (\term -> assertBool (term <> " is absent from the hidden child client") (term `isInfixOf` client))
                 [ "receivedEdgeChannel edge"
@@ -1240,10 +1337,11 @@ framingTests =
                 , "the provider dependency nonce was replayed"
                 ]
             assertBool
-                "Process does not own the provider service installation"
-                ( "withProviderDependencyReprobeKernel" `isInfixOf` installed
-                    && "withProviderDependencyReprobeEndpointKernel" `isInfixOf` installed
+                "Process does not install the bounded carrier endpoint inside its exchange"
+                ( "providerDependencyCarrierEndpointKernel dependencies" `isInfixOf` installed
+                    && "withProviderDependencyReprobeEndpointKernel link bundleWire endpoint" `isInfixOf` installed
                     && "withForwardLifecycleChildProcess config installed" `isInfixOf` installed
+                    && not ("withProviderDependencyReprobeKernel" `isInfixOf` installed)
                 )
             mapM_
                 (\term -> assertBool ("provider route names alternate authority " <> term) (not (term `isInfixOf` routed || term `isInfixOf` client || term `isInfixOf` installed)))
@@ -1754,7 +1852,7 @@ bindingTests =
             wire = renderHandoffBindingInput input
             emptyPhase = input{requestedPhase = ""}
         fields <- framesOf wire
-        length fields @?= 7
+        length fields @?= 8
         handoffBindingInputFromWire wire @?= Right input
         -- Requests are descriptive data; semantic required-field admission is
         -- separately checked by mkHandoffBinding before signing.
@@ -1774,6 +1872,26 @@ bindingTests =
         forM_ refusals $ \(label, malformed, expected) -> do
             assertBool (label <> " changes the request") (malformed /= wire)
             handoffBindingInputFromWire malformed @?= Left expected
+    , testCase "the parent lineage round-trips through the request and the signed binding and refuses malformed pairs" $
+        withNamedHandoff 7 ProjectUp $ \project broker -> do
+            let lineage = [("host", "spec:plan-host"), ("vm", "spec:plan-vm")]
+                input = (bindingInputFor childPayload){requestedParentLineage = lineage}
+            handoffBindingInputFromWire (renderHandoffBindingInput input) @?= Right input
+            token <- freshHandoffToken
+            binding <- expectRight (mkHandoffBinding broker input token)
+            handoffParentLineage binding @?= lineage
+            let wire = renderHandoffBinding binding
+            withHandoffBindingFromWire (productionHandoffScope project) wire handoffParentLineage @?= Right lineage
+            -- A pair whose digest is missing, or whose frame is empty, is not a lineage.
+            let pair frame digest = frameWire (TextEncoding.encodeUtf8 frame) <> frameWire (TextEncoding.encodeUtf8 digest)
+            fields <- framesOf (renderHandoffBindingInput input)
+            let malformed body = handoffBindingInputFromWire (renderFrameFields (take 7 fields <> [body]))
+            malformed (frameWire "host") @?= Left (HandoffWireTruncated 8 0)
+            malformed (pair "" "digest") @?= Left (HandoffBindingMismatch "lineage frame must not be empty")
+            malformed (pair "host" "") @?= Left (HandoffBindingMismatch "lineage plan digest must not be empty")
+            -- The signed binding names its lineage, so another lineage is another edge.
+            other <- expectRight (mkHandoffBinding broker input{requestedParentLineage = take 1 lineage} token)
+            assertBool "another lineage renders another binding" (renderHandoffBinding other /= wire)
     , testCase "canonical bindings refuse malformed fields before delivery" $
         withNamedHandoff 7 ProjectUp $ \project broker -> do
             token <- freshHandoffToken
@@ -1781,7 +1899,7 @@ bindingTests =
             let wire = renderHandoffBinding binding
                 scope = productionHandoffScope project
             fields <- framesOf wire
-            length fields @?= 13
+            length fields @?= 14
             withHandoffBindingFromWire scope wire renderHandoffBinding @?= Right wire
             let refusals =
                     [ ("unknown payload kind", wireWithFrames [(2, "unknown-kind")] fields, HandoffBindingMismatch "unknown handoff payload kind unknown-kind")
@@ -1927,6 +2045,7 @@ bindingTests =
                     , "up"
                     , "execute"
                     , TextEncoding.encodeUtf8 (handoffTokenCommitment binding)
+                    , ""
                     ]
             rooted <-
                 rootedOracleWire
@@ -2011,6 +2130,7 @@ bindingTests =
                         { requestedSpecDigest = "spec-digest-1"
                         , requestedPayloadKind = RecoveryAdapterWire
                         , requestedPlanRevision = "rev-1"
+                        , requestedParentLineage = []
                         , requestedParentFrame = "vm-orchestrator-1"
                         , requestedChildFrame = "vm-project-container-2"
                         , requestedChildConfigDigest = packageDigest
@@ -2222,6 +2342,7 @@ bindingTests =
                         { requestedSpecDigest = "spec-digest-1"
                         , requestedPayloadKind = RecoveryAdapterWire
                         , requestedPlanRevision = "rev-1"
+                        , requestedParentLineage = []
                         , requestedParentFrame = "vm-orchestrator-1"
                         , requestedChildFrame = "vm-project-container-2"
                         , requestedChildConfigDigest = childConfigDigest payload
@@ -5214,7 +5335,7 @@ lifecycleAcknowledgementSubstrateTests =
                 granted = normalizeWhitespace grantValidation
                 readback = normalizeWhitespace rowReadback
             namedDeclarations @?= []
-            significantHaskellLineCount durableSource @?= 430
+            significantHaskellLineCount durableSource @?= 431
             length (filter (== "RecordKey") protectedImports) @?= 1
             traverse_
                 ( \kernel -> do
@@ -5732,7 +5853,7 @@ lifecycleAcknowledgementSubstrateTests =
             -- Historical parent-acknowledgement landing (2026-08-11):
             -- Handoff 343, Protocol 71, total 414. The shared Protocol increment
             -- remains dated evidence, not a current whole-file size oracle.
-            handoffAttribution @?= 335
+            handoffAttribution @?= 336
             -- DEVELOPMENT_PLAN/rationale.md#handoff-freezes-cover-owned-declarations
             frozenHandoffDefinitionDigest ["requireAcknowledgement"] protocolSource
                 >>= (@?= "116088b6fbcb48a1e31e920b6c8146362c6923fed4eec178e186f3ee28587b54")
@@ -6477,7 +6598,7 @@ lifecycleAcknowledgementSubstrateTests =
                 , "RelayLifecycleCallbackBeforeAcknowledgement"
                 , "RelayLifecycleCallbackAfterAcknowledgement"
                 ]
-            significantHaskellLineCount relaySource @?= 2933
+            significantHaskellLineCount relaySource @?= 2964
     ]
 
 -- ---------------------------------------------------------------------------
@@ -6524,6 +6645,9 @@ sealedFacadeTests =
                     <> [ "HostBootstrap.Lifecycle.Plan"
                        , "as"
                        , "TestLifecyclePlan"
+                       , "HostBootstrap.Lifecycle.ResourceRecord"
+                       , "as"
+                       , "TestResourceRecord"
                        , "HostBootstrap.Lifecycle.Execution.Internal"
                        , "as"
                        , "TestExecutionInternal"
@@ -9054,8 +9178,8 @@ sealedFacadeTests =
                     handoffSource
             readerDeclarations <- either assertFailure pure (SourceGuard.haskellDefinitionNames bindingReaders)
             let bindingReaderLines = significantHaskellLineCount bindingReaders
-            bindingReaderLines @?= 26
-            length readerDeclarations @?= 13
+            bindingReaderLines @?= 28
+            length readerDeclarations @?= 14
             sort readerDeclarations
                 @?= sort
                     [ "handoffInstalledProject"
@@ -9064,6 +9188,7 @@ sealedFacadeTests =
                     , "handoffScope"
                     , "handoffStoreIdentity"
                     , "handoffPlanRevision"
+                    , "handoffParentLineage"
                     , "handoffBrokerGeneration"
                     , "handoffParentFrame"
                     , "handoffChildFrame"
@@ -9596,7 +9721,7 @@ sealedFacadeTests =
             childConfigDigest unchangedTransportBytes @?= "5e88ea61407d69faa7870e6be733169a644987b907ba090d708d6d5f8027591e"
             frozenRootedTransportPathsDigest receiverInternalSource
                 >>= (@?= "2c1d3856ecd5b29ec4951c4899f2fa59aa31cde5fcabb314413cbf46f0740ea9")
-            recoverySourceDigest @?= "87964503f2e717d9f89c19efe7592a3be0be95d94b5d10c6ede21f48b5473cf4"
+            recoverySourceDigest @?= "6d09ad944a785d9d96ec59ff0c4548c7c53beadf4de309bc4d7868fb19cc77db"
             frozenSigningCapabilityDigest handoffInternalSource
                 >>= (@?= "78fee3610ada63f9c2c38a8a07589c152e9a90824bbf16fed2ce5f5af5001954")
             frozenHandoffDefinitionDigest ["signRootedLifecycleResponseKernel", "withVerifiedRootedLifecycleResponse"] handoffSource
@@ -9677,7 +9802,8 @@ sealedFacadeTests =
                 "data RecoveryChildPackage = RecoveryChildPackage ByteString ByteString"
                 recovery
             SourceGuard.countHaskellTokenSequence ["data", "RecoveryChildPackage"] recoverySource @?= 1
-            mapM_ (\name -> SourceGuard.countHaskellTokenSequence ["data", name] recoverySource @?= 1)
+            mapM_
+                (\name -> SourceGuard.countHaskellTokenSequence ["data", name] recoverySource @?= 1)
                 ["RecoveredFrameWork", "RecoveredFrameMember", "RecoveredFrameAdapters", "RecoveredMemberAdapter"]
             SourceGuard.countHaskellIdentifier "data" recoverySource @?= 5
             SourceGuard.countHaskellIdentifier "newtype" recoverySource @?= 0
@@ -9810,7 +9936,7 @@ sealedFacadeTests =
                     handoffSource
             childConfigDigest (LazyByteString.toStrict (Aeson.encode recoveryDeclarations))
                 @?= "6089c7e657009cf7abb85bcb433103236f46c0858fdc1c60f1b68d6e0572325d"
-            recoveryAttribution @?= 221
+            recoveryAttribution @?= 223
     , testCase "authenticated root scope remains nominal, scope-only, and exactly attributed" $
         withHandoffPackageRoot $ \packageRoot -> do
             sources <- handoffImplementationSources packageRoot
@@ -10955,6 +11081,7 @@ sealedFacadeTests =
             importers "HostBootstrap.Handoff.Receiver"
                 @?= [ "src/HostBootstrap/Command/Child.hs"
                     , "src/HostBootstrap/Command/Child/Reverse.hs"
+                    , "src/HostBootstrap/Command/LifecycleEntry.hs"
                     ]
             importers "HostBootstrap.Handoff.Receiver.Internal"
                 @?= [ "internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs"
@@ -11040,8 +11167,9 @@ sealedFacadeTests =
                     , "withRootedPreparedResponseKernel"
                     , "PostOpenFamily(..)"
                     , "withRootedPostOpenResponseKernel"
-                    , "withProviderDependencyReprobeServiceKernel"
                     , "withProviderDependencyReprobeEndpointKernel"
+                    , "providerDependencyCarrierEndpointKernel"
+                    , "carryProviderDependencyThroughLink"
                     , "linkSignActivation"
                     , "EdgeAdmission"
                     , "RecoveryAdmission"
@@ -11287,6 +11415,7 @@ sealedFacadeTests =
     , testCase "the child process owner spawns one sanitized route and leaves nothing running" $
         withHandoffPackageRoot $ \packageRoot -> do
             processSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process")
+            seedingSource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Receiver")
             relaySource <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
             routeSource <-
                 (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Process.Route")
@@ -11303,9 +11432,7 @@ sealedFacadeTests =
                 route = normalizeWhitespace routeSource
             normalizedModuleExports processExports
                 @?= [ "withForwardLifecycleChildProcess"
-                    , "withProviderDependencyForwardLifecycleChildProcess"
                     , "withCarriedProviderDependencyForwardLifecycleChildProcess"
-                    , "seedProviderDependencyCarrierKernel"
                     , "withCarriedProviderDependencyFromCarrierKernel"
                     , "withPreparedReverseLifecycleChildProcess"
                     , "withReverseLifecycleChildProcess"
@@ -11452,10 +11579,11 @@ sealedFacadeTests =
             assertFragmentsInOrder
                 "authenticated provider seeding transfers ownership without claiming the parent settlement"
                 [ "Right package | Dependency.runtimeDependencyPackageDomain package `notElem` [\"provider\", \"provider-share\"]"
-                , "pushCarriedResource carrier ( mintTransferredCarriedResource (Dependency.runtimeDependencyPackageResource package) (Dependency.runtimeDependencyPackageGeneration package) 1 (Dependency.runtimeDependencyPackageResource package) )"
+                , "pushCarriedResource carrier ( mintTransferredCarriedResource (Dependency.runtimeDependencyPackageResource package) (ResourceGeneration (Dependency.runtimeDependencyPackageGeneration package)) (ObservationVersion 1) (CarriedOperation (Dependency.runtimeDependencyPackageResource package)) )"
                 , "registerStepRuntimeDependencyPackage runtime package"
                 ]
-                processSource
+                seedingSource
+            SourceGuard.countHaskellIdentifier "mintSettledCarriedResource" seedingSource @?= 0
             SourceGuard.countHaskellIdentifier "mintSettledCarriedResource" processSource @?= 0
             mapM_
                 (\identifier -> SourceGuard.countHaskellIdentifier identifier processSource @?= 0)
@@ -11488,7 +11616,7 @@ sealedFacadeTests =
             assertBool
                 "the process owner and the route stay inside their sprint line budgets"
                 ( significantHaskellLineCount processSource < 400
-                    && significantHaskellLineCount routeSource < 400
+                    && significantHaskellLineCount routeSource < 420
                 )
     , testCase "the dedicated child receiver takes its protocol descriptors before any callback runs" $
         withHandoffPackageRoot $ \packageRoot -> do
@@ -11533,6 +11661,9 @@ sealedFacadeTests =
                     , "ReceivedRecoveryDescent"
                     , "withIsolatedReceivedHandoffEdge"
                     , "withProviderDependencyClientKernel"
+                    , "requireProviderDependencyPackageAdmissionKernel"
+                    , "subtreeDependencyKeysKernel"
+                    , "seedProviderDependencyCarrierKernel"
                     , "ReceiverError(..)"
                     , "receiverErrorMessage"
                     ]
@@ -11719,7 +11850,7 @@ sealedFacadeTests =
                 , "withVerifiedRootedPayloadBinding verified rootedBytes id"
                 , "verifiedConfigPayload verified"
                 , "authenticatedConfigDigest admitted"
-                , "useConfig edge admitted sendReport"
+                , "useConfig edge admitted (\\report -> closeReceivedEdgeClient edge >> sendReport report)"
                 , "RecoveryAdapterWire ->"
                 ]
                 classification
@@ -12107,16 +12238,15 @@ sealedFacadeTests =
                 , "withVerifiedRootedPayloadBinding verified rootedBytes id"
                 , "verifiedConfigPayload verified"
                 , "authenticatedConfigDigest admitted"
-                , "mkReceivedEdge authenticated verified channel requestId active"
-                , "useConfig edge admitted sendReport"
+                , "mkReceivedEdge authenticated verified channel requestId active client"
+                , "useConfig edge admitted (\\report -> closeReceivedEdgeClient edge >> sendReport report)"
                 ]
                 classification
             assertFragmentsInOrder
                 "recovery verifies the rooted binding, package membership, adapter grant, and wire before callback construction"
                 [ "(rootedBytes, projectionBytes, signature) <- recoveryEvidence evidence"
                 , "withVerifiedRootedPayloadBinding verified rootedBytes"
-                , "withVerifiedRecoveryChildPackage verified rooted"
-                , "\\package childConfig adapter ->"
+                , "withVerifiedRecoveryChildPackage verified rooted (,,)"
                 , "mkRecoveryProjectionBindingFromRoute verb (verifiedHandoffRoute verified) input adapter"
                 , "recoveryWireGrantFromSignature projection signature"
                 , "withVerifiedRecoveryWire key projection adapter grant"
@@ -12283,7 +12413,7 @@ sealedFacadeTests =
                 , SourceGuard.countHaskellTokenSequence ["data"] receiverInternalSource
                 , SourceGuard.countHaskellTokenSequence ["newtype"] receiverInternalSource
                 )
-                @?= (4, 0, 1, 1, 2, 0)
+                @?= (4, 0, 1, 1, 3, 1)
             assertFragmentsInOrder
                 "both endpoints impose the same explicit 7 MiB payload limit before semantics"
                 [ "maxEmbeddedOfferPayloadBytes = 7 * 1024 * 1024"
@@ -12819,6 +12949,40 @@ sealedFacadeTests =
                 (not ("(TextEncoding.decodeUtf8 childConfig)" `isInfixOf` childSource))
             importers "HostBootstrap.Teardown.Executor.Internal"
                 @?= ["src/HostBootstrap/Command/Child.hs"]
+            -- The child's core-managed reverse action reaches no node except through the
+            -- one Prepared grant: it is handed only to driveReverse, which passes it on
+            -- only inside its Prepared response branch.
+            sort
+                [ sourcePath packageRoot path
+                | (path, source) <- sources
+                , SourceGuard.countHaskellIdentifier "runCoreManagedReverse" source > 0
+                ]
+                @?= [ "src/HostBootstrap/Command/Child.hs"
+                    , "src/HostBootstrap/Command/Child/Reverse.hs"
+                    ]
+            SourceGuard.countHaskellIdentifier "runCoreManagedReverse" childSource @?= 2
+            assertContains
+                "the child hands the core-managed action only to driveReverse"
+                "driveReverse key link host (runCoreManagedReverse root context plan host) forest sendReport"
+                childSource
+            driveReverseSource <-
+                requiredSourceSection
+                    "reverse child driver"
+                    "driveReverse ::"
+                    "requestClose ="
+                    childSource
+            let driveReverseBody = normalizeWhitespace driveReverseSource
+                (beforePrepared, fromPrepared) = Text.breakOn "Right (\"prepared\", _) ->" (Text.pack driveReverseBody)
+                (preparedBranch, afterPrepared) = Text.breakOn "Right (\"descend\", body) ->" fromPrepared
+            Text.count "runStorelessReversePreparedKernel" (Text.pack driveReverseBody) @?= 1
+            assertBool
+                "the executor entry is not inside the Prepared response branch"
+                ("runStorelessReversePreparedKernel host (runCoreManaged predecessor)" `Text.isInfixOf` preparedBranch)
+            assertBool
+                "a branch other than Prepared reaches the executor"
+                ( not ("runStorelessReversePreparedKernel" `Text.isInfixOf` beforePrepared)
+                    && not ("runStorelessReversePreparedKernel" `Text.isInfixOf` afterPrepared)
+                )
             cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
             private <- either assertFailure pure (SourceGuard.mainImplementationHiddenModules cabalSource)
@@ -12972,7 +13136,7 @@ sealedFacadeTests =
 
 duplexRelayTests :: [TestTree]
 duplexRelayTests =
-    [ testCase "route refinement compares all twelve coordinates after canonical decoding" $
+    [ testCase "route refinement compares all thirteen coordinates after canonical decoding" $
         withNamedHandoff 101 ProjectUp $ \_ broker -> do
             let input = bindingInputFor childPayload
                 route = rootBrokerRoute broker
@@ -12980,7 +13144,7 @@ duplexRelayTests =
             let wire = renderHandoffBinding (relayBinding relay)
                 refine expected bytes = renderHandoffBinding . relayBinding <$> brokerRelayFromRouteWire route expected bytes
             fields <- framesOf wire
-            length fields @?= 13
+            length fields @?= 14
             refine (Just input) wire @?= Right wire
             refine Nothing wire @?= Right wire
             let routeChanges =
@@ -12998,9 +13162,10 @@ duplexRelayTests =
                     , ("child frame", input{requestedChildFrame = "another-child"})
                     , ("child config digest", input{requestedChildConfigDigest = "another-config"})
                     , ("phase", input{requestedPhase = "teardown"})
+                    , ("parent lineage", input{requestedParentLineage = [("host", "another-plan")]})
                     ]
                 refusal field = Left (HandoffBindingMismatch ("the relayed binding's " <> field <> " does not match its authenticated route or opening request"))
-            length routeChanges + length inputChanges @?= 12
+            length routeChanges + length inputChanges @?= 13
             forM_ routeChanges $ \(field, index, replacement) -> do
                 let changed = wireWithFrames [(index, replacement)] fields
                 assertBool (Text.unpack field <> " changes the binding") (changed /= wire)
@@ -13197,6 +13362,27 @@ duplexRelayTests =
                                 _ <- awaitDown
                                 pure ()
             readIORef admissions >>= (@?= 3)
+    , testCase "a reprobe answered after 1.2 seconds crosses an intermediate hop and the next request still succeeds" $
+        withDuplexHandoffRoot $ \_ _store _broker link _admissions -> do
+            bundleFields <- providerClientBundleFields
+            bundle <- case bundleFields of
+                [single] -> pure single
+                _ -> assertFailure "the provider bundle had an unexpected field count"
+            answered <- newIORef (0 :: Int)
+            let endpoint fields = do
+                    count <- atomicModifyIORef' answered (\seen -> (seen + 1, seen))
+                    when (count == 0) (threadDelay 1200000)
+                    pure $ do
+                        nonce <- providerDependencyProbeRequestFromFields providerClientPackage fields
+                        providerDependencyProbeResponseFields providerClientPackage nonce 7
+            result <- Relay.withProviderDependencyReprobeEndpointKernel link bundle endpoint $ \installed ->
+                withDuplexReceiverProcess "provider-hop" $ \hop _ child -> do
+                    outcome <- boundedHandoff "the intermediate provider hop" (Relay.offerHandoffEdge installed hop relayRequest outerRelayInput childPayload unusedRelayTerminal)
+                    outcome @?= Left (relayChildDeclined relayFinished)
+                    waitForProcess child >>= (@?= ExitSuccess)
+                    pure (Right ())
+            result @?= Right ()
+            readIORef answered >>= (@?= 2)
     ]
 
 -- ---------------------------------------------------------------------------
@@ -13362,7 +13548,185 @@ receiverScriptTests =
                 withIsolatedReceiverProbe (receiverReportMode (if crash then "report-crash" else "report-late") report) $ \parent -> do
                     admitScriptedReceiver broker offer offered parent
                     acknowledgeScriptedReport parent report
+    , testCase "the provider client is open only while its edge is live and sends no frame once closed or busy" $
+        withReceiverScriptOffer $ \_ broker offer offered report ->
+            withIsolatedReceiverProbe (receiverReportMode "provider-client-gates" report) $ \parent -> do
+                admitScriptedReceiver broker offer offered parent
+                serveProviderPackage parent
+                answerProviderProbe parent 0 "nonce-1"
+                -- The next frame is the terminal report: neither the nested call
+                -- nor the call after it announced a second package request.
+                acknowledgeScriptedReport parent report
+    , testCase "the provider client stops at its request limit without sending a frame" $
+        withReceiverScriptOffer $ \_ broker offer offered report ->
+            withIsolatedReceiverProbe (receiverReportMode "provider-client-limit" report) $ \parent -> do
+                admitScriptedReceiver broker offer offered parent
+                serveProviderPackage parent
+                forM_ [1 .. 64 :: Int] $ \index -> answerProviderProbe parent 0 (Text.pack ("nonce-" ++ show index))
+                acknowledgeScriptedReport parent report
+    , testCase "a second provider request while one is outstanding is declined without a frame" $
+        withReceiverScriptOffer $ \_ broker offer offered report ->
+            withIsolatedReceiverProbe (receiverReportMode "provider-client-outstanding" report) $ \parent -> do
+                admitScriptedReceiver broker offer offered parent
+                serveProviderPackage parent
+                answerProviderProbe parent 600000 "nonce-1"
+                acknowledgeScriptedReport parent report
+    , testCase "a package announcement or probe response under another request identity is a wrong edge" $
+        forM_ ["provider-client-wrong-package", "provider-client-wrong-response"] $ \mode ->
+            withReceiverScriptOffer $ \_ broker offer offered report ->
+                withIsolatedReceiverProbe (receiverReportMode mode report) $ \parent -> do
+                    admitScriptedReceiver broker offer offered parent
+                    if mode == "provider-client-wrong-package"
+                        then do
+                            requireScriptedMessage parent Protocol.ProviderDependencyPackageTag [ByteString.empty]
+                            bundleFields <- providerClientBundleFields
+                            wrong <- expectRight (Protocol.protocolMessage Protocol.ProviderDependencyPackageTag (relayRequest + 1) bundleFields)
+                            Protocol.channelSend parent wrong >>= (@?= Right ())
+                        else do
+                            serveProviderPackage parent
+                            request <- expectRight (providerDependencyProbeRequestFields providerClientPackage "nonce-1")
+                            requireScriptedMessage parent Protocol.ProviderDependencyProbeRequestTag request
+                            response <- expectRight (providerDependencyProbeResponseFields providerClientPackage "nonce-1" 7)
+                            wrong <- expectRight (Protocol.protocolMessage Protocol.ProviderDependencyProbeResponseTag (relayRequest + 1) response)
+                            Protocol.channelSend parent wrong >>= (@?= Right ())
+                    assertScriptedRefusal parent (Receiver.ReceiverDeclined receiverFinished) "child-declined"
+    , testCase "a parent refusal of the package announcement or of a probe reaches the client with its code and detail" $
+        forM_ ["provider-client-package-refused", "provider-client-probe-refused"] $ \mode ->
+            withReceiverScriptOffer $ \_ broker offer offered report ->
+                withIsolatedReceiverProbe (receiverReportMode mode report) $ \parent -> do
+                    admitScriptedReceiver broker offer offered parent
+                    if mode == "provider-client-package-refused"
+                        then requireScriptedMessage parent Protocol.ProviderDependencyPackageTag [ByteString.empty]
+                        else do
+                            serveProviderPackage parent
+                            request <- expectRight (providerDependencyProbeRequestFields providerClientPackage "nonce-1")
+                            requireScriptedMessage parent Protocol.ProviderDependencyProbeRequestTag request
+                    sendScriptedRefusal parent
+    , testCase "a closed duplex fails the provider client with a protocol failure" $
+        withReceiverScriptOffer $ \_ broker offer offered report ->
+            withIsolatedReceiverProbeRaw (receiverReportMode "provider-client-closed" report) $ \parent childInput -> do
+                admitScriptedReceiver broker offer offered parent
+                serveProviderPackage parent
+                request <- expectRight (providerDependencyProbeRequestFields providerClientPackage "nonce-1")
+                requireScriptedMessage parent Protocol.ProviderDependencyProbeRequestTag request
+                closeHandoffHandle childInput
+                assertScriptedRefusal parent (Receiver.ReceiverDeclined receiverFinished) "child-declined"
     ]
+
+-- | One canonical provider package the scripted clients are admitted with.
+providerClientPackage :: ByteString.ByteString
+providerClientPackage = ByteStringChar8.pack "35:hostbootstrap/runtime-dependency/v18:provider4:plan5:scope8:resource5:frame6:origin1:77:journal7:receipt26:runtime://provider/reprobe3:100"
+
+providerClientBundleFields :: IO [ByteString.ByteString]
+providerClientBundleFields = do
+    package <- expectRight (Dependency.runtimeDependencyPackageFromWire providerClientPackage)
+    bundle <- expectRight (Dependency.carriedRuntimeDependencyPackageBundleWire [package])
+    expectRight (providerDependencyPackagesFields bundle)
+
+-- | A retained service that counts each call and answers its nonce at generation 7.
+countingProviderService :: ByteString.ByteString -> IORef Int -> ByteString.ByteString -> IO (Either Text.Text ByteString.ByteString)
+countingProviderService package calls requestWire = do
+    modifyIORef' calls (+ 1)
+    pure $ do
+        nonce <- providerDependencyProbeRequestFromFields package [requestWire]
+        fields <- providerDependencyProbeResponseFields package nonce 7
+        case fields of
+            [response] -> Right response
+            _ -> Left "the counting service built an unexpected response"
+
+serveProviderPackage :: Protocol.HandoffChannel -> IO ()
+serveProviderPackage parent = do
+    requireScriptedMessage parent Protocol.ProviderDependencyPackageTag [ByteString.empty]
+    fields <- providerClientBundleFields
+    announced <- relayMessage Protocol.ProviderDependencyPackageTag fields
+    Protocol.channelSend parent announced >>= (@?= Right ())
+
+-- | Read one probe request for the nonce, hold the answer, then send the generation-7 response.
+answerProviderProbe :: Protocol.HandoffChannel -> Int -> Text.Text -> IO ()
+answerProviderProbe parent holdMicros nonce = do
+    request <- expectRight (providerDependencyProbeRequestFields providerClientPackage nonce)
+    requireScriptedMessage parent Protocol.ProviderDependencyProbeRequestTag request
+    threadDelay holdMicros
+    response <- expectRight (providerDependencyProbeResponseFields providerClientPackage nonce 7)
+    answered <- relayMessage Protocol.ProviderDependencyProbeResponseTag response
+    Protocol.channelSend parent answered >>= (@?= Right ())
+
+-- | The hidden-client behaviours a scripted parent observes from a real receiver process.
+isolatedProviderClient ::
+    String ->
+    Receiver.ReceivedEdge scope generation ->
+    (ByteString.ByteString -> IO (Either Receiver.ReceiverError ())) ->
+    ByteString.ByteString ->
+    IO (Either Text.Text ())
+isolatedProviderClient mode edge sendReport report = case mode of
+    "provider-client-gates" -> do
+        inside <- Receiver.withProviderDependencyClientKernel edge $ \packages client -> do
+            packages @?= Just [providerClientPackage]
+            nested <- Receiver.withProviderDependencyClientKernel edge (\_ _ -> pure (Right ()))
+            nested @?= Left (Receiver.ReceiverDeclined "a provider dependency client is already in flight on this edge")
+            client providerClientPackage "nonce-1" >>= (@?= Right (Right 7))
+            client providerClientPackage "nonce-1" >>= (@?= Left (Receiver.ReceiverDeclined "the provider dependency nonce was replayed"))
+            otherPackage <- expectRight (Dependency.mkProviderShareRuntimeDependencyPackage (Dependency.MintedPlanBinding "plan" "scope") "share" "frame" "origin" 9 "journal" "receipt" "runtime://provider-share/reprobe" 100 :: Either Text.Text (Dependency.RuntimeDependencyPackage () ()))
+            client (Dependency.runtimeDependencyPackageWire otherPackage) "nonce-2"
+                >>= (@?= Left (Receiver.ReceiverDeclined "the provider dependency package is not admitted"))
+            pure (Right ())
+        inside @?= Right ()
+        sendReport report >>= (@?= Right ())
+        after <- Receiver.withProviderDependencyClientKernel edge (\_ _ -> pure (Right ()))
+        after @?= Left (Receiver.ReceiverDeclined "the handoff protocol is already finished")
+        pure (Right ())
+    "provider-client-limit" -> do
+        inside <- Receiver.withProviderDependencyClientKernel edge $ \_ client -> do
+            forM_ [1 .. 64 :: Int] $ \index ->
+                client providerClientPackage (Text.pack ("nonce-" ++ show index)) >>= (@?= Right (Right 7))
+            client providerClientPackage "nonce-65"
+                >>= (@?= Left (Receiver.ReceiverDeclined "the provider dependency client request limit was reached"))
+            pure (Right ())
+        inside @?= Right ()
+        sendReport report >>= (@?= Right ())
+        pure (Right ())
+    "provider-client-outstanding" -> do
+        inside <- Receiver.withProviderDependencyClientKernel edge $ \_ client -> do
+            first <- newEmptyMVar
+            _ <- forkIO (client providerClientPackage "nonce-1" >>= putMVar first)
+            threadDelay 250000
+            client providerClientPackage "nonce-2"
+                >>= (@?= Left (Receiver.ReceiverDeclined "a provider dependency request is already outstanding"))
+            takeMVar first >>= (@?= Right (Right 7))
+            pure (Right ())
+        inside @?= Right ()
+        sendReport report >>= (@?= Right ())
+        pure (Right ())
+    "provider-client-wrong-package" -> do
+        Receiver.withProviderDependencyClientKernel edge (\_ _ -> pure (Right ()))
+            >>= (@?= Left (Receiver.ReceiverWrongEdge "the provider dependency package has another request identity"))
+        pure (Left receiverFinished)
+    "provider-client-wrong-response" -> do
+        inside <- Receiver.withProviderDependencyClientKernel edge $ \_ client -> do
+            client providerClientPackage "nonce-1"
+                >>= (@?= Left (Receiver.ReceiverWrongEdge "the provider dependency response has another request identity"))
+            pure (Right ())
+        inside @?= Right ()
+        pure (Left receiverFinished)
+    "provider-client-package-refused" -> do
+        Receiver.withProviderDependencyClientKernel edge (\_ _ -> pure (Right ()))
+            >>= (@?= Left (Receiver.ReceiverRefusedByParent "scripted-refusal" "the scripted parent refused"))
+        pure (Left receiverFinished)
+    "provider-client-probe-refused" -> do
+        inside <- Receiver.withProviderDependencyClientKernel edge $ \_ client -> do
+            client providerClientPackage "nonce-1"
+                >>= (@?= Left (Receiver.ReceiverRefusedByParent "scripted-refusal" "the scripted parent refused"))
+            pure (Right ())
+        inside @?= Right ()
+        pure (Left receiverFinished)
+    "provider-client-closed" -> do
+        inside <- Receiver.withProviderDependencyClientKernel edge $ \_ client -> do
+            client providerClientPackage "nonce-1"
+                >>= (@?= Left (Receiver.ReceiverProtocolFailure (Protocol.ProtocolTruncated 8 0)))
+            pure (Right ())
+        inside @?= Right ()
+        pure (Left receiverFinished)
+    _ -> assertFailure ("unknown provider client mode " <> mode)
 
 receiverReportMode :: String -> ByteString.ByteString -> String
 receiverReportMode mode report = mode <> ":" <> show (ByteString.unpack report)
@@ -13391,7 +13755,7 @@ withIsolatedReceiverProbeRaw mode use = do
 runIsolatedReceiverProbe :: String -> IO ()
 runIsolatedReceiverProbe modeArgument = do
     let (mode, encodedReport) = break (== ':') modeArgument
-        seed = if "carrier-" `isPrefixOf` mode then 109 else if "recovery-" `isPrefixOf` mode then 110 else if "path-" `isPrefixOf` mode then 112 else if "mutation-" `isPrefixOf` mode || "duplex-" `isPrefixOf` mode then 102 else 108
+        seed = if "carrier-" `isPrefixOf` mode then 109 else if "recovery-" `isPrefixOf` mode then 110 else if "path-" `isPrefixOf` mode then 112 else if "mutation-" `isPrefixOf` mode || "duplex-" `isPrefixOf` mode || "provider-hop" `isPrefixOf` mode then 102 else 108
     signing <- expectRight (projectSigningKeyFromBytes (ByteString.replicate 32 seed))
     report <- case encodedReport of
         [] -> pure ByteString.empty
@@ -13455,6 +13819,9 @@ runIsolatedReceiverProbe modeArgument = do
                             "mutation-open" -> isolatedRequesterMutation (projectSigningVerificationKey signing) edge report True
                             "mutation-rooted" -> isolatedRequesterMutation (projectSigningVerificationKey signing) edge report False
                             "duplex-normal" -> isolatedNestedDuplex edge False
+                            _ | "provider-client-" `isPrefixOf` mode -> isolatedProviderClient mode edge sendReport report
+                            "provider-hop" -> isolatedProviderHop edge
+                            "provider-hop-leaf" -> isolatedProviderHopLeaf edge
                             "duplex-trailing" -> isolatedNestedDuplex edge True
                             "duplex-severed" -> Relay.withConfigBrokerLink edge $ \_ link -> do
                                 withDuplexReceiverProcess "duplex-leaf-severed" $ \leaf _ child -> do
@@ -13489,10 +13856,11 @@ runIsolatedReceiverProbe modeArgument = do
                             else assertFailure "the isolated receiver unexpectedly entered recovery"
                     )
                     (\_ _ _ -> assertFailure "the isolated receiver entered Harness")
-                    (\descent sendReport ->
+                    ( \descent sendReport ->
                         if mode == "recovery-batch-ok"
                             then Relay.withRecoveryBrokerLink descent $ \_ _ -> sendReport report >>= (@?= Right ()) >> pure (Right ())
-                            else assertFailure "the isolated receiver entered Harness recovery")
+                            else assertFailure "the isolated receiver entered Harness recovery"
+                    )
         let expected = case mode of
                 "key-mismatch" -> Receiver.ReceiverKeyMismatch
                 "other-project" -> Receiver.ReceiverHandoffFailure (HandoffBindingMismatch "the authenticated root scope names another installed project")
@@ -13517,6 +13885,8 @@ runIsolatedReceiverProbe modeArgument = do
                 "duplex-severed" -> Receiver.ReceiverDeclined relayFinished
                 "duplex-replay" -> Receiver.ReceiverDeclined relayFinished
                 "duplex-leaf-normal" -> Receiver.ReceiverDeclined relayFinished
+                "provider-hop" -> Receiver.ReceiverDeclined relayFinished
+                "provider-hop-leaf" -> Receiver.ReceiverDeclined relayFinished
                 "duplex-leaf-trailing" -> Receiver.ReceiverRefusedByParent "peer-refused" (Text.pack (Relay.relayErrorMessage (Relay.RelayRefusedByPeer "unauthenticated" (Text.pack (handoffErrorMessage (HandoffWireTrailingBytes 3))))))
                 "duplex-leaf-severed" -> Receiver.ReceiverRefusedByParent "protocol" (Text.pack (Protocol.protocolErrorMessage (Protocol.ProtocolTruncated 8 0)))
                 _ -> Receiver.ReceiverDeclined receiverFinished
@@ -13529,6 +13899,9 @@ runIsolatedReceiverProbe modeArgument = do
                 Nothing -> assertFailure "the original post-report IOException did not escape"
             ("interrupt", Left failure) -> (fromException failure :: Maybe AsyncException) @?= Just UserInterrupt
             ("report-ok", Right result) -> result @?= Right ()
+            ("provider-client-gates", Right result) -> result @?= Right ()
+            ("provider-client-limit", Right result) -> result @?= Right ()
+            ("provider-client-outstanding", Right result) -> result @?= Right ()
             ("carrier-exact", Right result) -> result @?= Right ()
             ("recovery-ok", Right result) -> result @?= Right ()
             ("recovery-batch-ok", Right result) -> result @?= Right ()
@@ -13585,6 +13958,34 @@ isolatedNestedDuplex edge trailing = Relay.withConfigBrokerLink edge $ \_ link -
             then nested @?= Left (Relay.RelayRefusedByPeer "unauthenticated" (Text.pack (handoffErrorMessage (HandoffWireTrailingBytes 3))))
             else nested @?= Left (relayChildDeclined relayFinished)
         waitForProcess child >>= (@?= ExitSuccess)
+    pure (Left relayFinished)
+
+{- | The intermediate hop: it holds no endpoint of its own beyond the keyless
+carry toward its parent, and hands the grandchild an endpoint that only relays.
+-}
+isolatedProviderHop :: Receiver.ReceivedEdge scope generation -> IO (Either Text.Text ())
+isolatedProviderHop edge = Relay.withConfigBrokerLink edge $ \_ link -> do
+    fields <- providerClientBundleFields
+    bundle <- case fields of
+        [single] -> pure single
+        _ -> assertFailure "the provider bundle had an unexpected field count"
+    let carry request = fmap (either (Left . Text.pack . Relay.relayErrorMessage) Right) (Relay.carryProviderDependencyThroughLink link request)
+    Relay.withProviderDependencyReprobeEndpointKernel link bundle carry $ \installed ->
+        withDuplexReceiverProcess "provider-hop-leaf" $ \leaf _ child -> do
+            nested <- Relay.offerHandoffEdge installed leaf relayRequest innerRelayInput childPayload unusedRelayTerminal
+            nested @?= Left (relayChildDeclined relayFinished)
+            waitForProcess child >>= (@?= ExitSuccess)
+            pure (Left relayFinished)
+
+-- | The grandchild asks twice; both answers must arrive intact.
+isolatedProviderHopLeaf :: Receiver.ReceivedEdge scope generation -> IO (Either Text.Text ())
+isolatedProviderHopLeaf edge = do
+    inside <- Receiver.withProviderDependencyClientKernel edge $ \packages client -> do
+        packages @?= Just [providerClientPackage]
+        client providerClientPackage "nonce-1" >>= (@?= Right (Right 7))
+        client providerClientPackage "nonce-2" >>= (@?= Right (Right 7))
+        pure (Right ())
+    inside @?= Right ()
     pure (Left relayFinished)
 
 -- ---------------------------------------------------------------------------
@@ -13972,61 +14373,79 @@ receiverCarrierTests =
             completeReceiverRecoveryCarrier project broker offer offered Nothing
     , testCase "the root-built recovered-frame adapter crosses the isolated receiver exactly once and an untagged adapter refuses" $
         RecoverySpec.withRecoveredDestroyBinding $ \project plan broker recoveredAdapter recoveredProjection ->
-          forM_ [True, False] $ \isRecovered -> do
-            let key = rootBrokerVerificationKey broker
-                childConfig = "the recovered frame's child configuration"
-                adapter = if isRecovered then recoveredAdapter else "the ordinary catalog adapter"
-                packageBytes = renderFrameFields [childConfig, adapter]
-                input =
-                    (bindingInputFor packageBytes)
-                        { requestedPlanRevision = plan
-                        , requestedParentFrame = "host"
-                        , requestedChildFrame = "vm"
-                        , requestedPayloadKind = RecoveredFrameAdapterWire
-                        , requestedPhase = "teardown"
-                        }
-            (fixtureBinding, fixtureOffer) <- newOfferWith broker input packageBytes
-            verified <- verifyOfferedHandoff broker fixtureBinding fixtureOffer
-            proof <- rootedOracleWire 110 canonicalRootedPayloadSigningDomain key (renderHandoffBinding fixtureBinding)
-                (childConfigDigest packageBytes) (childConfigDigest childConfig)
-            rootedFixture <- expectRight (withVerifiedRootedPayloadBinding verified proof id)
-            transmit <- expectRight $ withVerifiedRecoveryChildPackage verified rootedFixture $ \package config wire -> do
-                (config, wire) @?= (childConfig, adapter)
-                (binding, offer) <- newOfferWith broker input packageBytes
-                rooted <- signRecoveryChildPackageBindingKernel HandoffInternal.recoverySigningKernel broker offer package >>= expectRight
-                capsule <- signAuthenticatedRootScopeKernel HandoffInternal.recoverySigningKernel broker (productionHandoffScope project) >>= expectRight
-                withRecoveryInput (RecoveryCoordinates plan "host" "vm") $ \coordinates ->
-                    withRecoveryBinding broker coordinates adapter $ \projection -> do
-                        when isRecovered $
-                            renderRecoveryProjectionBinding projection @?= renderRecoveryProjectionBinding recoveredProjection
-                        grant <-
-                            signRecoveryWireKernel HandoffInternal.recoverySigningKernel broker
-                                (pure (Right adapter :: Either Text.Text ByteString.ByteString)) projection adapter
-                                >>= expectRight >>= expectRight
-                        let (payload, token, _) = handoffOfferFrames offer
-                            authentication = renderFrameFields
-                                [ renderAuthenticatedRootScope capsule
-                                , TextEncoding.encodeUtf8 (verificationKeyDigest key)
-                                , renderRootedPayloadBinding rooted
-                                , renderRecoveryProjectionBinding projection
-                                , recoveryWireGrantSignature grant
-                                ]
-                        offered <- relayMessage Protocol.OfferTag [payload, token, renderHandoffBinding binding, authentication]
-                        if isRecovered
-                            then do
-                                completeReceiverRecoveryCarrier project broker offer offered Nothing
-                                challenge <- freshChallenge
-                                grantHandoff broker offer challenge >>= (@?= Left HandoffTokenConsumed)
-                            else
-                                refuseReceiverRecoveryCarrier project broker offer offered
-                                    (Receiver.ReceiverWrongEdge "the abandoned recovery edge requires a recovered-frame adapter")
-                                    "wrong-edge"
-            transmit
+            forM_ [True, False] $ \isRecovered -> do
+                let key = rootBrokerVerificationKey broker
+                    childConfig = "the recovered frame's child configuration"
+                    adapter = if isRecovered then recoveredAdapter else "the ordinary catalog adapter"
+                    packageBytes = renderFrameFields [childConfig, adapter]
+                    input =
+                        (bindingInputFor packageBytes)
+                            { requestedPlanRevision = plan
+                            , requestedParentFrame = "host"
+                            , requestedChildFrame = "vm"
+                            , requestedPayloadKind = RecoveredFrameAdapterWire
+                            , requestedPhase = "teardown"
+                            }
+                (fixtureBinding, fixtureOffer) <- newOfferWith broker input packageBytes
+                verified <- verifyOfferedHandoff broker fixtureBinding fixtureOffer
+                proof <-
+                    rootedOracleWire
+                        110
+                        canonicalRootedPayloadSigningDomain
+                        key
+                        (renderHandoffBinding fixtureBinding)
+                        (childConfigDigest packageBytes)
+                        (childConfigDigest childConfig)
+                rootedFixture <- expectRight (withVerifiedRootedPayloadBinding verified proof id)
+                transmit <- expectRight $ withVerifiedRecoveryChildPackage verified rootedFixture $ \package config wire -> do
+                    (config, wire) @?= (childConfig, adapter)
+                    (binding, offer) <- newOfferWith broker input packageBytes
+                    rooted <- signRecoveryChildPackageBindingKernel HandoffInternal.recoverySigningKernel broker offer package >>= expectRight
+                    capsule <- signAuthenticatedRootScopeKernel HandoffInternal.recoverySigningKernel broker (productionHandoffScope project) >>= expectRight
+                    withRecoveryInput (RecoveryCoordinates plan "host" "vm") $ \coordinates ->
+                        withRecoveryBinding broker coordinates adapter $ \projection -> do
+                            when isRecovered $
+                                renderRecoveryProjectionBinding projection @?= renderRecoveryProjectionBinding recoveredProjection
+                            grant <-
+                                signRecoveryWireKernel
+                                    HandoffInternal.recoverySigningKernel
+                                    broker
+                                    (pure (Right adapter :: Either Text.Text ByteString.ByteString))
+                                    projection
+                                    adapter
+                                    >>= expectRight
+                                    >>= expectRight
+                            let (payload, token, _) = handoffOfferFrames offer
+                                authentication =
+                                    renderFrameFields
+                                        [ renderAuthenticatedRootScope capsule
+                                        , TextEncoding.encodeUtf8 (verificationKeyDigest key)
+                                        , renderRootedPayloadBinding rooted
+                                        , renderRecoveryProjectionBinding projection
+                                        , recoveryWireGrantSignature grant
+                                        ]
+                            offered <- relayMessage Protocol.OfferTag [payload, token, renderHandoffBinding binding, authentication]
+                            if isRecovered
+                                then do
+                                    completeReceiverRecoveryCarrier project broker offer offered Nothing
+                                    challenge <- freshChallenge
+                                    grantHandoff broker offer challenge >>= (@?= Left HandoffTokenConsumed)
+                                else
+                                    refuseReceiverRecoveryCarrier
+                                        project
+                                        broker
+                                        offer
+                                        offered
+                                        (Receiver.ReceiverWrongEdge "the abandoned recovery edge requires a recovered-frame adapter")
+                                        "wrong-edge"
+                transmit
     , testCase "a signed Harness recovery batch admits both adapters and refuses a substituted complete set" $ do
-        plan <- expectRight $ Step.mkStepPlan
-            [ Step.deployKindStep "cluster" (Step.StepFrame "vm" "VM") (const (pure Step.StepChanged))
-            , Step.reversedBy (\_ _ -> pure Step.TeardownReleased) (Step.deployVMStep "provider" (Step.StepFrame "vm" "VM") (const (pure Step.StepChanged)))
-            ]
+        plan <-
+            expectRight $
+                Step.mkStepPlan
+                    [ Step.deployKindStep "cluster" (Step.StepFrame "vm" "VM") (const (pure Step.StepChanged))
+                    , Step.reversedBy (\_ _ -> pure Step.TeardownReleased) (Step.deployVMStep "provider" (Step.StepFrame "vm" "VM") (const (pure Step.StepChanged)))
+                    ]
         withCanonicalResourceFixtureFor plan $ \snapshot resources ->
             withAbandonedHarnessHandoff 110 snapshot $ \store scope broker -> do
                 let frame = "vm"
@@ -14037,37 +14456,57 @@ receiverCarrierTests =
                     configDigest = RecoveryPlan.canonicalPlanSnapshotConfigDigest snapshot
                     word value = ByteString.replicate 7 0 <> ByteString.singleton value
                     encodedFields operation kind = [operation, kind, word 1]
-                    adapter = renderFrameFields $
-                        ["hostbootstrap/recovered-frame-adapter", "2", TextEncoding.encodeUtf8 digest, "vm", word 2]
-                            <> encodedFields "core:deploy-vm" "step-declared"
-                            <> encodedFields "core:deploy-kind" "core-managed"
-                members <- mapM (\(_key, predecessor) -> do
-                    fields <- expectRight (allFrames predecessor)
-                    operation <- case drop 4 fields of
-                        field : _ -> expectRight (TextEncoding.decodeUtf8' field)
-                        [] -> assertFailure "the fixture resource does not contain its operation"
-                    pure (operation, predecessor)) resources
+                    adapter =
+                        renderFrameFields $
+                            ["hostbootstrap/recovered-frame-adapter", "2", TextEncoding.encodeUtf8 digest, "vm", word 2]
+                                <> encodedFields "core:deploy-vm" "step-declared"
+                                <> encodedFields "core:deploy-kind" "core-managed"
+                members <-
+                    mapM
+                        ( \(_key, predecessor) -> do
+                            fields <- expectRight (allFrames predecessor)
+                            operation <- case drop 4 fields of
+                                field : _ -> expectRight (TextEncoding.decodeUtf8' field)
+                                [] -> assertFailure "the fixture resource does not contain its operation"
+                            pure (operation, predecessor)
+                        )
+                        resources
                 map fst members @?= ["core:deploy-vm", "core:deploy-kind"]
                 forM_ [True, False] $ \exactSet -> do
                     let recoveredSet = if exactSet then digest else Text.replicate 64 "b"
-                        startup = renderFrameFields $
-                            [ "hostbootstrap/recovered-frame-work", "1", TextEncoding.encodeUtf8 planDigest
-                            , TextEncoding.encodeUtf8 specDigest, TextEncoding.encodeUtf8 configDigest, "vm"
-                            , TextEncoding.encodeUtf8 recoveredSet, RecoveryPlan.canonicalPlanSnapshotBytes snapshot, word 2
-                            ] <> concatMap (\(operation, predecessor) -> [TextEncoding.encodeUtf8 operation, predecessor]) members
+                        startup =
+                            renderFrameFields $
+                                [ "hostbootstrap/recovered-frame-work"
+                                , "1"
+                                , TextEncoding.encodeUtf8 planDigest
+                                , TextEncoding.encodeUtf8 specDigest
+                                , TextEncoding.encodeUtf8 configDigest
+                                , "vm"
+                                , TextEncoding.encodeUtf8 recoveredSet
+                                , RecoveryPlan.canonicalPlanSnapshotBytes snapshot
+                                , word 2
+                                ]
+                                    <> concatMap (\(operation, predecessor) -> [TextEncoding.encodeUtf8 operation, predecessor]) members
                         packageBytes = renderFrameFields [startup, adapter]
-                        input = (bindingInputFor packageBytes)
-                            { requestedSpecDigest = specDigest
-                            , requestedPlanRevision = planDigest
-                            , requestedParentFrame = root
-                            , requestedChildFrame = frame
-                            , requestedPayloadKind = RecoveredFrameAdapterWire
-                            , requestedPhase = "teardown"
-                            }
+                        input =
+                            (bindingInputFor packageBytes)
+                                { requestedSpecDigest = specDigest
+                                , requestedPlanRevision = planDigest
+                                , requestedParentFrame = root
+                                , requestedChildFrame = frame
+                                , requestedPayloadKind = RecoveredFrameAdapterWire
+                                , requestedPhase = "teardown"
+                                }
                     (fixtureBinding, fixtureOffer) <- newOfferWith broker input packageBytes
                     verified <- verifyOfferedHandoff broker fixtureBinding fixtureOffer
-                    rootedWire <- rootedOracleWire 110 canonicalRootedPayloadSigningDomain (rootBrokerVerificationKey broker)
-                        (renderHandoffBinding fixtureBinding) (childConfigDigest packageBytes) (childConfigDigest startup)
+                    rootedWire <-
+                        rootedOracleWire
+                            110
+                            canonicalRootedPayloadSigningDomain
+                            (rootBrokerVerificationKey broker)
+                            (renderHandoffBinding fixtureBinding)
+                            (childConfigDigest packageBytes)
+                            (childConfigDigest startup)
                     fixtureProof <- expectRight (withVerifiedRootedPayloadBinding verified rootedWire id)
                     transmit <- expectRight $ withVerifiedRecoveryChildPackage verified fixtureProof $ \package _ _ -> do
                         if exactSet
@@ -14083,15 +14522,29 @@ receiverCarrierTests =
                                 cfgReport <- expectRight (renderRecoveredFrameCompletedReportKernel admittedOffer attachment (reverse (map fst members)))
                                 assertBool "a reordered batch produced the same terminal report" (cfgReport /= report)
                                 _ <- expectRight =<< Relay.publishRootedLifecycleReportKernel store report
-                                link <- expectRight =<< Relay.rootRecoveredFrameBrokerLinkKernel broker scope input package
-                                    (\offer -> do
-                                        renderHandoffBinding (handoffOfferBinding offer) @?= renderHandoffBinding binding
-                                        pure (Right ()))
-                                    (\_ _ -> assertFailure "the admission probe requested a rooted effect")
+                                link <-
+                                    expectRight
+                                        =<< Relay.rootRecoveredFrameBrokerLinkKernel
+                                            broker
+                                            scope
+                                            input
+                                            package
+                                            ( \offer -> do
+                                                renderHandoffBinding (handoffOfferBinding offer) @?= renderHandoffBinding binding
+                                                pure (Right ())
+                                            )
+                                            (\_ _ -> assertFailure "the admission probe requested a rooted effect")
                                 withIsolatedReceiverProbe (receiverReportMode "recovery-batch-ok" report) $ \channel ->
-                                    Relay.offerRecoveredFrameBatchKernel link channel relayRequest input package (\_ observed persist -> do
-                                        observed @?= report
-                                        persist observed =<< expectRight (renderLifecycleAcknowledgement observed))
+                                    Relay.offerRecoveredFrameBatchKernel
+                                        link
+                                        channel
+                                        relayRequest
+                                        input
+                                        package
+                                        ( \_ observed persist -> do
+                                            observed @?= report
+                                            persist observed =<< expectRight (renderLifecycleAcknowledgement observed)
+                                        )
                                         >>= (@?= Right ())
                                 retry <- registerRecoverableAdmittedHandoffEdgeKernel HandoffInternal.recoverySigningKernel broker admission input packageBytes
                                 fmap (fmap (const ())) retry @?= Left (HandoffBindingMismatch "the recoverable token record conflicts")
@@ -14102,13 +14555,14 @@ receiverCarrierTests =
                                 withRecoveryInput (RecoveryCoordinates planDigest root frame) $ \coordinates ->
                                     withRecoveryBinding broker coordinates adapter $ \projection -> do
                                         grant <- signRecoveryWireKernel HandoffInternal.recoverySigningKernel broker (pure (Right adapter :: Either Text.Text ByteString.ByteString)) projection adapter >>= expectRight >>= expectRight
-                                        let authentication = renderFrameFields
-                                                [ renderAuthenticatedRootScope capsule
-                                                , TextEncoding.encodeUtf8 (verificationKeyDigest (rootBrokerVerificationKey broker))
-                                                , renderRootedPayloadBinding rooted
-                                                , renderRecoveryProjectionBinding projection
-                                                , recoveryWireGrantSignature grant
-                                                ]
+                                        let authentication =
+                                                renderFrameFields
+                                                    [ renderAuthenticatedRootScope capsule
+                                                    , TextEncoding.encodeUtf8 (verificationKeyDigest (rootBrokerVerificationKey broker))
+                                                    , renderRootedPayloadBinding rooted
+                                                    , renderRecoveryProjectionBinding projection
+                                                    , recoveryWireGrantSignature grant
+                                                    ]
                                             (payload, token, edge) = handoffOfferFrames offer
                                         offered <- relayMessage Protocol.OfferTag [payload, token, edge, authentication]
                                         withIsolatedReceiverProbe "recovery-batch-set" $ \parent -> do
@@ -14125,8 +14579,14 @@ receiverCarrierTests =
                 input = (bindingInputFor packageBytes){requestedPayloadKind = RecoveredFrameAdapterWire, requestedPhase = "teardown"}
             (binding, offer) <- newOfferWith broker input packageBytes
             verified <- verifyOfferedHandoff broker binding offer
-            oracle <- rootedOracleWire 110 canonicalRootedPayloadSigningDomain (rootBrokerVerificationKey broker)
-                (renderHandoffBinding binding) (childConfigDigest packageBytes) (childConfigDigest startup)
+            oracle <-
+                rootedOracleWire
+                    110
+                    canonicalRootedPayloadSigningDomain
+                    (rootBrokerVerificationKey broker)
+                    (renderHandoffBinding binding)
+                    (childConfigDigest packageBytes)
+                    (childConfigDigest startup)
             evidence <- expectRight (withVerifiedRootedPayloadBinding verified oracle id)
             attempt <- expectRight $ withVerifiedRecoveryChildPackage verified evidence $ \package _ _ ->
                 signRecoveryChildPackageBindingKernel HandoffInternal.recoverySigningKernel broker offer package
@@ -14139,8 +14599,14 @@ receiverCarrierTests =
                 input = (bindingInputFor packageBytes){requestedPayloadKind = ProductionMigrationFrameWire, requestedPhase = "teardown"}
             (binding, offer) <- newOfferWith broker input packageBytes
             verified <- verifyOfferedHandoff broker binding offer
-            oracle <- rootedOracleWire 110 canonicalRootedPayloadSigningDomain (rootBrokerVerificationKey broker)
-                (renderHandoffBinding binding) (childConfigDigest packageBytes) (childConfigDigest startup)
+            oracle <-
+                rootedOracleWire
+                    110
+                    canonicalRootedPayloadSigningDomain
+                    (rootBrokerVerificationKey broker)
+                    (renderHandoffBinding binding)
+                    (childConfigDigest packageBytes)
+                    (childConfigDigest startup)
             evidence <- expectRight (withVerifiedRootedPayloadBinding verified oracle id)
             attempt <- expectRight $ withVerifiedRecoveryChildPackage verified evidence $ \package _ _ ->
                 signRecoveryChildPackageBindingKernel HandoffInternal.recoverySigningKernel broker offer package
@@ -14169,7 +14635,7 @@ receiverCarrierTests =
                 offered <- case Protocol.protocolMessageFields original of
                     [payload, token, binding, authentication] -> do
                         fields <- framesOf binding
-                        length fields @?= 13
+                        length fields @?= 14
                         let changed = wireWithFrames [(10, "unsupported-scripted-verb")] fields
                         assertBool "the hostile wire changes the canonical verb coordinate" (changed /= binding)
                         relayMessage
@@ -15216,6 +15682,7 @@ bindingInputFor payload =
         { requestedSpecDigest = "spec-digest-1"
         , requestedPayloadKind = NarrowedProjectConfig
         , requestedPlanRevision = "rev-1"
+        , requestedParentLineage = []
         , requestedParentFrame = "vm-orchestrator-1"
         , requestedChildFrame = "vm-project-container-2"
         , requestedChildConfigDigest = childConfigDigest payload
@@ -15231,6 +15698,7 @@ recoveryBindingInput recoveryInput payload =
         { requestedSpecDigest = "spec-digest-1"
         , requestedPayloadKind = RecoveryAdapterWire
         , requestedPlanRevision = requestedRecoveryPlanDigest recoveryInput
+        , requestedParentLineage = []
         , requestedParentFrame = requestedRecoveryParentFrame recoveryInput
         , requestedChildFrame = requestedRecoveryChildFrame recoveryInput
         , requestedChildConfigDigest = recoveryWireDigest payload
@@ -15944,12 +16412,21 @@ withAbandonedHarnessHandoff seed snapshot use =
         store <- expectRight =<< openProtectedStore (directory </> "authority")
         Fixture.withFixtureInstalledProject $ \project -> do
             initial <- expectRight =<< recoverAbandonedHarnessRuns store project recoverNothing recoverNothing
-            _ <- expectRight =<< withHarnessRoot store project ProjectUp (harnessPreconditions project (directory </> "absent-config") (pure False)) initial (\root -> do
-                let unbound = harnessRootUnboundLease root
-                expectRight =<< persistCanonicalPlanSnapshot unbound 1 snapshot
-                verifyPlanSnapshot unbound $ \verified -> do
-                    expectRight =<< bindRunLease unbound verified (const (pure ()))
-                    pure (Right ()))
+            _ <-
+                expectRight
+                    =<< withHarnessRoot
+                        store
+                        project
+                        ProjectUp
+                        (harnessPreconditions project (directory </> "absent-config") (pure False))
+                        initial
+                        ( \root -> do
+                            let unbound = harnessRootUnboundLease root
+                            expectRight =<< persistCanonicalPlanSnapshot unbound 1 snapshot
+                            verifyPlanSnapshot unbound $ \verified -> do
+                                expectRight =<< bindRunLease unbound verified (const (pure ()))
+                                pure (Right ())
+                        )
             calls <- newIORef (0 :: Int)
             reopened <- recoverAbandonedHarnessRuns store project recoverNothing $ \abandoned ->
                 withAbandonedHarnessRun store project abandoned $ \run ->

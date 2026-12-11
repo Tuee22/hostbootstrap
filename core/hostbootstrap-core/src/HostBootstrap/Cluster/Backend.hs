@@ -49,6 +49,8 @@ module HostBootstrap.Cluster.Backend (
     releaseRetainedCluster,
     releaseRetainedClusterFenced,
     runRecoveredKindDelete,
+    releaseHostedRegistryDeployment,
+    withPreparedReadyRegistryDeployment,
     runClusterCordonCall,
     ClusterStatusObservation (..),
     runClusterStatusCall,
@@ -60,7 +62,6 @@ module HostBootstrap.Cluster.Backend (
     PreparedChartWorkload,
     describeChartWorkloadEffect,
     withPreparedActivatedChartWorkload,
-    withPreparedChartWorkload,
     runChartWorkloadCall,
     runChartWorkloadCleanupCall,
     runVerifiedChartWorkloadCleanupCall,
@@ -108,7 +109,7 @@ import qualified Data.Aeson.Key as AesonKey
 import qualified Data.Aeson.KeyMap as AesonKeyMap
 import Data.ByteArray.Encoding (Base (Base16), convertToBase)
 import qualified Data.ByteString as ByteString
-import Data.Char (isDigit)
+import Data.Char (isDigit, isSpace)
 import Data.Foldable (toList)
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.List (intercalate, isInfixOf, sort)
@@ -138,6 +139,7 @@ import HostBootstrap.Cluster.Lifecycle (
     PlanOwnedClusterConfig,
     RetainedClusterProjection,
     clusterKubeconfigPath,
+    clusterRuntimeStateDirectory,
     exposureIntentService,
     exposureIntentTargetHost,
     exposureIntentTargetPort,
@@ -172,13 +174,15 @@ import HostBootstrap.Cluster.Observation.Internal (
  )
 import qualified HostBootstrap.Cluster.Ownership as Owned
 import HostBootstrap.Cluster.Reconcile (
+    withClusterReadinessResourceHandle,
+    clusterReadinessProbe,
     AppliedClusterCordon,
     ClusterReadiness,
     ClusterReadinessResultView (..),
     PreparedClusterCordon,
     PreparedClusterReconcile,
-    appliedClusterCordonHandle,
     appliedClusterCordonFrameContext,
+    appliedClusterCordonHandle,
     appliedClusterCordonName,
     appliedClusterCordonNodeNames,
     appliedClusterCordonOwnershipIdentity,
@@ -210,12 +214,23 @@ import HostBootstrap.Cluster.Report (
  )
 import HostBootstrap.Cluster.Resume (ClusterStandingConflict (ClusterUnderNoRecord, NodeReplaced))
 import HostBootstrap.Cluster.Workload (
+    ClusterKey (..),
     PreparedChartWorkload,
     describeChartWorkloadEffect,
+    partsActivationRevision,
+    partsArtifact,
+    partsCallDigest,
+    partsClusterKey,
+    partsEffects,
+    partsExecution,
+    partsImage,
+    partsNamespace,
+    partsObserved,
+    partsRelease,
+    partsValues,
     settlePreparedChartWorkload,
     settlePreparedChartWorkloadUnchanged,
     withPreparedActivatedChartWorkload,
-    withPreparedChartWorkload,
     withPreparedChartWorkloadParts,
     withSettledChartWorkloadCleanup,
  )
@@ -226,6 +241,11 @@ import HostBootstrap.Effect.Vocabulary (HostCommand, hostCommand, withCommandStd
 import HostBootstrap.HostConfig (HostConfig, resolveMaybe)
 import HostBootstrap.HostTool (HostTool (Docker, Helm, Kubectl), toolCommandName)
 import HostBootstrap.Lifecycle.Dependency.Internal (
+    ChartArtifactDigest (..),
+    ChartNamespace (..),
+    ChartRelease (..),
+    ChartRequest (..),
+    ImageIdentity (..),
     RuntimeDependencyPackage,
     mkClusterRuntimeDependencyPackage,
     renderRuntimeDependencyChartResponse,
@@ -246,6 +266,7 @@ import HostBootstrap.Lifecycle.Dependency.Internal (
 import HostBootstrap.Lifecycle.Execution.Internal (
     StepExecution,
     invokeStepRuntimeDependencyService,
+    mintPlanBinding,
     registerStepRuntimeDependencyPackage,
     replaceStepRuntimeDependencyService,
     stepExecutionFrame,
@@ -253,8 +274,7 @@ import HostBootstrap.Lifecycle.Execution.Internal (
     stepExecutionRuntime,
     stepRuntimeDependencyPackages,
  )
-import HostBootstrap.Lifecycle.Plan (CanonicalPlanSnapshot, canonicalPlanSnapshotDigest, canonicalPlanSnapshotRoot)
-import HostBootstrap.Lifecycle.ResourceRecord (renderRecoveredResourceReleaseKernel)
+import HostBootstrap.Lifecycle.Plan (CanonicalPlanSnapshot, canonicalPlanRecoveryClusterObjectKernel, canonicalPlanSnapshotDigest, canonicalPlanSnapshotRoot)
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,
     preparedGateCommitment,
@@ -264,6 +284,7 @@ import HostBootstrap.Lifecycle.Prepared (
     preparedGateSession,
  )
 import HostBootstrap.Lifecycle.Prepared.Internal (preparedGateSupersessionGeneration)
+import HostBootstrap.Lifecycle.ResourceRecord (renderRecoveredResourceReleaseKernel)
 import HostBootstrap.Network.Port (Port, mkPort, portNumber)
 import HostBootstrap.Network.Scope (ScopeName (..))
 import HostBootstrap.Ownership.Object (ObjectIdentity, Origin (OriginAbsent, OriginPresent))
@@ -287,6 +308,12 @@ import HostBootstrap.Protected (
     withProtectedEntry,
  )
 import HostBootstrap.Reconcile (
+    Observed,
+    Unclassified,
+    PreparedPreconditions,
+    PreparedOperation,
+    RegistryResource,
+    withPreparedRegistryDeployment,
     BackendReconcileObservation (..),
     ClusterResource,
     ConflictDetail (..),
@@ -305,8 +332,11 @@ import HostBootstrap.Reconcile (
     withCarriedManagedResourceOfKind,
     withVerifiedResourceRecordBundle,
  )
+import HostBootstrap.Step (ClusterObjectProbeDescription (ClusterObjectProbeDescription))
+import System.Directory (doesDirectoryExist, doesFileExist)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (isAbsolute, (</>))
+import qualified System.FilePath.Posix as Posix
 import Text.Read (readMaybe)
 
 -- The clause-holding backend --------------------------------------------------
@@ -368,20 +398,21 @@ runChartWorkloadCall ::
     PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhase operationKey callDigest attempt journalVersion ->
     IO (Either ReconcileError (ReconcileResult scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) Provisioned))
 runChartWorkloadCall prior prepared =
-    withPreparedChartWorkloadParts prepared $ \execution values activationRevision artifact release namespace _valuesDigest image _workloadKey _role _effects clusterKey operationCallDigest _observed _ _ ->
-        case (TextEncoding.decodeUtf8' values, deployments) of
+    withPreparedChartWorkloadParts prepared $ \parts ->
+        case (TextEncoding.decodeUtf8' (partsValues parts), deployments) of
             (Left _, _) -> pure (failed "canonical values are not UTF-8")
             (_, []) -> pure (failed "the admitted effects contain no deployment readiness target")
             (_, _ : _ : _) -> pure (failed "the admitted effects contain multiple deployment readiness targets")
             (Right valuesText, [deployment]) -> do
+                let execution = partsExecution parts
                 packages <- stepRuntimeDependencyPackages (stepExecutionRuntime execution)
-                case filter ((== "cluster:" <> clusterKey) . runtimeDependencyPackageKey) packages of
+                case filter ((== "cluster:" <> clusterKeyText (partsClusterKey parts)) . runtimeDependencyPackageKey) packages of
                     [package] ->
-                        case runtimeDependencyChartRequest package operationCallDigest artifact release namespace image deployment (maybe "" id activationRevision) valuesText of
+                        case runtimeDependencyChartRequest package (chartRequestOf parts deployment valuesText) of
                             Left refusal -> pure (failed refusal)
                             Right request -> do
                                 response <- invokeStepRuntimeDependencyService (stepExecutionRuntime execution) package request
-                                pure $ case response >>= verifyRuntimeDependencyChartResponse package operationCallDigest of
+                                pure $ case response >>= verifyRuntimeDependencyChartResponse package (partsCallDigest parts) of
                                     Left refusal -> failed refusal
                                     Right "unchanged" -> maybe (settlePreparedChartWorkload prepared (BackendRepaired generation)) (settlePreparedChartWorkloadUnchanged prepared) prior
                                     Right "created" -> settlePreparedChartWorkload prepared (BackendCreated generation)
@@ -391,9 +422,24 @@ runChartWorkloadCall prior prepared =
                     _ -> pure (failed "the cluster runtime dependency registry contains duplicate resource keys")
   where
     deployments = [Text.drop 11 effect | effect <- preparedEffects, "deployment:" `Text.isPrefixOf` effect]
-    preparedEffects = withPreparedChartWorkloadParts prepared $ \_ _ _ _ _ _ _ _ _ _ effects _ _ _ _ _ -> effects
-    generation = withPreparedChartWorkloadParts prepared $ \_ _ _ _ _ _ _ _ _ _ _ _ _ observed _ _ -> resourceHandleGeneration observed
-    failed reason = settlePreparedChartWorkload prepared (BackendFailed reason ReprobeBeforeRetry)
+    preparedEffects = withPreparedChartWorkloadParts prepared partsEffects
+    generation = withPreparedChartWorkloadParts prepared (resourceHandleGeneration . partsObserved)
+    chartRequestOf parts deployment valuesText =
+        ChartRequest
+            { chartRequestCall = partsCallDigest parts
+            , chartRequestArtifact = partsArtifact parts
+            , chartRequestRelease = partsRelease parts
+            , chartRequestNamespace = partsNamespace parts
+            , chartRequestImage = partsImage parts
+            , chartRequestDeployment = deployment
+            , chartRequestActivationRevision = partsActivationRevision parts
+            , chartRequestValues = valuesText
+            }
+    failed reason = settlePreparedChartWorkload prepared (BackendFailed reason (refusalDisposition reason))
+    -- A foreign release is never adopted, so retrying cannot succeed.
+    refusalDisposition reason
+        | foreignChartReleasePrefix `Text.isPrefixOf` reason = DoNotRetry
+        | otherwise = ReprobeBeforeRetry
 
 runChartWorkloadCleanupCall ::
     StrongClusterBackend ->
@@ -730,7 +776,13 @@ releaseRetainedClusterFenced cfg plan gate = case admittedCleanupCluster plan ga
 
 -- | Release a recovered Kind claim under the exact child's signed cleanup gate.
 runRecoveredKindDelete ::
-    HostConfig -> Text -> Text -> CanonicalPlanSnapshot -> Text -> PreparedGate -> ByteString.ByteString ->
+    HostConfig ->
+    Text ->
+    Text ->
+    CanonicalPlanSnapshot ->
+    Text ->
+    PreparedGate ->
+    ByteString.ByteString ->
     IO (Either Text ())
 runRecoveredKindDelete cfg project profile snapshot frame gate predecessor =
     case selected of
@@ -751,6 +803,137 @@ runRecoveredKindDelete cfg project profile snapshot frame gate predecessor =
         _ <- renderRecoveredResourceReleaseKernel plan frame operation predecessor
         retainedProfile <- either (Left . Text.pack . show) Right (profileFromPlanName profile)
         pure (resolvePlan (Text.unpack project) (canonicalPlanSnapshotRoot snapshot) retainedProfile)
+
+{- | Prepare the registry Deployment's acquisition from the cluster readiness
+the node just obtained: the handle and the dependency probe both come out of
+that evidence, so a project supplies neither.
+-}
+withPreparedReadyRegistryDeployment ::
+    StepExecution scope planId ->
+    PlannedResource scope planId registryId RegistryResource registryFrame ->
+    PlannedResource scope planId clusterId ClusterResource clusterFrame ->
+    ClusterReadiness scope planId clusterId phase ->
+    Maybe Word64 ->
+    Text ->
+    PreparedGate ->
+    ( forall operationKey callDigest attempt journalVersion.
+      ResourceHandle scope planId registryId RegistryResource Unclassified Observed ->
+      PreparedOperation scope planId registryId RegistryResource operationKey callDigest attempt journalVersion ->
+      PreparedPreconditions scope planId registryId RegistryResource operationKey callDigest attempt journalVersion ->
+      result
+    ) ->
+    IO (Either ReconcileError result)
+withPreparedReadyRegistryDeployment execution registry cluster readiness prior callDigest gate consume =
+    withClusterReadinessResourceHandle readiness $ \managed ->
+        withPreparedRegistryDeployment execution registry cluster managed (clusterReadinessProbe readiness) prior callDigest gate consume
+
+{- | Remove the in-cluster registry Deployment one owned record names, under the
+hosting cluster's lock. @Right ()@ is the only answer on which the caller may
+record the release: the cluster client deleted the object (or found none), or
+the cluster has no node container left to hold it.
+
+The target is the cluster object the admitted snapshot retains for the owning
+step; the caller supplies no name. The retained state directory is the one the
+root reads, which the executing frame may mount elsewhere. Where it is absent,
+the frame's own state directory for the same cluster is used, resolved from the
+retained root, profile and project as the cluster's release resolves it. A gate for another plan or operation, a
+record that is not owned, and a superseded cleanup generation refuse before any
+effect.
+-}
+releaseHostedRegistryDeployment ::
+    HostConfig ->
+    Text ->
+    Text ->
+    CanonicalPlanSnapshot ->
+    Text ->
+    PreparedGate ->
+    ByteString.ByteString ->
+    IO (Either Text ())
+releaseHostedRegistryDeployment cfg project profile snapshot frame gate predecessor =
+    case selected of
+        Left failure -> pure (Left failure)
+        Right (ClusterObjectProbeDescription declared cluster namespace kind name, own) -> do
+            stateDirectory <- frameStateDirectory declared cluster own
+            opened <- openProtectedStore stateDirectory
+            case opened of
+                Left failure -> pure (Left (protectedErrorMessage failure))
+                Right store -> do
+                    outcome <- withProtectedEntry store $ \session -> do
+                        current <- refuseSupersededCleanup session gate
+                        Right <$> case current of
+                            Left failure -> pure (Left failure)
+                            Right () -> removeObject stateDirectory cluster namespace (kind <> "/" <> name)
+                    pure (either (Left . protectedErrorMessage) id outcome)
+  where
+    plan = canonicalPlanSnapshotDigest snapshot
+    operation = "project:deploy-registry"
+    selected = do
+        if (preparedGatePlan gate, preparedGateOperation gate) == (plan, operation)
+            && preparedGateFence gate > 0
+            && maybe False (> 0) (preparedGateSupersessionGeneration gate)
+            && not (Text.null (preparedGateSession gate))
+            then Right ()
+            else Left "the registry release has a foreign gate"
+        _ <- renderRecoveredResourceReleaseKernel plan frame operation predecessor
+        description@(ClusterObjectProbeDescription _ _ _ kind _) <- canonicalPlanRecoveryClusterObjectKernel snapshot frame operation
+        retainedProfile <- either (Left . Text.pack . show) Right (profileFromPlanName profile)
+        if kind == "deployment"
+            then Right (description, resolvePlan (Text.unpack project) (canonicalPlanSnapshotRoot snapshot) retainedProfile)
+            else Left "the retained registry object is not a Deployment"
+    frameStateDirectory declared cluster own = do
+        declaredHere <- doesDirectoryExist declared
+        ownHere <- doesDirectoryExist (clusterRuntimeStateDirectory own)
+        pure $
+            if not declaredHere && ownHere && Text.unpack cluster == clusterName own
+                then clusterRuntimeStateDirectory own
+                else declared
+    removeObject stateDirectory cluster namespace object = do
+        let kubeconfig = stateDirectory Posix.</> "cluster.kubeconfig"
+        present <- doesFileExist kubeconfig
+        removed <-
+            if not present
+                then pure (Left "the cluster kubeconfig is absent")
+                else
+                    exitedCleanly
+                        <$> Owned.interpretClusterCommand
+                            cfg
+                            ( hostCommand
+                                Kubectl
+                                ["--kubeconfig", kubeconfig, "delete", Text.unpack object, "--namespace", Text.unpack namespace, "--ignore-not-found=true", "--wait=true", "--timeout=60s"]
+                            )
+        case removed of
+            Right _ -> pure (Right ())
+            Left failure -> do
+                nodes <-
+                    successfulRun
+                        <$> Owned.interpretClusterCommand
+                            cfg
+                            (hostCommand Docker ["container", "ls", "--all", "--filter", "label=io.x-k8s.kind.cluster=" <> Text.unpack cluster, "--format", "{{.Names}}"])
+                pure $ case nodes of
+                    Right listing | all (all isSpace) (lines listing) -> Right ()
+                    _ -> Left ("the registry Deployment was not removed: " <> Text.take 512 failure)
+
+    exitedCleanly (Left reason) = Left (Text.pack reason)
+    exitedCleanly (Right captured)
+        | capturedExit captured /= ExitSuccess = Left (Text.pack (capturedStderr captured))
+        | otherwise = Right ()
+
+-- | Refuse a cleanup older than the one the cluster has already admitted.
+refuseSupersededCleanup :: ProtectedSession session -> PreparedGate -> IO (Either Text ())
+refuseSupersededCleanup session gate = case mkRecordKey "routed-cluster-cleanup-fence" of
+    Left failure -> pure (Left (protectedErrorMessage failure))
+    Right key -> do
+        existing <- readProtectedRecord session key
+        pure $ case existing of
+            Left failure -> Left (protectedErrorMessage failure)
+            Right Nothing -> Right ()
+            Right (Just record) ->
+                case readMaybe (Text.unpack (TextEncoding.decodeUtf8Lenient (protectedRecordBytes record))) ::
+                    Maybe (Word64, Word64, Text, Text, Text) of
+                    Just (recorded, _, _, _, _)
+                        | maybe False (>= recorded) (preparedGateSupersessionGeneration gate) -> Right ()
+                        | otherwise -> Left "the registry release has been superseded"
+                    Nothing -> Left "the recorded routed fence is malformed"
 
 -- The gate chooses the admitted plan; the plan alone chooses the target.
 -- Do not accept a caller-supplied ClusterPlan beside that authority.
@@ -848,7 +1031,8 @@ admitClusterCleanupFence session (Just gate) =
     refuse reason = Left (Conflict (ConflictDetail "cluster cleanup" "current routed cleanup fence" "stale or invalid routed cleanup fence" reason))
 
 releaseClusterAfterExposureUsing ::
-    Bool -> HostConfig ->
+    Bool ->
+    HostConfig ->
     ProtectedSession session ->
     RecordKey ->
     Owned.OwnedCluster ->
@@ -980,7 +1164,45 @@ registerClusterRuntimeDependencyPackage ::
     Text ->
     Word64 ->
     IO (Either ReconcileError (RuntimeDependencyPackage scope planId))
-registerClusterRuntimeDependencyPackage backend execution scopeCommitment gate applied readiness preparedExposure route expiry = do
+registerClusterRuntimeDependencyPackage backend execution scopeCommitment gate applied readiness preparedExposure route expiry =
+    -- Every pure validation precedes the first exposure call, so a refused
+    -- registration starts no relay and writes no exposure record.
+    case refusal of
+        Just reason -> pure (dependencyFailure reason)
+        Nothing -> registerValidatedClusterRuntimeDependencyPackage backend execution scopeCommitment gate applied readiness preparedExposure route expiry
+  where
+    handle = appliedClusterCordonHandle applied
+    refusal
+        | preparedGatePlan gate /= stepExecutionPlanDigest execution = Just "the producer gate names another plan"
+        | otherwise =
+            either
+                Just
+                (const Nothing)
+                ( mkClusterRuntimeDependencyPackage
+                    (mintPlanBinding execution scopeCommitment)
+                    (managedClusterKey handle)
+                    (stepExecutionFrame execution)
+                    "pending-origin"
+                    (managedClusterGeneration handle)
+                    (preparedGateCommitment gate)
+                    "pending-readiness"
+                    route
+                    expiry
+                )
+    dependencyFailure reason = Left (Failure (FailureDetail "register cluster runtime dependency" reason ReprobeBeforeRetry))
+
+registerValidatedClusterRuntimeDependencyPackage ::
+    StrongClusterBackend ->
+    StepExecution scope planId ->
+    Text ->
+    PreparedGate ->
+    AppliedClusterCordon scope specDigest planId configId cfg clusterId clusterFrame providerId providerFrame budgetId provider capabilityId wallSpecId workloadSetId partitionId phase ->
+    ClusterReadiness scope planId clusterId phase ->
+    PreparedClusterExposure scope planId clusterId clusterFrame ->
+    Text ->
+    Word64 ->
+    IO (Either ReconcileError (RuntimeDependencyPackage scope planId))
+registerValidatedClusterRuntimeDependencyPackage backend execution scopeCommitment gate applied readiness preparedExposure route expiry = do
     exposed <- runClusterExposureCall backend preparedExposure
     case exposed of
         Left failure -> pure (Left failure)
@@ -989,47 +1211,43 @@ registerClusterRuntimeDependencyPackage backend execution scopeCommitment gate a
             fresh <- reprobeClusterReadiness readiness
             case fresh of
                 Left failure -> pure (Left failure)
-                Right generation
-                    | preparedGatePlan gate /= stepExecutionPlanDigest execution ->
-                        pure (dependencyFailure "the producer gate names another plan")
-                    | otherwise ->
-                        case mkClusterRuntimeDependencyPackage
-                            (stepExecutionPlanDigest execution)
-                            scopeCommitment
-                            resource
-                            (stepExecutionFrame execution)
-                            origin
-                            (managedClusterGeneration handle)
-                            (preparedGateCommitment gate)
-                            (clusterReadyCommitment generation)
-                            route
-                            expiry of
-                            Left refusal -> pure (dependencyFailure refusal)
-                            Right package -> do
-                                registered <- registerStepRuntimeDependencyPackage runtime package
-                                case registered of
-                                    Left refusal -> pure (dependencyFailure refusal)
-                                    Right () -> do
-                                        usedNonces <- newIORef []
-                                        installed <- replaceStepRuntimeDependencyService runtime package $ \request ->
-                                            case withRuntimeDependencyExposureRequest package request id of
+                Right generation ->
+                    case mkClusterRuntimeDependencyPackage
+                        (mintPlanBinding execution scopeCommitment)
+                        resource
+                        (stepExecutionFrame execution)
+                        origin
+                        (managedClusterGeneration handle)
+                        (preparedGateCommitment gate)
+                        (clusterReadyCommitment generation)
+                        route
+                        expiry of
+                        Left refusal -> pure (dependencyFailure refusal)
+                        Right package -> do
+                            registered <- registerStepRuntimeDependencyPackage runtime package
+                            case registered of
+                                Left refusal -> pure (dependencyFailure refusal)
+                                Right () -> do
+                                    usedNonces <- newIORef []
+                                    installed <- replaceStepRuntimeDependencyService runtime package $ \request ->
+                                        case withRuntimeDependencyExposureRequest package request id of
+                                            Right nonce -> consumeNonce usedNonces nonce $ do
+                                                observed <- runClusterExposureCall backend preparedExposure
+                                                pure $ do
+                                                    resolved <- either (Left . Text.pack . show) Right observed
+                                                    if exposureSetCommitment resolved /= exposureSetCommitment settledExposure
+                                                        then Left "cluster runtime exposure identity or mapping changed"
+                                                        else renderRuntimeDependencyExposureResponse package nonce (withResolvedExposures resolved (map exposureResponseFields))
+                                            Left _ -> case withRuntimeDependencyProbeRequest package request id of
+                                                Left _ -> serveClusterChartRequest backend package request
                                                 Right nonce -> consumeNonce usedNonces nonce $ do
-                                                    observed <- runClusterExposureCall backend preparedExposure
-                                                    pure $ do
-                                                        resolved <- either (Left . Text.pack . show) Right observed
-                                                        if exposureSetCommitment resolved /= exposureSetCommitment settledExposure
-                                                            then Left "cluster runtime exposure identity or mapping changed"
-                                                            else renderRuntimeDependencyExposureResponse package nonce (withResolvedExposures resolved (map exposureResponseFields))
-                                                Left _ -> case withRuntimeDependencyProbeRequest package request id of
-                                                    Left _ -> serveClusterChartRequest backend package request
-                                                    Right nonce -> consumeNonce usedNonces nonce $ do
-                                                        observed <- runClusterReadinessCall backend applied
-                                                        pure $ case clusterReadinessResultView observed of
-                                                            ClusterReadinessResultReady version _ ->
-                                                                Right (renderRuntimeDependencyProbeResponse package nonce version)
-                                                            ClusterReadinessResultNotReady reason -> Left reason
-                                                            ClusterReadinessResultProbeFailed reason -> Left reason
-                                        pure $ either dependencyFailure (const (Right package)) installed
+                                                    observed <- runClusterReadinessCall backend applied
+                                                    pure $ case clusterReadinessResultView observed of
+                                                        ClusterReadinessResultReady version _ ->
+                                                            renderRuntimeDependencyProbeResponse package nonce version
+                                                        ClusterReadinessResultNotReady reason -> Left reason
+                                                        ClusterReadinessResultProbeFailed reason -> Left reason
+                                    pure $ either dependencyFailure (const (Right package)) installed
   where
     runtime = stepExecutionRuntime execution
     handle = appliedClusterCordonHandle applied
@@ -1083,54 +1301,103 @@ serveClusterChartRequest ::
     ByteString.ByteString ->
     IO (Either Text ByteString.ByteString)
 serveClusterChartRequest backend package request =
-    case withRuntimeDependencyChartRequest package request (,,,,,,,) of
+    case withRuntimeDependencyChartRequest package request id of
         Left refusal -> pure (Left refusal)
-        Right (call, artifact, release, namespace, image, deployment, activationRevision, values) -> do
-            helm <-
+        Right (ChartRequest call (ChartArtifactDigest artifact) (ChartRelease release) (ChartNamespace namespace) (ImageIdentity image) deployment activationRevision values) -> do
+            -- A read-only query decides ownership before anything is upgraded.
+            inspected <-
                 Owned.interpretClusterCommand
                     (strongClusterHostConfig backend)
-                    ( withCommandStdin
-                        (Text.unpack values)
-                        ( hostCommand
-                            Helm
-                            ( [ "--kubeconfig"
-                              , strongClusterKubeconfigPath backend
-                              , "upgrade"
-                              , "--install"
-                              , Text.unpack release
-                              , Text.unpack artifact
-                              , "--namespace"
-                              , Text.unpack namespace
-                              , "--create-namespace=false"
-                              , "--values"
-                              , "-"
-                              , "--set-string"
-                              , "image.identity=" <> Text.unpack image
-                              ]
-                                <> activationArgs activationRevision
-                                <> [ "--rollback-on-failure"
-                                   , "--wait"
-                                   ]
-                            )
-                        )
-                    )
-            case classifyHelm release helm of
-                Left reason -> pure (Left reason)
-                Right change -> do
-                    rollout <-
+                    (hostCommand Helm ["--kubeconfig", strongClusterKubeconfigPath backend, "get", "metadata", Text.unpack release, "--namespace", Text.unpack namespace, "--output", "json"])
+            let owner = chartOwnerIdentity release namespace deployment
+            case classifyChartOwnership release owner inspected of
+                Left refusal -> pure (Left refusal)
+                Right () -> do
+                    helm <-
                         Owned.interpretClusterCommand
                             (strongClusterHostConfig backend)
-                            (hostCommand Kubectl ["--kubeconfig", strongClusterKubeconfigPath backend, "rollout", "status", "--namespace", Text.unpack namespace, "deployment/" <> Text.unpack deployment, "--timeout=5m"])
-                    pure $ do
-                        _ <- successfulRun rollout
-                        renderRuntimeDependencyChartResponse package call $ case change of
-                            Nothing -> "unchanged"
-                            Just True -> "created"
-                            Just False -> "repaired"
+                            ( withCommandStdin
+                                (Text.unpack values)
+                                ( hostCommand
+                                    Helm
+                                    ( [ "--kubeconfig"
+                                      , strongClusterKubeconfigPath backend
+                                      , "upgrade"
+                                      , "--install"
+                                      , Text.unpack release
+                                      , Text.unpack artifact
+                                      , "--namespace"
+                                      , Text.unpack namespace
+                                      , "--create-namespace=false"
+                                      , "--values"
+                                      , "-"
+                                      , "--set-string"
+                                      , "image.identity=" <> Text.unpack image
+                                      ]
+                                        <> activationArgs activationRevision
+                                        <> [ "--labels"
+                                           , Text.unpack chartOwnerLabelKey <> "=" <> Text.unpack owner
+                                           , "--rollback-on-failure"
+                                           , "--wait"
+                                           ]
+                                    )
+                                )
+                            )
+                    case classifyHelm release helm of
+                        Left reason -> pure (Left reason)
+                        Right change -> do
+                            rollout <-
+                                Owned.interpretClusterCommand
+                                    (strongClusterHostConfig backend)
+                                    (hostCommand Kubectl ["--kubeconfig", strongClusterKubeconfigPath backend, "rollout", "status", "--namespace", Text.unpack namespace, "deployment/" <> Text.unpack deployment, "--timeout=5m"])
+                            pure $ do
+                                _ <- successfulRun rollout
+                                renderRuntimeDependencyChartResponse package call $ case change of
+                                    Nothing -> "unchanged"
+                                    Just True -> "created"
+                                    Just False -> "repaired"
   where
     activationArgs revision
         | Text.null revision = []
         | otherwise = ["--set-string", "activation.revision=" <> Text.unpack revision]
+
+-- | The Helm release label that records which chart resource installed a release.
+chartOwnerLabelKey :: Text
+chartOwnerLabelKey = "hostbootstrap.io/chart-owner"
+
+{- | The label value for one planned release. It is derived from the planned
+release, namespace, and deployment alone, so it is stable across upgrades and
+the same for every attempt that deploys this chart resource.
+-}
+chartOwnerIdentity :: Text -> Text -> Text -> Text
+chartOwnerIdentity release namespace deployment =
+    Text.take 40 (digestText (Text.intercalate "\NUL" ["hostbootstrap/chart-release-owner/v1", release, namespace, deployment]))
+
+-- | The refusal prefix the successor settles as non-retryable.
+foreignChartReleasePrefix :: Text
+foreignChartReleasePrefix = "foreign Helm release "
+
+{- | Decide from a read-only `helm get metadata` whether the planned release is
+absent or already carries this chart resource's ownership label. A release with
+no label, or another identity, is foreign and is never adopted.
+-}
+classifyChartOwnership :: Text -> Text -> Either String CapturedRun -> Either Text ()
+classifyChartOwnership release owner result = case result of
+    Left reason -> Left (Text.pack reason)
+    Right captured
+        | capturedExit captured == ExitSuccess ->
+            case eitherDecodeStrict' (TextEncoding.encodeUtf8 (Text.pack (capturedStdout captured))) of
+                Right (Object metadata)
+                    | Just (Object labels) <- AesonKeyMap.lookup "labels" metadata
+                    , Just (String observed) <- AesonKeyMap.lookup (AesonKey.fromText chartOwnerLabelKey) labels
+                    , observed == owner ->
+                        Right ()
+                Right (Object _) -> Left foreignRefusal
+                _ -> Left "Helm returned an unrecognized release metadata result"
+        | "not found" `isInfixOf` capturedStderr captured -> Right ()
+        | otherwise -> Left (Text.pack (capturedStderr captured))
+  where
+    foreignRefusal = foreignChartReleasePrefix <> release <> " exists without this chart resource's ownership label"
 
 {- | Open the exact canonical/live cluster package and reconstruct readiness
 only in the supplied continuation after a nonce-bound service observation and
@@ -1234,8 +1501,15 @@ resolvedExposureFromFields scope expectedGeneration (service, address, hostPort,
     | address /= "127.0.0.1" = Left "cluster runtime exposure is not loopback-bound"
     | generation /= expectedGeneration = Left "cluster runtime exposure generation changed"
     | otherwise =
-        Right (ResolvedExposure scope service hostPort target targetPort
-            (RuntimeIdentity (RelayIdentity relay) (ClusterGeneration generation) (OwnershipOperation operation)))
+        Right
+            ( ResolvedExposure
+                scope
+                service
+                hostPort
+                target
+                targetPort
+                (RuntimeIdentity (RelayIdentity relay) (ClusterGeneration generation) (OwnershipOperation operation))
+            )
 
 clusterBackendOrigin :: StrongClusterBackend -> Text
 clusterBackendOrigin backend =
@@ -1375,7 +1649,7 @@ data PreparedClusterExposure scope planId clusterId clusterFrame = PreparedClust
     }
 
 withPreparedClusterExposure ::
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     AppliedClusterCordon scope specDigest planId configId cfg clusterId clusterFrame providerId providerFrame budgetId provider capabilityId wallSpecId workloadSetId partitionId phase ->
     Text ->
     [ExposureIntent] ->
@@ -1590,7 +1864,10 @@ clusterExposureFault operation prepared fault = case replacedIdentity fault of
 
 {- | Re-open one exact service from a durable exposure row.
 
-This is deliberately read-only. The protected entry gives the record a stable
+This is deliberately read-only and creates nothing: a state directory with no
+@store.identity@ is reported as an absent record before any store is opened, so
+no @records/@ directory, identity file, or lock file appears. Over an existing
+store the protected entry takes that store's lock and gives the record a stable
 read interval, and 'openRecordedRelay' then checks the recorded name, immutable
 identity, operation, specification, and complete loopback mapping set against
 Docker. Only a managed record with one exact service row can mint the result.
@@ -1610,14 +1887,18 @@ observeRecordedClusterExposure cfg stateDirectory name service
         case clusterExposureRecordKey name of
             Left failure -> pure (storeExposureFailure operation failure)
             Right key -> do
-                opened <- openProtectedStore stateDirectory
-                case opened of
-                    Left failure -> pure (storeExposureFailure operation failure)
-                    Right store -> do
-                        observed <- withProtectedEntry store (\session -> Right <$> readRecorded session key)
-                        pure $ case observed of
-                            Left failure -> storeExposureFailure operation failure
-                            Right result -> result
+                recorded <- doesFileExist (stateDirectory </> "store.identity")
+                if not recorded
+                    then pure (exposureFailure operation "the exact exposure record is absent" ReprobeBeforeRetry)
+                    else do
+                        opened <- openProtectedStore stateDirectory
+                        case opened of
+                            Left failure -> pure (storeExposureFailure operation failure)
+                            Right store -> do
+                                observed <- withProtectedEntry store (\session -> Right <$> readRecorded session key)
+                                pure $ case observed of
+                                    Left failure -> storeExposureFailure operation failure
+                                    Right result -> result
   where
     operation = "observe recorded cluster exposure"
     invalid reason = exposureFailure operation reason DoNotRetry

@@ -35,7 +35,9 @@ module HostBootstrap.Lifecycle.RootedPlan (
     withRootedPlanCatalogEntriesKernel,
     withRootedPlanCatalogEntriesContinuationKernel,
     withRootedPlanCatalogEdgeKernel,
+    rootedPlanCatalogLineageKernel,
     rootedPlanCatalogChildRoutesKernel,
+    admittedActivationPlacementsKernel,
     rootedPlanCatalogRecordIdentityKernel,
     rootedPlanCatalogManifestKernel,
     rootedPlanCatalogRecoverySnapshotsKernel,
@@ -71,6 +73,7 @@ import HostBootstrap.Lifecycle.Plan (
     ProjectPlan,
     forwardKernel,
     plannedStepFrameIdKernel,
+    plannedStepOperationKeyKernel,
     plannedStepProjectedOperationKeysKernel,
     plannedStepStepKernel,
     projectPlanProfileEpochKernel,
@@ -79,10 +82,13 @@ import HostBootstrap.Lifecycle.Plan (
     projectPlanProfileStoreIdentityKernel,
     projectPlanStepPlanKernel,
     renderSnapshotKernel,
+    serviceActivationPlacementsKernel,
     stablePlanSnapshotDigestKernel,
     topologyDescentEdgesKernel,
     topologyFrameOrderKernel,
     topologyKernel,
+    withChartWorkloadResourceDetailsKernel,
+    withProjectChartWorkloadResourceKernel,
  )
 import HostBootstrap.Lifecycle.RootedPlan.Internal (
     ChildFrameId (..),
@@ -93,10 +99,10 @@ import HostBootstrap.Lifecycle.RootedPlan.Internal (
     RecordedRootedChildSnapshot,
     RootedPlanCatalog (..),
     StrippedLiftRoute (..),
+    rebaseRecordedRootedPlanCatalogKernel,
     recordedRootedChildSnapshotKeyKernel,
     recordedRootedChildSnapshotsKernel,
     recordedRootedPlanCatalogFramesKernel,
-    rebaseRecordedRootedPlanCatalogKernel,
     rootedPlanCatalogManifestKernel,
     rootedPlanCatalogManifestMatchesKernel,
     rootedPlanCatalogRecoverySnapshotsKernel,
@@ -141,9 +147,10 @@ withRootedPlanCatalogKernel ::
     IO (Either Text ())
 withRootedPlanCatalogKernel = withRootedPlanCatalogAtKernel Nothing
 
--- | Keep the old broker's ordinary catalog address intact after activating a
--- new canonical plan under its allocation. Only the admitted acquisition
--- journal selects the migrated catalog address.
+{- | Keep the old broker's ordinary catalog address intact after activating a
+new canonical plan under its allocation. Only the admitted acquisition
+journal selects the migrated catalog address.
+-}
 withRootedPlanCatalogForAcquisitionKernel ::
     (ProjectCfg cfg) =>
     AcquisitionJournal scope rootPlanId brokerGeneration ->
@@ -357,6 +364,52 @@ rootedPlanCatalogChildRoutesKernel catalog =
             let composed = prefix ++ layers
             route <- either (const (refusal "the composed root route is not a lift context")) Right (liftContextFromLayers composed)
             ((child, route) :) <$> chain ((childName, composed) : known) rest
+
+{- | Every closed `(activation frame, plan digest, service, permitted effects)`
+placement the catalog admits: the root plan's and each admitted child plan's
+chart-declared and step-declared placements, root first. Frames are not
+deduplicated here: a frame placed more than once stays visible so that the
+signing selection refuses it instead of choosing one.
+-}
+admittedActivationPlacementsKernel ::
+    RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->
+    [(Text, Text, Text, [Text])]
+admittedActivationPlacementsKernel catalog =
+    withRootedPlanCatalogRootKernel catalog (\_ _ plan _ _ -> activationPlacementsOfPlan plan)
+        <> concat (withRootedPlanCatalogEntriesKernel catalog (\plan _ _ _ _ _ _ _ _ _ _ -> activationPlacementsOfPlan plan))
+
+activationPlacementsOfPlan :: ProjectPlan scope specDigest planId configId cfg -> [(Text, Text, Text, [Text])]
+activationPlacementsOfPlan plan =
+    [ placement
+    | planned <- NonEmpty.toList (forwardKernel plan)
+    , Right placement <-
+        [ withProjectChartWorkloadResourceKernel plan (plannedStepOperationKeyKernel planned) $ \chart ->
+            withChartWorkloadResourceDetailsKernel chart $ \_ _ _ _ _ _ _ activationFrame role effects planDigest _ ->
+                (activationFrame, planDigest, role, filter (not . Text.isPrefixOf "deployment:") effects)
+        ]
+    ]
+        <> serviceActivationPlacementsKernel plan
+
+{- | Every frame from the root through the named frame, root first, each paired with
+the digest of the plan that frame executes. The pairs come from the catalog's own
+admitted plans along its parent chain, so a child edge's signed lineage is exactly
+the evidence a parent-produced package names: its producer's frame and that
+frame's own plan digest.
+-}
+rootedPlanCatalogLineageKernel ::
+    RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->
+    Text ->
+    Either Text [(Text, Text)]
+rootedPlanCatalogLineageKernel catalog wanted = case catalog of
+    RootedPlanCatalogRoot _ _ plan current _ _
+        | currentFrameId current == wanted -> Right [(wanted, digestOf plan)]
+        | otherwise -> refusal "no admitted frame has the requested lineage"
+    RootedPlanCatalogDescent ancestors plan _ current (ParentFrameId parent) _ _ _ _ _ _ _
+        | currentFrameId current == wanted ->
+            (++ [(wanted, digestOf plan)]) <$> rootedPlanCatalogLineageKernel ancestors parent
+        | otherwise -> rootedPlanCatalogLineageKernel ancestors wanted
+  where
+    digestOf plan = stablePlanSnapshotDigestKernel (renderSnapshotKernel plan)
 
 withRootedPlanCatalogEdgeKernel ::
     RootedPlanCatalog scope rootPlanId brokerGeneration catalogId ->

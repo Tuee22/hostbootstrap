@@ -89,6 +89,27 @@ module HostBootstrap.Step (
     admitRecoveryObservation,
 
     -- * Plan-authored chart workload declaration
+    ChartArtifactDigest (..),
+    ChartRelease (..),
+    ChartNamespace (..),
+    ChartValuesDigest (..),
+    ImageIdentity (..),
+    WorkloadKey (..),
+    WorkloadDigest (..),
+    ActivationFrame (..),
+    ServiceRole (..),
+    ChartWorkloadDeclaration,
+    mkChartWorkloadDeclaration,
+    chartDeclarationArtifact,
+    chartDeclarationRelease,
+    chartDeclarationNamespace,
+    chartDeclarationValuesDigest,
+    chartDeclarationImage,
+    chartDeclarationWorkloadKey,
+    chartDeclarationWorkloadDigest,
+    chartDeclarationActivationFrame,
+    chartDeclarationServiceRole,
+    chartDeclarationEffects,
     declaresChartWorkloadResource,
     stepChartWorkloadResourceDeclarations,
 
@@ -176,6 +197,29 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
 import HostBootstrap.HostConfig (HostConfig)
+import HostBootstrap.Lifecycle.Dependency.Internal (
+    ActivationFrame (..),
+    ChartArtifactDigest (..),
+    ChartNamespace (..),
+    ChartRelease (..),
+    ChartValuesDigest (..),
+    ChartWorkloadDeclaration,
+    ImageIdentity (..),
+    ServiceRole (..),
+    WorkloadDigest (..),
+    WorkloadKey (..),
+    chartDeclarationActivationFrame,
+    chartDeclarationArtifact,
+    chartDeclarationEffects,
+    chartDeclarationImage,
+    chartDeclarationNamespace,
+    chartDeclarationRelease,
+    chartDeclarationServiceRole,
+    chartDeclarationValuesDigest,
+    chartDeclarationWorkloadDigest,
+    chartDeclarationWorkloadKey,
+    mkChartWorkloadDeclaration,
+ )
 import HostBootstrap.Lifecycle.Execution (StepExecution)
 import HostBootstrap.Lift.Context (LiftContext)
 import System.FilePath (isAbsolute)
@@ -473,8 +517,8 @@ data Step = Step
     , internalAliasProbeDescriptions :: [AliasProbeDescription]
     , internalClusterObjectProbeDescriptions :: [ClusterObjectProbeDescription]
     , internalEmptyChildFrames :: [StepFrame]
-    , internalChartWorkloadResourceDeclarations :: [(Text, Text, Text, Text, Text, Text, Text, Text, Text, [Text])]
-    , internalServiceActivationDeclarations :: [(Text, Text, [Text])]
+    , internalChartWorkloadResourceDeclarations :: [ChartWorkloadDeclaration]
+    , internalServiceActivationDeclarations :: [(ActivationFrame, ServiceRole, [Text])]
     , internalEffectPreflight :: Maybe EffectPreflight
     , internalRecoveryObserver :: Maybe RecoveryObserver
     -- ^ The step's optional read-only recovery observer; absent leaves an interrupted effect unresolved.
@@ -704,16 +748,14 @@ validProviderProbe description = case description of
             && length guest <= 32768
             && '\0' `notElem` guest
 
-declaresChartWorkloadResource ::
-    Text -> Text -> Text -> Text -> Text -> Text -> Text -> Text -> Text -> [Text] -> Step -> Step
-declaresChartWorkloadResource artifactDigest release namespace valuesDigest imageIdentity workloadKey workloadDigest activationFrame serviceRole effects step =
+declaresChartWorkloadResource :: ChartWorkloadDeclaration -> Step -> Step
+declaresChartWorkloadResource declaration step =
     step
         { internalChartWorkloadResourceDeclarations =
-            internalChartWorkloadResourceDeclarations step
-                ++ [(artifactDigest, release, namespace, valuesDigest, imageIdentity, workloadKey, workloadDigest, activationFrame, serviceRole, effects)]
+            internalChartWorkloadResourceDeclarations step ++ [declaration]
         }
 
-stepChartWorkloadResourceDeclarations :: Step -> [(Text, Text, Text, Text, Text, Text, Text, Text, Text, [Text])]
+stepChartWorkloadResourceDeclarations :: Step -> [ChartWorkloadDeclaration]
 stepChartWorkloadResourceDeclarations = internalChartWorkloadResourceDeclarations
 
 {- | Declare one service activation placement authored by this plan step.
@@ -723,7 +765,7 @@ effect names. Runtime image, binary, config, secret, and instance measurements
 remain outside canonical plan bytes and must still satisfy the root signing
 policy when the step requests a grant.
 -}
-declaresServiceActivation :: Text -> Text -> [Text] -> Step -> Step
+declaresServiceActivation :: ActivationFrame -> ServiceRole -> [Text] -> Step -> Step
 declaresServiceActivation activationFrame serviceRole effects step =
     step
         { internalServiceActivationDeclarations =
@@ -731,7 +773,7 @@ declaresServiceActivation activationFrame serviceRole effects step =
                 ++ [(activationFrame, serviceRole, effects)]
         }
 
-stepServiceActivationDeclarations :: Step -> [(Text, Text, [Text])]
+stepServiceActivationDeclarations :: Step -> [(ActivationFrame, ServiceRole, [Text])]
 stepServiceActivationDeclarations = internalServiceActivationDeclarations
 
 stepLabel :: Step -> String
@@ -1194,8 +1236,10 @@ mkStepPlan steps@(firstStep : remainingSteps)
     closedKind step key kind namespace name
         | key == "core:deploy-kind" = kind == "namespace" && namespace == name
         | key == "core:deploy-chart" = case stepChartWorkloadResourceDeclarations step of
-            [(_, _, chartNamespace, _, _, _, _, _, _, effects)] ->
-                kind `elem` ["deployment", "statefulset"] && namespace == chartNamespace && (kind <> ":" <> name) `elem` effects
+            [declaration] ->
+                kind `elem` ["deployment", "statefulset"]
+                    && namespace == chartNamespaceText (chartDeclarationNamespace declaration)
+                    && (kind <> ":" <> name) `elem` chartDeclarationEffects declaration
             _ -> False
         | otherwise = kind `elem` ["deployment", "statefulset"]
     dnsLabel value =
@@ -1254,20 +1298,23 @@ mkStepPlan steps@(firstStep : remainingSteps)
         (_ : (index, _, _) : _) -> Just (MisplacedEmptyChildFrame index)
     frameOrder = descentFrameIds ++ [frameId frame | (_, _, frame) <- emptyChildDeclarations]
     followingFrames = zip frameOrder (drop 1 frameOrder)
-    implicitDescentFailure = firstJust
-        [ Just (DuplicateFrameDescent (frameId (stepFrame step)) count)
-        | step <- normalSteps
-        , let count = length [() | candidate <- normalSteps, stepFrame candidate == stepFrame step, (Nothing, _) <- internalStepDescent candidate]
-        , frameId (stepFrame step) `elem` map fst followingFrames
-        , count > 1
-        ]
+    implicitDescentFailure =
+        firstJust
+            [ Just (DuplicateFrameDescent (frameId (stepFrame step)) count)
+            | step <- normalSteps
+            , let count = length [() | candidate <- normalSteps, stepFrame candidate == stepFrame step, (Nothing, _) <- internalStepDescent candidate]
+            , frameId (stepFrame step) `elem` map fst followingFrames
+            , count > 1
+            ]
     resolvedDescents = do
         maybe (Right ()) Left implicitDescentFailure
-        edges <- traverse resolveDescent
-            [ (stepIdentity step, frameId (stepFrame step), child, lift)
-            | step <- normalSteps
-            , (child, lift) <- internalStepDescent step
-            ]
+        edges <-
+            traverse
+                resolveDescent
+                [ (stepIdentity step, frameId (stepFrame step), child, lift)
+                | step <- normalSteps
+                , (child, lift) <- internalStepDescent step
+                ]
         mapM_ (requireIncoming edges) followingFrames
         mapM_ (requireProjectionEdge edges) steps
         Right edges

@@ -22,6 +22,7 @@ module HostBootstrap.Service (
     ProgramServiceHandler,
     ServiceResourceBackend (..),
     serviceProgramDefinition,
+    serviceProgramBuilderDefinition,
     serviceDeclaredEffects,
     ServiceRegistry,
     ServiceRegistryError (..),
@@ -136,6 +137,7 @@ import HostBootstrap.RoleLifecycle (
     RoleEffect,
     RoleEngine (..),
     RoleExitReport,
+    RolePlanDraft,
     RoleServeOutcome (..),
     authorizationLeaseRequirement,
     authorizeServiceEffects,
@@ -144,6 +146,7 @@ import HostBootstrap.RoleLifecycle (
     resumeRuntimeRolePlanOpenForRequest,
     roleFenceGeneration,
     roleLifecycleErrorMessage,
+    rolePlanDraftDigest,
     rolePlanInstance,
     runRoleLifecycle,
     settleRoleReceipts,
@@ -157,6 +160,7 @@ import HostBootstrap.Service.Internal (
     FinalizedServiceRegistry (FinalizedServiceRegistry),
     ProgramServiceHandler,
     ServiceAction (ProgramServiceAction),
+    ServiceBackendBuilder,
     ServiceId (ServiceId),
     ServiceResourceBackend (..),
     reindexFinalizedServiceRegistryKernel,
@@ -227,12 +231,42 @@ serviceProgramDefinition ::
     ServiceBackend payload ->
     ProgramServiceHandler payload effects fields ->
     ServiceDefinition cfg
-serviceProgramDefinition identity project effects resources backend run =
+serviceProgramDefinition identity project effects resources backend =
+    serviceProgramBuilderDefinition
+        identity
+        project
+        effects
+        (serviceRolePlanDraft resources)
+        (\_ -> pure (resources, backend))
+
+{- | Define a service whose backends are built from the decoded role.
+
+The builder runs once, in 'IO', after 'withDecodedServiceProgram' has decoded the
+role wire, and returns the lifecycle backend and the effect backend together.  The
+acquire step and 'HostBootstrap.Service.Program.backendServe' can therefore share a
+value the builder allocates, and the acquire step can use the decoded fields.
+
+The 'RolePlanDraft' is declared beside the builder because it is what the signed
+activation measures, and signing never runs the builder (which may allocate).  A
+built backend whose own draft digest differs from the declared one is refused when
+it is built, so the declared draft and the one the lifecycle admits cannot drift.
+-}
+serviceProgramBuilderDefinition ::
+    forall fields effects payload cfg.
+    (FromDhall fields, ToDhall fields) =>
+    ServiceId ->
+    (forall scope. cfg scope -> Either String (Maybe fields)) ->
+    DeclaredEffects effects ->
+    RolePlanDraft ->
+    ServiceBackendBuilder payload fields ->
+    ProgramServiceHandler payload effects fields ->
+    ServiceDefinition cfg
+serviceProgramBuilderDefinition identity project effects draft builder run =
     ServiceDefinition
         identity
         project
         effects
-        (ProgramServiceAction resources backend run)
+        (ProgramServiceAction draft builder run)
         ( requireCodecWitness
             ("RuntimeRoleWire/" ++ serviceIdText identity)
             (autoCodecWitness @(RuntimeRoleWire fields))
@@ -357,26 +391,26 @@ serviceRoleSchemaFamilies registry =
         | FinalizedServiceDefinition identity _ _ _ codec <- definitions
         ]
 
-{- | Select one program definition and mint its request, backend, and program
-as one existential package.
+{- | Select one program definition and mint its request, declared row, and declared
+role plan draft as one existential package.
 
-The program is built from the very 'RoleParams' stored in the request.  The
-callback receives the typed declared row rather than a re-parsed list, so the
-later placement authorization and interpreter share its exact @effects@ index.
+This entry has no 'IO', so it never runs a backend builder: a definition's
+backends exist only for a decoded role ('withDecodedServiceProgram'), and signing
+an activation allocates nothing.  Selection therefore hands the callback the
+declared 'RolePlanDraft', the one fact signing measures, and not the backends.
+The callback receives the typed declared row rather than a re-parsed list.
 -}
 withSelectedServiceProgram ::
     Text ->
     LocalContextView ->
     cfg ->
     FinalizedServiceRegistry scope specDigest cfg ->
-    ( forall configId secretDigest fields service effects payload.
+    ( forall configId secretDigest fields service effects.
       ServiceId ->
       RoleCodec scope specDigest fields service ->
       ValidatedServiceRequest specDigest configId secretDigest fields service ->
       DeclaredEffects effects ->
-      ServiceResourceBackend ->
-      ServiceBackend payload ->
-      ServiceProgram payload service effects () ->
+      RolePlanDraft ->
       result
     ) ->
     Either String result
@@ -392,7 +426,7 @@ withSelectedServiceProgram verifiedDigest contextView cfg (FinalizedServiceRegis
             Left err -> Left (serviceIdText identity ++ ": " ++ err)
             Right Nothing -> Right Nothing
             Right (Just params) -> case action of
-                ProgramServiceAction resources backend run ->
+                ProgramServiceAction draft _builder _run ->
                     Right
                         ( Just
                             ( identity
@@ -410,9 +444,7 @@ withSelectedServiceProgram verifiedDigest contextView cfg (FinalizedServiceRegis
                                     (RoleParams params)
                                 )
                                 effects
-                                resources
-                                backend
-                                (run (RoleParams params))
+                                draft
                             )
                         )
 
@@ -422,7 +454,9 @@ Unlike 'withSelectedServiceProgram', this runtime entry never receives the full
 project configuration.  The signed activation has already selected the service
 identity and measured the exact wire bytes; this function selects that one
 finalized codec, validates the wire's sealed framework envelope, and hands the
-handler the same decoded 'RoleParams' retained by the request.
+handler the same decoded 'RoleParams' retained by the request.  The definition's
+backend builder runs here, once, after the decode and before the callback, so the
+callback's backends are the ones built from exactly those decoded fields.
 -}
 withDecodedServiceProgram ::
     Text ->
@@ -446,24 +480,33 @@ withDecodedServiceProgram selectedName verifiedDigest settings wireBytes (Finali
         [] -> pure (Left ("activation selects unknown service " ++ T.unpack selectedName ++ registeredSuffix definitions))
         [FinalizedServiceDefinition identity _ effects action codec] ->
             case action of
-                ProgramServiceAction resources backend run ->
+                ProgramServiceAction draft builder run ->
                     case TextEncoding.decodeUtf8' wireBytes of
                         Left _ -> pure (Left (serviceIdText identity ++ ": role wire is not UTF-8"))
                         Right wireText -> do
                             decoded <- decodeRoleWire codec settings wireText
-                            pure $ do
-                                RuntimeRoleWire validation fields <- decoded
-                                let params = RoleParams fields
-                                Right
-                                    ( use
-                                        identity
-                                        codec
-                                        (ValidatedServiceRequest validation verifiedDigest params)
-                                        effects
-                                        resources
-                                        backend
-                                        (run params)
-                                    )
+                            case decoded of
+                                Left failure -> pure (Left failure)
+                                Right (RuntimeRoleWire validation fields) -> do
+                                    let params = RoleParams fields
+                                    built <- tryAny (builder params)
+                                    pure $ case built of
+                                        Left failure ->
+                                            Left (serviceIdText identity ++ ": the backend builder failed: " ++ show failure)
+                                        Right (resources, backend)
+                                            | rolePlanDraftDigest (serviceRolePlanDraft resources) /= rolePlanDraftDigest draft ->
+                                                Left (serviceIdText identity ++ ": the built backend's role plan draft differs from the declared draft")
+                                            | otherwise ->
+                                                Right
+                                                    ( use
+                                                        identity
+                                                        codec
+                                                        (ValidatedServiceRequest validation verifiedDigest params)
+                                                        effects
+                                                        resources
+                                                        backend
+                                                        (run params)
+                                                    )
         _ -> pure (Left ("activation service identity is duplicated: " ++ T.unpack selectedName))
 
 -- ---------------------------------------------------------------------------

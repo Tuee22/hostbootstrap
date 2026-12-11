@@ -17,6 +17,7 @@ module RecursiveLifecycleSpec (
     runCancellationProbe,
     runAdoptedInterruptionProbe,
     runRoutedLiveProbe,
+    runExposureObservationProbe,
     nativeReleaseInterruptionCases,
     nativeDestroyTerminalInterruptionCase,
     nativeHarnessClosingInterruptionCases,
@@ -33,7 +34,7 @@ import ConditionalCase (conditionalAction, conditionalCase)
 import Control.Concurrent (forkFinally, forkIO, killThread, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, readMVar, takeMVar, tryPutMVar)
 import qualified Control.Exception as Exception
-import Control.Monad (when)
+import Control.Monad (join, when)
 #if defined(linux_HOST_OS)
 import Control.Monad (forM_)
 #endif
@@ -44,8 +45,9 @@ import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Char8 as ByteStringChar8
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.Char (toUpper)
-import Data.List (isInfixOf, sortOn)
+import Data.List (elemIndex, findIndex, isInfixOf, isPrefixOf, sortOn)
 import qualified Data.List.NonEmpty as NonEmpty
+import qualified Data.Map.Strict as Map
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
@@ -80,13 +82,15 @@ import qualified HostBootstrap.Handoff.Protocol as Protocol
 import qualified HostBootstrap.Handoff.Rooted as RootedWire
 import HostBootstrap.Harness (Case (Case), AssertionVerdict (AssertionPass), CaseLifecycle (AssertOnce), LifecycleFailure (LifecycleFailure), SafetyRefusal (SafetyRefusal), TestSuite (TestSuite), mkCaseId)
 import HostBootstrap.Digest (sha256Hex)
-import HostBootstrap.HostConfig (buildHostConfig, resolveInstalled)
-import HostBootstrap.HostTool (HostTool (Kind), absExePath)
+import HostBootstrap.HostConfig (HostConfig (HostConfig), buildHostConfig, resolveInstalled)
+import HostBootstrap.HostTool (HostTool (Docker, Kind), absExePath, mkAbsExe)
 import HostBootstrap.Identity.Install (provisionInstalledIdentity)
 import HostBootstrap.Lifecycle.Execution (StepExecution, stepExecutionOperationKey, stepExecutionPlanDigest, stepExecutionPreparedGate, stepExecutionSignActivationManifest, stepExecutionTakeProjectedGate, withStepExecutionEffectSuccessor)
 #if defined(linux_HOST_OS)
 import qualified HostBootstrap.Lifecycle.Session as Session
 #endif
+import HostBootstrap.Cluster.Shipped (observeShippedClusterExposureAt)
+import HostBootstrap.Lift (InVMSelfPath (InVMSelfPath), LocalSelfPath (LocalSelfPath), localContext, mkSelfRef)
 import HostBootstrap.Lift.Context (
     ConfigDelivery (ConfigDelivery),
     ContainerLift (ContainerLift),
@@ -101,10 +105,13 @@ import HostBootstrap.Lift.Context (
 import HostBootstrap.Ownership.Object (OwnershipFault (OwnershipUnsupported))
 import HostBootstrap.Ownership.Posix (posixOwnershipRow, posixOwnershipSupported)
 import HostBootstrap.Ownership.Primitive (OwnershipPrimitive (rowObserveIdentity), withOwnershipRow)
-import HostBootstrap.Protected (Expectation (ExpectAbsent, ExpectVersion), ProtectedRecord, ProtectedStore, RecordKey, compareAndDeleteProtectedRecord, compareAndSwapProtectedRecord, listProtectedRecords, mkRecordKey, mkRecordName, openProtectedStore, protectedRecordBytes, protectedRecordVersion, protectedStoreIdentity, protectedStoreIdentityText, readProtectedRecord, recordKeyText, recordNameIdentity, recordVersionWord, withProtectedEntry)
+import HostBootstrap.Protected (Expectation (ExpectAbsent, ExpectVersion), ProtectedRecord, ProtectedStore, RecordKey, compareAndDeleteProtectedRecord, compareAndSwapProtectedRecord, listProtectedRecords, mkRecordKey, mkRecordName, mkRecordSegment, openProtectedStore, protectedRecordBytes, protectedRecordVersion, protectedStoreIdentity, protectedStoreIdentityText, readProtectedRecord, recordKeyText, recordNameIdentity, recordTupleSeparator, recordVersionWord, withProtectedEntry)
+import HostBootstrap.Reconcile (PlannedResourceKind (ClusterResourceKind, RegistryResourceKind))
 import qualified HostBootstrap.Reconcile as Reconcile
 import HostBootstrap.Step (DelayedEffectGuarantee (NoDelayedEffect), RecoveryObservation (RecoveryEffectAbsent, RecoveryInconclusive), RecoveryObserver, mkRecoveryObserver, observesRecoveryWith)
 import HostBootstrap.Step (
+    ActivationFrame (..),
+    ServiceRole (..),
     ProjectStepId,
     ReversePolicy (ProjectManagedReverse),
     Step,
@@ -112,12 +119,17 @@ import HostBootstrap.Step (
     StepObservation (StepChanged, StepConflict),
     StepPlan,
     TeardownOutcome (TeardownFailed, TeardownRefused, TeardownReleased),
+    declaresChartWorkloadResource,
+    ClusterObjectProbeDescription (ClusterObjectProbeDescription),
+    declaresClusterObjectProbe,
     deployChartStep,
     deployKindStep,
     deployVMStep,
     contextInitStep,
     declaresProviderProbe,
-    ProviderProbeDescription (IncusProviderProbe),
+    declaresProviderResource,
+    providerResourceAtCurrentFrame,
+    ProviderProbeDescription (DirectProviderProbe, IncusProviderProbe),
     declaresServiceActivation,
     declaresEmptyChildFrame,
     declaresEffectPreflight,
@@ -130,10 +142,13 @@ import HostBootstrap.Step (
     projectsOperation,
     reversedBy,
  )
-import HostBootstrap.Substrate (detect)
+import HostBootstrap.Substrate (Arch (Amd64), Substrate (Substrate), SubstrateName (LinuxCpu), detect)
 import HostBootstrap.Substrate.Provider.Command (ProviderSizing (ProviderSizing))
 import qualified HostBootstrap.Substrate.Provider.Ownership as NativeProvider
 import PlatformPath (hostPathAsPosixDescriptor)
+import qualified TestDependency as Dependency
+import qualified TestExecutionInternal as ExecutionInternal
+import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import TestExecutionInternal (requestStepPendingEffectKernel)
 import qualified TestPreparedGate as Prepared
 import qualified HostBootstrap.Lifecycle.Session as SessionKernel
@@ -144,11 +159,11 @@ import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, do
 import System.Directory (findExecutable)
 #endif
 import System.Environment (getArgs, getEnv, getEnvironment, getExecutablePath, lookupEnv, setEnv, withArgs)
-import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitWith)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitSuccess, exitWith)
 import System.FilePath (searchPathSeparator, takeFileName, (<.>), (</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
-import System.IO (hGetContents, stdin, stdout)
+import System.IO (hGetContents, hPutStrLn, stderr, stdin, stdout)
 import System.Process (CreateProcess (env, std_in, std_out), ProcessHandle, StdStream (CreatePipe), createProcess, proc, rawSystem, readCreateProcessWithExitCode, readProcessWithExitCode, terminateProcess, waitForProcess, withCreateProcess)
 import System.Timeout (timeout)
 import Test.Tasty (TestName, TestTree, testGroup)
@@ -262,6 +277,27 @@ tests =
                     assertBool "the same abandoned lease reached Closed" $
                         maybe False closed (lookup abandonedKey leases)
                     assertBool "no incomplete run lease survived" (all (closed . snd) leases)
+        , testCase "an abandoned run's recovered batch releases its hosted registry record" $
+            withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+                withFixtureEnvironmentNamed "hostbootstrap-recursive-native-recovery-managed-registry" False False $ \root _ -> do
+                    executable <- fixtureExecutable root
+                    let registry = filter (frameWire "project:deploy-registry" `ByteStringChar8.isInfixOf`) . map snd
+                    removeFile (root </> Text.unpack (normalizeExecutableIdentity executable) <.> "dhall")
+                    _ <- FakeProvider.newProviderFixture (root </> "native-provider") "backend" FakeProvider.ProviderAnswers
+                    _ <- FakeCluster.newClusterFixture (root </> "native-cluster") []
+                    createDirectoryIfMissing True (root </> "registry-state")
+                    writeFile (root </> "registry-state" </> "cluster.kubeconfig") "fixture\n"
+                    killLiveHarness root
+                    owned <- registry <$> recoveredFixtureResources root executable
+                    map (frameWire "owned" `ByteStringChar8.isSuffixOf`) owned @?= [True]
+                    runPublicProcess root False "recover-harness-reinit" >>= (@?= ExitSuccess)
+                    released <- registry <$> recoveredFixtureResources root executable
+                    map (frameWire "released" `ByteStringChar8.isSuffixOf`) released @?= [True]
+                    removals <- lines <$> readFile (root </> "kubectl-calls")
+                    assertBool ("the batch did not remove the retained Deployment once: " <> show removals) $
+                        case removals of
+                            [removal] -> "delete deployment/registry" `isInfixOf` removal
+                            _ -> False
         , testCase "an unresolved VM release prevents its abandoned host provider and run from closing" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironmentNamed "hostbootstrap-recursive-native-recovery" False False $ \root _ -> do
@@ -665,6 +701,53 @@ tests =
                             assertFailure "routed cluster cleanup did not release its root lease"
                         Just status -> assertBool "the missing cluster record refused cleanup" (status /= ExitSuccess)
                     assertRecordedChildOperations root "StepObservedTerminal" ["core.deploy-kind"]
+        , testCase "a routed core-managed cluster delete releases the recorded exposure before the retained cluster" $
+            withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+                withFixtureEnvironmentNamed "hostbootstrap-recursive-managed-kind-native-reverse" False False $ \root _ -> do
+                    runPublicProcess root False "up" >>= (@?= ExitSuccess)
+                    (nativeRoot, _, _) <- seedNativeClusterExposure root
+                    before <- FakeCluster.recordedClusterMutations nativeRoot
+                    runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                    mutations <- drop (length before) <$> FakeCluster.recordedClusterMutations nativeRoot
+                    case (elemIndex "relay-delete" mutations, findIndex ("delete" `isPrefixOf`) mutations) of
+                        (Just relayRemoval, Just clusterDeletion) ->
+                            assertBool ("the cluster was deleted before the exposure relay: " <> show mutations) (relayRemoval < clusterDeletion)
+                        observed -> assertFailure ("the reverse child did not release the exposure and then the cluster: " <> show (observed, mutations))
+                    FakeCluster.readRelays nativeRoot >>= (@?= [])
+                    FakeCluster.readNodes nativeRoot >>= (@?= [])
+                    assertRecordedChildOperations root "Released" ["core.deploy-kind"]
+                    assertRecordedChildOperations root "ObservedForeign" ["core.deploy-chart"]
+        , testCase "a routed hosted registry record is acquired, released, and acquired again over one store" $
+            registryCycle "hostbootstrap-recursive-managed-registry-native-reverse" True
+        , testCase "a Direct plan's hosted registry record cycles without a root read of its container" $
+            registryCycle "hostbootstrap-recursive-managed-registry-direct-native-reverse" False
+        , testCase "a recorded cluster exposure is re-observed through a local frame child" $
+            withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+                withFixtureEnvironmentNamed "hostbootstrap-recursive-managed-kind-native-reverse" False False $ \root _ -> do
+                    (_, state, cluster) <- seedNativeClusterExposure root
+                    executable <- fixtureExecutable root
+                    childEnvironment <- recursiveFixtureEnvironment root False False
+                    (status, output, diagnostic) <-
+                        readCreateProcessWithExitCode
+                            (proc executable ["--hostbootstrap-cluster-exposure-probe", state, cluster]){env = Just childEnvironment}
+                            ""
+                    assertEqual diagnostic ExitSuccess status
+                    output @?= "41000\n"
+        , testCase "a failed routed exposure release retains the cluster and fails the teardown observation" $
+            withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+                withFixtureEnvironmentNamed "hostbootstrap-recursive-managed-kind-native-reverse" False False $ \root _ -> do
+                    runPublicProcess root False "up" >>= (@?= ExitSuccess)
+                    (nativeRoot, _, _) <- seedNativeClusterExposure root
+                    before <- FakeCluster.recordedClusterMutations nativeRoot
+                    FakeCluster.armRelayRemovalRefusal nativeRoot
+                    status <- runPublicProcess root False "destroy"
+                    assertBool "the failed exposure release was reported as a successful destroy" (status /= ExitSuccess)
+                    mutations <- drop (length before) <$> FakeCluster.recordedClusterMutations nativeRoot
+                    assertBool ("the cluster was deleted after its exposure release failed: " <> show mutations) (not (any ("delete" `isPrefixOf`) mutations))
+                    length <$> FakeCluster.readRelays nativeRoot >>= (@?= 1)
+                    nodes <- FakeCluster.readNodes nativeRoot
+                    assertBool "the cluster's nodes were removed" (not (null nodes))
+                    assertRecordedChildOperations root "StepObservedTerminal" ["core.deploy-kind"]
         , testCase "an interrupted reverse child leaves its operation unknown" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironment False $ \root _ -> do
@@ -859,8 +942,7 @@ tests =
             request <- either (assertFailure . Text.unpack) pure (providerDependencyProbeRequestFields package "recursive-nonce")
             withProviderDependencyReprobeKernel
                 package
-                "plan"
-                "scope"
+                (Dependency.MintedPlanBinding "plan" "scope")
                 "resource"
                 "frame"
                 "origin"
@@ -882,8 +964,7 @@ tests =
             request <- either (assertFailure . Text.unpack) pure (providerDependencyProbeRequestFields package "one-use-nonce")
             withProviderDependencyReprobeKernel
                 package
-                "plan"
-                "scope"
+                (Dependency.MintedPlanBinding "plan" "scope")
                 "resource"
                 "frame"
                 "origin"
@@ -900,7 +981,113 @@ tests =
                     providerDependencyProbeResponseFromFields package "one-use-nonce" second
                         @?= Right (Left "provider dependency probe nonce was replayed")
                     readIORef calls >>= (@?= 1)
+        , genuinePackageCase
+        , unforwardedPackageCase
+        , testGroup "a live child descent refuses a foreign provider package before any local node runs" $
+            [ foreignPackageCase variant detail
+            | (variant, detail) <-
+                [ ("plan", "names another plan commitment")
+                , ("scope", "names another authenticated scope")
+                , ("frame", "names a frame outside the authenticated edge's ancestry")
+                ]
+            ]
         ]
+
+{- | The root registers one provider package in its invocation carrier before it
+descends, stamped exactly as a producer in the root frame stamps it: with the root
+frame's own plan digest. The admissible package is the one the descent below
+admits; each variant differs from it in the named field only. The plan variant
+names the VM frame's digest, which a first run records, against the root frame.
+The descent forwards the carrier's package unchanged, the child's admission
+refuses it before the frame executor opens, no child node ever writes its marker,
+and the root's public command fails with the child's refusal.
+-}
+foreignPackageCase :: String -> String -> TestTree
+foreignPackageCase variant detail =
+    testCase ("a provider package with another " <> variant <> " is refused by the descent") $
+        withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+            withFixtureEnvironment False $ \root _ -> do
+                executable <- fixtureExecutable root
+                childEnvironment <- recursiveFixtureEnvironment root False False
+                let digestFile = root </> "child-plan-digest"
+                    up extra =
+                        readCreateProcessWithExitCode
+                            (proc executable ["--hostbootstrap-recursive-lifecycle-root", "up"])
+                                {env = Just (extra <> childEnvironment)}
+                            ""
+                (recorded, _, recordedDiagnostic) <- up [("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_DIGEST_FILE", digestFile)]
+                assertBool ("the recording run failed: " <> recordedDiagnostic) (recorded == ExitSuccess)
+                runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                removeFile (root </> "forward-frames")
+                (status, _, diagnostic) <- up [("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_FOREIGN_PACKAGE", variant)]
+                assertBool ("the descent did not fail: " <> show status <> diagnostic) (status /= ExitSuccess)
+                assertBool ("the child did not name the mismatched field " <> show detail <> ": " <> take 2400 diagnostic)
+                    (detail `isInfixOf` diagnostic)
+                doesFileExist (root </> "forward-frames") >>= assertBool "a child node ran before admission refused" . not
+
+{- | A provider package a producer in the root frame stamps, which the VM child's
+authenticated edge must admit: the root frame's own plan digest, the production
+scope, the root frame, and the root operation every descendant node depends on.
+Its descent must succeed, and both descendants must run behind the admitted package:
+the VM against the edge's one-pair lineage, and the container, through a second
+descent that forwards the same canonical package, against its two-pair lineage.
+-}
+genuinePackageCase :: TestTree
+genuinePackageCase =
+    testCase "a provider package stamped by the parent frame is admitted by the descent" $
+        withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+            withFixtureEnvironment False $ \root _ -> do
+                executable <- fixtureExecutable root
+                childEnvironment <- recursiveFixtureEnvironment root False False
+                (status, _, diagnostic) <-
+                    readCreateProcessWithExitCode
+                        (proc executable ["--hostbootstrap-recursive-lifecycle-root", "up"])
+                            {env = Just ([("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_FOREIGN_PACKAGE", "genuine")] <> childEnvironment)}
+                        ""
+                assertBool ("the descent refused a genuine parent-stamped package: " <> take 2400 diagnostic) (status == ExitSuccess)
+                assertBool ("a child refused the admitted package: " <> take 2400 diagnostic)
+                    (not ("the admitted dependency package" `isInfixOf` diagnostic))
+                lines <$> readFile (root </> "forward-frames") >>= (@?= ["vm-orchestrator-1", "vm-project-container-2"])
+                lines <$> readFile (root </> "admitted-packages") >>= (@?= ["vm: project:root", "container: project:root"])
+                runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+
+{- | A provider package whose resource no descendant node depends on is never
+forwarded: the parent carries only what the child's subtree needs, because the
+child's own admission refuses every other resource. The descent succeeds and no
+descendant sees the package.
+-}
+unforwardedPackageCase :: TestTree
+unforwardedPackageCase =
+    testCase "a provider package no descendant depends on is not forwarded by the descent" $
+        withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+            withFixtureEnvironment False $ \root _ -> do
+                executable <- fixtureExecutable root
+                childEnvironment <- recursiveFixtureEnvironment root False False
+                (status, _, diagnostic) <-
+                    readCreateProcessWithExitCode
+                        (proc executable ["--hostbootstrap-recursive-lifecycle-root", "up"])
+                            {env = Just ([("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_FOREIGN_PACKAGE", "resource")] <> childEnvironment)}
+                        ""
+                assertBool ("the descent failed: " <> take 2400 diagnostic) (status == ExitSuccess)
+                lines <$> readFile (root </> "admitted-packages") >>= (@?= ["vm: ", "container: "])
+                runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+
+-- | Register the named provider package in the root's invocation carrier.
+registerForeignFixturePackage :: StepExecution scope planId -> String -> IO ()
+registerForeignFixturePackage execution variant = do
+    root <- getEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_ROOT"
+    let rootPlan = stepExecutionPlanDigest execution
+        build planCommitment scope frame resource =
+            Dependency.mkProviderRuntimeDependencyPackage (Dependency.MintedPlanBinding planCommitment scope) resource frame "origin" 9 "journal" "receipt" "runtime://provider/foreign" 100
+    package <-
+        expectRight =<< case variant of
+            "plan" -> (\childPlan -> build childPlan "production" "host-orchestrator-0" "project:root") . Text.pack <$> readFile (root </> "child-plan-digest")
+            "scope" -> pure (build rootPlan "harness:another-run" "host-orchestrator-0" "project:root")
+            "frame" -> pure (build rootPlan "production" "another-frame" "project:root")
+            "resource" -> pure (build rootPlan "production" "host-orchestrator-0" "core:unplanned")
+            _ -> pure (build rootPlan "production" "host-orchestrator-0" "project:root")
+    ExecutionInternal.registerStepRuntimeDependencyPackage (ExecutionInternal.stepExecutionRuntime execution) package
+        >>= expectRight
 
 -- | The actual test executable is also the installed child binary.
 runLifecycleChild :: IO ()
@@ -1162,6 +1349,24 @@ runRoutedLiveProbe =
             putStrLn "routed live cleanup released its owned Kind cluster"
             ) `Exception.finally` cleanup
 
+{- | The far-frame exposure observation, run as its own process so that the frame
+child it crosses into resolves its tools from the fixture environment.
+-}
+runExposureObservationProbe :: FilePath -> String -> IO ()
+runExposureObservationProbe state cluster = do
+    executable <- getExecutablePath
+    observed <-
+        observeShippedClusterExposureAt
+            (HostConfig (Substrate LinuxCpu Amd64) Map.empty)
+            (mkSelfRef (LocalSelfPath executable) (InVMSelfPath executable))
+            localContext
+            state
+            cluster
+            "web"
+    case observed of
+        Right port -> print port
+        Left failure -> hPutStrLn stderr (Text.unpack failure) >> exitWith (ExitFailure 1)
+
 runAdoptedInterruptionProbe :: FilePath -> IO ()
 runAdoptedInterruptionProbe readyPath = do
     setEnv "HOSTBOOTSTRAP_RECURSIVE_PAUSE_ADOPTED" readyPath
@@ -1203,6 +1408,61 @@ withFixtureEnvironmentNamed prefix failContainer failCleanup use = do
         let suffix = if os == "mingw32" then ".exe" else ""
         mapM_ (\tool -> doesFileExist (fixtureTools </> (tool <> suffix)) >>= assertBool ("missing fixture tool " <> tool)) ["incus", "docker"]
         use root (fixtureSpec root failContainer failCleanup)
+
+{- | Seed the retained cluster's ownership record, its recorded exposure, and the one
+relay that exposure names, in the native fake cluster the fixture's docker and kind
+tools serve. The cluster and its exposure are the exact ones the child frame derives
+from its own plan, so the reverse action finds them without any caller-supplied name.
+-}
+seedNativeClusterExposure :: FilePath -> IO (FilePath, FilePath, String)
+seedNativeClusterExposure root = do
+    executable <- fixtureExecutable root
+    let project = Text.unpack (normalizeExecutableIdentity executable)
+        plan = resolvePlan project (root </> "container") Production
+        retained = Cluster.retainedClusterProjection plan
+        nativeRoot = root </> "native-cluster"
+        name = clusterName plan
+        digest = Text.replicate 64 "a"
+        nonce = Text.replicate 64 "b"
+        identity = Text.replicate 64 "c"
+        relay = "hostbootstrap-exposure-" <> Text.take 32 (sha256Hex (TextEncoding.encodeUtf8 (digest <> nonce)))
+        record =
+            TextEncoding.encodeUtf8 . Text.pack $
+                unwords ["ExposureManaged", show digest, show nonce, show relay, show identity, show [("web" :: Text.Text, 20000 :: Int, 41000 :: Int)]]
+    _ <- FakeCluster.newClusterFixture nativeRoot []
+    (control, workers) <- case Cluster.retainedClusterNodeNames retained of
+        first : rest -> pure (first, rest)
+        [] -> assertFailure "the retained cluster has no node"
+    FakeCluster.declareNodes nativeRoot (control : workers)
+    self <- FakeCluster.prepareFixtureExecutables nativeRoot
+    let tool toolName = either (error . show) id (mkAbsExe (FakeCluster.fixtureToolPath self toolName))
+        host = HostConfig (Substrate LinuxCpu Amd64) (Map.fromList [(Kind, tool "kind"), (Docker, tool "docker")])
+        owned = Owned.OwnedCluster name control workers Nothing (Cluster.retainedClusterKubeconfigPath retained) "routed-native-fixture"
+    store <- expectRight =<< openProtectedStore (Cluster.retainedClusterStateDirectory retained)
+    clusterKey <- expectRight (Owned.ownedClusterRecordKey owned)
+    segment <- expectRight (mkRecordSegment ("cluster:" <> Text.pack name))
+    exposureKey <- expectRight (mkRecordKey (segment <> recordTupleSeparator <> "exposure"))
+    FakeCluster.withFakeClusterClient nativeRoot $ do
+        _ <- expectRight =<< expectRight =<< withProtectedEntry store (\entry -> Right <$> Owned.reconcileOwnedCluster KindDriver host entry clusterKey owned)
+        pure ()
+    FakeCluster.writeRelays
+        nativeRoot
+        [ FakeCluster.FakeRelay
+            (Text.unpack identity)
+            (Text.unpack relay)
+            [ ("io.hostbootstrap.owner", "fixture-owner")
+            , ("io.hostbootstrap.cluster", "fixture-cluster")
+            , ("io.hostbootstrap.generation", "1")
+            , ("io.hostbootstrap.operation", Text.unpack nonce)
+            , ("io.hostbootstrap.spec", Text.unpack digest)
+            ]
+            [(20000, "127.0.0.1", 41000)]
+            True
+            [("web", 20000, "fixture-target", 80)]
+            []
+        ]
+    _ <- expectRight =<< withProtectedEntry store (\entry -> compareAndSwapProtectedRecord entry exposureKey ExpectAbsent record)
+    pure (nativeRoot, Cluster.retainedClusterStateDirectory retained, name)
 
 fixtureExecutable :: FilePath -> IO FilePath
 fixtureExecutable root = (root </>) . takeFileName <$> getExecutablePath
@@ -1312,9 +1572,107 @@ recursiveFixtureEnvironment root failContainer failCleanup = do
         , ("HOSTBOOTSTRAP_RECURSIVE_FIXTURE_CLEANUP_FAIL", if failCleanup then "1" else "0")
         ] <> concat
             [ [("HOSTBOOTSTRAP_HOST_SUBSTRATE", "linux-cpu"), ("HOSTBOOTSTRAP_HOST_ARCH", "amd64")]
-            | "recursive-native-recovery" `isInfixOf` root
+            | nativeClusterFixture root
             ]
         )
+
+{- | Two up and destroy cycles over one store for a plan whose container frame
+hosts a registry record. @rootReads@ says whether the root reads the declared
+object before the node that depends on it.
+-}
+registryCycle :: String -> Bool -> IO ()
+registryCycle name rootReads =
+    withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+        withFixtureEnvironmentNamed name False False $ \root _ -> do
+            executable <- fixtureExecutable root
+            let stateDirectory = fixtureRegistryStateDirectory (Text.unpack (normalizeExecutableIdentity executable)) root
+                calls = root </> "kubectl-calls"
+                assertRegistry generation disposition = do
+                    records <- filter (frameWire "project:deploy-registry" `ByteStringChar8.isInfixOf`) . map snd <$> recoveredFixtureResources root executable
+                    let coordinate = frameWire "project:deploy-registry" <> frameWire (ByteStringChar8.pack (show (generation :: Int)))
+                    assertBool ("the registry record is not " <> show (disposition, generation) <> ": " <> show records) $
+                        case records of
+                            [bytes] -> coordinate `ByteStringChar8.isInfixOf` bytes && frameWire disposition `ByteStringChar8.isSuffixOf` bytes
+                            _ -> False
+                cycleAt generation = do
+                    writeFile (root </> "registry-generation") (show generation)
+                    runPublicProcess root False "up" >>= (@?= ExitSuccess)
+                    assertRegistry generation "owned"
+                    runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                    assertRegistry generation "released"
+            createDirectoryIfMissing True stateDirectory
+            writeFile (stateDirectory </> "cluster.kubeconfig") "fixture\n"
+            cycleAt 1
+            cycleAt 2
+            removals <- lines <$> readFile calls
+            observed <- doesFileExist (root </> "kubectl-observations")
+            assertEqual "whether the root read the declared object" rootReads observed
+            length removals @?= 2
+            assertBool ("the removal did not name the retained Deployment: " <> show removals) (all ("deployment/registry" `isInfixOf`) removals)
+
+-- | The fixture whose container frame holds a hosted registry record.
+registryFixture :: FilePath -> Bool
+registryFixture root = "managed-registry" `isInfixOf` root
+
+fixtureRegistryStateDirectory :: String -> FilePath -> FilePath
+fixtureRegistryStateDirectory project root =
+    Cluster.retainedClusterStateDirectory (Cluster.retainedClusterProjection (resolvePlan project (root </> "container") Production))
+
+{- | Acquire the container frame's cluster record the way a node does: bind the
+pending gate to the prepared call, settle at the fixture's current generation,
+and carry the managed record. No cluster is created or probed.
+-}
+acquireFixtureCluster :: FilePath -> StepExecution scope planId -> IO StepObservation
+acquireFixtureCluster root execution = do
+    generation <- read <$> readFile (root </> "registry-generation")
+    resolved <-
+        either (assertFailure . show) pure $
+            Reconcile.withNodeResourceOfKind execution ClusterResourceKind "core:deploy-kind" $ \cluster ->
+                either (assertFailure . show) id $
+                    Reconcile.withNodeObservedResource execution cluster generation 1 $ \observed -> do
+                        descriptor <- either (assertFailure . show) pure (Reconcile.plannedNodeOperation execution cluster observed "cluster:create")
+                        bound <- Reconcile.withStepExecutionOperationEffect execution descriptor $ \active ->
+                            pure $
+                                join $
+                                    Reconcile.withPreparedZeroDependencyOperation descriptor active $ \operation preconditions -> do
+                                        settled <- Reconcile.completeReconcile observed operation preconditions (Reconcile.BackendCreated generation)
+                                        Reconcile.withReconcileResult
+                                            settled
+                                            (\managed receipt _ -> Right (Reconcile.carryManagedResourceSettlement execution managed receipt "cluster-reconcile-v1"))
+                                            (\_ _ -> error "the fixture cluster became foreign")
+                        either (assertFailure . show) (>>= either (assertFailure . show) pure) bound
+    resolved
+    pure StepChanged
+
+{- | Acquire the registry record through the registry's own prepared acquisition,
+over the cluster handle the cluster node carried. The cluster probe is a fixture
+answer; the settlement and its record are the production ones.
+-}
+acquireFixtureRegistry :: FilePath -> StepExecution scope planId -> IO StepObservation
+acquireFixtureRegistry root execution = do
+    generation <- read <$> readFile (root </> "registry-generation")
+    gate <- stepExecutionPreparedGate execution >>= maybe (assertFailure "the registry node has no gate") pure
+    resolved <-
+        either (assertFailure . show) pure $
+            Reconcile.withNodeResourceOfKind execution RegistryResourceKind "project:deploy-registry" $ \registry ->
+                either (assertFailure . show) id $
+                    Reconcile.withNodeResourceOfKind execution ClusterResourceKind "core:deploy-kind" $ \cluster -> do
+                        carried <- Reconcile.withCarriedManagedResourceOfKind execution cluster $ \handle -> do
+                            let probe = Dependency.dependencyProbeWithKind ProbeKernel.ClusterApiKind (pure (Right generation))
+                            prepared <- Reconcile.withPreparedRegistryDeployment execution registry cluster handle probe Nothing "registry:apply" gate $ \observed operation preconditions -> do
+                                settled <- either (assertFailure . show) pure (Reconcile.completeReconcile observed operation preconditions (Reconcile.BackendCreated generation))
+                                Reconcile.withReconcileResult
+                                    settled
+                                    (\managed receipt _ -> Reconcile.carryManagedResourceSettlement execution managed receipt "registry-deployment-v1" >>= either (assertFailure . show) pure)
+                                    (\_ _ -> assertFailure "the fixture registry became foreign")
+                            either (assertFailure . show) id prepared
+                        either (assertFailure . show) id carried
+    resolved
+    pure StepChanged
+
+-- | Fixtures whose docker and kind tools answer from one native fake cluster.
+nativeClusterFixture :: FilePath -> Bool
+nativeClusterFixture root = any (`isInfixOf` root) ["recursive-native-recovery", "native-reverse"]
 
 fixtureToolEnvironment :: FilePath -> [(String, String)] -> IO [(String, String)]
 fixtureToolEnvironment fixtureTools overrides = do
@@ -1336,7 +1694,7 @@ prepareRecursiveFixtureTools root = do
             present <- doesFileExist path
             if present then pure () else copyFile executable path
         )
-        (["incus", "docker"] <> ["kind" | "recursive-native-recovery" `isInfixOf` root])
+        (["incus", "docker"] <> ["kind" | nativeClusterFixture root] <> ["kubectl" | registryFixture root])
     pure tools
 
 {- | A native client proxy keeps the installed binary's identity and inherited
@@ -1349,12 +1707,21 @@ runLifecycleFixtureClient = do
     tool <- takeFileName <$> getExecutablePath
     arguments <- getArgs
     let nativeRecovery = "recursive-native-recovery" `isInfixOf` root
+        nativeCluster = nativeClusterFixture root
     liveDocker <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_REAL_DOCKER"
     replayOpen <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_REPLAY_OPEN"
     reverseRefusal <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_REVERSE_REFUSAL"
     pauseAdopted <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_PAUSE_ADOPTED"
     crashAfterSettle <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_CRASH_AFTER_SETTLE"
     registryCase <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_REGISTRY_CASE"
+    -- The root observes the declared object by its identity; only removals are recorded.
+    when (tool == "kubectl") $ do
+        if "get" `elem` arguments
+            then do
+                appendFile (root </> "kubectl-observations") (unwords arguments <> "\n")
+                putStr "fixture-registry-uid 1"
+            else appendFile (root </> "kubectl-calls") (unwords arguments <> "\n")
+        exitSuccess
     when (tool == "docker" && registryCase == Just "1") $ do
         forwarded <- lookupEnv registryAuthEnvVar
         writeFile (root </> "registry-docker-environment") (show forwarded <> "\n")
@@ -1375,7 +1742,7 @@ runLifecycleFixtureClient = do
                         >>= exitWith
                 ("incus", _) | nativeRecovery ->
                     FakeProvider.runFakeProviderClient FakeProvider.aliasGuest (root </> "native-provider") arguments
-                _ | nativeRecovery -> FakeCluster.runFakeClusterClient (root </> "native-cluster") arguments
+                _ | nativeCluster -> FakeCluster.runFakeClusterClient (root </> "native-cluster") arguments
                 _ -> rawSystem executable ["--hostbootstrap-recursive-lifecycle-child"] >>= exitWith
 
 
@@ -1478,6 +1845,7 @@ reverseRefusalProxy root executable mode =
                                             { Handoff.requestedSpecDigest = "reverse-spec"
                                             , Handoff.requestedPayloadKind = Handoff.NarrowedProjectConfig
                                             , Handoff.requestedPlanRevision = "reverse-plan"
+                                            , Handoff.requestedParentLineage = []
                                             , Handoff.requestedParentFrame = TextEncoding.decodeUtf8 childFrame
                                             , Handoff.requestedChildFrame = "reverse-grandchild"
                                             , Handoff.requestedChildConfigDigest = Handoff.childConfigDigest "reverse-config"
@@ -1898,15 +2266,40 @@ fixtureSteps fixtureRoot failContainer failCleanup config
     | "recursive-native-recovery" `isInfixOf` fixtureRoot = recoveredFixtureSteps fixtureRoot
     | "recursive-siblings" `isInfixOf` fixtureRoot = siblingFixtureSteps fixtureRoot
     | otherwise =
-    [ reversible "root" $ descendsVia (vmContext (inVM (IncusVM "fixture-vm" "fixture:image") emptyVMStack)) (node "root" "host-orchestrator-0" StepChanged)
+    [ reversible "root" $ rootActivation $ descendsVia (vmContext (inVM (IncusVM "fixture-vm" "fixture:image") emptyVMStack)) (node "root" "host-orchestrator-0" StepChanged)
     , reversible "vm" $ emptyContainer $ descendsVia (inContainer _container emptyVMStack) (node "vm" "vm-orchestrator-1" StepChanged)
     , reversible "vm-extra" $ effectPreflight $ node "vm-extra" "vm-orchestrator-1" StepChanged
     ] ++ [pendingNode | "recursive-effect-request" `isInfixOf` fixtureRoot]
       ++ [containerNode | not emptyContainerFrame] ++ [deployKindStep "fixture cluster" (StepFrame "vm-project-container-2" "vm-project-container-2") (\_ -> pure StepChanged) | "recursive-managed-kind" `isInfixOf` fixtureRoot]
       ++ [staleClusterNode | "recursive-managed-kind-stale" `isInfixOf` fixtureRoot]
-      ++ [deployChartStep "fixture chart" (StepFrame "vm-project-container-2" "vm-project-container-2") (\_ -> pure StepChanged) | "recursive-managed" `isInfixOf` fixtureRoot]
+      ++ [reversedBy (\_ _ -> pure TeardownReleased) (deployKindStep "fixture cluster" (StepFrame "vm-project-container-2" "vm-project-container-2") (\_ -> pure StepChanged)) | "recursive-managed" `isInfixOf` fixtureRoot, not ("recursive-managed-kind" `isInfixOf` fixtureRoot), not (registryFixture fixtureRoot)]
+      ++ [registryClusterNode | registryFixture fixtureRoot]
+      ++ [registryNode | registryFixture fixtureRoot]
+      ++ [declaresChartWorkloadResource (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "registry.example/demo@sha256:image" "workload/demo" "sha256:workload" "service" "api" ["namespace:demo-system", "deployment:demo"]) (deployChartStep "fixture chart" (StepFrame "vm-project-container-2" "vm-project-container-2") (\_ -> pure StepChanged)) | "recursive-managed" `isInfixOf` fixtureRoot]
+      ++ [directProviderNode | "registry-direct" `isInfixOf` fixtureRoot]
       ++ [reversible "root-failure" $ postHandoffStep "root-failure" "root-failure" (StepFrame "host-orchestrator-0" "host-orchestrator-0") (\_ -> pure (StepConflict "ready" "failed" "fixture root failure")) | "recursive-root-failure" `isInfixOf` fixtureRoot]
   where
+    -- As the demo's chain does, only the root frame's plan carries the description.
+    -- It runs after the handoff so that the fixture cluster, which seals no
+    -- dependency snapshot, does not depend on it.
+    describedAtRoot
+        | currentFrame (cfgContext config) == "host-orchestrator-0" =
+            declaresProviderProbe (DirectProviderProbe (hostPathAsPosixDescriptor fixtureRoot) "fixture:image")
+        | otherwise = id
+    directProviderNode =
+        describedAtRoot $
+            reversedBy (\_ _ -> pure TeardownReleased) $
+                declaresProviderResource providerResourceAtCurrentFrame $
+                    postHandoffStep "direct-provider" "fixture direct provider" (StepFrame "host-orchestrator-0" "host-orchestrator-0") (\_ -> pure StepChanged)
+    registryClusterNode =
+        declaresEffectPreflight Reconcile.pendingReconcileEffects $
+            reversedBy (\_ _ -> pure TeardownReleased) $
+                deployKindStep "fixture cluster" (StepFrame "vm-project-container-2" "vm-project-container-2") (acquireFixtureCluster fixtureRoot)
+    registryNode =
+        declaresClusterObjectProbe
+            (ClusterObjectProbeDescription (hostPathAsPosixDescriptor (fixtureRegistryStateDirectory (Text.unpack (Context.project (cfgContext config))) fixtureRoot)) "demo" "default" "deployment" "registry")
+            $ declaresEffectPreflight Reconcile.pendingReconcileEffects
+            $ projectStep (either error id (projectStepId "deploy-registry")) ProjectManagedReverse "registry" (StepFrame "vm-project-container-2" "vm-project-container-2") (acquireFixtureRegistry fixtureRoot)
     -- The empty-container variant admits the container frame with no step of its own.
     emptyContainerFrame = "recursive-empty-container" `isInfixOf` fixtureRoot
     emptyContainer
@@ -1925,8 +2318,11 @@ fixtureSteps fixtureRoot failContainer failCleanup config
     containerNode =
         let action = activationPlacement $ node "container" "vm-project-container-2" (if failContainer then StepConflict "ready" "failed" "fixture failure" else StepChanged)
          in observesRecoveryWith fixtureContainerObserver (if failContainer && not failCleanup then action else reversible "container" action)
+    rootActivation = if "recursive-activation-duplicate" `isInfixOf` fixtureRoot && currentFrame (cfgContext config) == "host-orchestrator-0"
+        then declaresServiceActivation (ActivationFrame "fixture-service-frame") (ServiceRole "fixture-service") ["service-port"]
+        else id
     activationPlacement = if "recursive-activation" `isInfixOf` fixtureRoot && currentFrame (cfgContext config) == "vm-project-container-2"
-        then declaresServiceActivation "fixture-service-frame" "fixture-service" ["service-port"]
+        then declaresServiceActivation (ActivationFrame "fixture-service-frame") (ServiceRole "fixture-service") ["service-port"]
         else id
     reversible name = reversedBy $ \_ _ -> do
         appendFile (fixtureRoot </> "reverse-attempts") (name <> "\n")
@@ -2352,7 +2748,12 @@ recoveredFixtureSteps root
             descendsVia (vmContext (inVM (IncusVM "fixture-vm" "fixture:image") emptyVMStack)) provider
         , deployKindStep "fixture cluster" (StepFrame "vm-orchestrator-1" "VM") (const (pure StepChanged))
         ]
+            ++ [hostedRegistry | registryFixture root]
   where
+    hostedRegistry =
+        declaresClusterObjectProbe
+            (ClusterObjectProbeDescription (hostPathAsPosixDescriptor (root </> "registry-state")) "fixture-registry" "default" "deployment" "registry")
+            $ projectStep (either error id (projectStepId "deploy-registry")) ProjectManagedReverse "registry" (StepFrame "vm-orchestrator-1" "VM") (const (pure StepChanged))
     provider = deployVMStep "fixture provider" (StepFrame "host-orchestrator-0" "Host") (const (pure StepChanged))
     backend = IncusProviderProbe "fixture-vm" "fixture:image" "fixture-" (root </> "native-provider-store") 2 "2GiB" "12GiB"
 
@@ -2482,6 +2883,8 @@ seedNativeRecoveryFixture root = do
                 pure ()
         writeResource (rootPlan, rootFrame, providerOperation)
         mapM_ writeResource childRecords
+        when (registryFixture root) $
+            mapM_ (\(plan, frame, _) -> writeResource (plan, frame, "project:deploy-registry")) childRecords
         pure (Right ()))
     pure ()
   where
@@ -2558,6 +2961,11 @@ node :: String -> String -> StepObservation -> Step
 node name frame observation =
     projectStep (stepId name) ProjectManagedReverse name (StepFrame frame frame) $ \execution -> do
         markerRoot <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_ROOT"
+        foreignPackage <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_FOREIGN_PACKAGE"
+        when (name == "root") (mapM_ (registerForeignFixturePackage execution) foreignPackage)
+        -- Record the plan digest the VM child binds, so a later run can forge a package against it.
+        digestFile <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_DIGEST_FILE"
+        when (name == "vm") (mapM_ (\path -> writeFile path (Text.unpack (stepExecutionPlanDigest execution))) digestFile)
         when (name == "vm-extra" && maybe False (isInfixOf "recursive-effect-request") markerRoot) $ do
             gate <- stepExecutionPreparedGate execution >>= maybe (assertFailure "the fixture effect gate is absent") pure
             Prepared.preparedGateEffect gate @?= Just
@@ -2592,6 +3000,12 @@ node name frame observation =
             stepExecutionPreparedGate execution >>= (@?= Just own)
         when (name `elem` ["vm", "container"]) $
             mapM_ (\root -> appendFile (root </> "forward-frames") (frame <> "\n")) markerRoot
+        -- Record what the admitted package set holds when each descendant node runs.
+        when (name `elem` ["vm", "container"] && foreignPackage `elem` [Just "genuine", Just "resource"]) $ do
+            packages <- ExecutionInternal.stepRuntimeDependencyPackages (ExecutionInternal.stepExecutionRuntime execution)
+            mapM_
+                (\root -> appendFile (root </> "admitted-packages") (name <> ": " <> unwords (map (Text.unpack . Dependency.runtimeDependencyPackageResource) packages) <> "\n"))
+                markerRoot
         blockContainer <- lookupEnv "HOSTBOOTSTRAP_RECURSIVE_BLOCK_CONTAINER"
         when (name == "container" && blockContainer == Just "1") $ do
             root <- getEnv "HOSTBOOTSTRAP_RECURSIVE_FIXTURE_ROOT"

@@ -39,11 +39,18 @@ frames through real same-process pipes. A blocking write must leave the peer rea
 timeout schedulable; a nonthreaded RTS can block both. This test runtime requirement changes no
 production interpreter or authority boundary.
 
-The complete-checkout Python suite includes packaging checks. The Python floor uses Python fixtures
-for toolchain and handoff behavior. Checks of Haskell provider surfaces or of a consumer's adoption
-belong with the provider or consumer they exercise. The
-[Python pre-binary-floor phase](../../DEVELOPMENT_PLAN/phase-1-python-pre-binary-floor.md) owns the
-Python-only test selection while the existing suite still mixes those cases.
+The Python floor suite is the directory `tests/python_floor`: the host floor, CLI and handoff fixtures,
+toolchain and process behavior, Python packaging metadata, self-update, and suite-runner checks. It needs
+only the governed files, the Python package, and its own fixtures, so it collects and passes in a checkout
+with `core/` and `demo/` absent. Checks that read Haskell provider or consumer source live outside it, in
+`tests/test_haskell_source_guards.py`, and belong with the provider or consumer they exercise. The
+[Python pre-binary-floor phase](../../DEVELOPMENT_PLAN/phase-1-python-pre-binary-floor.md) owns the floor
+gate:
+
+```text
+poetry run python -m hostbootstrap.check_code --floor
+poetry run python -m hostbootstrap.test_all tests/python_floor
+```
 
 ## Gate Kinds
 
@@ -257,6 +264,13 @@ effective source directories, and every enumerated module file belongs to a comp
 drives warning-policy checks across the core and demo packages: every component imports the shared
 warnings stanza, component flags cannot weaken it, and source modules carry no `OPTIONS_GHC` or `OPTIONS`
 pragma. The package metadata supplies `-Werror` and `-Wpartial-fields`.
+
+The demo holds the same rules over its own package, from `demo/`, in `demo/test/PackageSpec.hs`: its executable
+and test suite declare exactly the modules on disk, import the shared warnings stanza without weakening it, and
+wire every `*Spec` module into `demo/test/Spec.hs`, and no demo source carries an options pragma. Fixtures
+that break each rule are refused by name. `demo/test/CommandsSpec.hs` holds the demo's launch boundary: no demo
+production module spells a launch primitive of its own, and no module carries a pre-binary check or a command
+quoter of its own.
 
 ### Harness portability
 
@@ -485,6 +499,11 @@ Some core source guards still open demo files. Their owning gates are tracked in
 [test harness](../../DEVELOPMENT_PLAN/phase-19-test-harness-and-run-ownership.md) phases. The
 [worked demo](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns the corresponding adoption checks.
 
+The worked demo's adoption checks run in its own suite from `demo/`: its `CommandsSpec` holds the guest compiler pin
+against every readable spelling of the family pin, the wall teardown's read-only presence projection, the provider
+tool invocations and retained-record operations taken from the owned provider interfaces, the release call sites
+whose authority is stored ownership evidence, and the registration of its suite and cases through the harness seams.
+
 The reusable engine runs a compiled, five-field `TestSuite` and aggregates `CaseResult`s into a report.
 Those fields are the safety precondition, assertion-environment opener, case matrix, per-case assertion,
 and post-reverse absence assertion. The per-case assertion returns an `AssertionVerdict`, pass or fail only; the
@@ -594,7 +613,11 @@ do not enforce whole-suite coverage. Direct `pytest` invocation is intentionally
 `tests/conftest.py`.
 
 `hostbootstrap.check_code` invokes Ruff, Black and strict mypy through the current interpreter's
-`-m` entries, with the repository root as their working directory.
+`-m` entries, with the repository root as their working directory. Unqualified, it checks the whole
+`hostbootstrap` package, which is the complete-checkout gate. `--floor` scopes the three tools to the
+floor sources (`check_code.FLOOR_SOURCES`), the same files the floor phase's `**Evidence covers**` names,
+and `test_floor_sources_agree_with_the_phase_one_evidence_set` holds the two lists equal. Any other
+argument is a usage error.
 
 From `core/`:
 

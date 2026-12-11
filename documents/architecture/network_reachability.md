@@ -64,7 +64,7 @@ owns the remaining core gap, the revision rule. The
 The [composition-and-network-algebra phase](../../DEVELOPMENT_PLAN/phase-21-composition-and-network-algebra.md)
 owns the generic reachability/delivery algebra, the finalized registry plan, and the blob-route observation
 that `settleBlobRoute` consumes, which is the route proof an image push requires. The demo's `/v2/`
-readiness witness (`ObservedReady` over `RegistryServing`) only orders the route probe after the registry
+readiness witness (the plan-indexed `Ready` for the plan's registry resource) only orders the route probe after the registry
 answers; it is not evidence that the route works. The
 [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns the demo renderer, adoption, and live
 proof.
@@ -335,12 +335,17 @@ These rules are pinned by:
   `RawRegistryPlan`, and `ForgeReadyBlobRoute`;
 - `RegistrySpec`: the exact argv of the four blob-probe Lift leaves;
 - the worked demo's live gate: its push step settles the blob route through the resolved relay exposure
-  before every push, and `assertRegistrySurvivesRestart` reads the pushed image's tag list through the
-  registry NodePort on a cluster node, deletes the registry pod, and reads it again. The
+  before every push and then pushes the same image a second time, which must report the same manifest
+  digest and upload no layer; `assertRegistrySurvivesRestart` resolves the pushed tag to its digest,
+  requests the manifest by that digest, and reads the tag list (exactly one tag) through the registry
+  NodePort on a cluster node, deletes the registry pod, and repeats the pull, which must yield the same
+  digest. The
   [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) records the runs.
 
-Not covered: a pull of the pushed image through the relay exposure (the web workload runs the image loaded
-into the Kind nodes), a repeated push as a separate case, and a registry answer that identifies the
+Not covered: a pull of the pushed image through the relay exposure (the persistence case dials the NodePort
+authority on the cluster node, because the assertion environment holds no `StepExecution` to resolve a relay
+exposure from, and its pull is a registry-protocol manifest request by digest rather than a `docker pull`),
+and a registry answer that identifies the
 registry, store, plan, or revision (see [Runtime admission](#runtime-admission)).
 
 See [in-cluster registry](../engineering/in_cluster_registry.md) for the demo topology and

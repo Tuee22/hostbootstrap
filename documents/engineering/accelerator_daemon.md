@@ -38,11 +38,11 @@
 `windows-cpu` remains a supported hostbootstrap substrate for the core lifecycle, but the accelerator demo
 lane is a GPU lane on Windows because the Windows worker is CUDA. On `windows-cpu` the demo chain carries
 no accelerator step and `acceleratorBackendForSubstrate` refuses the substrate, so no daemon runs and an add
-request answers `accelerator daemon unavailable`. The ingress placement, however, follows the binary context
-rather than the substrate: `acceleratorPlacementForContext` returns `HostResidentDaemon` for every context
-that is neither the explicit Linux GPU container nor beneath an Incus VM, so a `windows-cpu` Kind cluster
-still renders the accelerator Service for a host daemon and its relay publishes a loopback accelerator
-listener that nothing serves (see [Open gaps](#open-gaps)).
+request answers `accelerator daemon unavailable`. The ingress placement follows the lane:
+`acceleratorPlacementForContext` takes the lane's substrate and the context and answers no placement exactly
+when `acceleratorBackendForSubstrate` refuses the substrate (`windows-cpu`). Such a lane renders the accelerator
+Service as `ClusterIP` with no node port and keeps no `accelerator` exposure intent, so no host-reachable
+accelerator port exists on it; every other lane keeps the placement its context selects.
 
 ## WebSocket Contract
 
@@ -369,11 +369,14 @@ are `serviceProgramDefinition` values with explicit role drafts and effect rows;
 or raw-`IO` compatibility path.
 
 The accelerator is not part of the Helm chart transaction, so its own plan step carries a standalone activation
-declaration with the derived daemon frame, `accelerator` role, and the `network-listen`/`process` effects its
-`serviceProgramDefinition` declares. The root admits that declaration exactly like the chart-owned web
-placement. That effect row does not match what the role does: the daemon binds no listener, and its one
-network operation is the outbound WebSocket dial to the web service, which runs as plain IO inside the
-served application and is not declared as `network-connect`. Linux pods mount the immutable revision and
+declaration with the derived daemon frame, `accelerator` role, and the `network-connect`/`process` effects its
+service definition declares. The root admits that declaration exactly like the chart-owned web
+placement. The role binds no listener and requests no listener resource: its program asks its acquired
+worker for one warm-up unit of work (`work`) and then runs the ingress session as one `call` over its
+acquired ingress peer. Everything it needs is a field of its signed role wire: the worker's source root, the
+lane's substrate and architecture, the readiness file, the optional shutdown file, and the ingress endpoint.
+The deploy step that knows them states them in an `AcceleratorLaunch`, and the role reads neither the process
+environment nor `detect`. Linux pods mount the immutable revision and
 authority store, query their own `daemon` container restart count, and enter `service run` with the downward-API
 pod UID. Apple and Windows host placements measure the copied daemon executable, install the matching public key
 and revision into durable state, and use a new host invocation nonce for every detached launch.
@@ -417,14 +420,10 @@ not here.
   two web pods with separate process-local hubs (see [Cluster Exposure](#cluster-exposure)), which the
   single-replica rule exists to prevent. Setting `Recreate` on the web workload, or documenting the overlap
   as accepted, is owed by [the worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md).
-- **Accelerator effect row.** The accelerator role declares `network-listen` and `process` but only dials
-  out, undeclared (see above). Declaring `network-connect` in place of `network-listen` is owed by
-  [the worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md).
-- **Unserved accelerator ingress on `windows-cpu`.** The `windows-cpu` lane runs no daemon, yet its WSL2
-  context selects `HostResidentDaemon`, so the chart renders the host-daemon accelerator Service and the relay
-  publishes a loopback listener nothing serves (see [Substrate Matrix](#substrate-matrix)). Making the
-  placement follow the lane, or recording the publication as accepted, is owed by
-  [the worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md).
+- **Accelerator live observation.** The accelerator role declares `network-connect` and `process` and
+  takes its readiness file, shutdown file, substrate, and ingress endpoint from its role wire; the changed
+  wire changes the signed specification digest. The live observation of the worker warm-up and the ingress
+  session is owed by [the worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md).
 
 ## See Also
 

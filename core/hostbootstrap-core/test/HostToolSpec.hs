@@ -24,7 +24,7 @@ import qualified SourceGuard
 import System.Directory (doesFileExist, pathIsSymbolicLink)
 import System.Environment (getEnv)
 import System.Exit (ExitCode (ExitSuccess))
-import System.FilePath (dropExtension, isAbsolute, takeDirectory, takeFileName, (</>))
+import System.FilePath (dropExtension, isAbsolute, takeFileName, (</>))
 import System.Info (os)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
@@ -57,9 +57,7 @@ tests =
                 @?= ["/usr/local/cuda/bin/nvcc", "/usr/local/cuda-12.10/bin/nvcc", "/usr/local/cuda-12.9/bin/nvcc", "/usr/local/cuda-12.4/bin/nvcc", "/usr/local/cuda-9.2/bin/nvcc"]
         , testCase "the pre-binary minimums have no Haskell mirror" $
             SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-                let roots =
-                        [packageRoot </> directory | directory <- ["src", "internal", "app"]]
-                            <> [takeDirectory (takeDirectory packageRoot) </> "demo" </> "src"]
+                let roots = [packageRoot </> directory | directory <- ["src", "internal", "app"]]
                 sources <- concat <$> traverse SourceGuard.readHaskellSources roots
                 forM_ sources $ \(path, source) -> do
                     SourceGuard.countHaskellIdentifier "checkHostMinimums" source

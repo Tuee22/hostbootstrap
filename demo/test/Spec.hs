@@ -8,11 +8,12 @@ import qualified ConfigSpec
 import Data.List (isInfixOf)
 import GHC.IO.Encoding (getLocaleEncoding, setLocaleEncoding, textEncodingName, utf8)
 import HostBootstrap.DocValidator (findRepoRoot)
+import qualified PackageSpec
 import System.Directory (getCurrentDirectory)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, defaultMain, localOption, testGroup)
-import Test.Tasty.Runners (NumThreads (NumThreads))
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import Test.Tasty.Runners (NumThreads (NumThreads))
 import qualified WebServerSpec
 
 main :: IO ()
@@ -29,6 +30,7 @@ main = do
             , ClusterConfigSpec.tests
             , CommandsSpec.tests
             , ConfigSpec.tests
+            , PackageSpec.tests
             , WebServerSpec.tests
             , componentContract
             , localeEncodingContract

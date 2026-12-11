@@ -7,6 +7,10 @@ and owns registry, service and gate policy. This module retains the actual
 references without importing descriptor, gate or dependency representations.
 -}
 module HostBootstrap.Lifecycle.Execution.Core (
+    ResourceGeneration (..),
+    ObservationVersion (..),
+    CarriedFrame (..),
+    CarriedOperation (..),
     CarriedResource,
     mintTransferredCarriedResource,
     mintSettledCarriedResource,
@@ -31,6 +35,26 @@ import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Text (Text)
 import Data.Word (Word64)
 
+{- | The ownership generation a carried resource was settled or transferred at.
+
+A role newtype: the generation and the observation version are both counters,
+so a swap between them compiles unless each has its own type.
+-}
+newtype ResourceGeneration = ResourceGeneration {resourceGenerationWord :: Word64}
+    deriving (Eq, Show)
+
+-- | The observation version a carried resource was last settled at.
+newtype ObservationVersion = ObservationVersion {observationVersionWord :: Word64}
+    deriving (Eq, Show)
+
+-- | The frame whose canonical resource member a settlement must publish.
+newtype CarriedFrame = CarriedFrame {carriedFrameText :: Text}
+    deriving (Eq, Show)
+
+-- | The ownership operation key a carried resource's evidence names.
+newtype CarriedOperation = CarriedOperation {carriedOperationText :: Text}
+    deriving (Eq, Show)
+
 {- | One resource settlement or transferred ownership receipt, erased of its
 generative indices. Only an owned entry can be opened as managed authority.
 
@@ -41,39 +65,39 @@ authenticated transferred ownership without the parent frame's settlement;
 A generative handle is never serialised (§ EE), so dependent nodes reopen the
 retained evidence inside one interpretation.
 -}
-data CarriedResource = CarriedResource Text Word64 Word64 Text Bool (Maybe (Text, Maybe ByteString, ByteString))
+data CarriedResource = CarriedResource Text ResourceGeneration ObservationVersion CarriedOperation Bool (Maybe (CarriedFrame, Maybe ByteString, ByteString))
     deriving (Eq, Show)
 
 {- | Reconstitute authenticated ownership evidence transferred from another
 lifecycle frame without claiming that this frame owns its settlement.
 -}
-mintTransferredCarriedResource :: Text -> Word64 -> Word64 -> Text -> CarriedResource
+mintTransferredCarriedResource :: Text -> ResourceGeneration -> ObservationVersion -> CarriedOperation -> CarriedResource
 mintTransferredCarriedResource key generation version operation =
     CarriedResource key generation version operation True Nothing
 
 {- | Retain the exact frame and canonical resource member that Chain must
 publish before acknowledging the matching operation outcome.
 -}
-mintSettledCarriedResource :: Text -> Word64 -> Word64 -> Text -> Text -> Bool -> Maybe ByteString -> ByteString -> CarriedResource
+mintSettledCarriedResource :: Text -> ResourceGeneration -> ObservationVersion -> CarriedFrame -> CarriedOperation -> Bool -> Maybe ByteString -> ByteString -> CarriedResource
 mintSettledCarriedResource key generation version frame operation owned expected bytes =
     CarriedResource key generation version operation owned (Just (frame, expected, bytes))
 
 carriedResourceKey :: CarriedResource -> Text
 carriedResourceKey (CarriedResource key _ _ _ _ _) = key
 
-carriedResourceGeneration :: CarriedResource -> Word64
+carriedResourceGeneration :: CarriedResource -> ResourceGeneration
 carriedResourceGeneration (CarriedResource _ generation _ _ _ _) = generation
 
-carriedResourceObservationVersion :: CarriedResource -> Word64
+carriedResourceObservationVersion :: CarriedResource -> ObservationVersion
 carriedResourceObservationVersion (CarriedResource _ _ version _ _ _) = version
 
-carriedResourceOwnershipOperation :: CarriedResource -> Text
+carriedResourceOwnershipOperation :: CarriedResource -> CarriedOperation
 carriedResourceOwnershipOperation (CarriedResource _ _ _ operation _ _) = operation
 
 carriedResourceIsOwned :: CarriedResource -> Bool
 carriedResourceIsOwned (CarriedResource _ _ _ _ owned _) = owned
 
-carriedResourceSettlement :: CarriedResource -> Maybe (Text, Maybe ByteString, ByteString)
+carriedResourceSettlement :: CarriedResource -> Maybe (CarriedFrame, Maybe ByteString, ByteString)
 carriedResourceSettlement (CarriedResource _ _ _ _ _ settlement) = settlement
 
 {- | The references shared by one exact plan interpretation.

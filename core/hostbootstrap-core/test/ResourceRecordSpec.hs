@@ -8,6 +8,7 @@ import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LazyByteString
 import Data.Char (ord)
+import Data.Foldable (forM_)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import qualified Data.List.NonEmpty as NonEmpty
 import Data.Text (Text)
@@ -19,6 +20,7 @@ import HostBootstrap.Authority (BrokerEpoch, InstalledProjectIdentity, ProjectVe
 import qualified HostBootstrap.Authority.Testing as AuthorityFixture
 import HostBootstrap.Config.Vocab (Production)
 import HostBootstrap.Digest (sha256Hex)
+import HostBootstrap.DockerDaemon (dockerDaemonResourceAdapter)
 import HostBootstrap.Lifecycle.Mode (
     ModeError (ModeMalformedRecord, ModeSessionFailure, ModeSnapshotMismatch),
     OpenRevisionKind (CompletedMigration, IncompleteMigration, NormalRevision),
@@ -90,6 +92,7 @@ import HostBootstrap.Step (
     StepPlan,
     deployKindStep,
     deployVMStep,
+    ensureStep,
     mkStepPlan,
     operationKeyText,
     projectStep,
@@ -106,7 +109,35 @@ tests :: TestTree
 tests =
     testGroup
         "ResourceRecordSpec"
-        [ testCase "owned and released canonical records round-trip through the exact bundle" $
+        [ testCase "a preserved step's resource is no member of a recovered record set" $ do
+            plan <-
+                either (assertFailure . show) pure $
+                    mkStepPlan
+                        [ deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged))
+                        , ensureStep "docker" "daemon" (StepFrame "host" "Host") (const (pure StepChanged))
+                        ]
+            Fixture.withFixtureProjectPlan plan $ \projectPlan ->
+                Plan.canonicalPlanResourceMembersKernel (Fixture.canonicalSnapshotFromProjectPlan projectPlan)
+                    @?= Right [("host", "core:deploy-vm")]
+        , testCase "the preserved daemon's own record is not a member of the stored set" $ do
+            let provider = deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged))
+                daemon = ensureStep "docker" "daemon" (StepFrame "host" "Host") (const (pure StepChanged))
+                observe steps adapter =
+                    withSetFixture (either (error . show) id (mkStepPlan steps)) $ \store _root plan verified bound -> do
+                        records <- resourceRecordsOfSize 1 plan
+                        mapM_ (uncurry (writeRecord store)) records
+                        daemonKey <- resourceKey (stablePlanSnapshotDigest (renderSnapshot plan)) "host" "core:ensure-docker"
+                        forM_ records $ \(_, bytes) ->
+                            writeRecord store daemonKey $
+                                replaceFrame 4 "core:ensure-docker" $
+                                    replaceFrame 6 "core:ensure-docker" $
+                                        replaceFrame 9 (TextEncoding.encodeUtf8 adapter) bytes
+                        withSetSession store $ \session ->
+                            withVerifiedResourceRecordSet session verified bound (const ())
+            observe [provider, daemon] dockerDaemonResourceAdapter >>= (@?= Right ())
+            observe [provider, daemon] "adapter-v1" >>= assertMalformedContaining "membership differs from the snapshot"
+            observe [provider] dockerDaemonResourceAdapter >>= assertMalformedContaining "membership differs from the snapshot"
+        , testCase "owned and released canonical records round-trip through the exact bundle" $
             withResource $ \plan planned -> do
                 owned <- record plan planned True
                 released <- record plan planned False
@@ -564,8 +595,9 @@ withAlteredRecoveryFixture steps change use = do
     opened <- withAlteredSnapshotRoot steps change $ \store root plan verified -> do
         let digest = planSnapshotPlanDigest verified
             original = Fixture.canonicalSnapshotFromProjectPlan plan
-        altered <- either (assertFailure . show) pure $
-            Plan.admitPersistedCanonicalPlanSnapshotKernel (Plan.canonicalPlanSnapshotSpecDigest original) digest (planSnapshotConfigDigest verified) (planSnapshotCanonicalBytes verified)
+        altered <-
+            either (assertFailure . show) pure $
+                Plan.admitPersistedCanonicalPlanSnapshotKernel (Plan.canonicalPlanSnapshotSpecDigest original) digest (planSnapshotConfigDigest verified) (planSnapshotCanonicalBytes verified)
         alteredMembers <- either (assertFailure . show) pure (Plan.canonicalPlanResourceMembersKernel altered)
         mapM_ (writeMember store digest) alteredMembers
         Plan.withPersistedBoundPlanSnapshotKernel altered $ \bound _ ->
@@ -577,8 +609,17 @@ withAlteredRecoveryFixture steps change use = do
         key <- resourceKey digest frame resource
         let resourceBytes = TextEncoding.encodeUtf8 resource
             fields =
-                [ "hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 digest, TextEncoding.encodeUtf8 frame
-                , resourceBytes, "7", resourceBytes, "3", "running", "adapter-v1", "owned"
+                [ "hostbootstrap/resource-record-bundle"
+                , "1"
+                , TextEncoding.encodeUtf8 digest
+                , TextEncoding.encodeUtf8 frame
+                , resourceBytes
+                , "7"
+                , resourceBytes
+                , "3"
+                , "running"
+                , "adapter-v1"
+                , "owned"
                 ]
             bytes = ByteString.concat (map frameWire fields)
         writeRecord store key bytes
@@ -968,8 +1009,9 @@ withRecoveryRootFixtureFor planSteps use =
                 )
         either (error . show) pure opened
 
--- | Admit the fixture's persisted snapshot under a real Destroy root so the
--- recovery wire can be signed for that invocation and its broker generation.
+{- | Admit the fixture's persisted snapshot under a real Destroy root so the
+recovery wire can be signed for that invocation and its broker generation.
+-}
 withRecoveryDestroyRootFixtureFor ::
     StepPlan ->
     ( forall projectId brokerGeneration specDigest planDigest planId.

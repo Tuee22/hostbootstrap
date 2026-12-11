@@ -111,10 +111,10 @@ withProviderKeyForBackend backend consume =
         BareLinuxBackend -> consume BareLinuxProviderKey
 
 -- | Runtime lineage copied only from the durable prepare gate.
-data ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence
+data ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId reservationId fence
     = ProviderWallReservation Text.Text Text.Text Text.Text Word64 Word64 Word64
 
-type role ProviderWallReservation nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal
+type role ProviderWallReservation nominal nominal nominal nominal nominal nominal nominal nominal
 
 -- | The live provider wall's generative epoch and fence.
 data ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence
@@ -123,14 +123,14 @@ data ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence
 type role ProviderWallAuthority nominal nominal nominal nominal nominal nominal
 
 -- | The exact storage invocation and its journal reservation.
-data PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence
+data PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence
     = PreparedStorageWallCall
         Cordon.StorageCordonMechanism
         [String]
         Integer
-        (ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence)
+        (ProviderWallReservation scope planId budgetId provider capabilityId wallSpecId reservationId fence)
 
-type role PreparedStorageWallCall nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal
+type role PreparedStorageWallCall nominal nominal nominal nominal nominal nominal nominal nominal
 
 data StorageWallObservation
     = StorageWallApplied Word64 Integer
@@ -140,17 +140,17 @@ data StorageWallObservation
     | StorageWallUncertain String
     deriving (Eq, Show)
 
-data StorageWallSettlementPermit scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence wallEpoch
+data StorageWallSettlementPermit scope planId budgetId provider capabilityId wallSpecId reservationId fence wallEpoch
     = StorageWallSettlementPermit
-        (PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence)
+        (PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence)
         (ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence)
         StorageWallObservation
 
-type role StorageWallSettlementPermit nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal
+type role StorageWallSettlementPermit nominal nominal nominal nominal nominal nominal nominal nominal nominal
 
 samePreparedStorageWallCall ::
-    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
-    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
+    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Bool
 samePreparedStorageWallCall
     (PreparedStorageWallCall leftMechanism leftArgs leftCeiling (ProviderWallReservation lp lo ls lf la lv))
@@ -166,11 +166,11 @@ samePreparedStorageWallCall
             && lv == rv
 
 withStorageWallSettlementPermitFromObservation ::
-    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     PreparedGate ->
     ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence ->
     StorageWallObservation ->
-    (StorageWallSettlementPermit scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence wallEpoch -> result) ->
+    (StorageWallSettlementPermit scope planId budgetId provider capabilityId wallSpecId reservationId fence wallEpoch -> result) ->
     Either ReconcileError result
 withStorageWallSettlementPermitFromObservation prepared@(PreparedStorageWallCall _ _ _ (ProviderWallReservation plan operation session fence attempt version)) gate authority@(ProviderWallAuthority _ wallFence) observation consume
     | preparedGatePlan gate /= plan
@@ -188,8 +188,8 @@ withStorageWallSettlementPermitFromObservation prepared@(PreparedStorageWallCall
     | otherwise = Right (consume (StorageWallSettlementPermit prepared authority observation))
 
 withStorageWallSettlementPermit ::
-    StorageWallSettlementPermit scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence wallEpoch ->
-    ( PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    StorageWallSettlementPermit scope planId budgetId provider capabilityId wallSpecId reservationId fence wallEpoch ->
+    ( PreparedStorageWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
       ProviderWallAuthority scope planId provider wallSpecId wallEpoch fence ->
       StorageWallObservation ->
       result
@@ -198,7 +198,7 @@ withStorageWallSettlementPermit ::
 withStorageWallSettlementPermit (StorageWallSettlementPermit prepared authority observation) consume = consume prepared authority observation
 
 -- | The exact call plus the journal lineage that admitted it.
-data PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence
+data PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence
     = PreparedProviderWallCall
         (ProviderKey provider)
         [String]
@@ -209,11 +209,11 @@ data PreparedProviderWallCall scope planId budgetId provider capabilityId wallSp
         Word64
         Word64
 
-type role PreparedProviderWallCall nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal
+type role PreparedProviderWallCall nominal nominal nominal nominal nominal nominal nominal nominal
 
 samePreparedProviderWallCall ::
-    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
-    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
+    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Bool
 samePreparedProviderWallCall
     (PreparedProviderWallCall leftProvider leftArgs leftPlan leftOperation leftSession leftFence leftAttempt leftVersion)
@@ -249,8 +249,6 @@ data
         provider
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence
         operationKey
@@ -284,8 +282,6 @@ data
             provider
             capabilityId
             wallSpecId
-            workloadSetId
-            partitionId
             reservationId
             fence ->
         SettledWallObservation ->
@@ -297,8 +293,6 @@ data
             provider
             capabilityId
             wallSpecId
-            workloadSetId
-            partitionId
             reservationId
             fence
             operationKey
@@ -306,7 +300,7 @@ data
             attempt
             journalVersion
 
-type role ProviderWallSettlementPermit nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal
+type role ProviderWallSettlementPermit nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal nominal
 
 {- | Package-private provider-neutral settlement mint.
 
@@ -323,8 +317,6 @@ withProviderWallSettlementPermitFromObservation ::
         provider
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
     PreparedGate ->
@@ -355,8 +347,6 @@ withProviderWallSettlementPermitFromObservation ::
         provider
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence
         operationKey
@@ -406,7 +396,7 @@ withProviderWallSettlementPermitFromObservation prepared gate operation precondi
 
 gateMatchesPreparedCall ::
     PreparedGate ->
-    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     Bool
 gateMatchesPreparedCall
     gate
@@ -431,8 +421,6 @@ withProviderWallSettlementPermit ::
         provider
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence
         operationKey
@@ -446,8 +434,6 @@ withProviderWallSettlementPermit ::
         provider
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
       SettledWallObservation ->

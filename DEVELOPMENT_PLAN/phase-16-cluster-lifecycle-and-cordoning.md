@@ -9,11 +9,7 @@ cross-family confirmation belongs to the
 [host-portability acceptance phase](phase-29-host-portability-acceptance.md)), composed with
 the bare core binary's `hostbootstrap test run cluster-live` on linux-cpu
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-06 ; x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and dedicated
-x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, both with GHC 9.12.4 and Cabal 3.16.1.0,
-guest Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1, and Helm 4.3.1 ;
-`cabal test all` from `core/` on the desktop and the bare `hostbootstrap test run cluster-live` in
-the CPU guest ; pass ; covers 4776f3f08df58a15e7bef7ced3be243b1984ca6c794954871fe5fd6f0a51cf60
+**Gate evidence**: 2026-12-10 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, both with GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6071 of 6071 cases in 1,988 s, the `provider-live` component passing with its live provider run not requested) and the bare `hostbootstrap test run cluster-live` in the CPU guest (run `run-1f5158424ac`, 1/1 passed, exit 0) ; pass ; covers 043a1d406b40395e8d7c0944a8f60a9b19acfdebbd9809612377ba1fc30fbbe0
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Cluster` `core/hostbootstrap-core/internal/cluster-ownership` `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs` `core/hostbootstrap-core/internal/colima-backend` `core/hostbootstrap-core/internal/cluster-backend` `core/hostbootstrap-core/internal/cluster-exposure` `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Dependency/Internal.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs` `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs` `core/hostbootstrap-core/internal/reconcile-error` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal/effect-command` `core/hostbootstrap-core/internal/colima-ownership` `core/hostbootstrap-core/internal/wall-observation` `core/hostbootstrap-core/internal/provider-start`
 
 > **Purpose**: Bring a cluster up inside a declared resource budget, cordon what the project may consume, and
@@ -3735,7 +3731,7 @@ Resolve and retain the sole private execution namespace used by every exact Coli
   adapter cannot reorder or bypass those steps.
 - The retained backend fixes Colima, Docker, Lima, closed helper `PATH`, short Colima namespace, isolated
   Docker config, working directory, and one complete toolchain fingerprint. It binds no Python; the
-  `ownershipPythonPath` field it still carries is removed by Sprint 16.49.
+  ownershipPythonPath field it still carries is removed by Sprint 16.49.
 - The owner token and invocation namespace bind those exact paths and fingerprints; revalidation occurs around
   every acquisition, live, and cleanup effect.
 - Unsupported substrate, long namespace, resolver/install failure, or tool drift yields no owning observation.
@@ -5524,7 +5520,7 @@ host realization.
 
 #### The frame a cluster spec belongs to
 
-A `ClusterSpec`'s state directory is the path the locked ownership program receives *inside* the realized
+A ClusterSpec's state directory is the path the locked ownership program receives *inside* the realized
 Linux substrate, which is why its absoluteness check is POSIX and why the production resolved backend is
 itself Linux-only. When the cluster step runs, the machine the binary calls "host" is that Linux frame,
 so the host `</>` that derives the directory from the canonical project root and the POSIX check that
@@ -7686,7 +7682,7 @@ Remove the unused Python path from the Colima ownership description.
 
 #### Deliverables
 
-- Delete the never-read `ownershipPythonPath` field and its assignments without altering the retained
+- Delete the never-read ownershipPythonPath field and its assignments without altering the retained
   Colima ownership description. Keep the previously completed HostTool narrowing and exact pin.
 
 #### Validation
@@ -7943,7 +7939,7 @@ nodes Ready through `kubectl`, and its reverse projection deleted the cluster; `
 afterwards listed only the ambient unrelated cluster, and `.test_data` was left present and empty.
 
 The Apple outer host reports `cordon: Apple substrate — the prepared per-project provider VM owns the
-outer wall`. That line is the non-Linux arm of `applyLinuxCordon`, which applies no wall: this run went
+outer wall`. That line is the non-Linux arm of applyLinuxCordon, which applies no wall: this run went
 through an ambient Colima profile rather than a per-project provider VM, so its cluster ran uncordoned. The
 run is evidence for creation, readiness, and deletion only; the cordon on this route is Sprint 16.38a's owed
 backend route.
@@ -8010,7 +8006,7 @@ sizing at the admission site. That algebra (`withValidatedBudget`, `admitProvide
 the only consumer that requires it, `prepareColimaWallCall`, is reached only by `ColimaSpec` and a
 compile-fail fixture. Production applies its walls through the `Cluster.Cordon` facades over a
 `ResourceEnvelope` (the provider sizing renderers in `Substrate.Provider` and the kind node cordon), and the
-cluster slice comes from `withActionResourceSlice`. `BudgetSpec`'s admission, fit, partition, and reservation
+cluster slice comes from withActionResourceSlice. `BudgetSpec`'s admission, fit, partition, and reservation
 cases are therefore evidence about the algebra, not about an applied wall; production adoption of the chain
 is owed where `development_plan_standards.md` § O ("What runs today") places it.
 
@@ -8477,7 +8473,7 @@ Remove the unused independently restated command-tool list.
 
 #### Deliverables
 
-- Delete `colimaCommandTools`, correct the module description, and derive the test tool set from described commands.
+- Delete colimaCommandTools, correct the module description, and derive the test tool set from described commands.
 
 #### Validation
 
@@ -9978,7 +9974,7 @@ indexed alias for producer migration.
 
 #### Deliverables
 
-- `DependencyProbe` takes a nominal readiness index and `IndexedDependencyProbe` aliases that type.
+- `DependencyProbe` takes a nominal readiness index and IndexedDependencyProbe aliases that type.
 - Existing producer and snapshot consumers remain buildable during the remaining migration.
 
 #### Validation
@@ -10148,7 +10144,7 @@ owners can adopt in bounded, buildable steps.
 #### Deliverables
 
 - A private `recordOrigin` implements the shared clause; kernel recording uses it after capability checks.
-- `recordReportedClaim` records only `ReportedObject claim`; the existing compatibility entry remains
+- recordReportedClaim records only `ReportedObject claim`; the existing compatibility entry remains
   until all callers are migrated.
 
 #### Validation
@@ -10363,7 +10359,7 @@ listing applies, and the lax Colima listing parser, which applies none of those 
 - `classifyDockerContextListing` refuses with `ColimaReportShape` a context name that is empty, longer than
   255 characters, or holds a character outside `'!'`..`'~'`, the check `classifyColimaListing` applies to
   `ciName`.
-- `HostBootstrap.Ensure.Colima.Report` defines no `parseColimaInstances`, and the public
+- `HostBootstrap.Ensure.Colima.Report` defines no parseColimaInstances, and the public
   `HostBootstrap.Ensure.Colima` does not re-export it; Colima listings are read only through
   `classifyColimaListing`.
 
@@ -11445,6 +11441,183 @@ failures. The corrected cases passed together in 118.88 seconds. The complete
 `cabal test all` rerun from `core/` passed all 5,964 tests in 1,797.10 seconds on
 x86_64 Ubuntu 24.04.5, Linux 7.0.0-44, GHC 9.12.4, and Cabal 3.16.1.0.
 The fixture corrections preserved the live run's covered digest.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.112: Refresh cluster evidence after the dependency renderer edits [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/build_and_run_model.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that later worked-demo sprints edited (`Cluster/Backend.hs` and the exposure and probe renderers).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-08 `DocValidatorSpec` reported this phase's
+`**Evidence covers**` digest changed after the worked-demo sprints edited covered sources. The phase's own declared
+`**Gate**` re-runs once, after the last worked-demo core edit, so the digest is measured and recorded a single time.
+
+On 2026-12-08, after the last worked-demo core edit, the covered-source digest measured `9e83600ab0a4ca617d3dc8f3cc9d3cb9bfffb4f58645aee1f2d61af3bfb2ec80` on the desktop and, over an exact copy of the tree, in the dedicated CPU guest. `cabal test all` from `core/` in the CPU guest (6046 of 6046 cases in 2,249 s) and the bare `hostbootstrap test run cluster-live` in the CPU guest with guest Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1, and Helm 4.3.1 (run `run-33108fe5aa0`, 1/1 passed, exit 0) passed in the guest. The desktop's full core run (6,046 cases) had 11 failures, all stale test fixtures that still minted the execution package without its new resource-envelope argument; those fixtures were corrected and re-passed, and the desktop's demo suite, `DocValidatorSpec`, `check_code` and the Python suite also passed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.113: Refresh cluster evidence after the provider-overhead declaration edits [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/build_and_run_model.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that the worked-demo sprints edited when the provider overhead became an explicit typed declaration (`core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs` and `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-08 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed. The phase's own declared `**Gate**` re-runs once, after the last worked-demo core edit, so the digest is measured and recorded a single time.
+
+On 2026-12-08, after the last worked-demo core edit, the covered-source digest measured `eec38a8ce61cc669478bbf2569a2c96ee6ff279cf4c4a2cb27d851a3daefae25` on the desktop and, over an exact copy of the tree, in the dedicated CPU guest. The declared gate ran: `cabal test all --test-show-details=direct` from `core/` on the desktop (6055 of 6055 cases in 2,320 s) and in the CPU guest (6055 of 6055 cases in 2,074 s, `provider-live: PASS`) and the bare `hostbootstrap test run cluster-live` in the CPU guest with guest Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1, and Helm 4.3.1 (1/1 passed, exit 0). The desktop's demo suite (344 of 344), `check_code` and the Python suite (387) also passed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.114: Refresh cluster evidence after the provider wall reservation edits [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/resource_budgeting.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that the worked-demo sprints edited when the provider wall reservation stopped naming a workload partition (`core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs` and `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-09 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed.
+
+The covered-source digest measured `2e610fd0c1809850ae3f0b6a6b0078217de9be424b71ebeed1a9c4f19143c3b8` on the desktop, and a per-file hash comparison showed the covered files identical in the guest copy. On 2026-12-09, over a copy of the tree in a fresh guest directory, the declared gate ran: `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6058 of 6058 cases in 2,184 s, `provider-live: PASS`) and the bare `hostbootstrap test run cluster-live` in the CPU guest with guest Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1, and Helm 4.3.1 (run `run-5b97614bad3`, 1/1 passed, exit 0). The desktop's full core run of the same day (6,058 cases) failed five compile-fail fixtures that still passed the removed workload and partition type arguments; the fixtures were corrected, the 340 Colima and provider-wall cases re-passed on the desktop, and the guest run above includes the corrections.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.115: Refresh cluster evidence after the managed Docker daemon edits [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/readiness.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that the worked-demo sprints edited when the in-VM Docker daemon gained a prepared acquisition (`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-09 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed.
+
+On 2026-12-09 the covered-source digest measured `770962741af03cd8c9131eea6c7e9922c0f02c6161ce895096e95a80b4b7e363` on the desktop, and a per-file hash comparison showed the covered files identical in the guest copy. The declared gate ran: `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6060 of 6060 cases in 2,302 s, `provider-live: PASS`) and the bare `hostbootstrap test run cluster-live` in the CPU guest with guest Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1, and Helm 4.3.1 (run `run-2ab1463576c`, 1/1 passed, exit 0). The desktop's full core run (6,060 of 6,060), demo suite (344 of 344), `check_code` and Python suite (387) also passed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.116: Refresh cluster evidence after the hosted registry release edits [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that the worked-demo sprints edited when the hosted registry gained a release under the cluster lock (`core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-09 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed.
+
+On 2026-12-09 the covered-source digest measured `0c3152b79e5d3796382ba6c8635a414a105f37f0771321c82aa9065dcc39beaa` on the desktop, and a per-file hash comparison showed the covered files identical in the guest copy. The declared gate ran: `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6063 of 6063 cases in 2,062 s, `provider-live: PASS`) and the bare `hostbootstrap test run cluster-live` in the CPU guest with guest Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1, and Helm 4.3.1 (run `run-27aac5ab75c`, 1/1 passed, exit 0). The desktop's full core run (6,063 of 6,063), demo suite (344 of 344), `check_code` and Python suite (387) also passed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.117: Refresh cluster evidence after the hosted record release edits [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that the worked-demo sprints edited when a root cluster release began releasing the records of what the cluster hosted (`core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-09 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed.
+
+On 2026-12-10 the covered-source digest measured `3232263d0673e4ff5bc8fc25b1262784f725b17d3b1820283061e0a941488195` on the desktop, and a hash over the covered files matched in the guest copy. The declared gate ran: `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6069 of 6069 cases in 2,329 s, the `provider-live` component passing with its live provider run not requested) and the bare `hostbootstrap test run cluster-live` in the CPU guest (run `run-2bc3d89cf02`, 1/1 passed, exit 0). On the desktop the demo suite (345 of 345), `check_code` and the Python suite (387) passed on the same sources.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.118: Refresh cluster evidence after the hosted registry state-directory repair [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that changed when the hosted registry release began resolving the reversing frame's own cluster state directory (`core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-10 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed.
+
+On 2026-12-10 the covered-source digest measured `043a1d406b40395e8d7c0944a8f60a9b19acfdebbd9809612377ba1fc30fbbe0` on the desktop, and a hash over the covered files matched in the guest copy. The declared gate ran: `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6071 of 6071 cases in 1,988 s, the `provider-live` component passing with its live provider run not requested) and the bare `hostbootstrap test run cluster-live` in the CPU guest (run `run-1f5158424ac`, 1/1 passed, exit 0). On the desktop the demo suite (345 of 345), `check_code` and the Python suite (387) passed on the same sources.
 
 #### Remaining Work
 

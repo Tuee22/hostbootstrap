@@ -213,12 +213,12 @@ failures, the aggregate drain, and a live exclusive holder refusing a peer befor
 "one-use lifecycle admission" group covers the bounded admission key, its rehydration, and the protected-store
 key-length limit.
 
-On 2026-11-28 the phase-index types `AcquirePhase` through `ExitPhase`, `authorizedLeaseRequirement`, and the
+On 2026-11-28 the phase-index types AcquirePhase through ExitPhase, authorizedLeaseRequirement, and the
 `LeaseRequirement` field of `EffectAuthorization` were deleted; a `SomeAsyncException` in Serve reports
 `ServeShutdown`; `guarded` forces each outcome's detail text; resource names refuse every control character and
 U+0085, U+2028, U+2029; and the generation lease name is `role-lease.` plus a digest over the framed service
 and frame. `RoleLifecycleSpec` passes 52/52 with new cases for each, including the lease boundaries (`a.b`/`c`
-against `a`/`b.c`) and a 300-character service. `cabal test all` from `core/` passed 5,742 of 5,743; the one failure was `ForgeRoleCursor.hs` still naming the deleted `ServePhase`, retargeted to `RoleCursor … PrereqPhase` and rerun green with `AuthoritySpec` (403 of 403 in the focused run).
+against `a`/`b.c`) and a 300-character service. `cabal test all` from `core/` passed 5,742 of 5,743; the one failure was `ForgeRoleCursor.hs` still naming the deleted ServePhase, retargeted to `RoleCursor … PrereqPhase` and rerun green with `AuthoritySpec` (403 of 403 in the focused run).
 
 #### Completion Evidence
 
@@ -244,14 +244,14 @@ reprobe-and-release contract. Adoption at `service run` is Phase 22's work.
 
 #### Remaining Work
 
-- `RoleLifecycle.hs`: delete the exports and declarations of `AcquirePhase`, `ReadyPhase`, `ServePhase`,
-  `DrainPhase`, and `ExitPhase`, which no signature uses. `ForgeRoleCursor.hs` forges
+- `RoleLifecycle.hs`: delete the exports and declarations of AcquirePhase, `ReadyPhase`, ServePhase,
+  DrainPhase, and ExitPhase, which no signature uses. `ForgeRoleCursor.hs` forges
   `RoleCursor s p f i PrereqPhase` and keeps its `Illegal term-level use of the type constructor 'RoleCursor'`
   expectation.
-- `RoleLifecycle.hs`: delete `authorizedLeaseRequirement` and the `LeaseRequirement` field of
+- `RoleLifecycle.hs`: delete authorizedLeaseRequirement and the `LeaseRequirement` field of
   `EffectAuthorization`. The `authorizeServiceEffects` Haddock drops the sentence that a narrower row does
   not inherit its ceiling's lease, and states that the run's lease is the ceiling's
-  (`placementLeaseRequirement`). The three `RoleLifecycleSpec` cases that read `authorizedLeaseRequirement`
+  (`placementLeaseRequirement`). The three `RoleLifecycleSpec` cases that read authorizedLeaseRequirement
   assert `authorizedEffects` and `placementLeaseRequirement` instead.
 - `RoleLifecycle.hs`: in `servePhase`, a `SomeAsyncException` caught by `guarded` maps to `ServeShutdown`;
   a synchronous exception stays `ServeFailed`. Test: a `RoleLifecycleSpec` case whose `engineServe` blocks on
@@ -642,7 +642,7 @@ On 2026-11-28 `BlobRouteObservation` became abstract: `blobRouteObservation` bui
 probe's `"<status> [<Location URL>]"` answer, `observedRedirect` is the authority only, the scope guard in
 `settleBlobRoute` is gone, and an unreadable answer is `BlobRouteUnreadable`. An in-cluster plan has no relay to
 inspect, so `clusterBlobRouteObservation` builds its observation from the plan's own service and port with no runtime
-identity. The demo's `parseBlobRouteAnswer` is deleted and `awaitBlobRoute` runs a fresh `withDemoResolvedExposure`
+identity. The demo's parseBlobRouteAnswer is deleted and `awaitBlobRoute` runs a fresh `withDemoResolvedExposure`
 inspection around the blob HEAD. `RegistryPlanSpec` builds every observation through the producers, including an
 inspection of a second relay refused with `a different runtime exposure identity`, a different published port, and
 unreadable answers; `ForgeBlobRouteObservation.hs` is registered. The focused run of `RegistryPlan`, the new fixture

@@ -12,8 +12,6 @@ forged ::
         provider
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence
         operationKey

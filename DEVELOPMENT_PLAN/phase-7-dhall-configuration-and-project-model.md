@@ -132,7 +132,7 @@ Hold the hand-written vocabulary judgmentally equal to the schema the types refl
   forged artifact in `ProjectSpec`. Eq and the existing record-style Show field order and precedence remain
   unchanged when the internal field names change.
 - Schema commands emit snapshots that golden tests pin: both `context schema` outputs byte-for-byte, and the
-  `service schema` output through `serviceSchemaOutline`, which keeps its structural marker lines.
+  `service schema` output through serviceSchemaOutline, which keeps its structural marker lines.
 - `Core.dhall`'s comments state what the file does: it is the L0 vocabulary that higher layers and
   standalone numeric artifacts import with `let C = ./Core.dhall`; the runtime `<project>.dhall` and the
   single `<project>.test.dhall` are rendered from Haskell codecs and do not import it; `Budget/fitsWithin`

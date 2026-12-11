@@ -4,6 +4,7 @@
 {-# LANGUAGE DuplicateRecordFields #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -20,7 +21,7 @@ its actual @<project>.dhall@ record. This module is the demo's instance: the
 @ProjectConfig@ / @Resources@ / @DeployConfig@ / @TestConfig@ records, the
 project-specific render/decode helpers, the child-projection logic, and — the one
 place defaults live — the @InitArgs@ builders ('demoInit' / 'demoTestInit' /
-'demoTestConfig') the demo's 'HostBootstrap.CLI.ProjectSpec' threads in.
+'demoAssemble') the demo's 'HostBootstrap.CLI.ProjectSpec' threads in.
 -}
 module HostBootstrapDemo.Config (
     ProjectConfig (..),
@@ -48,6 +49,7 @@ module HostBootstrapDemo.Config (
     HarnessRunKey,
     mkHarnessRunKey,
     clusterProfileOf,
+    demoHostDurableRoot,
     acceleratorPlacementForContext,
     objectStoreNodePort,
     registryNodePort,
@@ -62,6 +64,8 @@ module HostBootstrapDemo.Config (
 
     -- * Render / decode
     projectConfigCodec,
+    productionProjectCodec,
+    harnessProjectCodec,
     testConfigCodec,
     renderDhallText,
     renderProjectConfig,
@@ -81,6 +85,7 @@ module HostBootstrapDemo.Config (
     -- * Construction
     projectConfigForRole,
     projectConfigFromContext,
+    projectLeafConfigFromContext,
     deriveProjectConfigForKind,
     defaultTestConfig,
 
@@ -97,11 +102,13 @@ module HostBootstrapDemo.Config (
     demoInit,
     demoTestInit,
     demoAssemble,
+    demoHarnessConfig,
 )
 where
 
 import Control.Monad (foldM)
 import Data.Bifunctor (first)
+import Data.Char (toLower)
 import Data.Either (fromRight)
 import Data.Functor.Contravariant (contramap)
 import Data.Maybe (fromMaybe)
@@ -112,6 +119,7 @@ import Dhall (Encoder, FromDhall (autoWith), InputNormalizer, ToDhall (injectWit
 import qualified Dhall
 import Dhall.Marshal.Decode (Decoder (Decoder, expected, extract), extractError, fromMonadic, toMonadic)
 import GHC.Generics (Generic)
+import HostBootstrap.Cluster.Budget (BudgetCfg (budgetResourceEnvelope))
 import HostBootstrap.Cluster.Cordon (parseQuantity, renderQuantityError)
 import HostBootstrap.Cluster.Lifecycle (AcceleratorDaemonPlacement (HostResidentDaemon, InClusterDaemon), ClusterProfile (Production), mkTestCaseProfile, profileDataSegments)
 import HostBootstrap.Config.Class (
@@ -124,7 +132,7 @@ import HostBootstrap.Config.Class (
     withProjectCodec,
  )
 import qualified HostBootstrap.Config.Class as Config
-import HostBootstrap.Config.Vocab (harnessRunName)
+import HostBootstrap.Config.Vocab (harnessConfigAuthorityNamesRun, harnessRunName)
 import HostBootstrap.Context (BinaryContext)
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Dhall.Gen (
@@ -133,12 +141,12 @@ import HostBootstrap.Dhall.Gen (
     codecSchemaText,
     decodeFile,
     decodeText,
+    mkCodecWitness,
     renderHoistedValue,
     renderValue,
     requireCodecWitness,
  )
 import HostBootstrap.Handoff (childConfigDigest)
-import HostBootstrap.Network (Port, mkPort, portNumber)
 import HostBootstrap.Harness (
     CaseId,
     TestMatrix,
@@ -149,6 +157,8 @@ import HostBootstrap.Harness (
     variantDraftId,
     variantDraftValue,
  )
+import HostBootstrap.Network (Port, mkPort, portNumber)
+import HostBootstrap.Substrate (Substrate, SubstrateName (WindowsCpu), substrateName)
 import Numeric.Natural (Natural)
 import qualified System.FilePath.Posix as Posix
 
@@ -175,9 +185,13 @@ constructor and 'mkQuantity' validate through the one canonical
 carry a bad unit. The transparent 'ToDhall' encodes the underlying 'Text', so
 the schema is unchanged.
 -}
-newtype Quantity = Quantity {quantityText :: Text}
+newtype Quantity = Quantity Text
     deriving stock (Eq)
     deriving newtype (Show, ToDhall)
+
+-- | The validated quantity's text. A function rather than a field label, so record update cannot bypass 'mkQuantity'.
+quantityText :: Quantity -> Text
+quantityText (Quantity text) = text
 
 mkQuantity :: Text -> Either String Quantity
 mkQuantity value =
@@ -199,9 +213,13 @@ instance FromDhall Quantity where
 'Num' instance: callers cannot bypass the refinement with an overloaded
 literal.
 -}
-newtype HaReplicas = HaReplicas {haReplicasNat :: Natural}
+newtype HaReplicas = HaReplicas Natural
     deriving stock (Eq)
     deriving newtype (Show, Ord, ToDhall)
+
+-- | The validated replica count (always 1); a function so record update cannot bypass 'mkHaReplicas'.
+haReplicasNat :: HaReplicas -> Natural
+haReplicasNat (HaReplicas replicas) = replicas
 
 mkHaReplicas :: Natural -> Either String HaReplicas
 mkHaReplicas replicas
@@ -251,9 +269,13 @@ instance ToDhall AcceleratorPort where
     injectWith n = contramap acceleratorPortValue (portEncoder n)
 
 -- | The accelerator request timeout bounded to @1..30@ seconds.
-newtype TimeoutSeconds = TimeoutSeconds {timeoutSecondsNat :: Natural}
+newtype TimeoutSeconds = TimeoutSeconds Natural
     deriving stock (Eq)
     deriving newtype (Show, Ord, ToDhall)
+
+-- | The validated timeout; a function so record update cannot bypass 'mkTimeoutSeconds'.
+timeoutSecondsNat :: TimeoutSeconds -> Natural
+timeoutSecondsNat (TimeoutSeconds seconds) = seconds
 
 mkTimeoutSeconds :: Natural -> Either String TimeoutSeconds
 mkTimeoutSeconds timeoutSeconds
@@ -271,12 +293,32 @@ failed at bring-up (§ BB). 'ToDhall' is the transparent generic derivation (the
 type stays @{ cpu : Natural, memory : Text, storage : Text }@).
 -}
 data Resources = Resources
-    { cpu :: Natural
-    , memory :: Quantity
-    , storage :: Quantity
+    { resourcesCpu :: Natural
+    , resourcesMemory :: Quantity
+    , resourcesStorage :: Quantity
     }
     deriving stock (Eq, Show, Generic)
-    deriving anyclass (ToDhall)
+
+-- | The CPU count; a function so record update cannot bypass 'mkResources'.
+cpu :: Resources -> Natural
+cpu = resourcesCpu
+
+-- | The memory quantity; see 'cpu'.
+memory :: Resources -> Quantity
+memory = resourcesMemory
+
+-- | The storage quantity; see 'cpu'.
+storage :: Resources -> Quantity
+storage = resourcesStorage
+
+instance ToDhall Resources where
+    injectWith _ =
+        Dhall.genericToDhallWith
+            Dhall.defaultInterpretOptions
+                { Dhall.fieldModifier = \label -> case T.stripPrefix "resources" label >>= T.uncons of
+                    Just (initial, rest) -> T.cons (toLower initial) rest
+                    Nothing -> label
+                }
 
 mkResources :: Natural -> Text -> Text -> Either String Resources
 mkResources resourceCpu resourceMemory resourceStorage
@@ -325,10 +367,9 @@ data TestVariantConfig = TestVariantConfig
     deriving anyclass (FromDhall, ToDhall)
 
 {- | The per-project @test.dhall@ shape (development_plan_standards § Z): the
-selectable suites (the case ids plus @all@), the **test-config resource
-overrides** projected into the test stack's config, and the declared variant
-set. The file is generated by @test init@ and read by @test run@ (which builds
-the run config from it).
+**test-config resource overrides** (@testResources@) projected into the test stack's config, and the
+declared variant set (@testVariants@). The file is generated by @test init@ and read by @test run@
+(which builds the run config from it).
 
 @testVariants@ is what makes the matrix a projection of configuration rather
 than of Haskell source (the worked-demo phase): adding a third variant is an
@@ -375,26 +416,6 @@ data ServiceType
     deriving stock (Eq, Show, Generic)
     deriving anyclass (FromDhall, ToDhall)
 
-{- | The supported project-local config shape.
-
-Project identity is deliberately not a top-level field; it is derived by the
-bootstrapper from the Cabal file. Runtime identity is part of the nested
-context and is validated against the derived project/binary name before
-normal command dispatch.
--}
-
-{- | Which lifecycle profile the stack this config describes belongs to.
-
-This field carries a run's config-level identity: production assembly writes
-'ProductionRun', harness assembly writes 'HarnessRun' carrying that run's name,
-and 'clusterProfileOf' turns it into the core's 'ClusterProfile'. Because it is
-an ordinary field of the config the parent streams to each child frame, the
-container frame resolves the same profile the host frame did rather than
-re-deciding. The demo's digest-checked exact-plan projection joins this
-descriptive profile/root input to the retained plan slices before lifecycle
-consumer adoption.
--}
-
 -- The retained profile makes projection total after construction or decoding.
 data HarnessRunKey = HarnessRunKey Text ClusterProfile
     deriving stock (Eq, Show)
@@ -408,12 +429,30 @@ instance FromDhall HarnessRunKey where
 instance ToDhall HarnessRunKey where
     injectWith n = contramap (\(HarnessRunKey value _) -> value) (injectWith n)
 
+{- | Which lifecycle profile the stack this config describes belongs to.
+
+This field carries a run's config-level identity: production assembly writes
+'ProductionRun', harness assembly writes 'HarnessRun' carrying that run's name,
+and 'clusterProfileOf' turns it into the core's 'ClusterProfile'. Because it is
+an ordinary field of the config the parent streams to each child frame, the
+container frame resolves the same profile the host frame did rather than
+re-deciding. The demo's digest-checked exact-plan projection joins this
+descriptive profile/root input to the retained plan slices before lifecycle
+consumer adoption.
+-}
 data RunProfile
     = ProductionRun
     | HarnessRun HarnessRunKey
     deriving stock (Eq, Show, Generic)
     deriving anyclass (FromDhall, ToDhall)
 
+{- | The supported project-local config shape.
+
+Project identity is deliberately not a top-level field; it is derived by the
+bootstrapper from the Cabal file. Runtime identity is part of the nested
+context and is validated against the derived project/binary name before
+normal command dispatch.
+-}
 data ProjectConfig scope = ProjectConfig
     { dockerfile :: Text
     , resources :: Resources
@@ -453,11 +492,21 @@ loopback endpoint.
 registryNodePort :: Int
 registryNodePort = 30500
 
-acceleratorPlacementForContext :: Context.BinaryContext -> AcceleratorDaemonPlacement
-acceleratorPlacementForContext ctx
-    | Context.isExplicitLinuxGpuContainer ctx = InClusterDaemon
-    | Context.IncusVMProvider `elem` providers = InClusterDaemon
-    | otherwise = HostResidentDaemon
+{- | Where the accelerator daemon runs on this lane, or 'Nothing' when the lane runs none.
+
+'Nothing' exactly when 'HostBootstrapDemo.Accelerator.Daemon.acceleratorBackendForSubstrate'
+refuses the substrate (@windows-cpu@, whose chain carries no accelerator step), so a lane with
+no daemon publishes no accelerator ingress. Otherwise the placement is the one the context
+selects: in the cluster for the explicit Linux GPU container and beneath an Incus VM, and on the
+host for the rest. The substrate is the lane's own, as the bootstrapper stated it, and is never
+re-derived from the context.
+-}
+acceleratorPlacementForContext :: Substrate -> Context.BinaryContext -> Maybe AcceleratorDaemonPlacement
+acceleratorPlacementForContext sub ctx
+    | substrateName sub == WindowsCpu = Nothing
+    | Context.isExplicitLinuxGpuContainer ctx = Just InClusterDaemon
+    | Context.IncusVMProvider `elem` providers = Just InClusterDaemon
+    | otherwise = Just HostResidentDaemon
   where
     providers = map Context.topologyProvider (Context.topologyFrames ctx)
 
@@ -468,12 +517,19 @@ instance ProjectCfg ProjectConfig where
     withProductionProjectCodec =
         withProjectCodec
             "HostBootstrapDemo.ProjectConfig/Production"
-            projectConfigCodec
-    withHarnessProjectCodec _ =
+            productionProjectCodec
+    withHarnessProjectCodec authority =
         withProjectCodec
             "HostBootstrapDemo.ProjectConfig/Harness"
-            projectConfigCodec
+            (harnessProjectCodec (harnessConfigAuthorityNamesRun authority))
     cfgContext = context
+    cfgResourceEnvelope = Just . envelopeOfResources . resources
+
+{- | The plan-level budget reads the envelope 'cfgResourceEnvelope' projects into
+every step execution.
+-}
+instance BudgetCfg ProjectConfig where
+    budgetResourceEnvelope = envelopeOfResources . resources
 
 configuredServiceVariant :: ProjectConfig scope -> Either String String
 configuredServiceVariant cfg =
@@ -500,6 +556,14 @@ vocabulary unions into top-level @let@ bindings.
 renderProjectConfig :: ProjectConfig scope -> Text
 renderProjectConfig = renderHoistedValue projectConfigCodec Context.vocabUnions
 
+{- | The canonical host durable root of the run this configuration describes: its
+source root under the cluster profile's own data segments. The one place the
+fold lives, read by the exact-plan projection and its authoring-time counterpart.
+-}
+demoHostDurableRoot :: ProjectConfig scope -> FilePath
+demoHostDurableRoot cfg =
+    foldl (Posix.</>) (T.unpack (Context.sourceRoot (context cfg))) (profileDataSegments (clusterProfileOf cfg))
+
 {- | Project only the demo fields consumed by cluster/workload planning, after
 proving that this value re-renders to the exact configuration digest retained
 by the admitted plan.  The tuple deliberately introduces no second config
@@ -524,7 +588,7 @@ canonicalDemoConfigProjection retainedDigest cfg
             , publicPortValue (publicPort (webServiceConfig cfg))
             , acceleratorPortValue (acceleratorPort (webServiceConfig cfg))
             , [("registry", registryNodePort), ("web", 30080), ("object-store", objectStoreNodePort), ("accelerator", 30081)]
-            , foldl (Posix.</>) (T.unpack (Context.sourceRoot (context cfg))) (profileDataSegments (clusterProfileOf cfg))
+            , demoHostDurableRoot cfg
             )
   where
     observedDigest =
@@ -535,6 +599,36 @@ canonicalDemoConfigProjection retainedDigest cfg
 projectConfigCodec :: CodecWitness (ProjectConfig scope)
 projectConfigCodec =
     requireCodecWitness "HostBootstrapDemo.ProjectConfig" autoCodecWitness
+
+{- | The Production wire codec: the base codec refined to admit only 'ProductionRun'.
+The refinement is the same decode-time check the other refined values use, so a
+Harness-profiled config cannot be admitted as Production authority.
+-}
+productionProjectCodec :: CodecWitness (ProjectConfig scope)
+productionProjectCodec =
+    profileCodec "HostBootstrapDemo.ProjectConfig/Production" $ \case
+        ProductionRun -> Right ()
+        HarnessRun _ -> Left "the Production codec admits only ProductionRun"
+
+{- | The Harness wire codec: the base codec refined to admit only a 'HarnessRun'
+naming the run its authority was minted for.  The instance supplies the verdict
+from 'HostBootstrap.Config.Vocab.harnessConfigAuthorityNamesRun', so the
+authority never yields its name.
+-}
+harnessProjectCodec :: (Text -> Bool) -> CodecWitness (ProjectConfig scope)
+harnessProjectCodec namesRun =
+    profileCodec "HostBootstrapDemo.ProjectConfig/Harness" $ \case
+        ProductionRun -> Left "the Harness codec admits only HarnessRun"
+        HarnessRun (HarnessRunKey name _)
+            | namesRun name -> Right ()
+            | otherwise -> Left "the Harness codec admits only the run its authority names"
+
+profileCodec :: String -> (RunProfile -> Either String ()) -> CodecWitness (ProjectConfig scope)
+profileCodec label admit =
+    requireCodecWitness label $
+        mkCodecWitness
+            (refiningDecoder Dhall.auto (\cfg -> cfg <$ admit (runProfile cfg)))
+            Dhall.inject
 
 -- | The one admitted decoder/encoder pair for @test.dhall@.
 testConfigCodec :: CodecWitness TestConfig
@@ -577,10 +671,6 @@ decodeTestConfigFile = decodeFile testConfigCodec
 decodeTestConfigText :: Text -> IO TestConfig
 decodeTestConfigText = decodeText testConfigCodec
 
-{- | The default @test.dhall@: the project's selectable suites plus the resource
-override (seeded from the project config's resources).
--}
-
 {- | The variant set @test init@ writes. Two variants that differ only in the
 served message, so a passing run proves the page really is config-driven; an
 operator adds a third by editing the generated file.
@@ -591,13 +681,16 @@ demoDefaultTestVariants =
     , TestVariantConfig{variantName = "hello-universe", variantMessage = "Hello, Universe!"}
     ]
 
+{- | The default @test.dhall@: the resource override @testResources@ (seeded from the given resources)
+plus the demo's two default variants.
+-}
 defaultTestConfig :: Resources -> TestConfig
 defaultTestConfig res =
     TestConfig{testResources = res, testVariants = demoDefaultTestVariants}
 
 -- | Convert user-facing resources into the runtime authority envelope.
 envelopeOfResources :: Resources -> Context.ResourceEnvelope
-envelopeOfResources Resources{cpu = resourceCpu, memory = resourceMemory, storage = resourceStorage} =
+envelopeOfResources (Resources resourceCpu resourceMemory resourceStorage) =
     Context.ResourceEnvelope
         { Context.cpu = resourceCpu
         , Context.memory = quantityText resourceMemory
@@ -634,9 +727,18 @@ projectConfigForRole projectName binaryName root cfgDockerfile cfgResources cfgD
         , acceleratorServiceConfig = demoDefaultAcceleratorServiceConfig
         }
 
-{- | Wrap an already-derived context in the project-local config shape. The
-@message@ is forwarded from the parent so child frames carry the same served
-message (the worked-demo phase).
+{- | Wrap an already-derived context in the project-local config shape. This is the one
+projection that decides which parent fields a derived frame keeps; the leaf projection
+('projectLeafConfigFromContext') is this projection with one field replaced.
+
+Kept verbatim from the parent: @dockerfile@, @resources@ (the parent's whole resource
+envelope; a frame that is not a leaf is not sized below its parent), @deploy@, @message@
+(so every child frame carries the same served message), @runProfile@ (so a child
+resolves the same cluster plan), and the @webServiceConfig@ and
+@acceleratorServiceConfig@ values. Replaced: the @context@.
+
+The delivered file is a frame's configuration, not its authority: @service run@ takes its
+authority only from the narrowed role wire it decodes, never from the fields kept here.
 -}
 projectConfigFromContext :: ProjectConfig parentScope -> Context.BinaryContext -> ProjectConfig scope
 projectConfigFromContext
@@ -662,6 +764,22 @@ projectConfigFromContext
             , webServiceConfig = parentWebServiceConfig
             , acceleratorServiceConfig = parentAcceleratorServiceConfig
             }
+
+{- | The configuration delivered to a service or daemon leaf: 'projectConfigFromContext'
+with the leaf's own sized @resources@ in place of the parent's envelope.
+
+A leaf keeps exactly what 'projectConfigFromContext' lists (@dockerfile@, @deploy@,
+@message@, @runProfile@, and the two service configs) and replaces two fields: the
+@context@, and @resources@ with the quantity the caller derived for that leaf from the
+cluster partition ('HostBootstrapDemo.ClusterConfig.demoWebReplicaResources' for the
+web service, 'HostBootstrapDemo.ClusterConfig.demoDaemonLeafResources' for the
+accelerator daemon).  The parent must be the frame's own configuration, never an
+already-sized leaf, so a quantity is never narrowed twice.  @service run@ authority comes
+only from the narrowed role wire, never from this file.
+-}
+projectLeafConfigFromContext :: Resources -> ProjectConfig parentScope -> Context.BinaryContext -> ProjectConfig scope
+projectLeafConfigFromContext leafResources parent leafContext =
+    (projectConfigFromContext parent leafContext){resources = leafResources}
 
 -- | Project a parent config into a narrower child config for a boundary crossing.
 deriveProjectConfigForKind ::
@@ -716,11 +834,11 @@ renderProjectConfigSummary
                 , "context-kind: " <> T.pack (show (Context.contextKind cfgContext'))
                 , "role:         " <> Context.roleName cfgContext'
                 , "resources:    cpu="
-                    <> T.pack (show cfgResources.cpu)
+                    <> T.pack (show (cpu cfgResources))
                     <> " memory="
-                    <> quantityText cfgResources.memory
+                    <> quantityText (memory cfgResources)
                     <> " storage="
-                    <> quantityText cfgResources.storage
+                    <> quantityText (storage cfgResources)
                 , "ha-replicas:  " <> T.pack (show cfgDeploy.haReplicas)
                 , "message:      " <> cfgMessage
                 , "service:      " <> T.pack (fromRight "none" (configuredServiceVariant cfg))
@@ -787,7 +905,7 @@ demoDefaultProjectConfig =
 {- | The demo's @init@ builder: interpret the parsed 'InitArgs' into a concrete
 'ProjectConfig', supplying the demo's defaults for every omitted knob. This is
 the **only** default-bearing function (core ships none). Reused by @project init@
-/ @service init@ and by 'demoTestConfig' (so the harness generates its run config
+/ @service init@ and by 'demoAssemble' (so the harness generates its run config
 through the same builder production uses).
 -}
 demoInit :: Config.InitArgs -> Either String (ProjectConfig scope)
@@ -801,9 +919,9 @@ demoInitWithMessage :: Text -> Config.InitArgs -> Either String (ProjectConfig s
 demoInitWithMessage cfgMessage args = do
     cfgResources <-
         mkResources
-            (fromMaybe demoDefaultResources.cpu args.mCpu)
-            (fromMaybe (quantityText demoDefaultResources.memory) args.memory)
-            (fromMaybe (quantityText demoDefaultResources.storage) args.storage)
+            (fromMaybe (cpu demoDefaultResources) args.mCpu)
+            (fromMaybe (quantityText (memory demoDefaultResources)) args.memory)
+            (fromMaybe (quantityText (storage demoDefaultResources)) args.storage)
     replicas <-
         maybe
             (Right demoDefaultDeployConfig.haReplicas)
@@ -831,25 +949,23 @@ demoInitWithMessage cfgMessage args = do
     pure baseCfg{context = finalContext}
 
 {- | The demo's @test init@ builder: a 'TestConfig' seeded from the demo's default
-resources and the demo's selectable suites. Needs **no** pre-existing project
-config (the case-id list is fixed in the project; the resources are the demo's
-defaults).
+resources and the demo's two default variants. Needs **no** pre-existing project
+config (the variants and the resources are the demo's defaults).
 -}
 demoTestInit :: Config.InitArgs -> TestConfig
 demoTestInit _ = defaultTestConfig demoDefaultResources
 
-{- | The demo's @test run@ config generator: build the run's labeled
-'ProjectConfig' variants from the 'TestConfig' (host-orchestrator configs sized to
-the test resources, with the demo's defaults), so the harness drives the **same**
-chain interpreter production uses against configs it generated, once per variant.
+{- | The demo's @test run@ config generator: build one labeled 'ProjectConfig' per declared
+'HarnessAssembly' variant draft, each carrying that draft's message and identified by its
+@variantName@, sized to the 'TestConfig' resources with the demo's defaults. The harness then drives
+the **same** chain interpreter production uses against the configs it generated, once per variant.
 Reuses 'demoInitWithMessage' so production and test share one builder.
 
-Returns TWO variants (the worked-demo phase) whose labels are their served @message@ — the
-harness threads each label into the per-variant assertion env as the expected
-message, and the polymorphic Playwright asserts the SPA renders it. The first
-variant uses the demo default; the second a distinct message — so a passing run
-proves the served message really is config-driven (changing the config changes the
-served value), not hard-coded.
+With the two default variants the run has TWO configs (the worked-demo phase) whose labels are their
+served @message@ — the harness threads each label into the per-variant assertion env as the expected
+message, and the polymorphic Playwright asserts the SPA renders it. The first variant uses the demo
+default; the second a distinct message — so a passing run proves the served message really is
+config-driven (changing the config changes the served value), not hard-coded.
 -}
 demoAssemble ::
     forall projectId scope.
@@ -860,16 +976,29 @@ demoAssemble request =
         ProductionAssembly args ->
             either failConfigAssembly pureConfigAssembly (demoInit args)
         HarnessAssembly authority root tc draft ->
-            -- The run's own identity becomes the config's profile, so its
-            -- cluster, removable state, and ports derive from the run rather
-            -- than from production (the worked-demo phase).
-            either failConfigAssembly pureConfigAssembly $ do
-                runKey <- mkHarnessRunKey (harnessRunName authority)
-                withRunProfile (HarnessRun runKey) <$> configFor root tc (variantDraftValue draft)
+            either failConfigAssembly pureConfigAssembly $
+                demoHarnessConfig (harnessRunName authority) root tc (variantDraftValue draft)
+
+{- | One Harness run's config: the run's own identity becomes the config's
+profile, so its cluster, removable state, and ports derive from the run rather
+than from production (the worked-demo phase). The name is refined into a
+'HarnessRunKey' here, so an unsafe run name is refused before any path derives
+from it.
+-}
+demoHarnessConfig ::
+    -- | the run name carried by the Harness authority
+    Text ->
+    FilePath ->
+    TestConfig ->
+    -- | the variant's served message
+    Text ->
+    Either String (ProjectConfig scope)
+demoHarnessConfig runName root tc msg = do
+    runKey <- mkHarnessRunKey runName
+    withRunProfile (HarnessRun runKey) <$> configFor
   where
     withRunProfile profile cfg = cfg{runProfile = profile}
-    configFor :: FilePath -> TestConfig -> Text -> Either String (ProjectConfig scope)
-    configFor root tc msg =
+    configFor =
         demoInitWithMessage
             msg
             Config.InitArgs
@@ -877,9 +1006,9 @@ demoAssemble request =
                 , Config.alsoRoles = []
                 , Config.output = Nothing
                 , Config.sourceRoot = Just root
-                , Config.mCpu = Just tc.testResources.cpu
-                , Config.memory = Just (quantityText tc.testResources.memory)
-                , Config.storage = Just (quantityText tc.testResources.storage)
+                , Config.mCpu = Just (cpu tc.testResources)
+                , Config.memory = Just (quantityText (memory tc.testResources))
+                , Config.storage = Just (quantityText (storage tc.testResources))
                 , Config.dockerfile = Just demoDefaultDockerfile
                 , Config.haReplicas = Just (haReplicasNat demoDefaultDeployConfig.haReplicas)
                 , Config.existingOutput = Config.OverwriteExistingOutput

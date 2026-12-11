@@ -5,7 +5,7 @@ import HostBootstrap.Cluster.Budget
 import HostBootstrap.Reconcile (ReconcileError)
 
 oldSettlement ::
-    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId workloadSetId partitionId reservationId fence ->
+    PreparedProviderWallCall scope planId budgetId provider capabilityId wallSpecId reservationId fence ->
     WallAcquireObservation ->
     Either ReconcileError ()
 oldSettlement prepared observation =

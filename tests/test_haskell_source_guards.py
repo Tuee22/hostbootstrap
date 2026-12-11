@@ -1,12 +1,15 @@
-"""Packaging metadata tests."""
+"""Haskell source guards over the core package (not the Python floor).
+
+These read the Haskell core tree and no consumer tree. A consumer holds the same rules in its own gate.
+"""
 
 from __future__ import annotations
 
 import re
-import tomllib
 from pathlib import Path
 
 import pytest
+from hostbootstrap import cli
 
 
 def _strip_haskell_comments(source: str) -> str:
@@ -68,31 +71,15 @@ def _production_builder_use_count(source: str, builder: str) -> int:
     return len(re.findall(rf"\b{re.escape(builder)}\b", expressions))
 
 
-def test_public_console_scripts_are_runtime_only() -> None:
-    pyproject = tomllib.loads(
-        (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text()
-    )
-
-    assert pyproject["tool"]["poetry"]["scripts"] == {"hostbootstrap": "hostbootstrap.cli:main"}
-
-
-def test_no_empty_stub_directory_is_carried_as_a_check_target() -> None:
-    """An empty directory named by three tool configurations contributes nothing."""
-    root = Path(__file__).resolve().parents[1]
-    assert not (root / "stubs").exists()
-    assert "stubs" not in (root / "pyproject.toml").read_text(encoding="utf-8")
-
-
 def test_haskell_host_processes_do_not_launch_bare_literal_commands() -> None:
     """A literal process target bypasses HostTool/AbsExe and is never allowed."""
     root = Path(__file__).resolve().parents[1]
     offenders: list[str] = []
-    for tree in (root / "core/hostbootstrap-core", root / "demo"):
-        for source in tree.rglob("*.hs"):
-            for line_number, target in _bare_literal_process_targets(
-                source.read_text(encoding="utf-8")
-            ):
-                offenders.append(f"{source.relative_to(root)}:{line_number}: {target.strip()}")
+    for source in (root / "core/hostbootstrap-core").rglob("*.hs"):
+        for line_number, target in _bare_literal_process_targets(
+            source.read_text(encoding="utf-8")
+        ):
+            offenders.append(f"{source.relative_to(root)}:{line_number}: {target.strip()}")
     assert offenders == [], "bare Haskell process targets:\n" + "\n".join(offenders)
 
 
@@ -101,10 +88,8 @@ def test_provider_surface_has_one_dispatch_and_no_definition_only_builders() -> 
     root = Path(__file__).resolve().parents[1]
     core = root / "core/hostbootstrap-core"
     cabal = (core / "hostbootstrap-core.cabal").read_text(encoding="utf-8")
-    production_sources = (
-        tuple((core / "src").rglob("*.hs"))
-        + tuple((core / "internal").rglob("*.hs"))
-        + tuple((root / "demo/src").rglob("*.hs"))
+    production_sources = tuple((core / "src").rglob("*.hs")) + tuple(
+        (core / "internal").rglob("*.hs")
     )
     source_texts = tuple(source.read_text(encoding="utf-8") for source in production_sources)
     production = "\n".join(source_texts)
@@ -202,3 +187,27 @@ createVMArgs vm = ["createVMArgs"]
     assert (
         _production_builder_use_count(source + "build vm = createVMArgs vm\n", "createVMArgs") == 1
     )
+
+
+def test_formatter_roots_cover_every_cabal_source_directory() -> None:
+    """Every ``hs-source-dirs`` entry of the core Cabal file sits under a formatter root."""
+    repo = Path(__file__).resolve().parents[1]
+    cabal_files = (
+        (
+            repo / "core" / "hostbootstrap-core" / "hostbootstrap-core.cabal",
+            ("core", "hostbootstrap-core"),
+        ),
+    )
+    covered = {tuple(root) for root in cli._FORMATTER_ROOTS}
+    missing: list[str] = []
+    for cabal, package in cabal_files:
+        for line in cabal.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped.startswith("hs-source-dirs:"):
+                continue
+            for entry in stripped.split(":", 1)[1].split(","):
+                for directory in entry.split():
+                    top = (*package, directory.split("/")[0])
+                    if top not in covered:
+                        missing.append("/".join(top))
+    assert missing == []

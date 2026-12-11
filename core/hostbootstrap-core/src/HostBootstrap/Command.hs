@@ -76,8 +76,8 @@ import HostBootstrap.Cluster.Lifecycle (
 import HostBootstrap.Command.LifecycleEntry (
     LifecycleEntry,
     lifecycleEntryFrameName,
-    runRootProjectReverseLifecycleEntry,
     runProductionMigrationChildBatchLifecycleKernel,
+    runRootProjectReverseLifecycleEntry,
     runRootProjectUpLifecycleEntry,
     withBoundProjectDestroyLifecycleEntry,
     withRootProjectReverseLifecycleEntry,
@@ -214,27 +214,26 @@ import HostBootstrap.Lifecycle.Mode (
     harnessRootUnboundLease,
     modeErrorMessage,
     planSnapshotSpecDigest,
-    recoveredProjectUpCandidateDiffers,
     productionActiveMode,
     productionRootAuthority,
     productionRootModeLease,
     productionRootUnboundLease,
+    recoveredProjectUpCandidateDiffers,
+    settleLocalProductionMigrationReverseKernel,
+    validateProductionMigrationReverseRoute,
     verifyBoundRunHasNoProjectResourcesAcquired,
+    withActivatedRecoveredProductionMigration,
     withFreshHarnessDestroyInvocation,
     withFreshHarnessInvocationFrom,
     withHarnessLifecycleProfile,
+    withPreparedProductionMigrationReverse,
     withProductionLifecycleProfile,
     withProductionRoot,
-    withActivatedRecoveredProductionMigration,
-    withResumedProductionMigrationUp,
-    validateProductionMigrationReverseRoute,
-    withPreparedProductionMigrationReverse,
-    settleLocalProductionMigrationReverseKernel,
     withRecoveredProductionLifecycleProfile,
+    withResumedProductionMigrationUp,
  )
 import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateOperation, preparedGatePlan)
 import HostBootstrap.Lifecycle.Session (admissionBrokerGeneration, admissionPlanDigest, sessionErrorMessage, verifyAllSessionsClosed)
-import HostBootstrap.Substrate.Provider.Backend (runRecoveredProviderDelete, runRecoveredProviderStop)
 import HostBootstrap.Lift (
     InVMSelfPath (InVMSelfPath),
     SelfRef,
@@ -313,6 +312,7 @@ import HostBootstrap.Step (
  )
 import qualified HostBootstrap.Step as Step
 import HostBootstrap.Substrate (detect)
+import HostBootstrap.Recovery.Provider (runRecoveredProviderDelete, runRecoveredProviderStop)
 import qualified HostBootstrap.Teardown as Teardown
 import Numeric.Natural (Natural)
 import Options.Applicative
@@ -657,6 +657,7 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                                                                                                                                                         ownedProject
                                                                                                                                                         (harnessHandoffScope ownedProject authority)
                                                                                                                                                         store
+                                                                                                                                                        closeControl
                                                                                                                                                         harnessSpec
                                                                                                                                                         runRoot
                                                                                                                                                         validated
@@ -730,6 +731,7 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                                                                                                                                                                 ownedProject
                                                                                                                                                                 (harnessHandoffScope ownedProject authority)
                                                                                                                                                                 store
+                                                                                                                                                                closeControl
                                                                                                                                                                 harnessSpec
                                                                                                                                                                 runRoot
                                                                                                                                                                 validated
@@ -794,6 +796,7 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                                                                                                                                                                                                                                             ownedProject
                                                                                                                                                                                                                                             (harnessHandoffScope ownedProject authority)
                                                                                                                                                                                                                                             store
+                                                                                                                                                                                                                                            closeControl
                                                                                                                                                                                                                                             harnessSpec
                                                                                                                                                                                                                                             runRoot
                                                                                                                                                                                                                                             validated
@@ -1341,12 +1344,20 @@ projectCommandGroup project finalizedSpec progName initBuilder =
             either die pure installedIdentity
             store <- openAuthorityStore root
             resumed <-
-                withResumedProductionMigrationUp store project codec wire validated
-                    (either (Left . ModeInvalidIdentity . T.pack . show) Right (projectPlanDrafts finalizedSpec root validated)) $
-                    \authority lease verified bound binding candidate ->
-                        case withCurrentFrame candidate ctx
-                            (\current _frame admitted ->
-                                runRecoveredProjectUp store root finalizedSpec authority lease verified bound binding candidate current admitted) of
+                withResumedProductionMigrationUp
+                    store
+                    project
+                    codec
+                    wire
+                    validated
+                    (either (Left . ModeInvalidIdentity . T.pack . show) Right (projectPlanDrafts finalizedSpec root validated))
+                    $ \authority lease verified bound binding candidate ->
+                        case withCurrentFrame
+                            candidate
+                            ctx
+                            ( \current _frame admitted ->
+                                runRecoveredProjectUp store root finalizedSpec authority lease verified bound binding candidate current admitted
+                            ) of
                             Left failure -> die ("project frame: " <> show failure)
                             Right admittedAction -> admittedAction
             case resumed of
@@ -1455,16 +1466,33 @@ projectCommandGroup project finalizedSpec progName initBuilder =
                             withPreparedProductionMigrationReverse store project verb canonical (validateProductionMigrationReverseRoute verb reportedFrame) (pure ()) $
                                 \rootAuthority _lease selected _admission source resources signing finish -> do
                                     host <- hostConfig
-                                    result <- settleLocalProductionMigrationReverseKernel store rootAuthority selected source resources
-                                        (runNativeRelease host) (runNativeStop host)
-                                        (\snapshot target requests acknowledge -> do
-                                            loaded <- loadForwardSigningKey
-                                            case loaded of
-                                                Left failure -> pure (Left (T.pack failure))
-                                                Right key ->
-                                                    runProductionMigrationChildBatchLifecycleKernel host store key (T.pack ("/usr/local/bin/" <> progName))
-                                                        rootAuthority signing snapshot target requests acknowledge)
-                                        finish
+                                    result <-
+                                        settleLocalProductionMigrationReverseKernel
+                                            store
+                                            rootAuthority
+                                            selected
+                                            source
+                                            resources
+                                            (runNativeRelease host)
+                                            (runNativeStop host)
+                                            ( \snapshot target requests acknowledge -> do
+                                                loaded <- loadForwardSigningKey
+                                                case loaded of
+                                                    Left failure -> pure (Left (T.pack failure))
+                                                    Right key ->
+                                                        runProductionMigrationChildBatchLifecycleKernel
+                                                            host
+                                                            store
+                                                            key
+                                                            (T.pack ("/usr/local/bin/" <> progName))
+                                                            rootAuthority
+                                                            signing
+                                                            snapshot
+                                                            target
+                                                            requests
+                                                            acknowledge
+                                            )
+                                            finish
                                     either (dieAuthority . T.unpack . modeErrorMessage) pure result
                         case held of
                             Left failure -> dieAuthority (T.unpack (protectedErrorMessage failure))
@@ -1482,7 +1510,6 @@ projectCommandGroup project finalizedSpec progName initBuilder =
 
         runNativeStop host snapshot frame gate previous =
             fmap (either (Left . T.pack . show) Right) (runRecoveredProviderStop host snapshot frame gate previous)
-
 
     -- \| Admit the sole fresh Production plan for one command invocation.
     --
@@ -1649,10 +1676,14 @@ projectCommandGroup project finalizedSpec progName initBuilder =
                             recovery
                             ( \profile -> do
                                 candidateDrafts <-
-                                    either (die . ("project plan: " <>) . show) pure
+                                    either
+                                        (die . ("project plan: " <>) . show)
+                                        pure
                                         (projectPlanDrafts finalizedSpec root candidateConfig)
                                 differs <-
-                                    either (die . T.unpack . modeErrorMessage) pure
+                                    either
+                                        (die . T.unpack . modeErrorMessage)
+                                        pure
                                         (recoveredProjectUpCandidateDiffers profile candidateConfig candidateDrafts)
                                 if differs
                                     then do
@@ -2294,13 +2325,14 @@ same immutable plan under that fresh broker epoch, and run its authenticated
 reverse projection.
 -}
 withExactHarnessDestroyGeneration ::
-    forall projectId runId sourceBrokerGeneration specDigest planDigest configId cfg rootId result.
+    forall projectId runId controlBrokerGeneration sourceBrokerGeneration specDigest planDigest configId cfg rootId result.
     (ProjectCfg cfg) =>
     HostConfig ->
     SelfRef ->
     Authority.InstalledProjectIdentity projectId ->
     HandoffScope (V.Harness projectId runId) ->
     ProtectedStore ->
+    OwnedHarnessCloseControl projectId runId controlBrokerGeneration ->
     FinalizedProjectSpec (V.Harness projectId runId) specDigest cfg ->
     CanonicalProjectRoot (V.Harness projectId runId) rootId ->
     ValidatedConfig
@@ -2339,7 +2371,7 @@ withExactHarnessDestroyGeneration ::
       IO result
     ) ->
     IO (Either String result)
-withExactHarnessDestroyGeneration cfg self project handoffScope store exactSpec root validated ctx sourceAuthority sourceCloseRoot sourceMode sourceLease verified use =
+withExactHarnessDestroyGeneration cfg self project handoffScope store closeControl exactSpec root validated ctx sourceAuthority sourceCloseRoot sourceMode sourceLease verified use =
     case projectPlanDrafts exactSpec root validated of
         Left failure -> pure (Left ("project plan: " ++ show failure))
         Right drafts -> do
@@ -2351,7 +2383,12 @@ withExactHarnessDestroyGeneration cfg self project handoffScope store exactSpec 
                     sourceCloseRoot
                     sourceMode
                     sourceLease
-                    ( \destroyRoot destroyMode destroyLease destroyProfile destroyCloseRoot ->
+                    ( \destroyRoot destroyMode destroyLease destroyProfile destroyCloseRoot -> do
+                        -- The rotation superseded the generation the close
+                        -- control holds, so a reverse that stops short of
+                        -- settlement must still close under this one.
+                        rearmed <- rearmOwnedHarnessBoundClose closeControl destroyCloseRoot destroyMode destroyLease
+                        either (throwIO . LifecycleFailure) pure rearmed
                         case withProjectPlan destroyProfile root validated drafts $ \destroyPlan ->
                             case withCurrentFrame destroyPlan ctx $ \_current _frame admittedContext -> do
                                 lifecycle <-

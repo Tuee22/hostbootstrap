@@ -93,8 +93,8 @@ import HostBootstrap.Cluster.Command (
     createClusterCommand,
     deleteClusterCommand,
     listApiNodesCommand,
-    listClustersCommand,
     listClusterNodeNamesCommand,
+    listClustersCommand,
     listNodeContainerCommand,
     readApiReadyzCommand,
     readKubeconfigCommand,
@@ -1057,15 +1057,22 @@ data ClusterRemoval = RemoveNamedCluster | RemoveOwnedNodeContainers
 
 -- | A recovered release addresses every node by its exact bound container ID.
 releaseRecoveredOwnedCluster ::
-    HostConfig -> ProtectedSession session -> RecordKey -> OwnedCluster ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedCluster ->
     IO (Either ClusterOwnershipFault ClusterReleaseOutcome)
 releaseRecoveredOwnedCluster cfg session key owned =
     releaseClusterForClaim RemoveOwnedNodeContainers (ownedClusterClaim owned) cfg session key owned
 
--- | Recovery must confirm the exact retained claim and inventory before the
--- cluster-wide delete can reach any container selected by the driver.
+{- | Recovery must confirm the exact retained claim and inventory before the
+cluster-wide delete can reach any container selected by the driver.
+-}
 verifyRecoveredOwnedCluster ::
-    HostConfig -> ProtectedSession session -> RecordKey -> OwnedCluster ->
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedCluster ->
     IO (Either ClusterOwnershipFault ())
 verifyRecoveredOwnedCluster cfg session key owned = do
     retained <- retainedClaim session key

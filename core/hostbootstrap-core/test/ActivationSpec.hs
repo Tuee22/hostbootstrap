@@ -21,6 +21,7 @@ import qualified Crypto.Hash as Hash
 import qualified Crypto.PubKey.Ed25519 as Ed25519
 import Data.ByteArray (convert)
 import qualified Data.ByteString as ByteString
+import Data.Either (fromLeft)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Text (Text)
@@ -32,7 +33,7 @@ import qualified Fixture
 import HostBootstrap.Activation
 import qualified HostBootstrap.Authority as Authority
 import HostBootstrap.Config.Class (ProjectCfg (cfgContext), projectCodecSpecDigest, withProductionProjectCodec)
-import HostBootstrap.Config.Fields (inspectLocalContext, localCurrentFrame, renderValidatedServiceRequest)
+import HostBootstrap.Config.Fields (RoleParams, inspectLocalContext, localCurrentFrame, renderValidatedServiceRequest, roleParamsValue)
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Handoff (frameWire, takeHandoffFrame)
 import HostBootstrap.Lifecycle.Mode (productionRootAuthority, withProductionRoot)
@@ -54,6 +55,7 @@ import HostBootstrap.RoleLifecycle (
     DeclaredEffects (NoEffects, WithEffect),
     EffectName (NetworkListenName),
     RoleAcquireOutcome (Acquired),
+    RolePlanDraft,
     RolePrereqOutcome (PrereqSatisfied),
     RoleProbeOutcome (ProbeReadyNow),
     RoleReleaseOutcome (ReleaseFailed, Released),
@@ -75,6 +77,7 @@ import HostBootstrap.Service (
     serviceActivationRevision,
     serviceActivationRevisionPath,
     serviceId,
+    serviceProgramBuilderDefinition,
     serviceProgramDefinition,
     serviceRegistry,
     serviceRuntimeErrorMessage,
@@ -91,6 +94,7 @@ import HostBootstrap.Service.Program (
     serve,
     withReadyServiceHandles,
  )
+import Numeric.Natural (Natural)
 import qualified SourceGuard
 import System.Directory (createDirectory, createDirectoryIfMissing, doesDirectoryExist, listDirectory, removeFile)
 import System.Environment (getExecutablePath)
@@ -110,6 +114,7 @@ tests =
         , testGroup "sealed manifest admission" sealedManifestTests
         , testGroup "checked measured instances" measuredInstanceTests
         , testGroup "service selection refusals" selectionRefusalTests
+        , testGroup "service backend builder" backendBuilderTests
         ]
 
 -- ---------------------------------------------------------------------------
@@ -890,7 +895,7 @@ installedRevisionTests =
                                     (inspectLocalContext (cfgContext cfg))
                                     cfg
                                     registry
-                                    (\_ roleCodec selected _ _ _ _ -> renderValidatedServiceRequest roleCodec selected)
+                                    (\_ roleCodec selected _ _ -> renderValidatedServiceRequest roleCodec selected)
                         roleWire = TextEncoding.encodeUtf8 wireText
                     manifest <-
                         expectRight $
@@ -1019,7 +1024,7 @@ installedRevisionTests =
                                     (inspectLocalContext (cfgContext cfg))
                                     cfg
                                     registry
-                                    (\_ roleCodec selected _ _ _ _ -> renderValidatedServiceRequest roleCodec selected)
+                                    (\_ roleCodec selected _ _ -> renderValidatedServiceRequest roleCodec selected)
                         roleWire = TextEncoding.encodeUtf8 wireText
                     manifest <-
                         expectRight $
@@ -1158,7 +1163,7 @@ installedRevisionTests =
                                     (inspectLocalContext (cfgContext cfg))
                                     cfg
                                     registry
-                                    (\_ roleCodec selected _ _ _ _ -> renderValidatedServiceRequest roleCodec selected)
+                                    (\_ roleCodec selected _ _ -> renderValidatedServiceRequest roleCodec selected)
                         roleWire = TextEncoding.encodeUtf8 wireText
                     manifest <-
                         expectRight $
@@ -1259,7 +1264,7 @@ installedRevisionTests =
                                     (inspectLocalContext (cfgContext cfg))
                                     cfg
                                     registry
-                                    (\_ roleCodec selected _ _ _ _ -> renderValidatedServiceRequest roleCodec selected)
+                                    (\_ roleCodec selected _ _ -> renderValidatedServiceRequest roleCodec selected)
                         roleWire = TextEncoding.encodeUtf8 wireText
                     manifest <-
                         expectRight $
@@ -2233,7 +2238,7 @@ selectionRefusal definitions =
             Right registry ->
                 withFinalizedServiceRegistry baseCodec registry $ \_ finalizedRegistry -> do
                     let cfg = Fixture.defaultProjectConfig "selection" "." Context.ClusterService
-                    case withSelectedServiceProgram "digest" (inspectLocalContext (cfgContext cfg)) cfg finalizedRegistry (\_ _ _ _ _ _ _ -> ()) of
+                    case withSelectedServiceProgram "digest" (inspectLocalContext (cfgContext cfg)) cfg finalizedRegistry (\_ _ _ _ _ -> ()) of
                         Left refusal -> pure refusal
                         Right () -> assertFailure "expected a selection refusal"
 
@@ -2253,6 +2258,108 @@ selectionRefusalTests =
     , testCase "an activation wire that is not UTF-8 refuses by service" $
         withDecodedRefusal "web" "\xff\xfe" >>= (@?= "web: role wire is not UTF-8")
     ]
+
+-- | A builder-form definition whose fields are one natural, with the given built draft and builder action.
+builderDefinition ::
+    ServiceResourceBackendFor ->
+    ServiceDefinition Fixture.ProjectConfig
+builderDefinition build =
+    serviceProgramBuilderDefinition
+        (either error id (serviceId "web"))
+        (\_ -> Right (Just (7 :: Natural)))
+        NoEffects
+        builderDeclaredDraft
+        build
+        (\_ -> pure ())
+
+type ServiceResourceBackendFor = forall specDigest configId secretDigest service. RoleParams specDigest configId secretDigest Natural service -> IO (ServiceResourceBackend, ServiceBackend SelectionPayloads)
+
+-- | Select (which must run no builder) and decode a builder-form definition, handing the built backends over.
+decodeBuilt ::
+    ServiceResourceBackendFor ->
+    (forall payload. ServiceResourceBackend -> ServiceBackend payload -> result) ->
+    IO (Either String result)
+decodeBuilt build use =
+    withProductionProjectCodec @Fixture.ProjectConfig @Fixture.FixtureProject $ \baseCodec ->
+        withFinalizedServiceRegistry baseCodec (singletonServiceRegistry (builderDefinition build)) $ \_ registry -> do
+            let cfg = Fixture.defaultProjectConfig "builder" "." Context.ClusterService
+                selected =
+                    withSelectedServiceProgram "digest" (inspectLocalContext (cfgContext cfg)) cfg registry $
+                        \_ roleCodec request _ draft -> (renderValidatedServiceRequest roleCodec request, rolePlanDraftDigest draft)
+            (wire, draftDigest) <- either assertFailure pure selected
+            draftDigest @?= rolePlanDraftDigest builderDeclaredDraft
+            withDecodedServiceProgram "web" "digest" Dhall.defaultInputSettings (TextEncoding.encodeUtf8 wire) registry $
+                \_ _ _ _ resources backend _ -> use resources backend
+
+builderDeclaredDraft :: RolePlanDraft
+builderDeclaredDraft = either (error . show) id (rolePlanDraft [either (error . show) id (mkRoleResourceRequest "listener" False)])
+
+backendBuilderTests :: [TestTree]
+backendBuilderTests =
+    [ testCase "one builder's acquire and serve share a value it allocated and acquire sees the decoded fields" $ do
+        events <- newIORef ([] :: [Text])
+        builds <- newIORef (0 :: Int)
+        request <- either (assertFailure . show) pure (mkRoleResourceRequest "listener" False)
+        draft <- either (assertFailure . show) pure (rolePlanDraft [request])
+        let build :: ServiceResourceBackendFor
+            build params = do
+                modifyIORef' builds (+ 1)
+                shared <- newIORef (0 :: Natural)
+                pure
+                    ( ServiceResourceBackend
+                        { serviceRolePlanDraft = draft
+                        , servicePrerequisite = pure PrereqSatisfied
+                        , serviceAcquireResource = \_ -> writeIORef shared (roleParamsValue params) >> pure Acquired
+                        , serviceProbeResource = \_ -> pure ProbeReadyNow
+                        , serviceReleaseResource = \_ -> pure Released
+                        }
+                    , ServiceBackend
+                        { backendServe = \_ -> do
+                            seen <- readIORef shared
+                            record events ("serve saw " <> Text.pack (show seen))
+                            pure (Right ())
+                        , backendCallDigest = \_ _ -> Nothing
+                        , backendWorkDigest = \_ _ -> Nothing
+                        , backendCall = \_ _ -> pure (Right ())
+                        , backendWork = \_ _ -> pure (Right ())
+                        }
+                    )
+        outcome <-
+            decodeBuilt build $ \resources backend -> do
+                acquired <- serviceAcquireResource resources request
+                served <- backendServe backend []
+                pure (acquired, served)
+        readIORef builds >>= (@?= 1)
+        ran <- either assertFailure pure outcome
+        (acquired, served) <- ran
+        (acquired, served) @?= (Acquired, Right ())
+        readIORef events >>= (@?= ["serve saw 7"])
+    , testCase "a built backend whose role plan draft differs from the declared draft is refused" $ do
+        let build :: ServiceResourceBackendFor
+            build _ = do
+                other <- either (assertFailure . show) pure (mkRoleResourceRequest "other" False)
+                drift <- either (assertFailure . show) pure (rolePlanDraft [other])
+                pure (staticResources drift, staticBackend)
+        outcome <- decodeBuilt build (\_ _ -> ())
+        fromLeft "accepted" outcome @?= "web: the built backend's role plan draft differs from the declared draft"
+    , testCase "a builder that throws refuses the role instead of escaping" $ do
+        let build :: ServiceResourceBackendFor
+            build _ = ioError (userError "no sockets") >> assertFailure "unreachable"
+        outcome <- decodeBuilt build (\_ _ -> ())
+        case outcome of
+            Left refusal -> assertBool ("names the builder, saw " ++ refusal) ("web: the backend builder failed: " `isPrefixOf` refusal && "no sockets" `isInfixOf` refusal)
+            Right () -> assertFailure "expected the builder failure to refuse"
+    ]
+  where
+    staticResources draft =
+        ServiceResourceBackend
+            { serviceRolePlanDraft = draft
+            , servicePrerequisite = pure PrereqSatisfied
+            , serviceAcquireResource = \_ -> pure Acquired
+            , serviceProbeResource = \_ -> pure ProbeReadyNow
+            , serviceReleaseResource = \_ -> pure Released
+            }
+    staticBackend = ServiceBackend (\_ -> pure (Right ())) (\_ _ -> Nothing) (\_ _ -> Nothing) (\_ _ -> pure (Right ())) (\_ _ -> pure (Right ()))
 
 withDecodedRefusal :: Text -> ByteString.ByteString -> IO String
 withDecodedRefusal named wire =

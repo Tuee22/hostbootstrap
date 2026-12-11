@@ -54,8 +54,8 @@ import HostBootstrap.Effect (
     runCaptured,
     workingDirectoryEntryArguments,
  )
-import HostBootstrap.Effect.Run (runCapturedWithEnvironment)
 import HostBootstrap.Effect.ChildGroup (ChildGroup, askChildGroupToStop, awaitChildGroupExit, killChildGroup, withChildGroupProcess)
+import HostBootstrap.Effect.Run (runCapturedWithEnvironment)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (AbsExe, HostTool (Curl, Docker, Lima, Wsl), hostToolProcessArguments, mkAbsExe)
 import HostBootstrap.Lift (
@@ -178,8 +178,18 @@ tests =
                     , count > 0
                     ]
             definitions @?= [("core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Quote.hs", 1)]
+        , testCase "no quoter wraps an argument in single quotes outside the quote module, under any name" $ do
+            sources <- (++) <$> commandComposingSources <*> consumerCommandSources
+            let wrappers =
+                    [ path
+                    | (path, source) <- sources
+                    , SourceGuard.countHaskellTokenSequence ["\"'\"", "++", "concatMap"] source > 0
+                    ]
+            wrappers @?= ["core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Quote.hs"]
+        , testCase "the single-quote wrapper shape is recognised under another name" $
+            SourceGuard.countHaskellTokenSequence ["\"'\"", "++", "concatMap"] "q v = \"'\" ++ concatMap f v ++ \"'\"" @?= 1
         , testCase "no module carries a quoter of its own" $ do
-            sources <- commandComposingSources
+            sources <- (++) <$> commandComposingSources <*> consumerCommandSources
             forM_ retiredQuoterSpellings $ \spelling ->
                 forM_ sources $ \(path, source) -> do
                     let observed = SourceGuard.countHaskellIdentifier spelling source
@@ -357,9 +367,10 @@ boundary rather than a copy of another.
   * "HostBootstrap.Detached" owns a child that outlives its launcher (§ HH),
     whose disposition is fixed rather than parameterised;
   * the shared child-group owner launches the bracketed handoff shapes for both
-    transports, which retain their protocol and pipe ownership;
-  * the demo's accelerator daemon owns a long-lived worker session whose two
-    pipes stay open across many requests, which is a session rather than a run.
+    transports, which retain their protocol and pipe ownership.
+
+A consumer that holds a long-lived worker session over pipes that stay open
+across many requests declares that boundary in its own gate.
 
 A path leaving this list is a new spawn site deciding its own descriptor and
 stdio disposition, which is exactly what § KK admits one runner to prevent.
@@ -370,7 +381,6 @@ launchBoundaries =
     , colimaRunnerPath
     , "core/hostbootstrap-core/src/HostBootstrap/Detached.hs"
     , childGroupPath
-    , "demo/src/HostBootstrapDemo/Accelerator/Daemon.hs"
     ]
 
 {- | The one module the handoff transports share for launching and ending a child group.
@@ -477,14 +487,13 @@ Named here rather than described, so the guard fails on the name rather than on
 a shape a reader must recognise.
 -}
 retiredQuoterSpellings :: [String]
-retiredQuoterSpellings = ["quoteShell", "psQuote", "shellQuote"]
+retiredQuoterSpellings = ["quoteShell", "psQuote", "shellQuote", "powerShellQuote"]
 
 {- | Every Haskell source that may compose a host command.
 
-The library, the private sublibraries beneath it, and the consumer that builds
-commands against it are one boundary for this purpose: a quoter copied into the
-consumer is the same defect as one copied within the library, because both
-answer the same question in two places.
+The library and the private sublibraries beneath it are one boundary for this
+purpose: a quoter copied into a second module is a second answer to one question.
+A consumer's own gate holds the same rule over the consumer's sources.
 -}
 commandComposingSources :: IO [(FilePath, String)]
 commandComposingSources = do
@@ -493,8 +502,14 @@ commandComposingSources = do
         fmap concat . traverse (SourceGuard.readHaskellSources . (root </>)) $
             [ "core" </> "hostbootstrap-core" </> "src"
             , "core" </> "hostbootstrap-core" </> "internal"
-            , "demo" </> "src"
             ]
+    pure [(SourceGuard.repoRelativePath root path, source) | (path, source) <- sources]
+
+-- | The worked consumer's own sources: a quoter copied there is the same second answer.
+consumerCommandSources :: IO [(FilePath, String)]
+consumerCommandSources = do
+    root <- repoRoot
+    sources <- SourceGuard.readHaskellSources (root </> "demo" </> "src")
     pure [(SourceGuard.repoRelativePath root path, source) | (path, source) <- sources]
 
 quoterDefinitions :: String -> Int

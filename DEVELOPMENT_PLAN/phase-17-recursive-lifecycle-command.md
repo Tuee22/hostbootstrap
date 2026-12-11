@@ -319,13 +319,13 @@ Package the exact root plan, frame, journal, cursor, and independent root author
 Dated 2026-08-10 evidence includes `CLISpec` 49/49, `ChainSpec` 38/38, eighteen affected compile-fail groups
 18/18, the complete public boundary matrix 422/422, and `DocValidatorSpec` 2/2.
 
-The sprint closes when the Haddocks below name the three entry constructors, `lifecycleEntryVerbName` is
+The sprint closes when the Haddocks below name the three entry constructors, lifecycleEntryVerbName is
 gone with its export guards updated, the single-importer guard runs on `SourceGuard` tokens over both
 main-library source roots, and the warning-clean `cabal test all` from `core/` passes.
 
 Closing evidence, 2026-11-09, native x86_64 Windows 11 Pro 10.0.26300 (GHC 9.12.4, Cabal 3.16.1.0):
 `cabal test all` from `core/` passed after the `ProjectPlanSpec` entry-sealing guard was updated from 9 to 8
-constructor sites per name, because deleting `lifecycleEntryVerbName` removed one `RootDownLifecycleEntry` and
+constructor sites per name, because deleting lifecycleEntryVerbName removed one `RootDownLifecycleEntry` and
 one `RootDestroyLifecycleEntry` pattern. The first run before that edit failed 1 of 5296 on exactly that guard.
 
 #### Remaining Work
@@ -736,8 +736,8 @@ producer signature guard. The scoped refusal result also passes the GHC 9.10.3 p
 recorded in Sprint 17.10 and the formatter.
 
 The `ProjectPlanSpec` producer-ordering label (near line 6540) says the producer exhausts Up and
-recovery-child refusals, but `withPreparedRootReverseDescentKernel` has only the `RootUp`, `RootDown`, and
-`RootDestroy` branches, and its trailing single-word fragments (`root`, `verb`, `plan`, `work`, `use`) match
+recovery-child refusals, but `withPreparedRootReverseDescentKernel` has only the RootUp, RootDown, and
+RootDestroy branches, and its trailing single-word fragments (`root`, `verb`, `plan`, `work`, `use`) match
 as substrings of longer identifiers. The sprint closes when the guard below is corrected and the
 warning-clean `cabal test all` from `core/` passes.
 
@@ -868,7 +868,7 @@ selection passed 29 tests, the strengthened journal guard passed, and the docume
 tests. The complete `cabal test all -j12 --test-show-details=direct --test-options=--hide-successes` from `core/`
 passed all 5,360 tests in 1010.43 seconds, including the recursive process-boundary cases.
 
-2026-11-09 (native Windows, GHC 9.12.4): `recoveryHandoffScope` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs`) is now total. It maps
+2026-11-09 (native Windows, GHC 9.12.4): recoveryHandoffScope (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs`) is now total. It maps
 `production` and `harness:<run>` through `productionScopeTag` and `harnessScopeTagFor`, returns `Nothing` for any
 other stable scope, and the offer check compares `Just (handoffScope binding)` against it, so an unrecognised
 scope matches no offer. The `TeardownSpec` source guard pins that shape and the full `cabal test all` from
@@ -1240,8 +1240,8 @@ complete suite 1912/1912, and `DocValidatorSpec` 2/2. Frozen hashes are
 `eed529e4f5dbdbcade0364cf372136b30f43714810094d8e0ca38d4ed16a054a` for
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Handoff/Internal.hs`.
 
-Before the changes below, `PlannedForwardHandoff`, `withPlannedForwardHandoffKernel`,
-`withPlannedForwardProcessInputsKernel`, and `withValidatedNestedLifecycleContext` stood in the tree with
+Before the changes below, PlannedForwardHandoff, withPlannedForwardHandoffKernel,
+withPlannedForwardProcessInputsKernel, and withValidatedNestedLifecycleContext stood in the tree with
 no caller and no behavioural test. `PlanProjectedRootInvalid` is produced by no test: every behavioural
 projector returns an already canonical descriptor. The sprint closes when the deletion and the case in
 Remaining Work land and pass in the warning-clean `cabal test all` from `core/`.
@@ -1320,7 +1320,7 @@ carries the projecting forward-child fixture that admission needs.
 
 The sprint closes when `ProjectPlanSpec` pins `admitRoot`'s epoch refusal after the store-identity refusal and
 before `descendRootedPlanCatalogKernel`, the owner's export list omits
-`withRootedPlanCatalogEntryKernel`, and the catalog owner's significant-line guard asserts the 400-line split
+withRootedPlanCatalogEntryKernel, and the catalog owner's significant-line guard asserts the 400-line split
 boundary rather than 425, `directContainerRebase` compares placement, and the per-row projection and Direct
 rebase cases in Remaining Work pass; then `cabal test all` from `core/` ,
 `poetry run python -m hostbootstrap.check_code`, and `poetry run python -m hostbootstrap.test_all` pass.
@@ -2002,7 +2002,7 @@ and 100% coverage. The standalone core Cabal gate passed all 5,386 cases (1,030.
 Cabal gate passed all 5,386 core cases (1,022.76 seconds) and 169 demo cases. All four host static
 gate commands passed.
 
-The sprint closes when `ProjectPlanSpec` pins `withPreparedRootedNodeGrantKernel` with no `Word64` parameter
+The sprint closes when `ProjectPlanSpec` pins withPreparedRootedNodeGrantKernel with no `Word64` parameter
 and its `GateSupersessionGeneration` fed from the runtime fold's generation binding, pins the version-2 gate
 package framing with its operation-key frame on both the render and read sides, and pins the
 `PreparedNodeGrant` Haddock free of any signed-response claim; the gate-package codec cases in Remaining Work
@@ -2090,7 +2090,7 @@ Settle an executor observation exactly once and replay only its exact rooted res
 #### Validation
 
 The sprint closes when `ProjectPlanSpec` pins, inside `withSettledRootedNodeKernel`'s admission and before
-`publishExactRow`, the response-answers-this-request check and the `Settled`-body-names-this-observation check,
+publishExactRow, the response-answers-this-request check and the `Settled`-body-names-this-observation check,
 and pins the `Refused` arm as a refusal; `RecursiveLifecycleSpec`'s public `up`, `down`, `destroy`, and
 failed-reverse cases still settle every node across real process boundaries; the behavioural settlement
 refusal cases named in Remaining Work pass; and the four host static gate commands pass.
@@ -3409,7 +3409,7 @@ Derive a sanitized route that can carry the rooted protocol over child standard 
 - Derivation accepts only the catalog forward/recovery packages and their plan-owned lift route: the forward
   producer reads route and binding input out of the `CatalogForwardHandoff`, the reverse producer reads
   package, route, binding input, and verb out of one prepared `ReverseDescent`, and the nested forward producer
-  takes the route and binding input its only caller obtains together from `withImmediateTargetKernel`.
+  takes the route and binding input its only caller obtains together from withImmediateTargetKernel.
 - Docker uses interactive standard input and `/`; Incus, Lima, and WSL use fixed noninteractive
   working-directory forms, including noninteractive sudo where applicable. A route is one plan-owned layer, or
   a root-relative composition of VM layers ending in one terminal VM or container layer, and every layer passes
@@ -3483,7 +3483,7 @@ The private route control also exercises grammar refusals and exact provider arg
 The sprint closes when `ProjectPlanSpec` pins the reverse producer's single `ReverseDescent` elimination and
 the absence of any callerless route producer, the module doc comments describe one-layer and composed routes
 and no opened route, the forward-kernel layer refusal and the behavioural route refusal and per-provider argv
-cases named in Remaining Work pass, the duplicated-argv guard runs on lexer tokens, `rejectedOverrides` is
+cases named in Remaining Work pass, the duplicated-argv guard runs on lexer tokens, rejectedOverrides is
 gone, `RecursiveLifecycleSpec`'s reverse cases still pass, and the four host static gate commands pass.
 
 `cabal test all --ghc-options=-Werror` from `core/` passed warning-clean on macOS/aarch64 on 2026-08-14 at
@@ -3587,12 +3587,12 @@ an exception, and cancellation, and checks the private channel handles after eac
 The sprint closes when the recursive fixture's child-frame step writes to standard output and reads standard
 input to EOF inside the callback and the public `up` case still passes; `HandoffSpec` pins the isolation owner
 in `Handoff.Protocol`, the receiver's export list without `withReceivedHandoffEdge`, and the protocol owner's
-export list without `stdioHandoffChannel`; and the four host static gate commands pass.
+export list without stdioHandoffChannel; and the four host static gate commands pass.
 
 On 2026-11-13 the child-frame fixture was extended to write a diagnostic through standard output and force a
 standard-input read to EOF. All 15 recursive-lifecycle-selected cases passed in the dedicated Linux WSL2
 distribution, including public `up`, `down`, `destroy`, and failed-up cleanup. The scripted protocol
-tests now exercise the isolated receiver through subprocesses. The unused ambient `stdioHandoffChannel` has been deleted and its absence added to
+tests now exercise the isolated receiver through subprocesses. The unused ambient stdioHandoffChannel has been deleted and its absence added to
 the protocol source guard, which passed on the same host. The subprocess isolation probe also passed its
 exception and thread-cancellation cases, checking both streams after restoration and confirming that the
 original exception escapes; four stdio-selected cases passed.
@@ -3637,7 +3637,7 @@ The settled-grant replay case has been converted to receiver subprocesses, and t
 its last test helper have been removed. All six duplex-selected cases, 229 HandoffSpec cases, and the updated
 isolated-entry private compilation control passed on 2026-11-14.
 The full core run then found one fixture-inventory failure: the public compile-fail fixture still imported
-the now-deleted `stdioHandoffChannel`. The fixture and its expected diagnostics were corrected; all 54
+the now-deleted stdioHandoffChannel. The fixture and its expected diagnostics were corrected; all 54
 inventory-selected checks and the named compile-fail case passed on 2026-11-14. The parallel demo run was
 stopped after the shared failure was identified, so it supplies no completed gate result. On the corrected
 tree, the full core gate passed 5,416 tests in 902.15 seconds and the demo gate passed 169 demo tests plus
@@ -3729,7 +3729,7 @@ refusal, cancellation, natural exit, and reap through this owner across real pro
 group cases exercise TERM-resistant leaders and descendants, KILL escalation, and descendant cleanup.
 
 The sprint closes when `HandoffSpec` pins `exchange` without a `timeout` around `handoffChannel` and the
-owner's Haddock without a launch bound or an opened route, and `launchMicros` is gone from
+owner's Haddock without a launch bound or an opened route, and launchMicros is gone from
 `Effect.ChildGroup`; `EffectSpec` carries the TERM-to-KILL escalation case
 below; the grandchild-reaped case passes; the release path rethrows asynchronous exceptions and escalates on
 group existence rather than the leader's exit; and the four host static gate commands pass.
@@ -3746,7 +3746,7 @@ signal and termination primitives live behind the shared process owner; they do 
 its command entry from Windows. Native gate evidence belongs to this phase and the
 [host-portability acceptance phase](phase-29-host-portability-acceptance.md).
 
-On 2026-11-14, channel construction was changed to run directly, the unused `launchMicros` constant was
+On 2026-11-14, channel construction was changed to run directly, the unused launchMicros constant was
 removed, and both exception handlers were changed to rethrow asynchronous exceptions. The source guard now
 checks that the removed constant is absent across library sources. All 51 process-selected cases passed on
 x86_64 Linux under WSL2, including the source guard and recursive lifecycle cases. Direct confirmation that
@@ -4703,7 +4703,7 @@ The transaction itself has no fake-process WSL2 fixture, because registration is
 confirmation belongs to the Windows and WSL2 acceptance phase.
 
 2026-11-19, native Windows 11 Pro 10.0.26300 x86_64, GHC 9.12.4: the focused selection (`native WSL running
-listings`, `WSL DrvFs share correspondence`, `native Lima`, `recorded guest VM transaction`, sealed exports)
+listings`, "WSL DrvFs share correspondence", `native Lima`, `recorded guest VM transaction`, sealed exports)
 passed 211 cases. The complete host static gate passed on the same host: `cabal test all` from `core/` passed
 5,586 core tests in 810.52 seconds; `cabal test all` from `demo/` passed 171 demo and 5,586 core tests;
 `check_code` passed and `test_all` passed 384 tests. On the dedicated Linux VM (Ubuntu 24.04.5 x86_64, GHC
@@ -4751,7 +4751,7 @@ forward frame is told to close", whose marker named the forward service's old pa
 the marker the complete host static gate passed: `cabal test all` from `core/` passed 5,587 core tests in
 816.29 seconds; `cabal test all` from `demo/` passed 172 demo and 5,587 core tests; `check_code` passed and
 `test_all` passed 384 tests. On the dedicated Linux VM (Ubuntu 24.04.5 x86_64, GHC 9.12.4) the
-`RecursiveLifecycle`, `planned root share`, `rooted` and `share` selection passed all 279 cases in 883.24
+"RecursiveLifecycle", `planned root share`, `rooted` and `share` selection passed all 279 cases in 883.24
 seconds, including the real-process recursive lifecycle cases.
 
 #### Remaining Work
@@ -4916,7 +4916,7 @@ Observe the root plan's own declared guest alias before each child-frame grant, 
 forward frame`, `audited production modules` and `rooted guest alias` selection passed 5 cases, and the
 complete host static gate passed: `core/` passed 5,591 core tests in 776.21 seconds; `demo/` passed 173 demo and
 5,591 core tests; `check_code` passed and `test_all` passed 384 tests. On the dedicated Linux VM (Ubuntu 24.04.5
-x86_64, GHC 9.12.4) the `RecursiveLifecycle`, `rooted`, `alias` and `exhausted forward frame` selection passed
+x86_64, GHC 9.12.4) the "RecursiveLifecycle", `rooted`, `alias` and `exhausted forward frame` selection passed
 all 211 cases in 666.59 seconds, including the real-process recursive lifecycle cases.
 
 #### Remaining Work
@@ -5363,7 +5363,7 @@ projection, and otherwise reconcile that invariant with the empty-work requireme
 The first empty-child filter selected zero tests and was not treated as evidence; a broader `empty` filter
 selected 151 cases and exposed the construction refusal above. `StepPlan` is nonempty and its innermost
 frame cannot declare a descent, so this case cannot be manufactured by deleting that frame's last step.
-The projection trace further shows that `withImmediateTargetKernel` admits the child's current frame through
+The projection trace further shows that withImmediateTargetKernel admits the child's current frame through
 the projected plan's topology, `topologyFromAdmittedPlan` takes that topology from `chainFrames`, and
 `chainFrames` derives its frames from normal steps retained by `forwardKernel`. A regression case now
 checks the explicit `DescentFromInnermostFrame` refusal; on 2026-11-15 the `empty` selection passed all
@@ -5634,7 +5634,7 @@ parent Adopted row, and replays its report through `withVerifiedBoundReverseDesc
 behavioural case restarts a root after Adopted.
 
 On 2026-11-15, tracing the retained Bound binding found that the current parent scan deliberately
-matches the same lifecycle edge across binding changes, and `rebindAdopted` can then replace the Bound
+matches the same lifecycle edge across binding changes, and rebindAdopted can then replace the Bound
 binding with the adopted one. A single lookup keyed by the input binding would miss that alternate
 binding; the scan change must preserve replay and duplicate detection while isolating unrelated corrupt
 rows. The kernel Haddock now describes the existing scan and cross-binding behavior rather than claiming a
@@ -5642,7 +5642,7 @@ single-key lookup. The scan now skips a malformed or later-version row when its 
 edge. The `parent` selection passed all 76 cases and `HandoffSpec` all 230 cases on WSL2 on 2026-11-15,
 including an unrelated malformed row at versions one through four; rows whose binding cannot be decoded
 remain an open isolation problem.
-Separately, `rebindAdopted` now checks the retained
+Separately, rebindAdopted now checks the retained
 lifecycle cursor inside the protected entry before reading or replacing the Bound row. That change compiles;
 behavioral validation of the stale-cursor case is pending.
 The `rehydrat` selection passed all three selected cases on WSL2 on 2026-11-15; these do not yet exercise
@@ -5723,11 +5723,11 @@ On 2026-11-21 the remaining work was completed:
   existing opaque bytes under this edge's own key still refuse. The residual limit is recorded: opaque bytes left
   under an earlier token binding of the same edge are indistinguishable from another edge's and are skipped, so
   rehydration misses them and the live exchange resumes under its exact-key adoption checks.
-- The Bound row classification is typed: the former local `rehydrateRecord` is
+- The Bound row classification is typed: the former local rehydrateRecord is
   `classifyRehydratedBoundRecordKernel`, returning `Nothing` for the exact version-one Prepared bytes, the binding
   for a canonical version-two-or-later Bound row, and a refusal for a read failure, an absent row or any other
   row. No comparison with refusal text remains.
-- `rebindAdopted` is `rebindAdoptedReverseDescentKernel`. A real-store `TeardownSpec` case calls it with a rotated
+- rebindAdopted is `rebindAdoptedReverseDescentKernel`. A real-store `TeardownSpec` case calls it with a rotated
   adopted binding after the lifecycle cursor advances; it refuses with "the lifecycle cursor is stale" from its
   own check inside the protected entry and leaves the store image unchanged.
 - `Teardown.Internal`, already private to the test suite through the `TestTeardownInternal` mixin and excluded
@@ -5851,10 +5851,10 @@ Use one canonical adapter renderer and one storeless verifier for reverse child 
   `HostBootstrap.Teardown.Preparation` is the one adapter renderer; it takes the reverse verb's name and frames
   each field with the shared eight-byte big-endian length prefix, byte for byte as before. The root producer in
   `Teardown.Internal` and the child verifier in `Teardown.Executor.Internal` both call it; the root's
-  `renderReverseAdapter` and the executor's `renderAdapter` are deleted, and the executor still does not import
+  renderReverseAdapter and the executor's renderAdapter are deleted, and the executor still does not import
   `Teardown.Internal`. The main library gains `reverse-descent-internal` as a dependency, which edits phase 16's
   covered Cabal file; Sprint 16.90 owes its re-run.
-- The callerless `withVerifiedReverseAdapterKernel` is deleted with its export, its compile-fail fixture import
+- The callerless withVerifiedReverseAdapterKernel is deleted with its export, its compile-fail fixture import
   and diagnostic, and its `ProjectPlanSpec` fragments.
 
 #### Validation
@@ -6082,7 +6082,7 @@ partial failure, and origin retention. Production Down/Destroy sends a core-mana
 `runSealedLocal` to `runCluster` in `Command.hs` (near lines 1749-1770), and the failed-Up runner `runFailedLocal`
 (near lines 1666-1680) does the same; both call `releaseRetainedClusterLifecycle` with no durable gate, because
 the root reverse driver calls `runLocal plan local` without preparing the operation. The gate-checking
-`runPreparedRootClusterCleanupKernel`/`runExactClusterCleanupKernel` pair has no caller; Sprint 17.46a deletes
+runPreparedRootClusterCleanupKernel/runExactClusterCleanupKernel pair has no caller; Sprint 17.46a deletes
 it with its `HandoffSpec` guard, so the gate check lives at the call sites above. No test drives a
 core-managed node through `project down` or `project destroy`.
 
@@ -6173,8 +6173,8 @@ Keep one root cluster cleanup path, protected by the adopted durable gate.
 
 #### Deliverables
 
-- `runExactClusterCleanupKernel` is deleted with its export and its now-unused imports from `Cluster/Reconcile.hs`,
-  and its one uncalled caller `runPreparedRootClusterCleanupKernel` with its export and import from
+- runExactClusterCleanupKernel is deleted with its export and its now-unused imports from `Cluster/Reconcile.hs`,
+  and its one uncalled caller runPreparedRootClusterCleanupKernel with its export and import from
   `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`. The `HandoffSpec` case "cluster cleanup is bound to the sealed root reverse entry",
   which guarded their text, is deleted, and the sealed export inventory drops the producer.
 - Sprint 16.11's absence guard, `ClusterBackendSpec` "only retained cluster cleanup through the adopted durable gate
@@ -6473,7 +6473,7 @@ The retained terminal row permits ordinary admission but can be consumed for rea
 successful-Up source lease, protected snapshot, journal, cursor, and closed sessions are revalidated with a
 strictly newer broker generation. No named type or second terminalization call site was added.
 
-On 2026-11-15, the unused `TeardownIncomplete` error and released-operation projection were removed, and
+On 2026-11-15, the unused TeardownIncomplete error and released-operation projection were removed, and
 root and nested Down settlement cases were added.
 The terminalizer compares the settled opening frame with the retained root frame, and the
 unreachable Destroy arms, redundant release branch, and fresh-admission rearm were removed. Source guards
@@ -8002,7 +8002,7 @@ preview never blocks `test run`, `project down`, or `project destroy`.
 - No dry-run path reaches `withFreshProductionPlan`. The recovered-plan branch renders from the recovered plan
   and writes nothing.
 - A dry run after `project destroy` leaves the closed invocation disposition, the terminal Destroy receipt,
-  and the closed journal byte-identical, because no `rearmClosed=True` root opens (`Mode.hs`, near lines
+  and the closed journal byte-identical, because no rearmClosed=True root opens (`Mode.hs`, near lines
   9478-9490).
 
 #### Validation
@@ -8037,7 +8037,7 @@ Progress on 2026-11-22:
 - `renderChainPreview` renders any forward projection, and `renderChain` is that renderer applied to an admitted
   plan's own projection, so the preview matches an admitted plan's rendering line for line. The sealed export
   inventory names `renderChainPreview` and `withProjectPlanPreview`. `Mode.hs` needed no change: with no
-  root opened, no `rearmClosed=True` transition can run.
+  root opened, no rearmClosed=True transition can run.
 - `CLISpec` "project up --dry-run renders the exact plan and leaves the protected store byte-identical" replaces
   the case that pinned the old unbound lease. On a fresh store the subprocess dry run prints the chain, runs no
   effect, and leaves the protected-store image byte-identical. A following `project destroy` names neither

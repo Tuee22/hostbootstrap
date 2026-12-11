@@ -2,7 +2,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 
-module ClusterReconcileSpec (tests, FixtureScope, withClusterFixtureM, withClusterFixtureContextM, withClusterPlanFixtureM, withNvkindClusterFixtureM, withHarnessClusterFixtureM, withPlannedClusterFixture, withChartWorkloadFixture, withAppliedFixtureCordon) where
+module ClusterReconcileSpec (tests, FixtureScope, withClusterFixtureM, withClusterFixtureContextM, withClusterPlanFixtureM, withNvkindClusterFixtureM, withHarnessClusterFixtureM, withPlannedClusterFixture, withChartWorkloadFixture, withForeignGateChartFixture, withAppliedFixtureCordon, clusterClientHostConfig) where
 
 import Control.Monad (forM, forM_)
 import qualified Data.ByteString.Char8 as ByteStringChar8
@@ -41,6 +41,7 @@ import HostBootstrap.Cluster.Lifecycle (
  )
 import HostBootstrap.Cluster.Reconcile
 import HostBootstrap.Config.Vocab (Harness, Production)
+import qualified HostBootstrap.Context as Context
 import HostBootstrap.Handoff (childConfigDigest)
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (AbsExe, HostTool (Docker, Helm, Kind, Kubectl, Nvkind), mkAbsExe)
@@ -48,7 +49,6 @@ import qualified HostBootstrap.Lifecycle.Dependency.Internal as Dependency
 import qualified HostBootstrap.Lifecycle.Execution as Execution
 import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (newResourceCarrierCore, newStepRuntimeCore, resourceCarrierCoreRefs)
 import HostBootstrap.Lifecycle.Prepared (PreparedGate)
-import qualified HostBootstrap.Context as Context
 import HostBootstrap.Lift (localContext)
 import HostBootstrap.Network.Port (portNumber)
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
@@ -954,7 +954,24 @@ withClusterFixture = withClusterFixtureM
 withChartWorkloadFixture ::
     ChartWorkloadFixtureConsumer summary ->
     IO (Either ReconcileError summary)
-withChartWorkloadFixture consume =
+withChartWorkloadFixture = withChartWorkloadFixtureGated Nothing (\_ failure -> pure (Left failure))
+
+{- | Run the producer's registration with a gate for another plan and hand the
+refusal, with the fake cluster's root, to the caller.
+-}
+withForeignGateChartFixture ::
+    (FilePath -> ReconcileError -> IO (Either ReconcileError summary)) ->
+    IO (Either ReconcileError summary)
+withForeignGateChartFixture refused =
+    withChartWorkloadFixtureGated (Just "foreign-plan-digest") refused $ \_ _ _ _ _ _ _ _ _ _ ->
+        assertFailure "a producer gate for another plan was admitted"
+
+withChartWorkloadFixtureGated ::
+    Maybe Text.Text ->
+    (FilePath -> ReconcileError -> IO (Either ReconcileError summary)) ->
+    ChartWorkloadFixtureConsumer summary ->
+    IO (Either ReconcileError summary)
+withChartWorkloadFixtureGated foreignPlan onRefusal consume =
     Fixture.withFixtureProjectPlanConfig selectExactResources chartWorkloadPlan $ \plan value -> do
         Fixture.resources value @?= exactResources
         providerKey <- requireOperationKey "core:deploy-vm" plan
@@ -988,9 +1005,12 @@ withChartWorkloadFixture consume =
                                                             case withPreparedClusterExposure applied immutableFixtureImage (preparedClusterExposureIntents prepared) id of
                                                                 Left err -> pure (Left err)
                                                                 Right exposure -> do
-                                                                    registered <- registerClusterRuntimeDependencyPackage backend clusterExecution scopeCommitment clusterGate applied readiness exposure route 100
+                                                                    producerGate <- case foreignPlan of
+                                                                        Nothing -> pure clusterGate
+                                                                        Just digest -> reservationGateFor digest (Text.pack (ProjectPlan.operationKeyText clusterKey)) "foreign-call"
+                                                                    registered <- registerClusterRuntimeDependencyPackage backend clusterExecution scopeCommitment producerGate applied readiness exposure route 100
                                                                     case registered of
-                                                                        Left err -> pure (Left err)
+                                                                        Left err -> onRefusal root err
                                                                         Right registeredPackage -> do
                                                                             assertPackageGateCommitment clusterGate registeredPackage
                                                                             let (_, _, servicesRef, _) = ExecutionCore.resourceCarrierCoreRefs carrier
@@ -1003,7 +1023,7 @@ withChartWorkloadFixture consume =
                                                                                     ( key
                                                                                     , commitment
                                                                                     , \request -> do
-                                                                                        case Dependency.withRuntimeDependencyProbeRequest package request id of
+                                                                                        case Dependency.withCarriedRuntimeDependencyProbeRequest package request id of
                                                                                             Right requestNonce -> appendFile noncePath (Text.unpack requestNonce <> "\n")
                                                                                             Left _ -> pure ()
                                                                                         serve request
@@ -1348,17 +1368,7 @@ chartWorkloadPlan =
         ( mkStepPlan
             [ descendsVia localContext (deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged)))
             , deployKindStep "cluster" (StepFrame "provider" "Provider") (const (pure StepChanged))
-            , declaresChartWorkloadResource
-                "demo-chart@sha256:chart"
-                "demo"
-                "demo-system"
-                "sha256:776ae142428e754b67d7d6e3dfdbe1b448f0bac355d8fa24ec9471e21d90b432"
-                "demo@sha256:image"
-                "workload-set:743653e5cbea58631accf95218253ec81fa73f5111d68e219c09791116d4b395"
-                "7d14bc8fd996b0ab663fffd1d991ad3e5db5211f40b3d2644de1de62d9622692"
-                "service"
-                "api"
-                ["deployment:demo"]
+            , declaresChartWorkloadResource (Fixture.chartWorkloadFixture "demo-chart@sha256:chart" "demo" "demo-system" "sha256:776ae142428e754b67d7d6e3dfdbe1b448f0bac355d8fa24ec9471e21d90b432" "demo@sha256:image" "workload-set:743653e5cbea58631accf95218253ec81fa73f5111d68e219c09791116d4b395" "7d14bc8fd996b0ab663fffd1d991ad3e5db5211f40b3d2644de1de62d9622692" "service" "api" ["deployment:demo"])
                 (deployChartStep "chart" (StepFrame "provider" "Provider") (const (pure StepChanged)))
             ]
         )

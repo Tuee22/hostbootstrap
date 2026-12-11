@@ -4,15 +4,24 @@
 {- | Read-only observation of a durable cluster exposure in the provider frame
 that owns its Docker engine.
 
-The crossing is the authenticated frame transaction already owned by
-"HostBootstrap.Handoff.Transaction". This module adds only a closed, bounded
-request and response: an absolute POSIX state path, an exact cluster name, one
-service identity, and the freshly re-observed loopback port. No runtime handle,
-ownership witness, credential, or executable selector crosses the frame.
+The crossing is the unauthenticated frame-child transaction of
+"HostBootstrap.Handoff.Transaction". Its framing is the whole admission check and
+this payload carries no authority, so only observational requests belong in this
+vocabulary. This module adds only a closed, bounded request and response: an
+absolute POSIX state path, an exact cluster name, one service identity, and the
+freshly re-observed loopback port. No runtime handle, ownership witness,
+credential, or executable selector crosses the frame.
+
+= Read-only observation
+
+The observation creates nothing: a state directory with no @store.identity@ is
+reported as an absent exposure record before any store is opened. Over an
+existing store it takes that store's lock for the read, and changes no record.
 -}
 module HostBootstrap.Cluster.Shipped (
     encodeShippedClusterExposureRequest,
     decodeShippedClusterExposureRequest,
+    encodeShippedClusterExposureResponse,
     decodeShippedClusterExposureResponse,
     observeShippedClusterExposureAt,
     observeShippedClusterExposure,
@@ -94,6 +103,10 @@ decodeShippedClusterExposureRequest raw
                     else Left "the cluster exposure request is not canonical"
             _ -> Left "the cluster exposure request does not contain exactly three fields"
 
+-- | Render the far frame's sole success value: one loopback host port.
+encodeShippedClusterExposureResponse :: Int -> ByteString
+encodeShippedClusterExposureResponse port = responsePrefix <> TextEncoding.encodeUtf8 (Text.pack (show port))
+
 -- | Decode the far frame's sole success value.
 decodeShippedClusterExposureResponse :: ByteString -> Either Text Int
 decodeShippedClusterExposureResponse raw = case ByteString.stripPrefix responsePrefix raw of
@@ -172,11 +185,7 @@ interpretShippedClusterExposure raw
                             case observed of
                                 Left refusal -> Left (Text.take 4096 (Text.pack (show refusal)))
                                 Right exposure ->
-                                    Right
-                                        ( responsePrefix
-                                            <> TextEncoding.encodeUtf8
-                                                (Text.pack (show (recordedClusterExposureHostPort exposure)))
-                                        )
+                                    Right (encodeShippedClusterExposureResponse (recordedClusterExposureHostPort exposure))
 
 validateRequest :: FilePath -> String -> Text -> Either Text ()
 validateRequest stateDirectory cluster service

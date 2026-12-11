@@ -135,8 +135,9 @@ config bind-mount.
 Frame projection narrows descriptive context and allowed commands for a named child frame and includes
 the supplied local witnesses, but it is not a least-privilege parameter projection: a VM, container,
 service, or daemon child config is the full demo `ProjectConfig` with an adjusted context, retaining the
-host Dockerfile/deploy knobs and the parent's full raw resource envelope. The locally calculated cluster
-slice is not carried into those child configs. Children do not reach back to read the parent's host file.
+host Dockerfile/deploy knobs. A VM or container frame keeps the parent's full raw resource envelope; a service
+or daemon leaf carries its own sized resources (the web leaf the per-replica request the cluster partition
+admitted for it, the accelerator daemon leaf the cluster slice). Children do not reach back to read the parent's host file.
 
 A service leaf receives two artifacts:
 
@@ -147,7 +148,7 @@ A service leaf receives two artifacts:
 
 The role wire is the service's authority (see
 [binary_context_config § Config Snapshot And Daemons](../architecture/binary_context_config.md#config-snapshot-and-daemons)).
-The full-record file still carries the host Dockerfile, deploy, and resource inputs: the demo
+The full-record file still carries the host Dockerfile and deploy inputs, with the leaf's own sized resources: the demo
 `ConfigSpec` case "child projections preserve project settings and narrow authority" asserts that a
 cluster-service child keeps the host `deploy` value, and no test asserts that a service leaf config
 excludes Docker-build, VM-orchestration, or host deploy inputs. See
@@ -205,11 +206,9 @@ not shell `project up`.
 
 One gap remains: every generated child `<project>.dhall`, including the service and daemon leaf files the
 demo delivers by ConfigMap, is the full demo project record with an adjusted context rather than a
-least-privilege projection, and the locally calculated cluster slice is not carried into it. A service's
-authority does not depend on that file, because `service run` decodes only its narrowed role wire.
-[The worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owes the delivered service and
-daemon leaf `<project>.dhall` two things: carrying the leaf's own partition slice, and one projection that
-states which parent fields a leaf keeps. See
+least-privilege projection; the leaf files carry their own sized resources, and `projectLeafConfigFromContext`
+is the one projection that states which parent fields a leaf keeps. A service's
+authority does not depend on that file, because `service run` decodes only its narrowed role wire. See
 [composition_methodology](../architecture/composition_methodology.md) for the model and the
 [development-plan status table](../../DEVELOPMENT_PLAN/README.md) for phase status.
 

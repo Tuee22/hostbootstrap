@@ -456,7 +456,7 @@ ownershipObservationCases =
                 pure (Right ())
             _ <- expectRightLabelled "presence entry" result
             pure ()
-    , testCase "the projection is read-only and demo imports no raw location helper" $
+    , testCase "the projection is read-only" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
             description <- SourceGuard.readPackageDescription
             sources <- SourceGuard.readLibrarySources packageRoot description
@@ -467,14 +467,6 @@ ownershipObservationCases =
                         (\name -> assertBool ("presence can mutate through " <> name) (notElem name tokens))
                         ["compareAndSwapProtectedRecord", "compareAndDeleteProtectedRecord", "openProtectedStore"]
                 _ -> assertFailure "the wall projection does not have one source home"
-            let demoSource = takeDirectory (takeDirectory packageRoot) </> "demo" </> "src"
-            demo <- SourceGuard.readHaskellSources demoSource
-            case [body | (path, body) <- demo, SourceGuard.repoRelativePath demoSource path == "HostBootstrapDemo/Commands.hs"] of
-                [body] ->
-                    mapM_
-                        (\name -> SourceGuard.countHaskellIdentifier name body @?= 0)
-                        ["openHostWallLocation", "hostWallProtectedStore", "hostWallActiveRecordKey"]
-                _ -> assertFailure "the demo command module does not have one source home"
     ]
 
 privateLocationCases :: [TestTree]

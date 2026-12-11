@@ -1,6 +1,6 @@
 # Phase 3 — Host tools and substrate detection
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 2 (Haskell core scaffolding)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
@@ -10,6 +10,7 @@
 **Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` and `demo/`, `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the root ; pass ; covers in-gate
 
 **Gate evidence**: 2026-11-07 ; hostbootstrap-linux-d, native x86_64 Ubuntu 24.04.5 on WSL2 Linux 6.18.54.1-microsoft-standard-WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
 
 > **Purpose**: Close both axes of host invocation — *which* executable a call names, and the *shape* the
 > call takes — and classify the outer host realization on which the binary is running.
@@ -161,9 +162,9 @@ line and branch coverage. The closing phase evidence below records the commands 
 
 None.
 
-### Sprint 3.3: Host prerequisites after the binary exists [Active]
+### Sprint 3.3: Host prerequisites after the binary exists [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`,
 `core/hostbootstrap-core/test/HostToolSpec.hs`
 **Substrates**: linux-cpu
@@ -183,15 +184,15 @@ plan is a § L `ensure` reconciler. The binary therefore carries no second copy 
   re-asserts it.
 - Post-binary prerequisites are reconcilers dispatched on the classified substrate's frame, each refusing
   with a typed value that names what is missing.
-- `HostBootstrap.HostPrereqs` and its exported `checkHostMinimums`, which no command calls, are absent
+- HostBootstrap.HostPrereqs and its exported checkHostMinimums, which no command calls, are absent
   from the package, and an absence guard keeps them absent.
 
 #### Validation
 
 The sprint closes when, under `cabal test all` from `core/`, an absence case asserts that no Haskell
 source under `core/hostbootstrap-core/src`, `core/hostbootstrap-core/internal`,
-or `core/hostbootstrap-core/app` defines `checkHostMinimums` or declares
-`module HostBootstrap.HostPrereqs`, and the Python suite's `tests/test_prereqs.py` still covers the
+or `core/hostbootstrap-core/app` defines checkHostMinimums or declares
+`module HostBootstrap.HostPrereqs`, and the Python suite's `tests/python_floor/test_prereqs.py` still covers the
 Ubuntu 24.04, sudo, Xcode CLT, Homebrew, winget, and PowerShell floor.
 
 Dated closing evidence, 2026-10-26: The production-root absence guard passes with the dead Haskell prerequisite module and Cabal exposure removed. The complete Python prerequisite cases remain in the passing 376-case Python suite.
@@ -200,14 +201,17 @@ The declared Linux CPU core gate passed 2,633/2,633 in 234.60 seconds. Native Wi
 2,626/2,626 in 430.02 seconds. Python check_code and the complete 376-case suite passed, with 100%
 line and branch coverage. The closing phase evidence below records the commands and gate hosts.
 
+The case "the pre-binary minimums have no Haskell mirror" in `HostToolSpec` reads only the `src`, `internal`,
+and `app` roots of `hostbootstrap-core`; no consumer root is named, so the verdict is a property of the core
+tree alone. The Python-owned prerequisite cases run independently under the Python floor gate (phase 1).
+
 #### Remaining Work
 
-- Remove the consumer source root from the core pre-binary-floor absence guard. Verify the core
-  tree and the Python-owned prerequisite cases independently.
+None.
 
-### Sprint 3.4: The invocation-shape boundary [Active]
+### Sprint 3.4: The invocation-shape boundary [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Detached.hs`,
 `core/hostbootstrap-core/test/DetachedSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeDetachedLaunch.hs`
@@ -263,7 +267,9 @@ sprint closes when these cases also exist and pass under `cabal test all` from `
   unchanged. On POSIX the child ignores `SIGTERM`, proving hard-termination escalation; Windows termination
   is already hard.
 - The drift guard scans the declared core roots and fails when an owned source root is absent or holds
-  no Haskell modules. A fixture with unrelated consumer source proves the core verdict remains scoped.
+  no Haskell modules. A fixture with unrelated consumer source proves the core verdict remains scoped
+  (`DetachedSpec` case "an owned root that is absent or holds no module is refused and consumer source is
+  not read").
 - `CompileFailSpec`: a registered fixture `core/hostbootstrap-core/test/compile-fail/EscapeDetachedChild.hs` that returns
   `terminateDetachedChild child` out of the body is rejected with
   "Couldn't match type 'child' with 'escaped'". `CoerceDetachedChildRole.hs` and `CoerceDetachedIORole.hs`
@@ -275,10 +281,14 @@ The declared Linux CPU core gate passed 2,633/2,633 in 234.60 seconds. Native Wi
 2,626/2,626 in 430.02 seconds. Python check_code and the complete 376-case suite passed, with 100%
 line and branch coverage. The closing phase evidence below records the commands and gate hosts.
 
+`productionSourceRoots` in `DetachedSpec` names the three core roots (`src`, `internal`, `app`) and no
+consumer root. The temp-directory fixture case writes a module that names `NoStream` under `consumer/src`
+and proves it is not reported, reports one placed under the core `src` root, and refuses a core root that
+is absent.
+
 #### Remaining Work
 
-- Remove demo source roots from the core detached-process guard. Verify the core launch and
-  source-boundary cases using the core package alone.
+None.
 
 ### Sprint 3.5: The canonical project root [Done]
 
@@ -401,9 +411,9 @@ Give the package one answer to "how does this argument survive the interpreter t
   end the literal early. No library command is spelled as PowerShell text: a WSL command launches
   `wsl.exe` directly with its argument vector, so `HostBootstrap.Effect.Interpreter` does not import the
   quoter. That launch shape is owed by Sprint 3.8, whose Remaining Work deletes the PowerShell route and
-  the import the tree's `Interpreter.hs` still carries. The quoter's consumer is the demo's Windows host-daemon launch text, whose private
-  `powerShellQuote` copy in `HostBootstrapDemo.Commands` phase 24 (Sprint 24.43) replaces with
-  `powerShellQuoteArg`, together with a guard that refuses a PowerShell quoter under any name.
+  the import the tree's `Interpreter.hs` still carries. The quoter's consumer is the demo's Windows host-daemon launch text, which quotes through
+  `powerShellQuoteArg` since the worked-demo phase's Sprint 24.43 deleted the demo's private copy and
+  widened the guard to refuse a single-quote wrapper under any name.
 - Every argument is quoted, including the empty one, which would otherwise leave the argument vector.
 - `EffectSpec` holds the absence guards: exactly one binding site for the POSIX quoter across the
   library, its sublibraries, and the consumer, counted over both a signature and a binding head (a
@@ -437,9 +447,9 @@ line and branch coverage. The closing phase evidence below records the commands 
 
 None.
 
-### Sprint 3.7: The one process runner [Active]
+### Sprint 3.7: The one process runner [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Run.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Effect.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/CLI.hs`,
@@ -527,10 +537,15 @@ Every command checks all 1189 source files against the same frozen manifest befo
 in both workspaces. Dated artifacts: `D:\CodexScratch\hostbootstrap-test-temp\hostbootstrap-3-7-request-eof-cases-sgw_te14` and the four
 `hostbootstrap-3-7-request-eof-final-*` artifact directories under `D:/CodexScratch/hostbootstrap-test-temp/`.
 
+`launchBoundaries` in `EffectSpec` lists the runner, the Colima runner, `Detached`, and the shared child-group
+owner, and `commandComposingSources` reads the core `src` and `internal` roots only. The cases "only the
+declared launch boundaries assemble a child process" and the quoter-definition cases therefore run over core
+sources with no consumer checkout. A consumer that owns a long-lived worker session declares that boundary in
+its own gate.
+
 #### Remaining Work
 
-- Scope the core spawn-site and command-quoter guards to core sources. Run the existing process
-  probes and source guards in the core project without consumer sources.
+None.
 
 ### Sprint 3.8: The closed vocabulary and its one interpreter [Done]
 
@@ -765,9 +780,7 @@ None.
 
 ## Remaining Work
 
-- Sprint 3.3 scopes the core pre-binary-floor absence guard.
-- Sprint 3.4 makes the detached-process proof independent of consumer source.
-- Sprint 3.7 scopes launch-site and quoter checks to the core runner boundary.
+None.
 
 ## Closing validation
 

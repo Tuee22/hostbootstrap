@@ -73,10 +73,11 @@ checks run under the worked-demo gate.
 
 ## Current Status
 
-The publisher currently schedules demo style and Cabal jobs. Some of its tests also read demo files.
-The [base-image and warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md)
-owns the core-only preflight and the boundary fixture. The
-[worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns the consumer checks.
+The publisher schedules only core jobs before a Docker build: the Python checks and tests, the core Fourmolu and
+HLint gates, and the core Cabal build and tests. No publisher test or path guard reads a consumer's files.
+The [base-image and warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md) owns that
+preflight and the boundary fixture. The [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns
+the consumer's own checks.
 
 ## Authenticated derived-image gates
 
@@ -187,8 +188,9 @@ resolve the rolling base to its freshly pulled repository digest, measure the se
 and sign a fresh binding. Channel, Build public key, coordinator identity, and canonical image-build config
 reach Docker only as BuildKit secrets. The selected builder reaches the Dockerfile through the read-only
 `hostbootstrap-builder` named build context, avoiding BuildKit's secret-size limit without weakening its measured
-binding. The build disables layer-cache reuse, and VM transient authority files and builder context are removed
-after the attempt. Inside the image, `check-code` derives `/workspace/demo` and its own
+binding. The build disables layer-cache reuse. On the VM lane the cleanup opens before the first secret is pushed,
+and every guest secret file, the context archive, the extracted context, and the builder context are removed on
+every exit path, each removal running independently so one failed `rm` skips none of the others. Inside the image, `check-code` derives `/workspace/demo` and its own
 executable path, verifies the grant, and consumes `CheckCodePhase` before the project hook. Only afterward does
 the Dockerfile compile and install the source-produced binary. A baked config alone remains non-authoritative.
 

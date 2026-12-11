@@ -5,7 +5,7 @@ module AcceleratorSpec (tests) where
 import Data.List (isInfixOf, nub)
 import qualified Data.Text as T
 import HostBootstrapDemo.Accelerator
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, takeFileName, (</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
@@ -83,6 +83,13 @@ hashCases =
         workerSourcePath spec @?= "/tmp/accel" </> "linux-cpu" </> hash </> "add_worker.cpp"
         workerExecutablePath spec @?= "/tmp/accel" </> "linux-cpu" </> hash </> "accelerator-worker"
         assertBool "hash is fixed-width hex" (length hash == 16 && all (`elem` (['0' .. '9'] ++ ['a' .. 'f'])) hash)
+    , testCase "workerSpec's hash is the hash of its own source and names the artifact directory" $ do
+        let spec = workerSpec "/tmp/accel" LinuxCpuBackend
+            hash = workerArtifactHash spec
+        hash @?= stableSourceHash (workerSourceText spec)
+        takeFileName (takeDirectory (workerExecutablePath spec)) @?= T.unpack hash
+        takeFileName (takeDirectory (workerSourcePath spec)) @?= T.unpack hash
+        takeDirectory (takeDirectory (workerExecutablePath spec)) @?= "/tmp/accel" </> "linux-cpu"
     ]
 
 assertText :: String -> T.Text -> IO ()

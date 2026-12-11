@@ -390,7 +390,7 @@ sealedExportSurfaceCases =
                 ])
             let inventory = [(name, SourceGuard.repoRelativePath packageRoot path, source) | (name, path, source) <- sources]
             checkSealedExportInventory
-                ["HostBootstrap.Protected", "HostBootstrap.Ensure.GuestBootstrap", "HostBootstrap.Lift.Context", "HostBootstrap.RegistryPlan"]
+                ["HostBootstrap.Protected", "HostBootstrap.Ensure.GuestBootstrap", "HostBootstrap.Lift.Context", "HostBootstrap.RegistryPlan", "HostBootstrap.Registry.Deployment", "HostBootstrap.DockerDaemon"]
                 packageDescription inventory pinnedExportLists
                 @?= Right ()
     , testCase "every named library unit is explicitly private" $

@@ -6,22 +6,25 @@ This logic used to live in @hostbootstrap-core@. The core is now generic over a
 project's config type and never reads a project-specific field (such as the
 Dockerfile path), so the build argv — which is inherently project-config-shaped —
 lives in the demo, the consumer that owns build #3. The argv builder is pure (so
-it is unit-tested); 'buildProjectContainer' is the thin IO seam that runs it
-through the resolved Docker tool.
+it is unit-tested). The IO seams that run it live in
+"HostBootstrapDemo.Commands": @dockerBuildArgsWithVerificationKey@ adds the
+handoff verification keys to this argv, and @runAuthenticatedDirectImageBuild@
+runs the authenticated build.
 -}
 module HostBootstrapDemo.Container (
     projectImageTag,
     dockerBuildArgs,
-    buildProjectContainer,
     basePullArgs,
     baseDigestArgs,
     pinnedBaseReference,
+    publishedReferenceFromInspect,
     resolvePublishedBase,
 )
 where
 
 import Data.Char (isSpace)
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, nub, stripPrefix)
+import Data.Maybe (fromMaybe)
 import qualified Data.Text as T
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Ensure (runTool)
@@ -57,16 +60,6 @@ dockerBuildArgs cfg baseImage =
     , projectImageTag cfg
     , "."
     ]
-
--- | Run the project-container build through the resolved Docker tool.
-buildProjectContainer ::
-    HostConfig ->
-    ProjectConfig scope ->
-    -- | the base image to build @FROM@
-    String ->
-    IO (Either String (ExitCode, String, String))
-buildProjectContainer hostCfg projectCfg baseImage =
-    runTool hostCfg Docker (dockerBuildArgs projectCfg baseImage)
 
 -- ---------------------------------------------------------------------------
 -- Consuming the published base rather than a stale local one
@@ -150,22 +143,53 @@ resolvePublishedBase hostCfg tag = do
                     Right (inspectCode, out, inspectErr)
                         | inspectCode /= ExitSuccess ->
                             Left ("inspecting the published base failed: " ++ trim inspectErr)
-                        | otherwise -> case filter (not . null) (map trim (lines out)) of
-                            [] ->
-                                Left
-                                    ( "the base image "
-                                        ++ tag
-                                        ++ " has no repository digest, so it is a local image rather "
-                                        ++ "than the published base; rebuild and push it, then retry"
-                                    )
-                            (first : _) -> pinnedBaseReference tag (digestOf first)
+                        | otherwise -> publishedReferenceFromInspect tag out
 
-{- | The digest half of a @repo\@sha256:…@ repository digest.
+{- | Select the published reference out of @docker image inspect@ RepoDigests
+output. Pure.
 
-@docker image inspect@ reports repository digests in that joined form, so the
-part after the last @\@@ is the digest.
+Each non-blank line is @repository\@digest@. Both the line's repository and the
+tag's are normalised (a leading @docker.io\/@ and then @library\/@ are dropped)
+and only entries whose repository equals the tag's own repository can pin the
+reference, whatever order @docker@ lists them in. No match is the stale-local
+case and refuses; two distinct matching digests refuse as ambiguous; the
+survivor is joined through 'pinnedBaseReference', which refuses a non-@sha256@
+digest.
 -}
-digestOf :: String -> String
-digestOf raw = case break (== '@') (reverse raw) of
-    (digestRev, []) -> reverse digestRev
-    (digestRev, _) -> reverse digestRev
+publishedReferenceFromInspect :: String -> String -> Either String String
+publishedReferenceFromInspect tag out =
+    case nub [digest | (repository, digest) <- entries, normaliseRepository repository == wanted] of
+        [] ->
+            Left
+                ( "the base image "
+                    ++ tag
+                    ++ " has no repository digest for "
+                    ++ wanted
+                    ++ ", so it is a local image rather "
+                    ++ "than the published base; rebuild and push it, then retry"
+                )
+        [digest] -> pinnedBaseReference tag digest
+        digests ->
+            Left
+                ( "the base image "
+                    ++ tag
+                    ++ " has ambiguous repository digests: "
+                    ++ unwords digests
+                )
+  where
+    wanted = normaliseRepository (repositoryOf tag)
+    entries = [entry | line <- lines out, Just entry <- [splitRepoDigest (trim line)]]
+
+-- | Split @repository\@digest@ at its last @\@@; a line with no @\@@ is no entry.
+splitRepoDigest :: String -> Maybe (String, String)
+splitRepoDigest line = case break (== '@') (reverse line) of
+    (_, []) -> Nothing
+    (digestRev, _ : repositoryRev)
+        | null repositoryRev || null digestRev -> Nothing
+        | otherwise -> Just (reverse repositoryRev, reverse digestRev)
+
+-- | Drop the implicit Docker Hub host and official-image namespace.
+normaliseRepository :: String -> String
+normaliseRepository repository = dropPrefix "library/" (dropPrefix "docker.io/" repository)
+  where
+    dropPrefix prefix value = fromMaybe value (stripPrefix prefix value)

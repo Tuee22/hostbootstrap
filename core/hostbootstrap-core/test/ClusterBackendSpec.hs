@@ -33,13 +33,13 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified FakeCluster
 import qualified Fixture
-import qualified HostBootstrap.Context as Context
 import HostBootstrap.CLI.Bare.Runtime (runtimeExposureAssertionWith)
 import HostBootstrap.Cluster.Backend
 import HostBootstrap.Cluster.Lifecycle (
     ClusterDriver (..),
     ClusterPlan (clusterName, clusterNodeSuffixes),
     ClusterProfile (Production),
+    clusterRuntimeStateDirectory,
     mkTestCaseProfile,
     resolvePlan,
     resolvePlanWithDriver,
@@ -52,6 +52,8 @@ import HostBootstrap.Cluster.Lifecycle (
 import qualified HostBootstrap.Cluster.Ownership as Owned
 import HostBootstrap.Cluster.Reconcile
 import qualified HostBootstrap.Cluster.Resume as Resume
+import qualified HostBootstrap.Authority as Authority
+import qualified HostBootstrap.Context as Context
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Effect.Run (CapturedRun (..), capturedTriple)
 import HostBootstrap.Effect.Vocabulary (hostCommand)
@@ -62,7 +64,7 @@ import HostBootstrap.Network.Port (portNumber)
 import qualified HostBootstrap.Ownership.Object as Object
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
 import HostBootstrap.Protected (
-    Expectation (ExpectVersion),
+    Expectation (ExpectAbsent, ExpectVersion),
     ProtectedRecord (..),
     RecordKey,
     compareAndSwapProtectedRecord,
@@ -75,11 +77,12 @@ import HostBootstrap.Protected (
     withProtectedEntry,
  )
 import HostBootstrap.Reconcile
-import ResourceRecordSpec (replaceFrame, resourceRecords)
+import HostBootstrap.Step
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
+import ResourceRecordSpec (replaceFrame, resourceRecords)
 import SealedExportInventory (pinnedPrivateExportLists)
 import qualified SourceGuard
-import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, removeFile)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, listDirectory, removeFile)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (dropTrailingPathSeparator, isAbsolute, takeDirectory, takeFileName, (</>))
@@ -88,7 +91,10 @@ import System.IO.Temp (withSystemTempDirectory)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import PlatformPath (hostPathAsPosixDescriptor)
+import qualified TestLifecyclePlan
 import qualified TestPreparedGate
+import qualified TestResourceRecord
 
 fixtureHarnessProfile :: String -> ClusterProfile
 fixtureHarnessProfile = either (error . show) id . mkTestCaseProfile . Text.pack
@@ -121,6 +127,8 @@ tests =
                 FakeCluster.readRelays root >>= (@?= [])
         , testGroup "retained release preflights" retainedReleasePreflightCases
         , testCase "a recovered cluster releases only its exact bound node identities" recoveredClusterNodeReleaseCase
+        , testCase "a hosted registry is released only when its Deployment or its cluster is gone" (hostedRegistryReleaseCase False)
+        , testCase "a registry release reads the executing frame's cluster state where the declared directory is absent" (hostedRegistryReleaseCase True)
         , testGroup "what the driver's listing means" statusCases
         , testGroup "admitting the declared backend" admissionCases
         , testGroup "the join, driven for real" (joinCases <> stagedConfigCases <> cordonFailureCases)
@@ -136,8 +144,9 @@ recoveredClusterNodeReleaseCase = do
             backend <- requireBackend cfg prepared
             declare root prepared
             created <- runClusterReconcileCall backend prepared
-            clusterReconcileResultView created @?= ClusterResultCreated
-                (Text.pack (FakeCluster.fixtureNodeIdentity (preparedClusterName prepared <> "-control-plane")))
+            clusterReconcileResultView created
+                @?= ClusterResultCreated
+                    (Text.pack (FakeCluster.fixtureNodeIdentity (preparedClusterName prepared <> "-control-plane")))
             records <- resourceRecords plan
             predecessor <- case [bytes | (_, bytes) <- records, "core:deploy-kind" `ByteString.isInfixOf` bytes] of
                 [bytes] -> pure bytes
@@ -173,6 +182,80 @@ recoveredClusterNodeReleaseCase = do
             FakeCluster.recordedClusterMutations root >>= (@?= ("create" : map (("delete-node " <>) . fst) retained))
             pure (Right ())
     outcome @?= Right ()
+
+{- | With @elsewhere@ the declaration names the state directory as another frame
+sees it, as a VM chain's does: it does not exist here, and the cluster's state
+is under the retained plan's own root.
+-}
+hostedRegistryReleaseCase :: Bool -> IO ()
+hostedRegistryReleaseCase elsewhere = withBackend $ \cfg root -> Fixture.withFixtureInstalledProject $ \installed -> do
+    let declared = root </> "registry-state"
+        cluster = Authority.installedProjectName installed
+        node = Text.unpack cluster <> "-control-plane"
+        frame = StepFrame "cluster" "Cluster"
+        registryPlan =
+            either (error . show) id $
+                mkStepPlan
+                    [ deployKindStep "cluster" frame (const (pure StepChanged))
+                    , declaresClusterObjectProbe
+                        (ClusterObjectProbeDescription (hostPathAsPosixDescriptor declared) cluster "default" "deployment" "registry")
+                        (projectStep (either error id (projectStepId "deploy-registry")) ProjectManagedReverse "registry" frame (const (pure StepChanged)))
+                    ]
+    FakeCluster.writeNodes root [(node, FakeCluster.ClusterNode (FakeCluster.fixtureNodeIdentity node) True [])]
+    Fixture.withFixtureProjectPlan registryPlan $ \plan -> do
+        let own =
+                resolvePlan
+                    (Text.unpack (ProjectPlan.projectPlanProjectName plan))
+                    (ProjectPlan.stablePlanSnapshotRoot (ProjectPlan.renderSnapshot plan))
+                    Production
+            stateDirectory = if elsewhere then clusterRuntimeStateDirectory own else declared
+        createDirectoryIfMissing True stateDirectory
+        writeFile (stateDirectory </> "cluster.kubeconfig") "fixture\n"
+        let snapshot = Fixture.canonicalSnapshotFromProjectPlan plan
+            digest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
+            record owned =
+                either (error . Text.unpack) id $
+                    TestResourceRecord.renderResourceRecordBundleKernel digest "cluster" "project:deploy-registry" 7 "project:deploy-registry" 1 "provisioned" "registry-v1" owned
+            gate planDigest generation =
+                TestPreparedGate.mintRoutedPreparedGate
+                    (TestPreparedGate.GatePlanDigest planDigest)
+                    (TestPreparedGate.GateOperationKey "project:deploy-registry")
+                    (TestPreparedGate.GateSession "registry-release")
+                    (TestPreparedGate.GateSupersessionGeneration generation)
+                    (TestPreparedGate.GateFence 1)
+                    (TestPreparedGate.GateAttempt 1)
+                    (TestPreparedGate.GateJournalVersion 1)
+            release = releaseHostedRegistryDeployment cfg (ProjectPlan.projectPlanProjectName plan) (ProjectPlan.projectPlanProfileName plan) snapshot "cluster"
+            refused label result = assertBool label (either (const True) (const False) result)
+            noEffect = FakeCluster.recordedClusterMutations root >>= (@?= [])
+        -- The recovered batch releases members in this order, so the cluster is gone
+        -- before the registry's removal has to be proven.
+        TestLifecyclePlan.canonicalPlanResourceMembersKernel snapshot
+            @?= Right [("cluster", "core:deploy-kind"), ("cluster", "project:deploy-registry")]
+        TestLifecyclePlan.canonicalPlanClusterHostedKernel snapshot "cluster" "core:deploy-kind"
+            @?= Right ["project:deploy-registry"]
+        TestLifecyclePlan.canonicalPlanClusterHostedKernel snapshot "cluster" "project:deploy-registry" @?= Right []
+        TestLifecyclePlan.canonicalPlanClusterHostedKernel snapshot "elsewhere" "core:deploy-kind" @?= Right []
+        release (gate "another-plan" 5) (record True) >>= refused "a foreign gate released the registry"
+        release (gate digest 5) (record False) >>= refused "a released record was released again"
+        noEffect
+        writeFile (root </> "object-delete-refusal") "always\n"
+        release (gate digest 5) (record True) >>= refused "an unremoved Deployment was reported released"
+        FakeCluster.writeNodes root []
+        release (gate digest 5) (record True) >>= (@?= Right ())
+        noEffect
+        removeFile (root </> "object-delete-refusal")
+        release (gate digest 5) (record True) >>= (@?= Right ())
+        FakeCluster.recordedClusterMutations root >>= (@?= ["delete-object default/deployment/registry"])
+        store <- openProtectedStore stateDirectory >>= either (assertFailure . show) pure
+        fenceKey <- either (assertFailure . show) pure (mkRecordKey "routed-cluster-cleanup-fence")
+        written <-
+            withProtectedEntry store $ \session ->
+                compareAndSwapProtectedRecord session fenceKey ExpectAbsent "(9,1,\"session\",\"plan\",\"core:deploy-kind\")"
+        either (assertFailure . show) (const (pure ())) written
+        release (gate digest 5) (record True) >>= (@?= Left "the registry release has been superseded")
+        release (gate digest 9) (record True) >>= (@?= Right ())
+        when elsewhere $ doesDirectoryExist declared >>= (@?= False)
 
 recoveredReadinessCases :: [TestTree]
 recoveredReadinessCases =
@@ -262,6 +345,19 @@ admissionCases =
                     Left (Failure _) -> pure ()
                     _ -> assertFailure "an invalid exposure address was not refused"
                 doesDirectoryExist state >>= (@?= False)
+            FakeCluster.recordedClusterMutations root >>= (@?= [])
+    , testCase "observing a recorded exposure creates nothing and names an absent record" $
+        withBackend $ \cfg root -> do
+            let absentRecord = Left (Failure (FailureDetail "observe recorded cluster exposure" "the exact exposure record is absent" ReprobeBeforeRetry))
+                missing = root </> "absent-exposure-state"
+                empty = root </> "empty-exposure-state"
+            absentObserved <- observeRecordedClusterExposure cfg missing "demo" "web"
+            (() <$ absentObserved) @?= absentRecord
+            doesDirectoryExist missing >>= (@?= False)
+            createDirectoryIfMissing True empty
+            emptyObserved <- observeRecordedClusterExposure cfg empty "demo" "web"
+            (() <$ emptyObserved) @?= absentRecord
+            listDirectory empty >>= (@?= [])
             FakeCluster.recordedClusterMutations root >>= (@?= [])
     , testCase "a configuration carrying the required tools is admitted" $ do
         self <- getExecutablePath

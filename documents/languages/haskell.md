@@ -19,10 +19,12 @@ and the base image build receives as a build argument; `with-compiler:` in
 `PinnedToolchain "9.12.4"` in [`demo/src/HostBootstrapDemo/Commands.hs`](../../demo/src/HostBootstrapDemo/Commands.hs)
 (the core `PinnedToolchain` type carries no version of its own).
 The first is the source, the other two cannot read it, and a Python test
-(`test_one_ghc_version_governs_host_image_and_guest`) asserts all three agree. Two further copies, the
+(`test_one_ghc_version_governs_host_and_image`) asserts the first two agree with the image build argument, and the demo's
+`CommandsSpec` case "the guest-bootstrap toolchain pin is the core compiler pin" asserts the third. Two further copies, the
 `tested-with` fields of [`hostbootstrap-core.cabal`](../../core/hostbootstrap-core/hostbootstrap-core.cabal)
 and [`hostbootstrap-demo.cabal`](../../demo/hostbootstrap-demo.cabal), are package metadata that selects
-nothing; no test asserts them, so a GHC bump updates them by hand. See
+nothing; the demo's `CommandsSpec` case "the guest compiler pin agrees with every readable spelling of the family pin"
+asserts both, together with the demo's own `cabal.project` compiler. See
 [engineering/cabal_layout.md](../engineering/cabal_layout.md#ghc-pin).
 
 ## Warm store

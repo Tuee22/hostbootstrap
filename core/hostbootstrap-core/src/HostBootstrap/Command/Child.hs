@@ -34,7 +34,6 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified Dhall
-import HostBootstrap.Registry (RegistryAuth)
 import HostBootstrap.Activation (activationErrorMessage, activationGrantSignature, activationManifestFromWire)
 import HostBootstrap.Authority (
     InstalledProjectIdentity,
@@ -62,6 +61,7 @@ import HostBootstrap.Config.Vocab (Harness, HarnessConfigAuthority, Production)
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Handoff (
     AuthenticatedConfigPayload,
+    HandoffBindingInput (requestedParentLineage),
     ProjectVerificationKey,
     childConfigDigest,
     frameWire,
@@ -69,17 +69,20 @@ import HostBootstrap.Handoff (
     handoffChildFrame,
     handoffErrorMessage,
     handoffInstalledProject,
+    handoffParentFrame,
+    handoffParentLineage,
     handoffPlanRevision,
+    handoffScope,
     handoffStoreIdentity,
     harnessScopeCapsuleRun,
     installedVerificationKey,
+    productionScopeTag,
     renderAuthenticatedRootScope,
     renderRootedLifecycleResponse,
     verifiedHandoffBinding,
     withVerifiedRootedLifecycleResponse,
  )
 import HostBootstrap.Handoff.Process (
-    seedProviderDependencyCarrierKernel,
     withCarriedProviderDependencyFromCarrierKernel,
  )
 import HostBootstrap.Handoff.Process.Route (
@@ -90,6 +93,9 @@ import HostBootstrap.Handoff.Receiver (
     ReceivedRecoveryDescent,
     ReceiverError (..),
     receiverErrorMessage,
+    requireProviderDependencyPackageAdmissionKernel,
+    seedProviderDependencyCarrierKernel,
+    subtreeDependencyKeysKernel,
     withIsolatedReceivedHandoffEdge,
     withProviderDependencyClientKernel,
  )
@@ -130,6 +136,7 @@ import HostBootstrap.Handoff.Runtime (RecursiveHandoffRuntime)
 import HostBootstrap.Harness (SafetyRefusal (SafetyRefusal))
 import HostBootstrap.HostConfig (HostConfig, buildHostConfig)
 import HostBootstrap.Lifecycle.Execution.Internal (
+    CarriedFrame (..),
     ExecutionNode (..),
     ResourceCarrier,
     carriedResourceKey,
@@ -154,6 +161,7 @@ import HostBootstrap.Lifecycle.FrameExecutor (
     withOpenedReverseFrameExecutorKernel,
     withVerifiedFramePreparedGatesKernel,
  )
+import HostBootstrap.Lifecycle.FrameRole (ChildFrameId (ChildFrameId))
 import HostBootstrap.Lifecycle.Plan (PlannedStep, plannedStepStepKernel)
 import qualified HostBootstrap.Lifecycle.Plan as LifecyclePlan
 import HostBootstrap.Lifecycle.Prepared.Internal (
@@ -196,10 +204,10 @@ import HostBootstrap.ProjectPlan.Construct (
     withHarnessFinalizedProjectSpec,
  )
 import HostBootstrap.ProjectPlan.Frame (CurrentFrame, withCurrentFrame)
-import HostBootstrap.Lifecycle.FrameRole (ChildFrameId (ChildFrameId))
 import HostBootstrap.ProjectPlan.Projection.Internal (withImmediateTargetAtKernel)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot, withCanonicalProjectRoot)
 import HostBootstrap.Reconcile (stepExecutionFor)
+import HostBootstrap.Registry (RegistryAuth)
 import HostBootstrap.Step (
     RecoveryObservation (RecoveryEffectAbsent, RecoveryEffectForeign, RecoveryEffectPresent, RecoveryInconclusive),
     Step,
@@ -317,6 +325,14 @@ runHarnessRecovery key production descent sendReport =
                 Right authority ->
                     withHarnessFinalizedProjectSpec authority production $ \finalized ->
                         runScopedRecovery key finalized descent sendReport
+
+-- | The scope text a provider package commits to, from the edge's own authenticated scope.
+authenticatedScopeCommitment :: ReceivedEdge scope brokerGeneration -> Either Text Text
+authenticatedScopeCommitment edge
+    | handoffScope (verifiedHandoffBinding (receivedEdgeHandoff edge)) == productionScopeTag = Right "production"
+    | otherwise =
+        ("harness:" <>)
+            <$> harnessScopeCapsuleRun (renderAuthenticatedRootScope (receivedEdgeAuthenticatedRootScope edge))
 
 harnessConfigAuthorityFromEdge ::
     ReceivedEdge (Harness projectId runId) brokerGeneration ->
@@ -576,7 +592,7 @@ driveReverse ::
     ProjectVerificationKey ->
     BrokerLink scope linkGeneration ->
     HostConfig ->
-    (PreparedGate -> LocalWork scope planId frame verb -> IO TeardownOutcome) ->
+    (Maybe ByteString -> PreparedGate -> LocalWork scope planId frame verb -> IO TeardownOutcome) ->
     TeardownForest scope planId frame verb ->
     (ByteString -> IO (Either ReceiverError ())) ->
     FrameExecutor scope rootPlanId executorGeneration catalogId executorFrame sessionId verb ->
@@ -595,7 +611,7 @@ driveReverse key link host runCoreManaged forest sendReport executor =
                     exactRequest
                     signed
                     ( \node own _projected _carrier predecessor -> do
-                        advanced <- runStorelessReversePreparedKernel host runCoreManaged (reverseObservation node own predecessor) forest own (executionNodeOperationKey node)
+                        advanced <- runStorelessReversePreparedKernel host (runCoreManaged predecessor) (reverseObservation node own predecessor) forest own (executionNodeOperationKey node)
                         case advanced of
                             Left failure -> pure (Left (Text.pack (teardownErrorMessage failure)))
                             Right (successor, observation) ->
@@ -762,19 +778,28 @@ openFrame credential key finalized edge host config plan current sendReport =
         admitted <- withProviderDependencyClientKernel edge $ \packageWires client ->
             case packageWires of
                 Nothing -> fmap (either (Left . ReceiverDeclined) Right) opened
-                Just admittedPackages -> do
-                    seeded <-
-                        traverse
-                            ( \admittedPackage ->
-                                seedProviderDependencyCarrierKernel
-                                    carrier
-                                    admittedPackage
-                                    (fmap (either (Left . Text.pack . receiverErrorMessage) Right) . client admittedPackage)
-                            )
-                            admittedPackages
-                    case sequence seeded of
-                        Left failure -> pure (Left (ReceiverDeclined failure))
-                        Right _ -> fmap (either (Left . ReceiverDeclined) Right) opened
+                Just admittedPackages -> case traverse admitPackage admittedPackages of
+                    Left failure -> pure (Left (ReceiverDeclined failure))
+                    Right _ -> do
+                        seeded <-
+                            traverse
+                                ( \admittedPackage ->
+                                    either
+                                        (pure . Left)
+                                        ( \scope ->
+                                            seedProviderDependencyCarrierKernel
+                                                carrier
+                                                admittedPackage
+                                                (handoffParentLineage binding)
+                                                scope
+                                                (fmap (either (Left . Text.pack . receiverErrorMessage) Right) . client admittedPackage)
+                                        )
+                                        (authenticatedScopeCommitment edge)
+                                )
+                                admittedPackages
+                        case sequence seeded of
+                            Left failure -> pure (Left (ReceiverDeclined failure))
+                            Right _ -> fmap (either (Left . ReceiverDeclined) Right) opened
         pure (either (Left . Text.pack . receiverErrorMessage) (const (Right ())) admitted)
   where
     frame = Context.currentFrame (cfgContext (validatedConfigValue config))
@@ -784,6 +809,19 @@ openFrame credential key finalized edge host config plan current sendReport =
         | planned <- NonEmpty.toList (forward plan)
         , plannedStepFrameId planned == frame
         ]
+    -- The authenticated edge, not the package, decides whom a parent-selected
+    -- package may serve; every mismatch refuses before the frame executor opens.
+    admitPackage packageWire = do
+        scope <- authenticatedScopeCommitment edge
+        requireProviderDependencyPackageAdmissionKernel
+            (handoffParentLineage binding)
+            scope
+            (handoffParentFrame binding)
+            frame
+            (planDescentEdges plan)
+            (planNodeDependencies plan)
+            packageWire
+    binding = verifiedHandoffBinding (receivedEdgeHandoff edge)
     openWith carrier runtime link nonce =
         withLifecycleChildOpeningKernel runtime key nonce (carry key link) $ \request signedOpened ->
             withOpenedFrameExecutorForPlanKernel
@@ -796,7 +834,7 @@ openFrame credential key finalized edge host config plan current sendReport =
                 carrier
                 request
                 signedOpened
-                (\executor -> drive credential key runtime link host finalized config plan current carrier planDigest local [] 0 Nothing executor sendReport)
+                (\executor -> drive credential key runtime link host finalized config plan current carrier (handoffParentLineage binding ++ [(frame, planDigest)]) local [] 0 Nothing executor sendReport)
 
 drive ::
     (ProjectCfg cfg) =>
@@ -810,7 +848,7 @@ drive ::
     ProjectPlan scope specDigest planId configId cfg ->
     CurrentFrame scope planId currentFrame ->
     ResourceCarrier scope planId ->
-    Text ->
+    [(Text, Text)] ->
     [(ExecutionNode, Step, PlannedStep scope planId configId (cfg scope))] ->
     [Text] ->
     Int ->
@@ -818,7 +856,7 @@ drive ::
     FrameExecutor scope planId executorGeneration catalogId frame sessionId VerbUp ->
     (ByteString -> IO (Either ReceiverError ())) ->
     IO (Either Text ())
-drive credential key runtime link host finalized config plan current carrier planDigest local completed descended failed executor sendReport
+drive credential key runtime link host finalized config plan current carrier lineage local completed descended failed executor sendReport
     | failed /= Nothing = requestClose
     -- A genuinely empty frame closes at once: the root opened it already settled.
     | length completed == length local && descended == length childFrames = requestClose
@@ -860,8 +898,8 @@ drive credential key runtime link host finalized config plan current carrier pla
                             Right ("settled", _) ->
                                 withAdvancedFrameExecutorKernel descending key resultRequest settled $ \advanced ->
                                     case nested of
-                                        Left failure -> drive credential key runtime link host finalized config plan current carrier planDigest local completed (descended + 1) (Just failure) advanced sendReport
-                                        Right () -> drive credential key runtime link host finalized config plan current carrier planDigest local completed (descended + 1) Nothing advanced sendReport
+                                        Left failure -> drive credential key runtime link host finalized config plan current carrier lineage local completed (descended + 1) (Just failure) advanced sendReport
+                                        Right () -> drive credential key runtime link host finalized config plan current carrier lineage local completed (descended + 1) Nothing advanced sendReport
                             Right (family, _) -> unexpected "descend-result" family
                             Left failure -> pure (Left failure)
             Right ("refused", detail) -> pure (Left ("forward child: root refused NextNode: " <> decode detail))
@@ -891,7 +929,7 @@ drive credential key runtime link host finalized config plan current carrier pla
                         case nodeObservationFailure observation of
                             Left failure -> pure (Left failure)
                             Right observedFailure ->
-                                drive credential key runtime link host finalized config plan current carrier planDigest local (operation : completed) descended observedFailure advanced sendReport
+                                drive credential key runtime link host finalized config plan current carrier lineage local (operation : completed) descended observedFailure advanced sendReport
                 Right (family, _) -> unexpected "settle-node" family
                 Left failure -> pure (Left failure)
 
@@ -947,7 +985,7 @@ drive credential key runtime link host finalized config plan current carrier pla
             [] -> Right Nothing
             [resource] -> case carriedResourceSettlement resource of
                 Nothing -> Left "forward child: managed resource has no durable settlement"
-                Just value -> Right (Just value)
+                Just (CarriedFrame frame, expected, bytes) -> Right (Just (frame, expected, bytes))
             _ -> Left "forward child: duplicate carried resource settlement"
 
     runLocal operation continuation node own projected runtimeCarrier _predecessor =
@@ -990,33 +1028,41 @@ drive credential key runtime link host finalized config plan current carrier pla
 
     runNested body =
         case drop descended childFrames of
-            nextChild : _ | TextEncoding.decodeUtf8' body == Right nextChild ->
-                withImmediateTargetAtKernel
-                    (Just (ChildFrameId nextChild))
-                    finalized
-                    plan
-                    current
-                    (cfgContext (validatedConfigValue config))
-                    ( \_targetPlan _binding _targetCurrent _childContext _parent _child _raw route payload _configDigest _payloadDigest input ->
-                        withNestedForwardLifecycleProcessRouteKernel
-                            runtime
-                            route
-                            input
-                            ProjectUp
-                            (targetBinary route)
-                            credential
-                            ( \processRoute ->
-                                withCarriedProviderDependencyFromCarrierKernel
-                                    host
-                                    link
-                                    processRoute
-                                    1
-                                    input
-                                    payload
-                                    carrier
-                            )
-                    )
+            nextChild : _
+                | TextEncoding.decodeUtf8' body == Right nextChild ->
+                    withImmediateTargetAtKernel
+                        (Just (ChildFrameId nextChild))
+                        finalized
+                        plan
+                        current
+                        (cfgContext (validatedConfigValue config))
+                        ( \_targetPlan _binding _targetCurrent _childContext _parent _child _raw route payload _configDigest _payloadDigest projected ->
+                            withNestedForwardLifecycleProcessRouteKernel
+                                runtime
+                                route
+                                (withLineage projected)
+                                ProjectUp
+                                (targetBinary route)
+                                credential
+                                ( \processRoute ->
+                                    withCarriedProviderDependencyFromCarrierKernel
+                                        host
+                                        link
+                                        processRoute
+                                        1
+                                        (withLineage projected)
+                                        payload
+                                        carrier
+                                        (subtreeKeys nextChild)
+                                )
+                        )
             _ -> pure (Left "forward child: Descend names another admitted child frame")
+
+    subtreeKeys = subtreeDependencyKeysKernel (planDescentEdges plan) (planNodeDependencies plan)
+
+    -- The projected input names no lineage; the edge this frame was admitted on
+    -- does, and the frame's own digest completes it for the next descent.
+    withLineage projected = projected{requestedParentLineage = lineage}
 
     targetBinary :: LiftContext -> Text
     targetBinary route = case liftLayers route of
@@ -1034,6 +1080,18 @@ nodeObservationFailure :: ByteString -> Either Text (Maybe Text)
 nodeObservationFailure raw = do
     RootedNodeObservation _ succeeded detail _ <- readRootedNodeObservationKernel raw
     pure (if succeeded then Nothing else Just detail)
+
+-- | The plan's descent edges, each as its parent and child frame.
+planDescentEdges :: ProjectPlan scope specDigest planId configId cfg -> [(Text, Text)]
+planDescentEdges plan = [(parent, child) | (parent, child, _) <- topologyDescentEdges (topology plan)]
+
+-- | Each planned node's frame with the operation keys it depends on.
+planNodeDependencies :: ProjectPlan scope specDigest planId configId cfg -> [(Text, [Text])]
+planNodeDependencies plan =
+    [ (plannedStepFrameId planned, map fst (executionNodeDependencies node))
+    | planned <- NonEmpty.toList (forward plan)
+    , let (node, _, _) = plannedNode planned
+    ]
 
 plannedNode :: PlannedStep scope planId configId config -> (ExecutionNode, Step, PlannedStep scope planId configId config)
 plannedNode planned =

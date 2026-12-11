@@ -22,6 +22,8 @@ module HostBootstrap.CLI.Bare (
 #ifdef HOSTBOOTSTRAP_BARE_TESTING
     bareWithRunForTesting,
     bareWithNodeImageForTesting,
+    bareClusterBudgetShape,
+    bareProviderBackendKind,
 #endif
 )
 where
@@ -77,8 +79,16 @@ import HostBootstrap.Config.Vocab (harnessConfigAuthority, harnessRunName)
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.Dhall.Gen (CodecWitness, autoCodecWitness, requireCodecWitness)
 import qualified HostBootstrap.Cluster.Backend as CB
-import HostBootstrap.Cluster.Budget (BudgetCfg (..), withActionResourceSlice)
-import HostBootstrap.Cluster.Cordon (budgetFromResources)
+import HostBootstrap.Cluster.Budget (
+    BudgetCfg (..),
+    ClusterBudgetShape (..),
+    ProviderBackend (DockerNodeBackend),
+    WorkloadQuantity (..),
+    providerKeepsNothing,
+    withExecutionClusterBudget,
+    withProviderKeyForBackend,
+ )
+import HostBootstrap.Cluster.Cordon (budgetFromResources, mkResourceBudget, renderQuantityError)
 import qualified HostBootstrap.Cluster.Ownership as Owned
 import qualified HostBootstrap.Cluster.Reconcile as CR
 import HostBootstrap.Cluster.Resume (ClusterStanding (ClusterNothingDone), ClusterStandingConflict (RecordClaimedByAnotherGeneration))
@@ -179,6 +189,7 @@ instance ProjectCfg BareConfig where
             (T.pack "BareConfig/Harness")
             (requireCodecWitness "BareConfig" autoCodecWitness)
     cfgContext = bareContext
+    cfgResourceEnvelope = Just . bareResources
 
 bareTestCodec :: CodecWitness BareTestConfig
 bareTestCodec = requireCodecWitness "bare test config" autoCodecWitness
@@ -314,12 +325,13 @@ bareClusterAction :: BareConfig configScope -> ClusterPlan -> Text -> StepAction
 bareClusterAction config plan runName execution = do
     let host = stepExecutionHostConfig execution
     gate <- stepExecutionPreparedGate execution >>= maybe (failBare "cluster-live: cluster gate is absent") pure
-    budget <- either (failBare . show) pure (budgetFromResources (bareResources config))
+    budgetShape <- either (failBare . ("cluster-live: " <>)) pure bareClusterBudgetShape
     let now = preparedGateJournalVersion gate
     opened <- PR.withFreshCarriedRunningProviderDependency execution ("harness:" <> runName) "core:deploy-vm"
         "runtime://provider/bare-direct-readiness" now ("cluster-live-" <> T.pack (show now)) $ \provider running -> do
             action <- either (failBare . show) pure $ withNodeResourceOfKind execution ClusterResourceKind (stepExecutionOperationKey execution) $ \cluster ->
-                withActionResourceSlice cluster budget $ \slice -> do
+                withProviderKeyForBackend bareProviderBackendKind $ \budgetProviderKey ->
+                  either (failBare . ("cluster-live: " <>) . show) id $ withExecutionClusterBudget execution provider budgetProviderKey cluster budgetShape $ \_workloads _partition slice -> do
                     base <- either (failBare . show) pure (withExecutionOwnedCluster execution cluster provider slice KindDriver)
                     let state = clusterRuntimeStateDirectory plan
                         path = takeDirectory state </> "config.yaml"
@@ -365,6 +377,32 @@ bareClusterAction config plan runName execution = do
             action
     either (failBare . show) id opened
     pure StepChanged
+
+{- | The provider backend the Direct route's cluster budget is admitted against:
+the nodes run on the host Docker daemon, with no guest operating system.
+-}
+bareProviderBackendKind :: ProviderBackend
+bareProviderBackendKind = DockerNodeBackend
+
+{- | The Bare route's declared cluster budget. Its provider is the host Docker
+daemon, so nothing is kept back (an explicit 'providerKeepsNothing', admitted
+only for a backend without a guest) and the cluster's slice is the whole
+configured envelope. The one workload is the kind control plane; the cluster
+must keep at least what it needs.
+-}
+bareClusterBudgetShape :: Either String ClusterBudgetShape
+bareClusterBudgetShape = do
+    minimumSlice <- bareBudget "cluster minimum" 1 gib gib
+    pure
+        ClusterBudgetShape
+            { clusterOverhead = providerKeepsNothing
+            , clusterMinimum = minimumSlice
+            , clusterWorkloads = [WorkloadQuantity 1 1 gib gib]
+            }
+  where
+    gib = 1024 * 1024 * 1024
+    bareBudget label cores memoryBytes storageBytes =
+        either (\err -> Left (label <> ": " <> renderQuantityError err)) Right (mkResourceBudget cores memoryBytes storageBytes)
 
 -- | The reverse may also run after a failed create, so either pre-release observation is valid.
 bareClusterReverse :: HostConfig -> ClusterPlan -> IO TeardownOutcome

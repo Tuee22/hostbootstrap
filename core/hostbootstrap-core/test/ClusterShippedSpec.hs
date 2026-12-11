@@ -6,11 +6,16 @@ the provider frame.
 The codec cases are total applications. The backend's successful exact-runtime
 observation is covered against a real protected store and real fixture process
 in "ClusterBackendSpec". Here one absent-record refusal enters the far
-interpreter directly and another crosses a real child process before that
-interpreter runs.
+interpreter directly, another crosses a real child process before that
+interpreter runs. A recorded fixture exposure is re-observed through a local frame
+child in "RecursiveLifecycleSpec", whose fixture environment resolves the far
+frame's tools. The two rows here need a state path that is absolute on both the
+POSIX request wire and the host; a host without one declares the row absent and
+asserts the far side's native refusal instead.
 -}
 module ClusterShippedSpec (tests) where
 
+import ConditionalCase (conditionalCase)
 import qualified Data.ByteString as ByteString
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
@@ -26,7 +31,7 @@ import System.Environment (getExecutablePath)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Info (os)
-import Test.Tasty (TestTree, testGroup)
+import Test.Tasty (TestName, TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
 
 tests :: TestTree
@@ -69,37 +74,70 @@ codecCases =
             Just (Left _) -> pure ()
             other -> assertFailure ("expected a recognized refusal, got " <> show other)
     , testCase "only a canonical bounded port is a response" $ do
-        assertBool
-            "foreign bytes decoded as a response"
-            (either (const True) (const False) (decodeShippedClusterExposureResponse "41000"))
+        let prefix = ByteString.dropEnd 1 (encodeShippedClusterExposureResponse 0)
+            invalid = Left "the shipped cluster exposure response carries an invalid host port"
+        decodeShippedClusterExposureResponse (prefix <> "41000") @?= Right 41000
+        decodeShippedClusterExposureResponse (encodeShippedClusterExposureResponse 41000) @?= Right 41000
+        mapM_
+            (\port -> decodeShippedClusterExposureResponse (prefix <> port) @?= invalid)
+            ["0", "65536", "041000", "41000\n"]
+        decodeShippedClusterExposureResponse ("hostbootstrap/foreign/response/v1\0" <> "41000")
+            @?= Left "the bytes are not a shipped cluster exposure response"
+        decodeShippedClusterExposureResponse "41000"
+            @?= Left "the bytes are not a shipped cluster exposure response"
     ]
+
+{- | The observation rows need a state directory both the POSIX request wire and
+the host's native absolute-path rule admit, which a Windows host has none of.
+-}
+observationFamily :: [TestName]
+observationFamily = ["ClusterShippedSpec", "the far-frame observation"]
 
 observationCases :: [TestTree]
 observationCases =
-    [ testCase "the far interpreter names an absent durable exposure as a refusal" $
-        withAbsentRequest $ \request -> do
+    [ conditionalCase
+        observationFamily
+        posixStatePathAdmitted
+        "the far interpreter names an absent durable exposure as a refusal"
+        ( withAbsentRequest $ \request -> do
             interpreted <- interpretShippedClusterExposure request
             case interpreted of
-                Just (Left refusal) ->
-                    assertBool
-                        ("the refusal lost the absent exposure fact: " <> Text.unpack refusal)
-                        ( "absent" `Text.isInfixOf` refusal
-                            || (os == "mingw32" && "not absolute" `Text.isInfixOf` refusal)
-                        )
+                Just (Left refusal) -> assertBool ("the refusal lost the absent exposure fact: " <> Text.unpack refusal) (absentText `Text.isInfixOf` refusal)
                 other -> assertFailure ("expected an absent-record refusal, got " <> show other)
-    , testCase "an observation refusal crosses a real frame-child process" $
-        withAbsentRequest $ \request -> do
-            self <- getExecutablePath
-            crossed <-
-                withFrameChildTransaction
-                    unresolvedHostConfig
-                    (mkSelfRef (LocalSelfPath self) (InVMSelfPath self))
-                    localContext
-                    request
+        )
+        ( withAbsentRequest $ \request -> do
+            interpreted <- interpretShippedClusterExposure request
+            case interpreted of
+                Just (Left refusal) -> assertBool ("the host's native rule did not refuse the POSIX path: " <> Text.unpack refusal) ("not absolute" `Text.isInfixOf` refusal)
+                other -> assertFailure ("expected a native absolute-path refusal, got " <> show other)
+        )
+    , conditionalCase
+        observationFamily
+        posixStatePathAdmitted
+        "an observation refusal crosses a real frame-child process"
+        ( withAbsentRequest $ \request -> do
+            crossed <- crossFrameChild request
             case crossed of
-                Left refusal -> assertBool "the crossing lost the far-frame refusal" ("absent" `Text.isInfixOf` refusal || "not absolute" `Text.isInfixOf` refusal)
+                Left refusal -> assertBool ("the crossing lost the far-frame refusal: " <> Text.unpack refusal) (absentText `Text.isInfixOf` refusal)
                 Right _ -> assertFailure "an absent recorded exposure crossed as a successful response"
+        )
+        ( withAbsentRequest $ \request -> do
+            crossed <- crossFrameChild request
+            case crossed of
+                Left refusal -> assertBool ("the host's native rule did not refuse the crossed POSIX path: " <> Text.unpack refusal) ("not absolute" `Text.isInfixOf` refusal)
+                Right _ -> assertFailure "a native-relative state path crossed as a successful response"
+        )
     ]
+  where
+    absentText = "the exact exposure record is absent"
+    posixStatePathAdmitted = os /= "mingw32"
+    crossFrameChild request = do
+        self <- getExecutablePath
+        withFrameChildTransaction
+            unresolvedHostConfig
+            (mkSelfRef (LocalSelfPath self) (InVMSelfPath self))
+            localContext
+            request
 
 withAbsentRequest :: (ByteString.ByteString -> IO result) -> IO result
 withAbsentRequest consume =

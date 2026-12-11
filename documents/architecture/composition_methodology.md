@@ -1020,6 +1020,13 @@ different request, frame, service, instance, store, effect ceiling, or specifica
 `ProgramServiceHandler payload effects fields` type: it consumes only its selected `RoleParams` and returns
 `ServiceProgram payload service effects ()`. This is the sole definition path. Selection preserves the
 request and program together, and neither the registry nor its selectors expose an unrestricted IO handler.
+A definition may instead be built with `serviceProgramBuilderDefinition`, which declares the role plan draft beside a
+backend builder `RoleParams -> IO (ServiceResourceBackend, ServiceBackend payload)`. `withDecodedServiceProgram` runs the
+builder once, after the decode and before the callback, so the acquire step can read the decoded fields and the acquire
+and serve closures can share a value the builder allocated (a bound socket, for example). Signing never runs the builder:
+`withSelectedServiceProgram` has no `IO` and hands its callback the declared `RolePlanDraft` only, the one fact an activation
+measures. A built backend whose own draft digest differs from the declared one, or a builder that throws, refuses the role
+before the lifecycle starts. `serviceProgramDefinition` is the builder that ignores its argument.
 Each mutating call (`writeDurable`, `call`, `work`) is sealed in the protected store before it runs, under a
 key derived from the role plan digest, the instance, and the call's ordinal in the program, and moves to `done`
 or `failed` afterwards. A call found in the unknown phase under its own key is resumed rather than reissued:

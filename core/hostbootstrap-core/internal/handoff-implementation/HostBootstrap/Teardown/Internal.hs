@@ -458,6 +458,7 @@ withPreparedReverseDescentKernel admission =
                                                 { requestedSpecDigest = specDigest
                                                 , requestedPayloadKind = RecoveryAdapterWire
                                                 , requestedPlanRevision = childPlanDigest
+                                                , requestedParentLineage = []
                                                 , requestedParentFrame = parent
                                                 , requestedChildFrame = child
                                                 , requestedChildConfigDigest = packageDigest

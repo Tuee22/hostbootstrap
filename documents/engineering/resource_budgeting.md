@@ -89,17 +89,35 @@ the same boundary for the plan.
 | Metal host preflight | `preflightHostBudget`, called by the demo's lifecycle preflight on the metal frame | CPU, memory, and storage each fit host totals; memory additionally keeps the fixed `hostMemoryReserveBytes` (4 GiB) for the host OS, Docker, and the orchestrator. CPU and storage carry no reserve. On Windows the storage figure includes swap. |
 | Provider VM walls | the Lima provider backend and the demo's provider bring-up render the project envelope through `planProviderProvision` and the canonical sizing renderers when a Lima, Incus, or WSL2 provider is created | whole-gibibyte sizing; a value the renderer cannot express exactly is refused rather than rounded |
 | WSL2 global wall | `HostBootstrap.Wsl2.GlobalWall` | the shared utility-VM CPU/memory wall under its ownership clauses (see [WSL2](wsl2.md#resource-wall-and-global-effect)) |
-| Kind/nvkind node cap | the demo and independent gate attach their configured cluster slice with `withActionResourceSlice`; the owned-cluster backend's `cordonOwnedCluster` applies it | `docker update` CPU, memory, and memory-swap on each bound node container. Each node receives its floored share of the cluster slice. |
+| Kind/nvkind node cap | the demo and the Bare route take their cluster slice from the execution-bound partition (`withExecutionClusterBudget`); the owned-cluster backend's `cordonOwnedCluster` applies it | `docker update` CPU, memory, and memory-swap on each bound node container. Each node receives its floored share of the cluster slice. |
 
-`withActionResourceSlice` attaches an action-local budget to the executing planned resource under fresh
-partition indices. It proves the slice belongs to that planned resource; it does not prove membership in a
-partition or that concurrent slices fit one budget. Both the descriptive `clusterNodeCordonArgs` path and
+A `ResourceSlice` proves its budget belongs to one planned resource and, because it comes only from a partition,
+that the concurrent slices fit one budget. Both the descriptive `clusterNodeCordonArgs` path and
 the owned-cluster backend divide the cluster slice through `clusterNodeBudgetShare`. Every dimension is
 floored by the exact declared node count, and a dimension smaller than that count refuses before updates.
 
-Production applies none of `withValidatedBudget`, `admitProviderBudget`, `verifyPlannedWorkloadFit`,
-`withBudgetPartition`, `withResourceSliceFor`, or `withProviderWallReservation`, and the direct-Colima consumer
-that requires the full chain (`prepareColimaWallCall`) has no production caller. The core suites exercise them.
+A step action holds a `StepExecution` and never a plan. Core therefore projects the one fact the chain needs from
+the retained configuration, its resource envelope (`cfgResourceEnvelope`), into the execution when it mints it from
+the exact admitted plan, and `withExecutionClusterBudget` derives the whole chain from that execution: the plan's
+`ValidatedBudget`, the provider's admission, the verified `PlannedWorkloadSet`, the `BudgetPartition`, and the
+executing cluster's own slice through `withResourceSliceFor`. The cluster's slice is what the effective budget leaves
+after the declared provider overhead, and every digest is computed from plain `WorkloadShape` data by the same
+functions (`workloadSetIdentity`, `budgetPartitionIdentity`, `chartDeclarationIdentity`, `clusterBudgetPlan`), so a
+chart declaration authored before any plan exists and the set derived from the admitted plan are one computation.
+The demo's cluster step takes its slice this way, and the chart preparer additionally requires the
+`ChartWorkloadBinding` that `withMatchingChartWorkloadDeclaration` yields for the declaration, set, and partition.
+
+The provider overhead is a typed value. `providerKeepsBack` takes a positive `ResourceBudget` (a zero quantity is not
+representable), and `providerKeepsNothing` is the explicit declaration that the provider has no guest to keep anything
+back. The chain admits `providerKeepsNothing` only for a backend that runs the cluster's nodes directly on a host
+daemon with no guest (`DockerNodeBackend`, `BareLinuxBackend`) and refuses it for Colima, Lima, Incus, and WSL2, so a
+VM provider cannot be sized as if it kept nothing. The Bare route declares `providerKeepsNothing` over
+`DockerNodeBackend`, so its cluster takes its whole configured envelope, as it did before the chain, while the same
+validated budget, provider admission, workload fit, and partition run first. The partition identity encodes the two
+overhead forms apart.
+
+Production applies `withProviderWallReservation` nowhere, and the direct-Colima consumer that requires the full
+wall chain (`prepareColimaWallCall`) has no production caller. The core suites exercise the rest.
 
 ## The Budget Field
 
@@ -128,7 +146,9 @@ admitted plan:
 6. Apply through the owning backend and settle only its opaque exact observation.
 
 `withProviderWallReservation` retains the gate's plan digest, provider operation key, session, fence,
-attempt and physical journal version. Its constructor is hidden and all ten indices are nominal.
+attempt and physical journal version. Its constructor is hidden and all eight indices are nominal.
+It names no workload partition, because a provider node precedes its cluster; a running step mints the same reservation
+with `withStepProviderWallReservation` from its execution's plan digest.
 `preparePlanOwnedProviderWallCall` compares the retained plan digest and operation key again at the
 consumer join. A reservation journaled for another provider operation returns
 `InvalidProviderPackage "the reservation was journaled for another provider operation"`, even when
@@ -147,11 +167,9 @@ Only the budget facade and Colima settlement bridge import it; the bridge import
 nor prepared-call constructors. Static runtime controls link the actual built private kernel in a
 temporary test executable while the public hidden-module and permit-forging fixtures remain enforced.
 
-Inside the chain a `ResourceSlice` comes from its partition through `withBudgetPartition` and
-`withResourceSliceFor`; applying the full parent budget to several concurrent children would duplicate the
-allowance and cannot be represented by that partition. The public `withActionResourceSlice` also mints a
-`ResourceSlice`, from an action-local budget with no partition, so holding a slice does not by itself prove
-partition membership. Workload declaration
+A `ResourceSlice` comes only from its partition through `withBudgetPartition` and `withResourceSliceFor`; applying
+the full parent budget to several concurrent children would duplicate the allowance and cannot be represented by that
+partition, and no public function mints a slice outside one. Workload declaration
 must include service resources and overhead; a static web-only API example does not replace it.
 
 ## Verify Capacity

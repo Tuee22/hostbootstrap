@@ -13,6 +13,7 @@ module HostBootstrap.Config.Authority.Internal (
     mintHarnessAuthority,
     mintAuthenticatedHarnessConfigAuthority,
     harnessConfigAuthority,
+    harnessConfigAuthorityNamesRun,
     harnessRunName,
 ) where
 
@@ -24,7 +25,7 @@ newtype HarnessAuthority projectId runId = HarnessAuthority Text
 type role HarnessAuthority nominal nominal
 
 -- | Narrow authority allowed to introduce fixture plaintext for that run.
-data HarnessConfigAuthority projectId runId = HarnessConfigAuthority
+newtype HarnessConfigAuthority projectId runId = HarnessConfigAuthority Text
 
 type role HarnessConfigAuthority nominal nominal
 
@@ -36,13 +37,19 @@ mintHarnessAuthority = HarnessAuthority
 authenticated the exact Harness scope capsule.
 -}
 mintAuthenticatedHarnessConfigAuthority :: Text -> HarnessConfigAuthority projectId runId
-mintAuthenticatedHarnessConfigAuthority runName = runName `seq` HarnessConfigAuthority
+mintAuthenticatedHarnessConfigAuthority runName = runName `seq` HarnessConfigAuthority runName
 
 -- | Narrow root authority to config-assembly authority.
 harnessConfigAuthority ::
     HarnessAuthority projectId runId ->
     HarnessConfigAuthority projectId runId
-harnessConfigAuthority (HarnessAuthority runName) = runName `seq` HarnessConfigAuthority
+harnessConfigAuthority (HarnessAuthority runName) = runName `seq` HarnessConfigAuthority runName
+
+{- | Whether the candidate is the run this authority was minted for.  It is a
+verdict and not a getter: the token still yields no name.
+-}
+harnessConfigAuthorityNamesRun :: HarnessConfigAuthority projectId runId -> Text -> Bool
+harnessConfigAuthorityNamesRun (HarnessConfigAuthority runName) candidate = candidate == runName
 
 -- | Descriptive run name; this does not expose or recreate authority.
 harnessRunName :: HarnessAuthority projectId runId -> Text

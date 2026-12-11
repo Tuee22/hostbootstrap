@@ -22,16 +22,6 @@ The sections below describe the working one-project build chain, provider dispat
 and Harness ownership. Delivery status and dated substrate evidence live in
 [the development-plan index](../../DEVELOPMENT_PLAN/README.md).
 
-One gap stands against the [one-quoter rule](#one-quoter): the worked demo consumer defines its own
-PowerShell quoter, `powerShellQuote` in `HostBootstrapDemo.Commands`, and uses it to build the host
-accelerator daemon's PowerShell command line instead of `powerShellQuoteArg` from `HostBootstrap.Effect`;
-the guard does not catch it because the name is neither a guarded definition site nor a listed retired
-spelling. The [worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owes deleting that
-copy, widening the `EffectSpec` guard to refuse a PowerShell quoter under any name, and listing
-`powerShellQuote` among the retired spellings; the [host tools and substrate detection
-phase](../../DEVELOPMENT_PLAN/phase-3-host-tools-and-substrate-detection.md) owns the quoter module and its
-single definition site.
-
 Two gaps stand in the durable and test state (see [durable and test state](#durable-and-test-state)): the
 demo's cluster, provider, mount, and teardown consumers derive the run profile and durable root
 independently from the config and the process working directory rather than from one projection of the
@@ -192,15 +182,16 @@ PowerShell doubles ASCII apostrophes and its four typographic single-quote chara
 
 A second copy is the defect the rule exists to prevent. Two quoters agree on every input both were
 written for and disagree on the first character only one of them met, and no gate compares them, because
-each passes its own test. `EffectSpec` guards the rule over the library, its private sublibraries, and
-the demo consumer's sources, but the guard is a name check, not a structural one: it requires exactly one
+each passes its own test. `EffectSpec` guards the rule over the library and its private sublibraries with no
+consumer checkout, and the worked demo's own gate holds it over the consumer's sources, but the guard is a
+name check, not a structural one: it requires exactly one
 definition site for `shellQuoteArg` and for `powerShellQuoteArg` by signatures and binding heads,
-including local bindings, and it refuses three listed retired
-spellings. A quoter defined under any other name passes it; the demo's `powerShellQuote` is such a copy
-(see [Current Status](#current-status)). The
-[host-tools-and-substrate-detection phase](../../DEVELOPMENT_PLAN/phase-3-host-tools-and-substrate-detection.md)
-owns the quoter and its single definition site; the [worked demo
-phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns removing the demo's copy and widening the guard.
+including local bindings, and it refuses four listed retired
+spellings. A second guard refuses the single-quote wrapper shape (a string-literal quote, `++`, `concatMap`) in any
+module under any name, over the library and the consumer's sources, so a copy under a new name fails it too.
+The [host-tools-and-substrate-detection
+phase](../../DEVELOPMENT_PLAN/phase-3-host-tools-and-substrate-detection.md) owns the quoter and its single
+definition site; the demo's Windows host-daemon launch text quotes through `powerShellQuoteArg`.
 
 ## Host tools resolve once per invocation
 
@@ -524,11 +515,10 @@ The demo test runner assembles a config whose `runProfile` is `HarnessRun` carry
 an exact Harness-scoped plan; it owns
 `.test_data/<runId>`, and selects a run-scoped cluster name. Terminal close removes the generated child and
 its ownership records while preserving the empty `.test_data` parent. The demo's cluster, provider, mount,
-teardown, and data-root consumers take their managed resource nodes from the exact plan's step execution,
-but compute the cluster profile as `clusterProfileOf` of the working configuration and the durable root
-through `ensureProfileDataPath` over the process working directory (`runVmUp`, `runCopySource`, and
-`withHostAcceleratorExposure` each do both), and the guest-alias, kind-node, and pod paths are fixed demo
-constants. The target makes every one of those terms a projection of the retained plan and run authority;
+teardown, and data-root consumers take their managed resource nodes from the exact plan's step execution
+and the cluster profile and the guest-alias, kind-node, and pod paths from the exact plan projection, but create
+the durable root through `ensureProfileDataPath` over the process working directory (`runVmUp`, `runCopySource`,
+and `withHostAcceleratorExposure` each do). The target makes every one of those terms a projection of the retained plan and run authority;
 the [worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns that gap (see
 [Current Status](#current-status)). See
 [durable state](durable_state.md) and

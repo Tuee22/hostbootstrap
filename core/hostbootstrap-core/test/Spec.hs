@@ -186,7 +186,7 @@ runTestSuite args = do
         ["-n", "hw.ncpu"] -> putStrLn "2"
         ["-n", "hw.memsize"] -> putStrLn "1073741824"
         _
-            | executableName `elem` ["incus", "docker", "kind"]
+            | executableName `elem` ["incus", "docker", "kind", "kubectl"]
             , Just _ <- recursiveFixture ->
                 RecursiveLifecycleSpec.runLifecycleFixtureClient
         _
@@ -219,6 +219,8 @@ runTestSuite args = do
             RecursiveLifecycleSpec.runCancellationProbe
         ["--hostbootstrap-routed-live-probe"] ->
             RecursiveLifecycleSpec.runRoutedLiveProbe
+        ["--hostbootstrap-cluster-exposure-probe", state, cluster] ->
+            RecursiveLifecycleSpec.runExposureObservationProbe state cluster
         ["--hostbootstrap-adopted-interruption-probe", readyPath] ->
             RecursiveLifecycleSpec.runAdoptedInterruptionProbe readyPath
         -- A separate process attempting the protected store's exclusive entry,

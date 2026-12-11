@@ -238,7 +238,7 @@ through each package's `common warnings` stanza.
 | `checkReadmeRefs` | The root `README.md` mentions both `documents/` and `DEVELOPMENT_PLAN/`. | root `README.md` |
 | `checkLinks` | Every relative link target resolves to a file or a directory. Skipped: links inside fenced blocks; external targets (`http://`, `https://`, `mailto:`); pure `#fragment` links; root-absolute targets starting with `/`; and targets containing `...`, `<`, `>` or a space. | `documents/`, every Markdown file under `DEVELOPMENT_PLAN/`, and the root documents |
 | `checkLinkAnchors` | A cross-document link's `#fragment` names a heading of its `.md` target, under `headingSlug`. A same-page `#fragment` link is not checked, and a link to a missing or non-Markdown target is left to `checkLinks`. | the same files as `checkLinks` |
-| `checkIdentifierResolution` | The leading token of each inline code span, when it is shaped `CapWords`, `camelCase`, `snake_case`, dotted, or a long option such as `--project-root`, is a declaration in the source corpus, a module name or a trailing run of one, or is in `identifierAllowlist`. | inline code spans outside fenced blocks, in `documents/` and the governed root documents |
+| `checkIdentifierResolution` | The leading token of each inline code span, when it is shaped `CapWords`, `camelCase`, `snake_case`, dotted, or a long option such as `--project-root`, is a declaration in the source corpus, a module name or a trailing run of one, or is in `identifierAllowlist`. | inline code spans outside fenced blocks, in `documents/`, the governed root documents and every `DEVELOPMENT_PLAN/` document but `rationale.md`; of a phase document, only `Done` sprint bodies and the sections other than `## Remaining Work` |
 | `checkIdentifierAllowlistLive` | Every `identifierAllowlist` entry is the leading token of an inline code span in some page `checkIdentifierResolution` reads, so an entry that excuses nothing is deleted. | the same pages |
 | `checkFencedHaskell` | No fenced `haskell` or `hs` block, including one inside a `>` blockquote, holds a declaration line (`data`, `newtype`, `type`, `class` or `instance`, or `name ::`). The owning module, linked, is the signature reference; a usage block with no declaration passes. | every Markdown file under `documents/` |
 | `checkUtf8Encoding` | Every governed file is valid UTF-8; a file that is not is one violation naming it, and every other read decodes without consulting the locale and folds CRLF to LF. | every governed document |
@@ -257,6 +257,12 @@ invented fixture names. A long option resolves against the `long "..."` and `"--
 `snake_case` name against the declarations. What it cannot resolve is compared against `identifierAllowlist` — reviewed,
 grouped by reason, and kept to names that belong to other systems, status words, parameters named as concepts, and the
 like — rather than skipped.
+
+A span is read as CommonMark reads it: it closes on a backtick run as long as the one that opened it and never crosses
+a blank line. The plan documents are read because a backticked name there claims that the tree declares it today.
+`rationale.md` is left out as the home of rejected names, and so are a phase's `## Remaining Work` and the body of every
+sprint that is not `Done`, which name what is about to be built. A test case is cited as quoted text beside its
+backticked spec file, and a name since removed is written without backticks.
 
 ### Checks over the development plan
 
@@ -332,14 +338,7 @@ These rules of this standard are not read by any check. A green validator says n
 
 ## Current Status
 
-The checks in the tables above are implemented and run in every `cabal test all` from `core/`. One part of the
-documentation and plan doctrine is stated but not yet checked, and the
-[documentation reconciliation phase](../DEVELOPMENT_PLAN/phase-25-documentation-reconciliation.md) owes it:
-
-- **identifier resolution over the plan documents.** `checkIdentifierResolution` reads `documents/` and the governed
-  root documents, so a backticked name in `DEVELOPMENT_PLAN/` is not resolved against the declaration corpus. Reading the
-  plan this way refuses several hundred citations, mostly validator and test names in `Done` sprints, so the phase settles
-  how a `Done` sprint cites a case before the reach widens.
+The checks in the tables above are implemented and run in every `cabal test all` from `core/`.
 
 The active-phase work check reads complete sprint labels, including the suffix of a split sprint.
 An active split cannot be cited through its done parent, and an undefined sibling is reported by its

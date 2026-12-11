@@ -182,6 +182,8 @@ withImmediateTargetAtKernel requested finalized parent suppliedCurrent parentCon
                 { requestedSpecDigest = validatedConfigSpecDigest childConfig
                 , requestedPayloadKind = NarrowedProjectConfig
                 , requestedPlanRevision = planDigestBindingDigestKernel binding
+                , -- A frame that forwards fills in the signed lineage it received.
+                  requestedParentLineage = []
                 , requestedParentFrame = parentFrameId
                 , requestedChildFrame = child
                 , requestedChildConfigDigest = validatedConfigDigest childConfig
@@ -212,10 +214,11 @@ expectedChildContext child placement parent descriptor route
         newest <- case reverse (Context.topologyFrames derived) of
             frame : _ -> Right frame{Context.topologyFrameId = child}
             [] -> refusal "the derived context has no child frame"
-        let expected = derived
-                { Context.currentFrame = child
-                , Context.topologyFrames = Context.topologyFrames parent <> [newest]
-                }
+        let expected =
+                derived
+                    { Context.currentFrame = child
+                    , Context.topologyFrames = Context.topologyFrames parent <> [newest]
+                    }
         witnesses <- either (Left . failureText "binary context") Right (Context.contextRequiredWitnesses expected)
         case (Context.validateTopology expected, Context.contextPlacement expected) of
             (Left failure, _) -> Left (failureText "binary context" failure)

@@ -14,12 +14,32 @@ module HostBootstrap.Lifecycle.Dependency.Internal (
     dependencyProbe,
     dependencyProbeWithKind,
     dependencyProbeKind,
+    PlanBinding (..),
+    planBindingPlanDigest,
+    planBindingScopeCommitment,
     RuntimeDependencyPackage,
+    CarriedRuntimeDependencyPackage,
+    rebindCarriedRuntimeDependencyPackage,
+    carriedRuntimeDependencyPackageWire,
+    carriedRuntimeDependencyPackageDomain,
+    carriedRuntimeDependencyPackagePlan,
+    carriedRuntimeDependencyPackageScope,
+    carriedRuntimeDependencyPackageFrame,
+    carriedRuntimeDependencyPackageResource,
+    carriedRuntimeDependencyPackageBundleWire,
+    carriedRuntimeDependencyProbeRequest,
+    withCarriedRuntimeDependencyProbeRequest,
+    renderCarriedRuntimeDependencyProbeResponse,
+    renderCarriedRuntimeDependencyProbeRefusal,
+    verifyCarriedRuntimeDependencyProbeOutcome,
     mkProviderRuntimeDependencyPackage,
     mkProviderShareRuntimeDependencyPackage,
     mkClusterRuntimeDependencyPackage,
     runtimeDependencyPackageKey,
     runtimeDependencyPackageDomain,
+    runtimeDependencyPackagePlan,
+    runtimeDependencyPackageScope,
+    runtimeDependencyPackageFrame,
     runtimeDependencyPackageResource,
     runtimeDependencyPackageGeneration,
     runtimeDependencyPackageRoute,
@@ -47,6 +67,30 @@ module HostBootstrap.Lifecycle.Dependency.Internal (
     withRuntimeDependencyExposureRequest,
     renderRuntimeDependencyExposureResponse,
     verifyRuntimeDependencyExposureResponse,
+    ChartArtifactDigest (..),
+    ChartRelease (..),
+    ChartNamespace (..),
+    ChartValuesDigest (..),
+    ImageIdentity (..),
+    WorkloadKey (..),
+    WorkloadDigest (..),
+    ActivationFrame (..),
+    ServiceRole (..),
+    ChartCallDigest (..),
+    ClusterKey (..),
+    ChartWorkloadDeclaration,
+    mkChartWorkloadDeclaration,
+    chartDeclarationArtifact,
+    chartDeclarationRelease,
+    chartDeclarationNamespace,
+    chartDeclarationValuesDigest,
+    chartDeclarationImage,
+    chartDeclarationWorkloadKey,
+    chartDeclarationWorkloadDigest,
+    chartDeclarationActivationFrame,
+    chartDeclarationServiceRole,
+    chartDeclarationEffects,
+    ChartRequest (..),
     runtimeDependencyChartRequest,
     withRuntimeDependencyChartRequest,
     renderRuntimeDependencyChartResponse,
@@ -100,6 +144,72 @@ data RuntimeDependencyPackage scope planId
 
 type role RuntimeDependencyPackage nominal nominal
 
+{- | A package decoded from wire bytes.
+
+It carries the producer's canonical commitment and nothing that ties it to a
+plan or scope index, and no opener accepts it: the only way to a
+'RuntimeDependencyPackage' is 'rebindCarriedRuntimeDependencyPackage' under a
+'PlanBinding'.  The carried view reads the coordinates a receiving frame must
+authenticate, and the probe renderers a wire protocol needs, and nothing else.
+-}
+newtype CarriedRuntimeDependencyPackage = CarriedRuntimeDependencyPackage (RuntimeDependencyPackage () ())
+    deriving (Eq, Show)
+
+{- | The one route from a carried package to an indexed one.  The binding must
+name the package's own plan digest and scope commitment; the first differing
+field is named in the refusal.
+-}
+rebindCarriedRuntimeDependencyPackage ::
+    PlanBinding scope planId ->
+    CarriedRuntimeDependencyPackage ->
+    Either Text (RuntimeDependencyPackage scope planId)
+rebindCarriedRuntimeDependencyPackage binding (CarriedRuntimeDependencyPackage package) = do
+    require (planOf package == planBindingPlanDigest binding) "runtime dependency plan mismatch"
+    require (scopeOf package == planBindingScopeCommitment binding) "runtime dependency scope mismatch"
+    pure $ case package of
+        ProviderRuntimeDependencyPackage a b c d e f g h i j -> ProviderRuntimeDependencyPackage a b c d e f g h i j
+        ProviderShareRuntimeDependencyPackage a b c d e f g h i j -> ProviderShareRuntimeDependencyPackage a b c d e f g h i j
+        ClusterRuntimeDependencyPackage a b c d e f g h i j -> ClusterRuntimeDependencyPackage a b c d e f g h i j
+
+carriedRuntimeDependencyPackageWire :: CarriedRuntimeDependencyPackage -> ByteString.ByteString
+carriedRuntimeDependencyPackageWire (CarriedRuntimeDependencyPackage package) = runtimeDependencyPackageWire package
+
+carriedRuntimeDependencyPackageDomain, carriedRuntimeDependencyPackagePlan, carriedRuntimeDependencyPackageScope :: CarriedRuntimeDependencyPackage -> Text
+carriedRuntimeDependencyPackageDomain (CarriedRuntimeDependencyPackage package) = domainOf package
+carriedRuntimeDependencyPackagePlan (CarriedRuntimeDependencyPackage package) = planOf package
+carriedRuntimeDependencyPackageScope (CarriedRuntimeDependencyPackage package) = scopeOf package
+
+carriedRuntimeDependencyPackageFrame, carriedRuntimeDependencyPackageResource :: CarriedRuntimeDependencyPackage -> Text
+carriedRuntimeDependencyPackageFrame (CarriedRuntimeDependencyPackage package) = frameOf package
+carriedRuntimeDependencyPackageResource (CarriedRuntimeDependencyPackage package) = resourceOf package
+
+carriedRuntimeDependencyPackageBundleWire :: [CarriedRuntimeDependencyPackage] -> Either Text ByteString.ByteString
+carriedRuntimeDependencyPackageBundleWire packages =
+    runtimeDependencyPackageBundleWire [package | CarriedRuntimeDependencyPackage package <- packages]
+
+carriedRuntimeDependencyProbeRequest :: CarriedRuntimeDependencyPackage -> Text -> Either Text ByteString.ByteString
+carriedRuntimeDependencyProbeRequest (CarriedRuntimeDependencyPackage package) = runtimeDependencyProbeRequest package
+
+withCarriedRuntimeDependencyProbeRequest ::
+    CarriedRuntimeDependencyPackage ->
+    ByteString.ByteString ->
+    (Text -> result) ->
+    Either Text result
+withCarriedRuntimeDependencyProbeRequest (CarriedRuntimeDependencyPackage package) = withRuntimeDependencyProbeRequest package
+
+renderCarriedRuntimeDependencyProbeResponse :: CarriedRuntimeDependencyPackage -> Text -> Word64 -> Either Text ByteString.ByteString
+renderCarriedRuntimeDependencyProbeResponse (CarriedRuntimeDependencyPackage package) = renderRuntimeDependencyProbeResponse package
+
+renderCarriedRuntimeDependencyProbeRefusal :: CarriedRuntimeDependencyPackage -> Text -> Text -> Either Text ByteString.ByteString
+renderCarriedRuntimeDependencyProbeRefusal (CarriedRuntimeDependencyPackage package) = renderRuntimeDependencyProbeRefusal package
+
+verifyCarriedRuntimeDependencyProbeOutcome ::
+    CarriedRuntimeDependencyPackage ->
+    Text ->
+    ByteString.ByteString ->
+    Either Text (Either Text Word64)
+verifyCarriedRuntimeDependencyProbeOutcome (CarriedRuntimeDependencyPackage package) = verifyRuntimeDependencyProbeOutcome package
+
 {- | Ordinary provider observation metadata, without opening another domain.
 
 This projection grants no coordinate, receipt or live-probe authority. A
@@ -111,17 +221,37 @@ providerRuntimeObservationMetadata package
     | domainOf package == "provider" = Just (receiptOf package)
     | otherwise = Nothing
 
+{- | The plan digest and scope commitment one execution binds.
+
+The @scope@ and @planId@ indices are the ones of the 'StepExecution' this was
+minted from, so a package built from it can only be registered in that plan's
+own runtime.  The constructor is used by "HostBootstrap.Lifecycle.Execution.Internal"
+alone; this leaf keeps it exported only because the execution kernel imports it.
+-}
+data PlanBinding scope planId = MintedPlanBinding Text Text
+    deriving (Eq, Show)
+
+type role PlanBinding nominal nominal
+
+-- | The canonical plan digest the binding commits to.
+planBindingPlanDigest :: PlanBinding scope planId -> Text
+planBindingPlanDigest (MintedPlanBinding plan _) = plan
+
+-- | The scope commitment text the binding commits to.
+planBindingScopeCommitment :: PlanBinding scope planId -> Text
+planBindingScopeCommitment (MintedPlanBinding _ scope) = scope
+
 mkProviderRuntimeDependencyPackage ::
-    Text -> Text -> Text -> Text -> Text -> Word64 -> Text -> Text -> Text -> Word64 -> Either Text (RuntimeDependencyPackage scope planId)
-mkProviderRuntimeDependencyPackage = makePackage "provider" ProviderRuntimeDependencyPackage
+    PlanBinding scope planId -> Text -> Text -> Text -> Word64 -> Text -> Text -> Text -> Word64 -> Either Text (RuntimeDependencyPackage scope planId)
+mkProviderRuntimeDependencyPackage (MintedPlanBinding plan scope) = makePackage "provider" ProviderRuntimeDependencyPackage plan scope
 
 mkProviderShareRuntimeDependencyPackage ::
-    Text -> Text -> Text -> Text -> Text -> Word64 -> Text -> Text -> Text -> Word64 -> Either Text (RuntimeDependencyPackage scope planId)
-mkProviderShareRuntimeDependencyPackage = makePackage "provider-share" ProviderShareRuntimeDependencyPackage
+    PlanBinding scope planId -> Text -> Text -> Text -> Word64 -> Text -> Text -> Text -> Word64 -> Either Text (RuntimeDependencyPackage scope planId)
+mkProviderShareRuntimeDependencyPackage (MintedPlanBinding plan scope) = makePackage "provider-share" ProviderShareRuntimeDependencyPackage plan scope
 
 mkClusterRuntimeDependencyPackage ::
-    Text -> Text -> Text -> Text -> Text -> Word64 -> Text -> Text -> Text -> Word64 -> Either Text (RuntimeDependencyPackage scope planId)
-mkClusterRuntimeDependencyPackage = makePackage "cluster" ClusterRuntimeDependencyPackage
+    PlanBinding scope planId -> Text -> Text -> Text -> Word64 -> Text -> Text -> Text -> Word64 -> Either Text (RuntimeDependencyPackage scope planId)
+mkClusterRuntimeDependencyPackage (MintedPlanBinding plan scope) = makePackage "cluster" ClusterRuntimeDependencyPackage plan scope
 
 makePackage ::
     Text ->
@@ -166,6 +296,15 @@ runtimeDependencyPackageKey package =
 runtimeDependencyPackageDomain :: RuntimeDependencyPackage scope planId -> Text
 runtimeDependencyPackageDomain = domainOf
 
+runtimeDependencyPackagePlan :: RuntimeDependencyPackage scope planId -> Text
+runtimeDependencyPackagePlan = planOf
+
+runtimeDependencyPackageScope :: RuntimeDependencyPackage scope planId -> Text
+runtimeDependencyPackageScope = scopeOf
+
+runtimeDependencyPackageFrame :: RuntimeDependencyPackage scope planId -> Text
+runtimeDependencyPackageFrame = frameOf
+
 runtimeDependencyPackageResource :: RuntimeDependencyPackage scope planId -> Text
 runtimeDependencyPackageResource = resourceOf
 
@@ -206,7 +345,7 @@ renderRuntimeDependencyPackage package =
 runtimeDependencyPackageWire :: RuntimeDependencyPackage scope planId -> ByteString.ByteString
 runtimeDependencyPackageWire = TextEncoding.encodeUtf8 . renderRuntimeDependencyPackage
 
-runtimeDependencyPackageFromWire :: ByteString.ByteString -> Either Text (RuntimeDependencyPackage scope planId)
+runtimeDependencyPackageFromWire :: ByteString.ByteString -> Either Text CarriedRuntimeDependencyPackage
 runtimeDependencyPackageFromWire raw = do
     require (ByteString.length raw <= maximumPackageBytes) "runtime dependency package exceeds its canonical bound"
     fields <- parseWireFields raw
@@ -216,13 +355,13 @@ runtimeDependencyPackageFromWire raw = do
             generation <- parsePositiveWord generationText
             expiry <- parsePositiveWord expiryText
             case domain of
-                "provider" -> mkProviderRuntimeDependencyPackage plan scope resource frame origin generation journal receipt route expiry
-                "provider-share" -> mkProviderShareRuntimeDependencyPackage plan scope resource frame origin generation journal receipt route expiry
-                "cluster" -> mkClusterRuntimeDependencyPackage plan scope resource frame origin generation journal receipt route expiry
+                "provider" -> makePackage "provider" ProviderRuntimeDependencyPackage plan scope resource frame origin generation journal receipt route expiry
+                "provider-share" -> makePackage "provider-share" ProviderShareRuntimeDependencyPackage plan scope resource frame origin generation journal receipt route expiry
+                "cluster" -> makePackage "cluster" ClusterRuntimeDependencyPackage plan scope resource frame origin generation journal receipt route expiry
                 _ -> Left "runtime dependency package domain is unknown"
         _ -> Left "runtime dependency package field count differs"
     require (runtimeDependencyPackageWire package == raw) "runtime dependency package is not canonical"
-    pure package
+    pure (CarriedRuntimeDependencyPackage package)
 
 runtimeDependencyPackageBundleWire :: [RuntimeDependencyPackage scope planId] -> Either Text ByteString.ByteString
 runtimeDependencyPackageBundleWire packages = do
@@ -233,7 +372,7 @@ runtimeDependencyPackageBundleWire packages = do
     require (ByteString.length wire <= maximumBundleBytes) "runtime dependency package bundle exceeds its canonical bound"
     pure wire
 
-runtimeDependencyPackagesFromBundleWire :: ByteString.ByteString -> Either Text [RuntimeDependencyPackage scope planId]
+runtimeDependencyPackagesFromBundleWire :: ByteString.ByteString -> Either Text [CarriedRuntimeDependencyPackage]
 runtimeDependencyPackagesFromBundleWire raw = do
     require (ByteString.length raw <= maximumBundleBytes) "runtime dependency package bundle exceeds its canonical bound"
     fields <- parseWireFields raw
@@ -243,7 +382,7 @@ runtimeDependencyPackagesFromBundleWire raw = do
             require (length packageFields <= maximumBundlePackages) "runtime dependency package bundle has too many packages"
             traverse (runtimeDependencyPackageFromWire . TextEncoding.encodeUtf8) packageFields
         _ -> Left "runtime dependency package bundle domain mismatch"
-    canonical <- runtimeDependencyPackageBundleWire packages
+    canonical <- carriedRuntimeDependencyPackageBundleWire packages
     require (canonical == raw) "runtime dependency package bundle is not canonical"
     pure packages
 
@@ -426,6 +565,9 @@ openCarriedCoordinates domain scope resource frame generation route now package 
     require (now < expiryOf package) "runtime dependency package is expired"
     pure (use (originOf package) route)
 
+{- | The full-package opener: every coordinate check is 'openCoordinates', and only
+the producer's journal and receipt commitments are added here.
+-}
 openPackage ::
     Text ->
     Text ->
@@ -442,17 +584,9 @@ openPackage ::
     (Text -> result) ->
     Either Text result
 openPackage domain plan scope resource frame origin generation journal receipt route now package use = do
-    require (domainOf package == domain) "runtime dependency domain mismatch"
-    require (planOf package == plan) "runtime dependency plan mismatch"
-    require (scopeOf package == scope) "runtime dependency scope mismatch"
-    require (resourceOf package == resource) "runtime dependency resource mismatch"
-    require (frameOf package == frame) "runtime dependency frame mismatch"
-    require (originOf package == origin) "runtime dependency backend origin mismatch"
-    require (generationOf package == generation) "runtime dependency generation mismatch"
+    openCoordinates domain plan scope resource frame origin generation route now package (const ())
     require (journalOf package == journal) "runtime dependency journal commitment mismatch"
     require (receiptOf package == receipt) "runtime dependency receipt commitment mismatch"
-    require (runtimeDependencyPackageRoute package == route) "runtime dependency route mismatch"
-    require (now < expiryOf package) "runtime dependency package is expired"
     pure (use (runtimeDependencyPackageRoute package))
 
 runtimeDependencyProbeRequest :: RuntimeDependencyPackage scope planId -> Text -> Either Text ByteString.ByteString
@@ -477,14 +611,20 @@ withRuntimeDependencyProbeRequest package raw use = do
             pure (use nonce)
         _ -> Left "runtime dependency probe request field count differs"
 
-renderRuntimeDependencyProbeResponse :: RuntimeDependencyPackage scope planId -> Text -> Word64 -> ByteString.ByteString
-renderRuntimeDependencyProbeResponse package nonce generation =
-    wireFields
-        [ "hostbootstrap/runtime-dependency-probe-response/v1"
-        , runtimeDependencyPackageCommitment package
-        , nonce
-        , Text.pack (show generation)
-        ]
+{- | The canonical success response. It refuses what every client's verifier would
+reject: a non-canonical nonce, and generation 0.
+-}
+renderRuntimeDependencyProbeResponse :: RuntimeDependencyPackage scope planId -> Text -> Word64 -> Either Text ByteString.ByteString
+renderRuntimeDependencyProbeResponse package nonce generation = do
+    requireNonce nonce
+    require (generation > 0) "runtime dependency probe generation is not positive"
+    pure $
+        wireFields
+            [ "hostbootstrap/runtime-dependency-probe-response/v1"
+            , runtimeDependencyPackageCommitment package
+            , nonce
+            , Text.pack (show generation)
+            ]
 
 renderRuntimeDependencyProbeRefusal ::
     RuntimeDependencyPackage scope planId ->
@@ -544,7 +684,9 @@ renderRuntimeDependencyExposureResponse package nonce exposures = do
     require (not (null exposures)) "runtime dependency exposure response is empty"
     require (distinct (map exposureServiceField exposures)) "runtime dependency exposure response duplicates a service"
     mapM_ validateExposure exposures
-    pure (wireFields (["hostbootstrap/runtime-dependency-exposure-response/v1", runtimeDependencyPackageCommitment package, nonce] <> concatMap exposureFields exposures))
+    let wire = wireFields (["hostbootstrap/runtime-dependency-exposure-response/v1", runtimeDependencyPackageCommitment package, nonce] <> concatMap exposureFields exposures)
+    require (ByteString.length wire <= maximumProbeBytes) "runtime dependency exposure response exceeds its canonical bound"
+    pure wire
   where
     exposureServiceField (service, _, _, _, _, _, _, _) = service
     validateExposure (service, address, _hostPort, target, _targetPort, relay, generation, operation) = do
@@ -593,18 +735,144 @@ verifyRuntimeDependencyExposureResponse package expectedNonce raw = do
         ((service, address, hostPort, target, targetPort, relay, generation, operation) :) <$> parseExposures rest
     parseExposures _ = Left "runtime dependency exposure response field count differs"
 
+{- | The role newtypes below name the coordinates a chart workload binds. A
+coordinate swapped for another is a type error rather than a request that still
+encodes, because every one of them is a non-empty 'Text' on the wire.
+-}
+newtype ChartArtifactDigest = ChartArtifactDigest {chartArtifactDigestText :: Text}
+    deriving (Eq, Show)
+
+newtype ChartRelease = ChartRelease {chartReleaseText :: Text}
+    deriving (Eq, Show)
+
+newtype ChartNamespace = ChartNamespace {chartNamespaceText :: Text}
+    deriving (Eq, Show)
+
+newtype ChartValuesDigest = ChartValuesDigest {chartValuesDigestText :: Text}
+    deriving (Eq, Show)
+
+newtype ImageIdentity = ImageIdentity {imageIdentityText :: Text}
+    deriving (Eq, Show)
+
+newtype WorkloadKey = WorkloadKey {workloadKeyText :: Text}
+    deriving (Eq, Show)
+
+newtype WorkloadDigest = WorkloadDigest {workloadDigestText :: Text}
+    deriving (Eq, Show)
+
+newtype ActivationFrame = ActivationFrame {activationFrameText :: Text}
+    deriving (Eq, Show)
+
+newtype ServiceRole = ServiceRole {serviceRoleText :: Text}
+    deriving (Eq, Show)
+
+-- | The digest of one chart call, echoed by the cluster dependency's response.
+newtype ChartCallDigest = ChartCallDigest {chartCallDigestText :: Text}
+    deriving (Eq, Show)
+
+-- | The key naming the cluster resource a chart workload deploys into.
+newtype ClusterKey = ClusterKey {clusterKeyText :: Text}
+    deriving (Eq, Show)
+
+{- | One chart workload a plan step declares: nine role-typed coordinates and
+the effect names the chart may perform.
+
+The constructor stays private. 'mkChartWorkloadDeclaration' is the only
+producer and refuses an empty coordinate, so a declaration reaching a plan has
+no empty field, and a swapped pair of coordinates is a type error rather than
+a sealed plan.
+-}
+data ChartWorkloadDeclaration
+    = ChartWorkloadDeclaration
+        ChartArtifactDigest
+        ChartRelease
+        ChartNamespace
+        ChartValuesDigest
+        ImageIdentity
+        WorkloadKey
+        WorkloadDigest
+        ActivationFrame
+        ServiceRole
+        [Text]
+    deriving (Eq, Show)
+
+mkChartWorkloadDeclaration ::
+    ChartArtifactDigest ->
+    ChartRelease ->
+    ChartNamespace ->
+    ChartValuesDigest ->
+    ImageIdentity ->
+    WorkloadKey ->
+    WorkloadDigest ->
+    ActivationFrame ->
+    ServiceRole ->
+    [Text] ->
+    Either Text ChartWorkloadDeclaration
+mkChartWorkloadDeclaration artifact release namespace valuesDigest image workloadKey workloadDigest activationFrame serviceRole effects =
+    case [label | (label, value) <- coordinates, Text.null value] of
+        [] -> Right (ChartWorkloadDeclaration artifact release namespace valuesDigest image workloadKey workloadDigest activationFrame serviceRole effects)
+        label : _ -> Left ("chart workload declaration " <> label <> " is empty")
+  where
+    coordinates =
+        [ ("artifact digest" :: Text, chartArtifactDigestText artifact)
+        , ("release", chartReleaseText release)
+        , ("namespace", chartNamespaceText namespace)
+        , ("values digest", chartValuesDigestText valuesDigest)
+        , ("image identity", imageIdentityText image)
+        , ("workload key", workloadKeyText workloadKey)
+        , ("workload digest", workloadDigestText workloadDigest)
+        , ("activation frame", activationFrameText activationFrame)
+        , ("service role", serviceRoleText serviceRole)
+        ]
+
+chartDeclarationArtifact :: ChartWorkloadDeclaration -> ChartArtifactDigest
+chartDeclarationArtifact (ChartWorkloadDeclaration value _ _ _ _ _ _ _ _ _) = value
+
+chartDeclarationRelease :: ChartWorkloadDeclaration -> ChartRelease
+chartDeclarationRelease (ChartWorkloadDeclaration _ value _ _ _ _ _ _ _ _) = value
+
+chartDeclarationNamespace :: ChartWorkloadDeclaration -> ChartNamespace
+chartDeclarationNamespace (ChartWorkloadDeclaration _ _ value _ _ _ _ _ _ _) = value
+
+chartDeclarationValuesDigest :: ChartWorkloadDeclaration -> ChartValuesDigest
+chartDeclarationValuesDigest (ChartWorkloadDeclaration _ _ _ value _ _ _ _ _ _) = value
+
+chartDeclarationImage :: ChartWorkloadDeclaration -> ImageIdentity
+chartDeclarationImage (ChartWorkloadDeclaration _ _ _ _ value _ _ _ _ _) = value
+
+chartDeclarationWorkloadKey :: ChartWorkloadDeclaration -> WorkloadKey
+chartDeclarationWorkloadKey (ChartWorkloadDeclaration _ _ _ _ _ value _ _ _ _) = value
+
+chartDeclarationWorkloadDigest :: ChartWorkloadDeclaration -> WorkloadDigest
+chartDeclarationWorkloadDigest (ChartWorkloadDeclaration _ _ _ _ _ _ value _ _ _) = value
+
+chartDeclarationActivationFrame :: ChartWorkloadDeclaration -> ActivationFrame
+chartDeclarationActivationFrame (ChartWorkloadDeclaration _ _ _ _ _ _ _ value _ _) = value
+
+chartDeclarationServiceRole :: ChartWorkloadDeclaration -> ServiceRole
+chartDeclarationServiceRole (ChartWorkloadDeclaration _ _ _ _ _ _ _ _ value _) = value
+
+chartDeclarationEffects :: ChartWorkloadDeclaration -> [Text]
+chartDeclarationEffects (ChartWorkloadDeclaration _ _ _ _ _ _ _ _ _ value) = value
+
+-- | One chart request: the role-typed coordinates, the readiness deployment, the activation revision, and the values document.
+data ChartRequest = ChartRequest
+    { chartRequestCall :: ChartCallDigest
+    , chartRequestArtifact :: ChartArtifactDigest
+    , chartRequestRelease :: ChartRelease
+    , chartRequestNamespace :: ChartNamespace
+    , chartRequestImage :: ImageIdentity
+    , chartRequestDeployment :: Text
+    , chartRequestActivationRevision :: Text
+    , chartRequestValues :: Text
+    }
+    deriving (Eq, Show)
+
 runtimeDependencyChartRequest ::
     RuntimeDependencyPackage scope planId ->
-    Text ->
-    Text ->
-    Text ->
-    Text ->
-    Text ->
-    Text ->
-    Text ->
-    Text ->
+    ChartRequest ->
     Either Text ByteString.ByteString
-runtimeDependencyChartRequest package callDigest artifact release namespace image deployment activationRevision values = do
+runtimeDependencyChartRequest package (ChartRequest (ChartCallDigest callDigest) (ChartArtifactDigest artifact) (ChartRelease release) (ChartNamespace namespace) (ImageIdentity image) deployment activationRevision values) = do
     mapM_ requireChartCoordinate [callDigest, artifact, release, namespace, image, deployment]
     if Text.null activationRevision then Right () else requireChartCoordinate activationRevision
     require (encodedLength values <= maximumChartValuesBytes) "chart values exceed the runtime dependency chart-values bound"
@@ -615,7 +883,7 @@ runtimeDependencyChartRequest package callDigest artifact release namespace imag
 withRuntimeDependencyChartRequest ::
     RuntimeDependencyPackage scope planId ->
     ByteString.ByteString ->
-    (Text -> Text -> Text -> Text -> Text -> Text -> Text -> Text -> result) ->
+    (ChartRequest -> result) ->
     Either Text result
 withRuntimeDependencyChartRequest package raw use = do
     require (ByteString.length raw <= maximumChartRequestBytes) "runtime dependency chart request exceeds its canonical bound"
@@ -624,9 +892,10 @@ withRuntimeDependencyChartRequest package raw use = do
         [domain, commitment, callDigest, artifact, release, namespace, image, deployment, activationRevision, values] -> do
             require (domain == "hostbootstrap/runtime-dependency-chart/v2") "runtime dependency chart request domain mismatch"
             require (commitment == runtimeDependencyPackageCommitment package) "runtime dependency chart request commitment mismatch"
-            canonical <- runtimeDependencyChartRequest package callDigest artifact release namespace image deployment activationRevision values
+            let request = ChartRequest (ChartCallDigest callDigest) (ChartArtifactDigest artifact) (ChartRelease release) (ChartNamespace namespace) (ImageIdentity image) deployment activationRevision values
+            canonical <- runtimeDependencyChartRequest package request
             require (canonical == raw) "runtime dependency chart request is not canonical"
-            pure (use callDigest artifact release namespace image deployment activationRevision values)
+            pure (use request)
         _ -> Left "runtime dependency chart request field count differs"
 
 requireChartCoordinate :: Text -> Either Text ()
@@ -634,13 +903,13 @@ requireChartCoordinate value = do
     require (not (Text.null value)) "chart request contains an empty required field"
     require (encodedLength value <= maximumFieldBytes) "chart request coordinate exceeds the runtime dependency field bound"
 
-renderRuntimeDependencyChartResponse :: RuntimeDependencyPackage scope planId -> Text -> Text -> Either Text ByteString.ByteString
-renderRuntimeDependencyChartResponse package callDigest outcome = do
+renderRuntimeDependencyChartResponse :: RuntimeDependencyPackage scope planId -> ChartCallDigest -> Text -> Either Text ByteString.ByteString
+renderRuntimeDependencyChartResponse package (ChartCallDigest callDigest) outcome = do
     require (outcome `elem` ["created", "repaired", "unchanged"]) "runtime dependency chart outcome is not closed"
     pure (wireFields ["hostbootstrap/runtime-dependency-chart-response/v1", runtimeDependencyPackageCommitment package, callDigest, outcome])
 
-verifyRuntimeDependencyChartResponse :: RuntimeDependencyPackage scope planId -> Text -> ByteString.ByteString -> Either Text Text
-verifyRuntimeDependencyChartResponse package callDigest raw = do
+verifyRuntimeDependencyChartResponse :: RuntimeDependencyPackage scope planId -> ChartCallDigest -> ByteString.ByteString -> Either Text Text
+verifyRuntimeDependencyChartResponse package (ChartCallDigest callDigest) raw = do
     fields <- parseWireFields raw
     case fields of
         [domain, commitment, observedDigest, outcome] -> do
@@ -668,7 +937,8 @@ verifyRuntimeDependencyProbeOutcome package expectedNonce raw = do
             case domain of
                 "hostbootstrap/runtime-dependency-probe-response/v1" -> do
                     generation <- parsePositiveWord generationText
-                    require (renderRuntimeDependencyProbeResponse package nonce generation == raw) "runtime dependency probe response is not canonical"
+                    canonical <- renderRuntimeDependencyProbeResponse package nonce generation
+                    require (canonical == raw) "runtime dependency probe response is not canonical"
                     pure (Right generation)
                 "hostbootstrap/runtime-dependency-probe-refused/v1" -> do
                     require (not (Text.null generationText)) "runtime dependency probe refusal reason is empty"

@@ -5398,8 +5398,6 @@ withPreparedPublicTestCallM ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence.
       ProjectPlan
@@ -5433,8 +5431,6 @@ withPreparedPublicTestCallM ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
       IO result
@@ -5457,8 +5453,6 @@ withPreparedTestCallForGate ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence.
       PreparedColimaWallCall
@@ -5471,8 +5465,6 @@ withPreparedTestCallForGate ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
       IO result
@@ -5490,8 +5482,6 @@ withPreparedTestCallForGateAndEnvelope ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence.
       PreparedColimaWallCall
@@ -5504,8 +5494,6 @@ withPreparedTestCallForGateAndEnvelope ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
       TestColimaEnvelope ->
@@ -5530,7 +5518,7 @@ withPreparedTestCallForGateAndEnvelope plan providerResource clusterResource gat
                                         flattenBudget $
                                             withBudgetPartition effective fit overhead (request :| []) $ \partition _ ->
                                                 flattenBudget $
-                                                    withProviderWallReservation plan providerResource wall partition gate $ \reservation ->
+                                                    withProviderWallReservation plan providerResource wall gate $ \reservation ->
                                                         first show $
                                                             withObservedProjectResource plan providerResource 17 7 $ \providerHandle -> do
                                                                 result <-
@@ -5637,8 +5625,6 @@ withPreparedTestCallM ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence.
       Text.Text ->
@@ -5652,8 +5638,6 @@ withPreparedTestCallM ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
       IO result
@@ -5673,8 +5657,6 @@ withPreparedTestCall ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence.
       Text.Text ->
@@ -5688,8 +5670,6 @@ withPreparedTestCall ::
         budgetId
         capabilityId
         wallSpecId
-        workloadSetId
-        partitionId
         reservationId
         fence ->
       result

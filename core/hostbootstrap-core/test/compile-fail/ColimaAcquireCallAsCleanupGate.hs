@@ -25,8 +25,6 @@ data ProviderFrame
 data Budget
 data Capability
 data Wall
-data Workloads
-data Partition
 data Reservation
 data Epoch
 data Fence
@@ -45,8 +43,6 @@ prepareWithAcquisitionPackage ::
         Budget
         Capability
         Wall
-        Workloads
-        Partition
         Reservation
         Fence ->
     ColimaCleanupAuthority

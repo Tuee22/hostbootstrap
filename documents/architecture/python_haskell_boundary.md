@@ -249,16 +249,16 @@ These suites hold the boundary (Python under `tests/`, Haskell under
 
 | Obligation | Suite |
 |---|---|
-| Cabal selection ambiguity and every stem/package/executable mismatch fail before build | `tests/test_bootstrap.py` |
+| Cabal selection ambiguity and every stem/package/executable mismatch fail before build | `tests/python_floor/test_bootstrap.py` |
 | the installed identity matches the invoked executable before dispatch | `AuthoritySpec` |
-| POSIX exec and Windows child-process provenance are surfaced | `tests/test_bootstrap.py` |
-| a command that cannot be launched is reported as such, not as the failure of a command that ran | `tests/test_process.py`, `tests/test_bootstrap.py`, `tests/test_cli.py`, `tests/test_dev_runners.py` |
-| command deadlines, malformed UTF-8, long lines, and failed output mirrors preserve the declared outcome and child cleanup | `tests/test_process.py`, `tests/test_prereqs.py`, `tests/test_substrate.py` |
-| online/offline modes, the Linux build-library refusal, and fresh-index/unchanged-copy no-ops behave as declared | `tests/test_bootstrap.py`, `tests/test_cli.py` |
-| the Cabal index follows host-specific resolution and changed binary publication preserves open copies | `tests/test_bootstrap.py` |
-| Linux checks its download prerequisites | `tests/test_prereqs.py` |
-| architecture aliases, Linux-only NVIDIA markers, and every doctor branch obey the host floor | `tests/test_prereqs.py`, `tests/test_substrate.py` |
-| every pinned GHCup download (Linux, Windows `amd64`) is digest-verified before installation | `tests/test_bootstrap.py` |
+| POSIX exec and Windows child-process provenance are surfaced | `tests/python_floor/test_bootstrap.py` |
+| a command that cannot be launched is reported as such, not as the failure of a command that ran | `tests/python_floor/test_process.py`, `tests/python_floor/test_bootstrap.py`, `tests/python_floor/test_cli.py`, `tests/python_floor/test_dev_runners.py` |
+| command deadlines, malformed UTF-8, long lines, and failed output mirrors preserve the declared outcome and child cleanup | `tests/python_floor/test_process.py`, `tests/python_floor/test_prereqs.py`, `tests/python_floor/test_substrate.py` |
+| online/offline modes, the Linux build-library refusal, and fresh-index/unchanged-copy no-ops behave as declared | `tests/python_floor/test_bootstrap.py`, `tests/python_floor/test_cli.py` |
+| the Cabal index follows host-specific resolution and changed binary publication preserves open copies | `tests/python_floor/test_bootstrap.py` |
+| Linux checks its download prerequisites | `tests/python_floor/test_prereqs.py` |
+| architecture aliases, Linux-only NVIDIA markers, and every doctor branch obey the host floor | `tests/python_floor/test_prereqs.py`, `tests/python_floor/test_substrate.py` |
+| every pinned GHCup download (Linux, Windows `amd64`) is digest-verified before installation | `tests/python_floor/test_bootstrap.py` |
 | the host-native project never imports an in-image absolute freeze | `tests/test_warm_store.py` |
 | the host-seam field names and enum assignments agree across languages | `SubstrateSpec` |
 

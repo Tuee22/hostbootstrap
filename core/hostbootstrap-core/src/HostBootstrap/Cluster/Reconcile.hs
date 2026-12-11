@@ -764,14 +764,16 @@ appliedClusterCordonNodeNames ::
 appliedClusterCordonNodeNames (AppliedClusterCordon package _) =
     planOwnedClusterNodeNames (planOwnedClusterConfigBase package)
 
--- | The frame whose binary is positioned to inspect this cluster's local relay.
--- A projected execution retains that frame only when its node and configuration agree.
+{- | The frame whose binary is positioned to inspect this cluster's local relay.
+A projected execution retains that frame only when its node and configuration agree.
+-}
 appliedClusterCordonFrameContext ::
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     AppliedClusterCordon scope specDigest planId configId cfg clusterId clusterFrame providerId providerFrame budgetId provider capabilityId wallSpecId workloadSetId partitionId phase ->
     Maybe Context.BinaryContext
 appliedClusterCordonFrameContext (AppliedClusterCordon package _) =
-    withPlanOwnedClusterPreparation (planOwnedClusterConfigBase package)
+    withPlanOwnedClusterPreparation
+        (planOwnedClusterConfigBase package)
         (\plan _ -> Just (cfgContext (validatedConfigValue (projectPlanValidatedConfigKernel plan))))
         (\execution _ -> planExecutionPackageFrameContext (stepExecutionPackage execution))
 

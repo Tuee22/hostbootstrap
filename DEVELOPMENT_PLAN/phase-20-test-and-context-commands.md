@@ -6,13 +6,7 @@
 **Gate**: `cabal test all` from `core/`, plus the focused `CLISpec` and `ContextSpec`
 groups inside a realized linux-cpu host
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44
-and dedicated realized linux-cpu guest with Linux 6.8.0-151, both GHC 9.12.4 and Cabal 3.16.1.0 ;
-`cabal test all --test-show-details=direct` from desktop `core/`, then focused
-`CLISpec` and `ContextSpec` in the guest with
-`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec'` and
-`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern ContextSpec'`
-from guest `core/` ; pass ; covers bb55ac900fe6931661dc877a3a42405ccaf953838b7ebd29f719d7826e708b2a
+**Gate evidence**: 2026-12-10 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, both with GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6069 of 6069 cases in 2,329 s, the `provider-live` component passing with its live provider run not requested), then focused `CLISpec` (145 cases) and `ContextSpec` (129 cases) in the guest with `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec --hide-successes'` and the same command for `ContextSpec` ; pass ; covers fdd1b5f1c8a5eadbc6d4e9057308bd98eab51b98696c7a191831d60b6b80bfa3
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs` `core/hostbootstrap-core/test/CLISpec.hs` `core/hostbootstrap-core/test/ContextSpec.hs`
 
 > **Purpose**: Fix the exact grammar and side-effect boundary of `test init`, `test run <case-id>|all`,
@@ -106,7 +100,7 @@ after, that `test run` without a test config and without a sibling config exits 
 resolves only the installed project's sibling and `withInstalledProjectIdentity "../escape"` returns
 `Left (AuthorityInvalidIdentity _)`, and that a failing render leaves the prior file byte-identical under replace and
 creates nothing under refuse, with no temporary behind. The cases run in-process with captured stderr rather than
-through the plan's `cliFixtureResult` subprocess runner. The warning-clean `cabal test all` from `core/` and from
+through the plan's cliFixtureResult subprocess runner. The warning-clean `cabal test all` from `core/` and from
 `demo/` passed (5336 tests, and the demo suite's 169).
 
 #### Remaining Work
@@ -288,7 +282,7 @@ Record the dated focused `CLISpec` and `ContextSpec` selection inside a realized
 
 On 2026-09-06, both focused groups passed inside a realized `linux-cpu` host — the published
 `basecontainer-cpu-arm64` base at digest
-`sha256:3634916e85b1fda411ae671a4bca2f72745e0bd106e2e9efebccc25415e0bc49`, reporting `Linux aarch64`
+`sha256:3634916e85b1fda411ae671a4bca2f72745e0bd106e2e9efebccc25415e0bc49`, reporting "Linux aarch64"
 with the pinned GHC 9.12.4 and Cabal 3.16.1.0. `CLISpec` passed `58/58` and `ContextSpec` passed
 `85/85`, both under `-Werror`.
 
@@ -689,6 +683,83 @@ instance inventory was empty.
 The full native desktop core workspace passed all 5,945 cases in 2,035.17 seconds. All 1,117
 core and demo paths matched the gate checkout. The separate working-tree documentation case
 passed in 27.55 seconds. The covered-source digest remained the one measured in the guest.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.16: Refresh evidence after the chart declaration role-type edits [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/testing.md`
+
+#### Objective
+
+Re-run the declared gate against `core/hostbootstrap-core/test/CLISpec.hs`, which the worked-demo sprints edited when chart workload declarations gained role types.
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-08 `DocValidatorSpec` reported that this phase's
+`**Evidence covers**` digest changed after the worked-demo sprints edited `core/hostbootstrap-core/test/CLISpec.hs`. The
+phase's own declared `**Gate**` re-runs once, after the last worked-demo core edit, so the digest is measured and recorded a single time.
+
+On 2026-12-08, after the last worked-demo core edit, the covered-source digest measured `6ca125317ce74040109076fc71ff54280c0ed9b6bf1d07fbde29d1b84b28a51c` on the desktop and, over an exact copy of the tree, in the dedicated CPU guest. `cabal test all --test-show-details=direct` from guest `core/` (6046 of 6046 cases in 2,249 s), then focused `CLISpec` (144 cases) and `ContextSpec` (129 cases) in the guest with `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec'` and `--test-options='--pattern ContextSpec'` passed in the guest. The desktop's full core run (6,046 cases) had 11 failures, all stale test fixtures that still minted the execution package without its new resource-envelope argument; those fixtures were corrected and re-passed, and the desktop's demo suite, `DocValidatorSpec`, `check_code` and the Python suite also passed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.17: Refresh evidence after the service backend builder edits [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/testing.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that the worked-demo sprints edited when a service definition began building its backends from the decoded role (the covered `core/hostbootstrap-core/test/CLISpec.hs` and the config schema and context modules).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-08 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed after the worked-demo sprints edited covered sources. The phase's own declared `**Gate**` re-runs once, after the last worked-demo core edit, so the digest is measured and recorded a single time.
+
+On 2026-12-08, after the last worked-demo core edit, the covered-source digest measured `221c45411693dcb603ce0bfb4aa576358def7ddc882c0e362aaf6955c21b59b2` on the desktop and, over an exact copy of the tree, in the dedicated CPU guest. The declared gate ran: `cabal test all --test-show-details=direct` from `core/` on the desktop (6055 of 6055 cases in 2,320 s) and in the CPU guest (6055 of 6055 cases in 2,074 s, `provider-live: PASS`), then focused `CLISpec` (144 cases) and `ContextSpec` (129 cases) in the guest with `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec'` and `--test-options='--pattern ContextSpec'`. The desktop's demo suite (344 of 344), `check_code` and the Python suite (387) also passed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.18: Refresh evidence after the Harness close generation repair [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/testing.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that changed when the Harness close began following the broker generation the reverse had moved to (`core/hostbootstrap-core/src/HostBootstrap/Command.hs` and `core/hostbootstrap-core/test/CLISpec.hs`).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-10 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed.
+
+On 2026-12-10 the covered-source digest measured `fdd1b5f1c8a5eadbc6d4e9057308bd98eab51b98696c7a191831d60b6b80bfa3` on the desktop, and a hash over the covered files matched in the guest copy. The declared gate ran: `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6069 of 6069 cases in 2,329 s, the `provider-live` component passing with its live provider run not requested), then focused `CLISpec` (145 cases) and `ContextSpec` (129 cases) in the guest with `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec --hide-successes'` and the same command for `ContextSpec`. On the desktop the demo suite (345 of 345), `check_code` and the Python suite (387) passed on the same sources.
 
 #### Remaining Work
 

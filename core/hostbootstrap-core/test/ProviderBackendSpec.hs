@@ -46,6 +46,7 @@ import HostBootstrap.HostTool
 import qualified HostBootstrap.Incus as Incus
 import qualified HostBootstrap.Chain as Chain
 import qualified HostBootstrap.Lifecycle.Execution as Execution
+import HostBootstrap.Lifecycle.Execution (stepExecutionPlanDigest)
 import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (ResourceCarrierCore, newResourceCarrierCore, newStepRuntimeCore, resourceCarrierCoreRefs)
 import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence, preparedGateJournalVersion)
 import qualified HostBootstrap.Lima as Lima
@@ -2012,6 +2013,9 @@ providerRuntimePackageCaseWithRetry retryAfterConsumption = withFakeHost $ \host
                                         fresh
                                         if package /= retryPackage || package /= afterUsePackage
                                             then Left (Failure (FailureDetail "register provider runtime dependency" "exact retry changed the package" DoNotRetry))
+                                            else if TestDependency.runtimeDependencyPackagePlan package /= stepExecutionPlanDigest execution
+                                                || TestDependency.runtimeDependencyPackageScope package /= "production"
+                                                then Left (Failure (FailureDetail "register provider runtime dependency" "the package names another plan or scope than the execution that minted it" DoNotRetry))
                                             else case stale of
                                                 Left _
                                                     | either (const True) (const False) replay
@@ -3394,6 +3398,7 @@ retainedOperationCases =
         , testCase "retained stop refuses a same-named replacement" (retainedReplacementCase runRetainedProviderStop)
         , testCase "retained ready refuses a same-named replacement" (retainedReplacementCase runRetainedProviderReady)
         , testCase "retained delete refuses a same-named replacement" (retainedReplacementCase runRetainedProviderDelete)
+        , testGroup "retained generation transactions" retainedGenerationCases
         , testCase "retained stop fails when the accepted stop leaves the provider running" $
             withFakeHost $ \host ->
                 withBackend host $ \backend ->
@@ -3430,6 +3435,94 @@ retainedOperationCases =
             expectRight admitted
         ]
     ]
+
+-- | The provider boundary's own checked identity names one retained generation.
+-- Each case drives the lower operation with values read from the provider
+-- fixture's running handle, never with a recovery snapshot or predecessor wire.
+retainedGenerationCases :: [TestTree]
+retainedGenerationCases =
+    [ testCase "an exact-generation stop stops the provider and retains its record" $
+        withFakeHost $ \host ->
+            withBackend host $ \backend ->
+                withRunningProvider backend $ \execution _ _ running -> do
+                    before <- heldInstance host vmName
+                    records <- snapshotProviderRecords host
+                    runRetainedGenerationProviderStop (underTestBackend backend) (exactGeneration execution running)
+                        >>= (@?= Right ())
+                    heldInstance host vmName
+                        >>= (@?= fmap (\held -> held{FakeProvider.instanceRunState = "STOPPED"}) before)
+                    snapshotProviderRecords host >>= (@?= records)
+                    runRetainedGenerationProviderStop (underTestBackend backend) (exactGeneration execution running)
+                        >>= (@?= Right ())
+                    FakeProvider.recordedProviderMutations (hostRoot host) >>= (@?= ["launch", "stop"])
+    , testCase "a foreign generation or plan is refused by stop and release with the provider untouched" $
+        withFakeHost $ \host ->
+            withBackend host $ \backend ->
+                withRunningProvider backend $ \execution _ _ running -> do
+                    before <- heldInstance host vmName
+                    records <- snapshotProviderRecords host
+                    let exact = exactGeneration execution running
+                        foreignGeneration = exact{retainedGenerationNumber = retainedGenerationNumber exact + 1}
+                        foreignPlan = exact{retainedGenerationPlanDigest = "another-plan-digest"}
+                    forM_ (zip ["generation", "plan" :: String] [foreignGeneration, foreignPlan]) $ \(label, mismatched) ->
+                        forM_ (zip ["stop", "release" :: String] [runRetainedGenerationProviderStop, runRetainedGenerationProviderDelete]) $ \(name, operation) -> do
+                            outcome <- operation (underTestBackend backend) mismatched
+                            assertBool ("a foreign " <> label <> " was accepted by " <> name <> ": " <> show outcome) (isLeft outcome)
+                    heldInstance host vmName >>= (@?= before)
+                    snapshotProviderRecords host >>= (@?= records)
+                    FakeProvider.recordedProviderMutations (hostRoot host) >>= (@?= ["launch"])
+    , testCase "an exact-generation release removes the provider and its record and is idempotent" $
+        withFakeHost $ \host ->
+            withBackend host $ \backend ->
+                withRunningProvider backend $ \execution _ _ running -> do
+                    let exact = exactGeneration execution running
+                    runRetainedGenerationProviderDelete (underTestBackend backend) exact >>= (@?= Right ())
+                    heldInstance host vmName >>= (@?= Nothing)
+                    durableRecords host >>= (@?= [])
+                    runRetainedGenerationProviderDelete (underTestBackend backend) exact
+                        >>= \again -> assertBool ("a second release must not mutate or succeed falsely: " <> show again) (again == Right () || isLeft again)
+                    FakeProvider.recordedProviderMutations (hostRoot host) >>= (@?= ["launch", "stop", "delete"])
+    , testCase "a same-named replacement is outcome by exact-generation stop" (retainedGenerationReplacementCase runRetainedGenerationProviderStop)
+    , testCase "a same-named replacement is outcome by exact-generation release" (retainedGenerationReplacementCase runRetainedGenerationProviderDelete)
+    , testCase "the exact-generation operations return Unsupported for a backend without one" $
+        withDirectTools "{}" 0 $ \cfg root recorded -> do
+            spec <- expectRight (mkDirectHostBackendSpec cfg root imageName)
+            admitted <- discoverStrongProviderBackend cfg spec $ \backend ->
+                forM_ [runRetainedGenerationProviderStop, runRetainedGenerationProviderDelete] $ \operation -> do
+                    outcome <- operation backend (RetainedProviderGeneration "plan" "resource" 1)
+                    case outcome of
+                        Left (Unsupported _) -> pure ()
+                        other -> assertFailure ("expected the declared Unsupported result, got " <> show other)
+            expectRight admitted
+            readRecorded recorded >>= (@?= [])
+    ]
+
+retainedGenerationReplacementCase ::
+    (forall backendId. StrongProviderBackend backendId -> RetainedProviderGeneration -> IO (Either ReconcileError ())) ->
+    IO ()
+retainedGenerationReplacementCase operation =
+    withFakeHost $ \host ->
+        withBackend host $ \backend ->
+            withRunningProvider backend $ \execution _ _ running -> do
+                records <- snapshotProviderRecords host
+                replaceHeldInstance host vmName
+                replacement <- FakeProvider.readInstances (hostRoot host)
+                outcome <- operation (underTestBackend backend) (exactGeneration execution running)
+                assertBool ("a replacement was accepted: " <> show outcome) (isLeft outcome)
+                FakeProvider.readInstances (hostRoot host) >>= (@?= replacement)
+                snapshotProviderRecords host >>= (@?= records)
+                FakeProvider.recordedProviderMutations (hostRoot host) >>= (@?= ["launch"])
+
+-- | The retained identity the fixture's running provider was provisioned under.
+exactGeneration ::
+    Execution.StepExecution scope planId ->
+    ManagedProviderHandle scope planId backendId providerId phase ->
+    RetainedProviderGeneration
+exactGeneration execution managed =
+    RetainedProviderGeneration
+        (stepExecutionPlanDigest execution)
+        (Execution.stepExecutionOperationKey execution)
+        (managedProviderGeneration managed)
 
 retainedReplacementCase ::
     (forall backendId. StrongProviderBackend backendId -> IO (Either ReconcileError ())) ->

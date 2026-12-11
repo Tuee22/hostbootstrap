@@ -1,6 +1,6 @@
 # Phase 2 — Haskell core scaffolding
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 1 (Python pre-binary floor)
 **Substrates**: none (static)
 **Gate**: `cabal build all` and `cabal test all` from `core/`, on the gate host
@@ -9,6 +9,7 @@ cross-family confirmation belongs to the
 [host-portability acceptance phase](phase-29-host-portability-acceptance.md)
 **Gate kind**: self-verifying
 **Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all && cabal test all --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all && cabal test all --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
 
 > **Purpose**: Establish the `hostbootstrap-core` package, its pinned compiler, and the generic CLI
 > entrypoint every consuming project binary is built from.
@@ -361,9 +362,9 @@ alias ownership row: 5 cases" and which carries no cluster row.
 
 None.
 
-### Sprint 2.6: The build description carries the warnings the gate asserts [Active]
+### Sprint 2.6: The build description carries the warnings the gate asserts [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/PortabilitySpec.hs`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/cabal_layout.md`, `documents/engineering/code_check_doctrine.md`
@@ -406,10 +407,14 @@ warning flag is needed. The focused native-Windows 25/25 `PortabilitySpec` resul
 The complete declared phase gate and host static gate passed on 2026-10-26; Sprint 2.3 records
 the commands, gate host, case totals, and observed conditional completions.
 
+`PortabilitySpec` runs every package case through `forCorePackage`, which reads the core package's root and
+Cabal description and no other. The cases above, "every component declares exactly the module files under its
+source directories", "no test source removes a case under a CPP conditional", and "only SourceGuard walks a
+source tree" therefore hold warnings, component ownership, and source shape with no consumer checkout.
+
 #### Remaining Work
 
-- Restrict the core portability inventory to the core Cabal project. Verify warnings, component
-  ownership, and source shape with no consumer checkout.
+None.
 
 ### Sprint 2.7: One source-introspection toolkit for the suites [Done]
 
@@ -544,7 +549,7 @@ None.
 
 ## Remaining Work
 
-- Sprint 2.6 scopes the core package proofs to the core project.
+None.
 
 ## Documentation Requirements
 

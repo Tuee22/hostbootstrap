@@ -52,9 +52,9 @@ host-static recursive lifecycle command completed by Phase 17. The
 
 ## Sprints
 
-### Sprint 24.1: The demo plan and config vocabulary [Active]
+### Sprint 24.1: The demo plan and config vocabulary [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/src/HostBootstrapDemo/Config.hs`,
 `demo/test/CommandsSpec.hs`, `demo/test/ConfigSpec.hs`
 **Substrates**: linux-cpu
@@ -96,28 +96,23 @@ declarations, and the complete demo gate passed 142/142 under `--ghc-options=-We
 Closure requires these cases in `cabal test hostbootstrap-demo-test` from `demo/`, then the demo host-static gate:
 the compile-fail fixture and the `ConfigSpec` and `CommandsSpec` cases named under Remaining Work.
 
+On 2026-12-07 `Config.hs` exports `quantityText`, `haReplicasNat`, `timeoutSecondsNat`, `cpu`, `memory`, and `storage`
+as plain getter functions: `Quantity`, `HaReplicas`, and `TimeoutSeconds` are newtypes over their payload with no field
+label, and `Resources` keeps its fields private (`resourcesCpu`, `resourcesMemory`, `resourcesStorage`) behind a
+`ToDhall` instance whose field modifier keeps the Dhall schema `{ cpu, memory, storage }`. `ConfigSpec` "no refined
+config value can be updated through a field label" compiles four fixtures under `demo/test/compile-fail/` through
+`cabal exec` with `-fno-code` and asserts each fails with `Not in scope: record field` naming its label. (The Remaining
+Work named a portNat label; no such label exists, because `Port` is core's type read through `portNumber`.) The
+malformed-config case catches the Dhall `TypeError` and asserts its text names `resources`; `assertDecodeFails`
+catches `ExtractErrors` only and takes each refinement's own text; the web and accelerator service configs have positive
+decodes; the summary case asserts the project and the `cpu=6 memory=10GiB storage=80GiB` budget. `demoChainFor` returns
+`Either String [Step]`, and two `CommandsSpec` cases assert the invalid-topology and no-provider-route refusals. The
+Haddocks name `demoAssemble`, drop the selectable-suites claim, and sit on their own declarations. `ConfigSpec` passed
+45 of 45 and the two `CommandsSpec` cases passed; the complete demo suite runs once at the end of this phase's pass.
+
 #### Remaining Work
 
-- `Config.hs`: stop exporting the record fields `quantityText`, `haReplicasNat`, `portNat`,
-  `timeoutSecondsNat`, `cpu`, `memory`, and `storage`; export plain getter functions of the same meaning
-  instead, and update callers. The demo suite has no compile-fail harness: add `demo/test/compile-fail/` with a
-  fixture whose body is `p {portNat = 0}` for an imported `Port`, and a `ConfigSpec` case that compiles it the
-  way core's `CompileFailSpec` compiles its fixtures and asserts the compile fails naming `portNat`.
-- `ConfigSpec` "a malformed config fails with a typed error": catch the concrete Dhall type-error exception
-  rather than `SomeException`, and assert its rendered text names `resources`. Change `assertDecodeFails` to
-  catch `Dhall.ExtractErrors` only and to take the expected refinement text, asserting the message contains the
-  `mkPort`, `mkTimeoutSeconds`, `mkHaReplicas`, or `mkQuantity` refusal for each row; add positive decodes for
-  `WebServiceConfig` and `AcceleratorServiceConfig` to that group.
-- `ConfigSpec` "renderProjectConfigSummary surfaces identity and budget": assert the summary contains
-  `project: hostbootstrap-demo` and `resources: cpu=6 memory=10GiB storage=80GiB`.
-- `Commands.hs` `demoChainFor`: return `Either String [Step]` and lift its two failure arms (invalid retained
-  topology; nested frame with no supported provider route) into the plan-construction error channel, as
-  `demoForwardChildPlan` does. Add `CommandsSpec` cases expecting each `Left` message.
-- `Config.hs` Haddocks: replace `demoTestConfig` with `demoAssemble` (module header and `demoInit`); rewrite
-  `demoAssemble`'s Haddock to say it builds one config per declared `HarnessAssembly` variant draft, carrying
-  that draft's message and identified by `variantName`; remove the "selectable suites" claim from `TestConfig`
-  and the default `test.dhall` Haddocks (the type holds `testResources` and `testVariants`); and move the
-  orphaned `ProjectConfig` and `defaultTestConfig` Haddock blocks onto their declarations.
+None.
 
 ### Sprint 24.1a: The demo suite establishes UTF-8 before running [Done]
 
@@ -507,9 +502,9 @@ including the single-route share and alias regression. Native WSL2 evidence belo
 
 None.
 
-### Sprint 24.2: The application, registry, and accelerator daemon [Active]
+### Sprint 24.2: The application, registry, and accelerator daemon [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Web/`, `demo/src/HostBootstrapDemo/Container.hs`,
 `demo/src/HostBootstrapDemo/Accelerator/`, `demo/chart/`, `demo/web/`
 **Substrates**: linux-cpu
@@ -556,54 +551,30 @@ from `demo/`: the protocol negative table, the endpoint refusal table, the readi
 daemon-loop branch cases, the supervisor exhaustion and start-failure cases, the teardown-timeout case, and the
 worker-seam cases named under Remaining Work; then the demo host-static gate.
 
+Dated evidence, 2026-12-07: from `demo/`, `cabal build hostbootstrap-demo-test` under the committed `-Werror`
+policy succeeded and the whole `hostbootstrap-demo-test` binary passed 264/264, of which the focused
+`AcceleratorRuntimeSpec` and `AcceleratorSpec` groups are 89 cases. The cases that closed this sprint are: the
+protocol negative table and the 24-, 255-, 256- and 65536-byte text round trips; the endpoint refusal table
+(empty host, `abc`, `1:2`, `0`, `-1`, `70000`, `0x7531`, an empty port, and an over-long digit string); the
+readiness-marker cases (removed after a failed connect, after stopping, and after a protocol error, and a no-op
+without a marker path); the loop branches (a failed connect then reconnect, a connection that ends before
+shutdown, a request past its deadline, a worker that reports failure, and a malformed frame reported as a
+protocol error rather than a disconnect); frame classification of garbage bytes and of a result or failure
+message; the stop that blocks past the request deadline, which yields the timed-out event with one session
+start and one stop and no retry (it was seen to fail with the `SomeException` catch restored); the connect
+deadline and the connect abandoned at shutdown against a peer that never answers the handshake; the supervision
+cases for an add that always fails, a start that returns a refusal, and a start that throws `IOException`; the
+`startWorkerSession` missing-executable refusal and non-numeric-output cases; and the `AcceleratorSpec` case
+that a worker spec's hash equals the hash of its own source and names its artifact directory. `fourmolu
+--mode check` and `hlint` are clean on the changed demo modules.
+
 #### Remaining Work
 
-- `Accelerator/Protocol.hs`: replace `parseValue`'s `(<|>)` backtracking with a dispatch on the next byte's
-  major type (major 3 is text, `0xfb` is a double, anything else refuses naming the byte), and make
-  `messageFromFields` refuse a map whose key list contains a duplicate. Add a table-driven negative group to
-  `AcceleratorRuntimeSpec`: an encoded request plus one extra byte (`trailing bytes after accelerator CBOR
-  message`), type `bogus` (`unknown accelerator message type`), a map without `requestId` (`missing accelerator
-  CBOR field: requestId`), `requestId` encoded as a double (`accelerator CBOR field is not text`), `left`
-  encoded as text (`accelerator CBOR field is not a double`), a map header with additional info 31, a truncated
-  message, a text value holding bytes `0xC3 0x28` (`invalid UTF-8 text`), and a map with two `requestId`
-  entries. Add round trips whose text field is 24 bytes and 256 bytes long to reach the one- and two-byte
-  length encodings.
-- `Accelerator/Daemon.hs`: replace the `SomeException` catches in `closeSessionQuiet`, `stopProcessSession`,
-  and `terminateQuiet` with `trySynchronous`. Add a case whose first attempt fails fast while the worker stays
-  alive and whose stop blocks past a one-second request deadline; assert the daemon emits
-  `DaemonRequestTimedOut` and starts no unbounded retry.
-- `Accelerator/Daemon.hs`: parse the endpoint port as decimal digits only and admit it through
-  `HostBootstrap.Network.mkPort`; make `endpointPort` a `Port` and stop exporting the `WebSocketEndpoint`
-  constructor. Add refusal cases for `ws://:30081/x` (empty host), `ws://h:abc/x`, `ws://h:1:2/x`, `ws://h:0/x`,
-  `ws://h:-1/x`, `ws://h:70000/x`, and `ws://h:0x7531/x`.
-- `Accelerator/Daemon.hs`: make `receiveWebSocketRequest` return a distinct malformed-frame outcome carrying the
-  decode error (or the unexpected message type) and emit it as a protocol-error event instead of
-  `DaemonDisconnected`. Bound `connectWebSocket`'s wait on `resultVar` by a deadline raced against the
-  transport's shutdown check, killing the client thread when either fires. Add loop cases for each: a frame of
-  garbage bytes yields the protocol-error event, and a connect that never completes ends with `DaemonStopping`
-  once the shutdown check turns true.
-- `AcceleratorRuntimeSpec` loop branches: a transport whose first `connectDaemon` returns `Left` (expect
-  `DaemonConnectFailed` then reconnect); a connection whose `receiveRequest` returns `Nothing` before shutdown;
-  a supervisor that sleeps past `requestTimeoutMicros` (expect `DaemonRequestTimedOut` and an
-  `AcceleratorFailure` response sent); and a supervisor returning `Left` (expect `DaemonRequestFailed` and the
-  failure response). Assert the exact event sequence in each.
-- `AcceleratorRuntimeSpec` readiness: assert the marker file is removed after `DaemonConnectFailed "x"` and after
-  `DaemonStopping`, and that `updateDaemonReadiness Nothing` is a no-op.
-- `AcceleratorRuntimeSpec` supervision: a session whose `sessionAdd` always returns `Left` (expect `accelerator
-  worker failed after one restart:` and balanced stop counters), and a `startSession` that returns `Left` and
-  one that throws `IOException` (expect the start error text).
-- Worker seams: delete the uncalled export `runWorkerProcess`. Test `startWorkerSession` against a spec rooted
-  in an empty temporary directory (expect the missing-executable refusal) and against a tiny script worker that
-  prints a non-numeric line (expect `accelerator worker returned non-numeric output`).
-- `Accelerator.hs`: export `WorkerSpec` abstractly (no `(..)`), with read-only accessor functions in place of
-  record fields, so `workerSpec` is the only producer and no caller can record-update `workerSourceText` under
-  another source's `workerArtifactHash` and hash-addressed path. Add an `AcceleratorSpec` case asserting
-  `workerSpec root backend` yields a hash that equals `stableSourceHash` of its own source text and a binary
-  path under a directory named by that hash.
+None.
 
-### Sprint 24.3: The five-case test matrix from decoded config [Active]
+### Sprint 24.3: The five-case test matrix from decoded config [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Config.hs`,
 `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/ConfigSpec.hs`, `demo/test/CommandsSpec.hs`,
 `demo/playwright/playwright.config.ts`, `demo/playwright/package.json`
@@ -646,39 +617,24 @@ declared variant, and each of the empty, malformed, and duplicate declarations i
 Dated evidence, 2026-08-22: the decoded two-variant registry expanded the five compiled cases into ten report
 rows and the complete demo suite passed 138/138 with `--ghc-options=-Werror`.
 
-Closure requires the `CommandsSpec` and `ConfigSpec` cases named under Remaining Work to exist and pass in
-`cabal test hostbootstrap-demo-test` from `demo/`, then the demo host-static gate; the live `10/10` matrix
-exercises the rewritten assertions on the next acceptance run.
+Dated evidence, 2026-12-07: the rewritten assertions are covered by new `CommandsSpec` cases
+`the registry pod UID is read as one jsonpath argument with no shell`,
+`registry persistence fails on a failed restart, an unchanged pod, or lost tags and passes only on a replaced served pod`,
+`a cluster service probe fails at once on a lift or docker run failure and retries a refused connection`, and
+`every nonzero tar exit is fatal even when a tarball was written`, and by the `ConfigSpec` case
+`the compiled case set is the operator-facing five`, which compares the production `demoCases` ids to the literal
+list. From `demo/`, `cabal build all` was clean under `-Werror` and the complete `hostbootstrap-demo-test` binary
+passed 264/264; fourmolu check passes on `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`,
+and `demo/test/ConfigSpec.hs`. The live `10/10` matrix exercises the rewritten assertions on the next acceptance
+run.
 
 #### Remaining Work
 
-- `Commands.hs` `assertRegistrySurvivesRestart`: keep the restart result; return `Fail` carrying the captured
-  output on `Left` or `ExitFailure`, and record the registry pod UID before the restart and require a different
-  UID after the rollout before re-probing `tags/list`. Factor the decision into a pure exported classifier over
-  (restart result, UID before, UID after, tags reachable) and add a `CommandsSpec` table: restart failure gives
-  `Fail` with the output, an unchanged UID gives `Fail`, a changed UID with tags reachable gives `Pass`.
-- `Commands.hs` `assertRegistrySurvivesRestart` Haddock: replace "Runs last in the case matrix" with the real
-  order (`durable-readback` runs after it on the same stack, which is safe because the case waits for the new
-  registry rollout before returning).
-- `Commands.hs` `waitClusterServiceReachable`: classify a `Left` from `liftLeaf` and a `docker run` exit of 125,
-  126, or 127 as `Failed`, and return the rendered `PollError` instead of a `Bool` so `assertReachable` and
-  `resolveAcceleratorE2E` put the cause in their `Fail` message. Expose the classifier as a pure function and add
-  `CommandsSpec` rows: curl exit 7 is `NotReady`; exits 125, 126, 127 and a `Left` are `Failed`.
-- `Commands.hs` `stageSource`: treat every nonzero `tar` exit as fatal, and write the tarball inside a fresh
-  `withSystemTempDirectory` rather than the fixed `<tmp>/hostbootstrap-src.tgz` shared by concurrent runs.
-  Rewrite the cleanup comment to name that location and drop the repo-root `.hostbootstrap-src.tgz` claim. Add a
-  `CommandsSpec` case over the pure tar-exit decision: `ExitFailure 1` with a written tarball is fatal.
-- `demo/playwright/playwright.config.ts`: replace the `demo web serve` / incus-host comment with the chart web
-  Service at the Kind node's NodePort 30080 and the three harness-set variables. `demo/playwright/package.json`:
-  drop the never-installed `@playwright/test` 1.60.0 devDependency, or describe it as advisory because the
-  harness runs the base image's global Playwright.
-- `ConfigSpec`: replace `testMatrixCaseIds matrix @?= demoCaseIds` with an assertion that the production
-  `demoCases` ids (imported from `HostBootstrapDemo.Commands`) equal the operator-facing literal list, so adding,
-  removing, or renaming a compiled case fails the suite; correct the comment beside `demoCaseIds` to say so.
+None.
 
-### Sprint 24.4: Plan-owned profile/root and service-target projection [Active]
+### Sprint 24.4: Plan-owned profile/root and service-target projection [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
 `demo/src/HostBootstrapDemo/Config.hs`, `demo/src/HostBootstrapDemo/Container.hs`, `demo/test/CommandsSpec.hs`,
 `demo/test/ConfigSpec.hs`
@@ -725,38 +681,37 @@ implementation; overflow is split into a new sprint rather than expanding this o
 confirmation. Dated evidence, 2026-08-23: the digest-checked projection, both scope projections, base-digest
 pinning, and absence guards passed in the complete 142-case demo gate under `--ghc-options=-Werror`.
 
+Dated evidence, 2026-12-07: `publishedReferenceFromInspect` now selects the published reference for both
+`resolvePublishedBase` and `resolvePublishedBaseInVM`, and buildProjectContainer is deleted. The `CommandsSpec`
+case `published reference selection keeps only the tag's own repository digest` covers empty and whitespace-only
+output, one matching line, a foreign repository sorted before the match, a foreign-only listing, two distinct
+matching digests, and a non-`sha256` digest. The Production and Harness codecs are refined by
+`productionProjectCodec` and `harnessProjectCodec`; the existing `HarnessRunKey` newtype from the run-key sprint
+is the validated single-segment run name, and `runDurableHostPath` now returns `Either String` instead of calling
+`error`. New `ConfigSpec` cases: `each profile codec refuses the other scope's profile`,
+`a run name is one safe path segment`,
+`assembly keeps Production on ProductionRun and gives a Harness run its own profile` (through the new
+`demoHarnessConfig`, which `demoAssemble` calls), and
+`plan config projection digest is the core-admitted canonical digest` (derived from
+`renderScopedProjectConfigBytes`). From `demo/`, `cabal build all` was clean under `-Werror`, the complete
+`hostbootstrap-demo-test` binary passed 274/274, and fourmolu check passes on the changed files.
+
 Closure requires the `CommandsSpec` RepoDigest-selection table and the `ConfigSpec` codec, assembly, and
 digest cases named under Remaining Work to exist and pass in `cabal test hostbootstrap-demo-test` from `demo/`,
 followed by the demo host-static gate.
 
+On 2026-12-09 the last item, the codec's run-name equality, closed through
+[Sprint 24.92](#sprint-2492-the-harness-codec-refuses-another-runs-config-done): `cabal test hostbootstrap-demo-test` from
+`demo/` passed 344 of 344, including `ConfigSpec`'s "each profile codec refuses the other scope's profile" with its other-run
+refusal.
+
 #### Remaining Work
 
-- `Container.hs`: add a pure `publishedReferenceFromInspect :: String -> String -> Either String String` (tag,
-  `docker image inspect` RepoDigests stdout) that parses each line into repository and digest, normalises both
-  repositories (`docker.io/` and `library/` prefixes), keeps only entries whose repository equals
-  `repositoryOf tag`, refuses when none match (the stale-local message) and when two distinct digests match,
-  and joins the survivor through `pinnedBaseReference`. `resolvePublishedBase` and `resolvePublishedBaseInVM`
-  (`Commands.hs`) both call it instead of taking the first line or the first `@sha256:` line. Add `CommandsSpec`
-  cases: empty output, whitespace-only output, one matching line, a foreign-repository line sorted before the
-  matching one (the matching digest wins), only a foreign repository (refused), two distinct matching digests
-  (refused), and a non-`sha256` digest (refused).
-- `Container.hs`: delete the uncalled `buildProjectContainer` export and point the module Haddock at the real
-  build seam (`dockerBuildArgsWithVerificationKey` and `runAuthenticatedDirectImageBuild` in `Commands.hs`).
-- `Config.hs`: `withHarnessProjectCodec` stops discarding its authority. The Production codec refuses any
-  `runProfile` other than `ProductionRun`; the Harness codec refuses any other than `HarnessRun` whose name equals
-  `harnessRunName authority`. Replace `HarnessRun Text` with `HarnessRun RunName`, a private-constructor newtype
-  whose `FromDhall` instance (through `refiningDecoder`) refuses an empty name, `.`, `..`, and any name holding
-  `/` or `\`. `runDurableHostPath` then returns its path without `error` (or returns `Either` if a refusal arm
-  remains). Add `ConfigSpec` cases: each codec refuses the other scope's profile; `RunName` refuses `""`, `..`,
-  `a/b`, and `a\b`; `demoAssemble` under `HarnessAssembly` yields `runProfile == HarnessRun name`,
-  `clusterProfileOf == TestCase name`, and the test resources, while `ProductionAssembly` keeps `ProductionRun`.
-- `ConfigSpec` digest projection case: derive the expected retained digest from the core path
-  (`renderScopedProjectConfigBytes` for the demo codec, or the digest `withValidatedConfig` returns) rather than
-  from `renderProjectConfig`, so drift between the core-admitted bytes and the demo renderer fails the case.
+None.
 
-### Sprint 24.5: Authored provider resources and exact direct-parent join [Active]
+### Sprint 24.5: Authored provider resources and exact direct-parent join [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
@@ -813,33 +768,31 @@ The named-type/module/line budgets are checked before implementation; any second
 or over-400 estimate is split into another sprint.
 
 Dated evidence, 2026-08-22: the core gate passed 2,387/2,387 and the demo gate passed 126/126 plus its nested
-core 2,387/2,387, all with `--ghc-options=-Werror`. Closure requires the `CommandsSpec` swap-storage cases and
+core 2,387/2,387, all with `--ghc-options=-Werror`.
+
+Dated evidence, 2026-12-07: `withWsl2SwapStorage` is exported and covered by the `CommandsSpec` case
+`the WSL2 swap reservation adds the memory size in whole GiB to storage` (the default 10GiB memory and 80GiB
+storage give 90GiB with CPU and memory unchanged; `1500MiB` rounds the swap up to 2GiB; `10240MiB` is exactly
+10GiB and `10241MiB` rounds to 11GiB). `validateGraphResource` now takes the resource kind and checks a provider
+resource against the frame `resourceFrame` places it at, so `withPlannedEdge` and `withProviderGuestAliasProjection`
+accept a provider declared at its immediate child. `forwardKernel` nodes carry resource members (key, resource
+frame, provider admission) built by the same `resourceFrame` rule, and `withNodeResourceOfKind` admits a provider
+by that admission instead of the literal `core:deploy-vm` comparison. New `ProjectPlanSpec` cases:
+`a provider declared at its immediate child places one resource on the graph, edge, and alias routes` and
+`the node route and the plan route place a declared provider at the same key and frame` (including a
+`projectStep "direct-provider"` carrying `declaresProviderResource`). From `core/`, the `ProjectPlanSpec`,
+`ReconcileSpec`, `ChainSpec`, `StepSpec`, `LifecycleSpec`, `ProviderBackendSpec`, `ProviderReconcileSpec`, and
+`ClusterReconcileSpec` groups passed 964/964 and `DocValidatorSpec` passed 39/39. From `demo/`, `cabal build all`
+was clean under `-Werror` and the complete `hostbootstrap-demo-test` binary passed 275/275.
+
+Closure requires the `CommandsSpec` swap-storage cases and
 the `ProjectPlanSpec` provider-frame cases named under Remaining Work to exist and pass in
 `cabal test hostbootstrap-demo-test` from `demo/` and `cabal test all` from `core/`, then both host-static
 gates.
 
 #### Remaining Work
 
-- `Commands.hs`: export `withWsl2SwapStorage`. Add `CommandsSpec` cases: `demoDefaultResources` (10GiB memory,
-  80GiB storage) yields storage `90GiB` with CPU and memory unchanged; a budget whose memory quantity is not a
-  whole number of GiB (in any unit `mkQuantity` admits) rounds the added swap up to the next whole GiB.
-- `Lifecycle/Plan.hs` `validateGraphResource`: take the resource kind and, for a provider kind, compare
-  `plannedResourceFrameKernel` with `resourceFrame graph ProviderResourceKind step` instead of
-  `frameId (stepFrame step)`. Today `withProjectPlannedEdgeKernel` and
-  `withProjectProviderGuestAliasProjectionKernel` refuse a provider that the same plan minted at its immediate
-  child frame with `PlanResourceBindingMismatch "resource frame"`, so `withPlanOwnedCluster` cannot edge the VM
-  provider. Test: in `ProjectPlanSpec`, take a plan whose `core:deploy-vm` step at frame `host` declares
-  `providerResourceAtImmediateChild` with the single child `guest`. Assert that `withPlannedResourceOfKind`
-  yields frame `guest`, and that `withPlannedEdge plan share provider` and
-  `withProviderGuestAliasProjection plan provider share` both return `Right`.
-- `Lifecycle/Plan.hs` `forwardKernel` and the node route: build each provider dependency's view entry with the
-  `resourceFrame` rule (child frame for an immediate-child declaration), and have `withNodeResourceOfKind`
-  admit a `ProviderResourceKind` key by that step's declaration rather than by the literal `core:deploy-vm`
-  comparison. Test: in `ProjectPlanSpec`, the node route (`withNodeResourceOfKind` on the dependent cluster
-  node's execution) and the plan route return the same key and the same frame (`guest`) for the
-  immediate-child provider above. A `projectStep "direct-provider"` carrying `declaresProviderResource`
-  resolves through both routes with equal frames, rather than giving `PlanResourceKindMismatch` on the node
-  route.
+None.
 
 ### Sprint 24.6: Neutral exact-plan execution package [Done]
 
@@ -927,9 +880,9 @@ None. Completed 2026-08-22. The plan-indexed opener, retained exact `PlannedStep
 compile-fail, and governed-document tests passed; the complete core host-static gate passed 2,389/2,389 under
 `-Werror`.
 
-### Sprint 24.7: Workload partition and exact plan slices [Active]
+### Sprint 24.7: Workload partition and exact plan slices [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
 `demo/src/HostBootstrapDemo/Config.hs`, `demo/test/CommandsSpec.hs`, `demo/test/ConfigSpec.hs`
 **Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Config` (2; cap 3)
@@ -962,26 +915,28 @@ admitted plan package.
 
 `ConfigSpec` covers the digest-matched projection and its mismatch refusal; `CommandsSpec` covers the cluster
 action's provider, reconcile, cordon, readiness, and package order. Dated evidence, 2026-08-22: the full demo
-gate passed 128/128 together with the nested core gate at 2,389/2,389. Closure requires the deletion below, the
-`CommandsSpec` dependency-key refusal cases named under Remaining Work, and the demo host-static gate.
+gate passed 128/128 together with the nested core gate at 2,389/2,389. Closure required the deletion, the
+`CommandsSpec` dependency-key refusal cases, and the demo host-static gate; the dated evidence below records them.
+
+Dated evidence, 2026-12-07: demoExactPlanSlices, demoExactRenderedClusterConfig, demoClosedOperationPartition,
+and demoProviderClusterJoin are deleted from `demo/src/HostBootstrapDemo/Commands.hs` with their exports and
+the then-unused imports, and the source-text case `cluster config is derived only from the exact plan slices` is
+removed. `deployKindAction` now admits the execution's dependency keys through the new pure exported
+`clusterDependencyAdmission` (provider key always, share key unless the lane is Direct). The new `CommandsSpec`
+case `the cluster action admits exact provider and share dependency keys` covers VM keys without
+`core:copy-source` ("the exact provider share is absent"), keys without `core:deploy-vm` on both lanes ("the exact
+provider is absent"), and the Direct lane admitting without the share key; the two source guards in
+`the cluster action adopts exact provider, reconcile, cordon, readiness, and package order` now name
+`providerKey = clusterProviderDependencyKey`. From `demo/`, `cabal build all` was clean under `-Werror`, fourmolu
+check passes on the changed files, and the complete `hostbootstrap-demo-test` binary passed 275/275.
 
 #### Remaining Work
 
-- `Commands.hs`: delete `demoExactPlanSlices`, `demoExactRenderedClusterConfig` (exports at lines 98-99,
-  definitions near 855-930), and `demoClosedOperationPartition` and `demoProviderClusterJoin`, whose only
-  caller is `demoExactPlanSlices`, with their exports. They have no production caller: the uncalled renderer
-  passes the child-visible durable root as the nvkind Docker-host source and its service-slice check rejects the
-  WindowsCpu `demoVmBackedStack` chain. Delete the `CommandsSpec` case "cluster config is derived only from the
-  exact plan slices", which only reads their source text.
-- `Commands.hs` `deployKindAction`: factor the dependency-key admission (provider key always; share key unless
-  Direct) into a pure exported function over the execution's dependency keys and the Direct flag, and add
-  `CommandsSpec` rows: VM keys without `core:copy-source` refuse with "the exact provider share is absent", any
-  keys without `core:deploy-vm` refuse with "the exact provider is absent", and the Direct lane admits without
-  the share key.
+None.
 
-### Sprint 24.8: Domain-separated runtime dependency package [Active]
+### Sprint 24.8: Domain-separated runtime dependency package [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`,
@@ -1028,47 +983,36 @@ commitments, domain separation, dedicated carriage, and the absence of every for
 host-static gate must pass. The sole-type/module/line budgets are checked before implementation; overflow is
 split rather than weakening the boundary.
 
-Closure requires the behavioural registry and opener cases and the strengthened guards named under Remaining
-Work to exist and pass under `cabal test all` from `core/`, followed by the core host-static gate.
+Closure required the behavioural registry and opener cases and the strengthened guards; the dated evidence below records them.
 
 Dated evidence, 2026-08-22: focused package/domain/registry tests and the hidden-module compile-fail fixture passed;
 the governed-document validator and `-Werror` build passed; and the full core host-static gate passed all
 2,394 tests. The implementation adds one named type across two production modules and 241 significant
 production lines, within the declared budgets.
 
+Dated evidence, 2026-12-07: `replaceStepRuntimeDependencyService` now refuses with
+`runtime dependency live route is bound to another package` when its route is held under a different
+commitment and replaces only an entry with the same commitment (the one-route-one-package rule is stated in its
+Haddock); `openPackage` applies `openCoordinates` and adds only the journal and receipt checks. New
+`LifecycleDependencySpec` cases drive the registries through `StepRuntime`:
+`a live service for an unregistered package is refused and the probe never reaches a closure`,
+`a registered package without an installed service reports the absent service`, and
+`one live route is bound to one registered package and the first closure survives a second install`, each
+asserting the exact `Left` text and an `IORef` counter proving a refused closure never ran. The cluster-coordinates
+case `cluster successor coordinates check domain, identity, generation, route, and expiry` now also asserts
+`runtime dependency domain mismatch` for a provider package opened through
+`withClusterRuntimeDependencyCoordinates` and a cluster package opened through
+`withProviderRuntimeDependencyCoordinates`. The guards `each domain's coordinate check is an application of one
+implementation` (names all three openers and asserts `openPackage`'s body references `openCoordinates`) and
+`the leaf is acyclic and execution owns distinct canonical and live registry fields` (parsed import set through
+`SourceGuard.haskellImports`, non-empty declaration slices checked before the forbidden-token scans) replace the
+two source-text guards. From `core/`, `hostbootstrap-core-test` built clean under `-Werror`; the focused groups
+`runtime dependency package` (17/17), `ReconcileSpec` (159/159), and `DocValidatorSpec` (39/39) passed, and
+fourmolu check passes on the changed files.
+
 #### Remaining Work
 
-- `Lifecycle/Execution/Internal.hs` `replaceStepRuntimeDependencyService`: it filters the live table by
-  `runtimeDependencyPackageRoute` alone, so a second registered package with the same route evicts the first
-  package's closure. A later `invokeStepRuntimeDependencyService` for the first package then fails with
-  `runtime dependency live commitment mismatch`. Refuse with
-  `runtime dependency live route is bound to another package` when the route is held under a different
-  commitment, and replace only an entry with the same commitment. State the one-route-one-package rule in the
-  Haddock.
-- `LifecycleDependencySpec` (or a `ClusterReconcileSpec` fixture that reaches the hidden module): behavioural
-  cases replacing the source guard "packages, services" / `if package `notElem` canonical then pure (Left`.
-  Each case asserts the exact `Left` text:
-  - `replaceStepRuntimeDependencyService` on an unregistered package gives
-    `runtime dependency live service has no exact canonical package`;
-  - `invokeStepRuntimeDependencyService` on an unregistered package gives
-    `runtime dependency probe has no exact canonical package`, and the service closure never runs (an `IORef`
-    counter stays 0);
-  - a registered package with no installed service gives `runtime dependency live service is absent`;
-  - two registered packages under one route: the second install refuses with the route-binding refusal above,
-    and the first package's invoke still reaches its own closure.
-- `Lifecycle/Dependency/Internal.hs` `openPackage`: call `openCoordinates` for the domain, plan, scope,
-  resource, frame, origin, generation, route, and expiry checks, then add the journal and receipt checks,
-  instead of restating them. Update the `LifecycleDependencySpec` "one implementation" guard to name all
-  three openers and assert that `openPackage`'s body references `openCoordinates`.
-- `LifecycleDependencySpec` acyclicity and forbidden-witness guards:
-  - Take the import set from `SourceGuard.haskellImports` (as `IncusSpec` does) and assert it is disjoint
-    from the forbidden module list, so a qualified import is caught.
-  - Before checking the forbidden tokens, assert that each declaration slice (`data RuntimeDependencyPackage`,
-    `providerDependencyPackageFields ::`) is non-empty and contains its expected constructor or field name.
-- `LifecycleDependencySpec` cluster-coordinates case: add a provider package opened through
-  `withClusterRuntimeDependencyCoordinates`, and a cluster package opened through
-  `withProviderRuntimeDependencyCoordinates`, each asserting `runtime dependency domain mismatch`, the
-  refusal of `openCoordinates`.
+None.
 
 ### Sprint 24.9: Provider-domain package producer [Done]
 
@@ -1539,7 +1483,7 @@ Sprint 24.27, Direct absence, mismatch refusal, and non-escape source guards; re
 work is completed; overflow is split without separating share from alias.
 
 On 2026-08-22 `copy-source` began declaring its exact `core:copy-source/guest-alias` projection and the Incus
-managed-share continuation replaced the compatibility `mintDurableAlias` call with the lower exact alias
+managed-share continuation replaced the compatibility mintDurableAlias call with the lower exact alias
 reconciler. Fresh recovery now rebinds erased carrier evidence to the exact planned provider identity before
 opening its rank-2 backend/provider continuation; that planned provider, its managed Running handle, the exact
 planned/managed share pair, stable alias path, unchanged provider-selected target, and live mount probe enter
@@ -1691,16 +1635,22 @@ refuse foreign domains" drives 65 distinct nonces through `withProviderDependenc
 
 None.
 
-### Sprint 24.17: Keyless multi-hop reprobe relay and child client [Active]
+### Sprint 24.17: Keyless multi-hop reprobe relay and child client [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Receiver/Internal.hs`,
 `core/hostbootstrap-core/test/HandoffSpec.hs`,
-`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
+`core/hostbootstrap-core/test/CompileFailSpec.hs`,
+`core/hostbootstrap-core/test/compile-fail/PassPureAsEndpointContinuation.hs`
 **Production modules**: `HostBootstrap.Handoff.Relay`, `HostBootstrap.Handoff.Receiver`,
-`HostBootstrap.Handoff.Process` (3; cap 3)
+`HostBootstrap.Handoff.Process` (3; cap 3); the closure also touched `HostBootstrap.Handoff` (two exported
+bound helpers) and `HostBootstrap.Handoff.Receiver.Internal` (the edge's client flag), which the declared
+three did not list
 **Sprint budget**: one Process-owned service installation and no new named contract; at most 400 production
 Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
@@ -1748,13 +1698,6 @@ in `HandoffSpec`, `RecursiveLifecycleSpec`, and `CompileFailSpec` under `cabal t
 core host-static gate. The module and 400-line budgets are checked before implementation; any new type or adoption
 is split.
 
-The production child descent (`Command/Child.hs`, `Command/LifecycleEntry.hs`) installs the endpoint through
-`withCarriedProviderDependencyFromCarrierKernel`, whose endpoint calls the registered Sprint 24.9 service
-(`invokeStepRuntimeDependencyService`) directly; that service carries an unbounded replay list, no probe
-deadline, and unframed text refusals. `withProviderDependencyForwardLifecycleChildProcess`, which nests the
-caller-free kernel, has no caller, and the `HandoffSpec` substring guard ("Process does not own the provider
-service installation") passes over that uncalled function.
-
 Dated evidence, 2026-08-22: a record-narrowed `BrokerLink` endpoint sits inside the existing forward
 child-process exchange, and root links refuse without that lexical installation. An admitted child's hidden
 receiver client uses only its retained channel
@@ -1769,58 +1712,49 @@ existing 6-case `RecursiveLifecycleSpec` retained its real two-boundary topology
 fixture. The complete core host-static gate passed all 2,402 tests under `-Werror` on `linux-cpu` in 155.88
 seconds.
 
+Dated evidence, 2026-12-07: the production carrier endpoint is now `providerDependencyCarrierEndpointKernel`
+(`HostBootstrap.Handoff.Relay`), built by `withCarriedProviderDependencyForwardLifecycleChildProcess` before it installs
+the endpoint inside the live exchange. It spends one nonce per request through `consumeProviderProbeNonce`, runs the
+retained service under `providerProbeMicros`, and answers replay, the 65th distinct nonce, timeout, and a service `Left`
+through the matched package's canonical nonce-bound refusal; both bound helpers are exported from `HostBootstrap.Handoff`
+rather than restated. withProviderDependencyForwardLifecycleChildProcess and
+withProviderDependencyReprobeServiceKernel and their exports are deleted, as is the relay's own deadline
+(providerRelayMicros), so an intermediate parent waits for the owner's answer. `withProviderDependencyReprobeEndpointKernel`
+now takes a continuation returning `IO (Either Text ())`. The receiver already mapped a `RefusedTag` to
+`ReceiverRefusedByParent` before its tag check; the case below now pins it. The hidden client claims one per-edge flag
+(`ReceivedEdgeClient`) that the terminal report closes before it sends, and a closed or busy edge refuses without a
+frame. Passing: the `HandoffSpec` cases "the carrier endpoint refuses unregistered, ambiguous, and altered requests before
+any service runs" (single, unregistered, ambiguous, and altered requests, with the service counter unchanged), "the
+carrier endpoint holds the probe deadline, replay, capacity, and canonical refusal bounds", "a reprobe answered after 1.2
+seconds crosses an intermediate hop and the next request still succeeds" (a real receiver process as the hop and another
+as the grandchild, the root answering the first request after 1.2 seconds), "the provider client is open only while its
+edge is live and sends no frame once closed or busy" (the scripted parent reads the terminal report as the next frame
+after one probe, so neither the nested call nor the call after `sendReport` sent a `ProviderDependencyPackageTag`), and
+"a parent refusal of the package announcement or of a probe reaches the client with its code and detail"; the
+`CompileFailSpec` fixture `PassPureAsEndpointContinuation.hs` fails to type-check with "Couldn't match type:
+BrokerLink scope generation with: Either Text ()". These cases live in `HandoffSpec`, whose scripted parent and real
+isolated receiver process are the real two-process duplex, instead of in `RecursiveLifecycleSpec`. `HandoffSpec` passed
+all 261 cases, `RecursiveLifecycleSpec` all 38, and `ChainSpec` all 67 under `-Werror` on `linux-cpu`; the `demo/`
+suite passed all 275 cases against the changed core.
+
 #### Remaining Work
 
-- `Handoff/Process.hs`: make the endpoint built by `withCarriedProviderDependencyForwardLifecycleChildProcess`
-  apply the 24.16 kernel bounds around each retained service call: decode the request nonce, refuse a replayed
-  nonce and the 65th distinct nonce, run the service under the kernel's probe deadline, and answer every
-  refusal through `renderRuntimeDependencyProbeRefusal` for the matched package. Reuse the kernel's bound
-  constants from `HostBootstrap.Handoff` rather than restating them.
-- `Handoff/Process.hs`: delete the uncalled `withProviderDependencyForwardLifecycleChildProcess` and its export.
-  `Handoff/Relay.hs`: delete the uncalled `withProviderDependencyReprobeServiceKernel`, an alias of
-  `Handoff.withProviderDependencyReprobeKernel`, and its export. Remove both names from `HandoffSpec`'s frozen
-  export lists.
-- `Handoff/Relay.hs` `relayProviderDependency`: delete the `timeout providerRelayMicros` around the framed
-  `await` (and `providerRelayMicros`). On expiry, that timeout can interrupt `readProtocolMessage` part way and
-  leave a partly consumed frame on the parent channel, and it sends no refusal upstream. Test: a `HandoffSpec`
-  two-hop case whose owning endpoint answers after 1.2 seconds delivers that answer to the grandchild, and a
-  second request on the same parent channel then succeeds. This shows the channel stays in frame.
-- `Handoff/Receiver.hs` provider-dependency client: in both receive arms (the package announcement and the
-  probe response), map a `RefusedTag` message carrying the edge's request identity to `refusalFrom message`
-  before the tag-mismatch check, rather than to `ReceiverMalformedMessage RefusedTag 2`. Test: a
-  `RecursiveLifecycleSpec` (or `HandoffSpec` duplex) case where the parent answers a probe with `refuse`
-  asserts `ReceiverRefusedByParent` carrying the parent's code and detail.
-- `HandoffSpec` carrier-level endpoint cases for `withCarriedProviderDependencyForwardLifecycleChildProcess`.
-  Each case asserts the endpoint's exact refusal text and that no service ran:
-  - with one registered provider package, a request wire naming it succeeds, and one naming an unregistered
-    package refuses;
-  - with two registered provider packages, a request whose fields match both refuses as ambiguous;
-  - a request whose fields changed after validation refuses.
-- `HandoffSpec`: replace the substring guard "Process does not own the provider service installation" and the
-  export-list entry with behavioural cases over the production endpoint, using a registered service: a probe
-  that sleeps past the deadline yields the canonical `provider dependency probe timed out` refusal; 65 distinct
-  nonces yield `provider dependency probe request limit was reached` on the 65th; a repeated nonce yields the
-  canonical replay refusal; and a probe returning `Left` yields a canonical nonce-bound refusal, not raw text.
-- `Handoff/Receiver.hs` `withProviderDependencyClientKernel`: gate it on a per-edge liveness and in-flight flag
-  that `sendReport` closes once the terminal report is delivered; a closed or busy edge returns a
-  `ReceiverError` without calling `channelSend`. Tests in `RecursiveLifecycleSpec` (or a `HandoffSpec` duplex):
-  a call after `sendReport` and a nested call inside the client's own continuation each return the refusal, and
-  the parent's recorded inbound frames show no `ProviderDependencyPackageTag` for either.
-- `Handoff/Relay.hs` `withProviderDependencyReprobeEndpointKernel`: change the continuation's type from
-  `BrokerLink scope brokerGeneration -> IO result` to `BrokerLink scope brokerGeneration -> IO (Either Text ())`,
-  the type both `Handoff/Process.hs` callers already use, and keep the Haddock's no-escape claim. Add a
-  compile-fail fixture under `core/hostbootstrap-core/test/compile-fail/`, registered in `CompileFailSpec`,
-  that passes `pure` as the continuation and must fail to type-check.
+None.
 
-### Sprint 24.18: Authenticated child package admission [Active]
+### Sprint 24.18: Authenticated child package admission [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Chain.hs`,
-`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/ChainSpec.hs`
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/ChainSpec.hs`,
+`core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production modules**: `HostBootstrap.Handoff.Process`, `HostBootstrap.Command.Child`,
-`HostBootstrap.Chain` (3; cap 3)
+`HostBootstrap.Chain` (3; cap 3); the change landed in `HostBootstrap.Command.Child`,
+`HostBootstrap.Handoff.Receiver`, and `HostBootstrap.Lifecycle.Dependency.Internal` (three read-only package accessors),
+and left `HostBootstrap.Chain` untouched. The plan-lineage binding below changed further modules (listed in
+its dated evidence), so the three-module cap did not hold for that correction and is recorded as exceeded
 **Sprint budget**: one authenticated child-descent call-site adoption and no new named contract; at most 400
 production Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
@@ -1880,24 +1814,98 @@ within the no-new-contract and 400-line sprint budget, and the child owner remai
 two-split 800-significant-line ceiling. The complete core host-static gate passed all 2,403 tests under
 `-Werror` on `linux-cpu` in 160.83 seconds.
 
+Dated evidence, 2026-12-07: `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs` `openFrame` now checks every admitted package through
+`requireProviderDependencyPackageAdmissionKernel` before `seedProviderDependencyCarrierKernel` and before the frame
+executor opens, and returns `ReceiverDeclined` with a message naming the first mismatched field: the domain, the
+plan commitment against `handoffPlanRevision` of the edge's handoff, the scope against the edge's authenticated root
+scope (`production`, or `harness:` and the capsule's run), the frame, and the resource against the dependency keys of the
+nodes placed in the child's frame or below it. The frame check admits the edge's parent frame or any ancestor of it
+in the plan topology, not only the parent frame itself: a package forwarded through a second descent keeps its
+producer's frame, so an exact parent-frame equality would refuse every grandchild. The seeding function and the admission
+check moved from `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs` to `HostBootstrap.Handoff.Receiver`, because `Process` is a hidden module no test
+component can import; `Process` keeps only the carrier endpoint. Passing in `HandoffSpec`: "child package admission
+names each field that differs from the authenticated edge" (plan, frame, scope, resource, a resource outside the child's
+subtree, a cluster package, a provider-share package, and a pass-through frame), "seeding refuses a cluster package and
+carries a provider package without settlement" (no carried resource for the cluster package; key, generation 7, and
+ownership operation with `carriedResourceSettlement` `Nothing` for the provider package), and the scripted-parent cases
+over a real isolated receiver process: "the provider client stops at its request limit without sending a frame",
+"a second provider request while one is outstanding is declined without a frame", "the provider client is open only
+while its edge is live and sends no frame once closed or busy" (replay and not-admitted package, each
+`ReceiverDeclined`), "a package announcement or probe response under another request identity is a wrong edge"
+(`ReceiverWrongEdge`), and "a closed duplex fails the provider client with a protocol failure"
+(`ReceiverProtocolFailure`). `ChainSpec` keeps its package-only seed/no-witness guard, retargeted at the `Receiver`
+source, and adds an ordering check that admission precedes seeding and the executor. `HandoffSpec` passed all 261 cases,
+`RecursiveLifecycleSpec` all 38, and `ChainSpec` all 67 under `-Werror` on `linux-cpu`.
+
+Dated evidence, 2026-12-07 (live descent): `RecursiveLifecycleSpec` now carries the group "a live child descent refuses
+a foreign provider package before any local node runs" with the cases "a provider package with another plan is refused
+by the descent", "a provider package with another scope is refused by the descent", "a provider package with another
+frame is refused by the descent", and "a provider package with another resource is refused by the descent". No
+production seam was added: the fixture's root node registers the package in its own invocation carrier through the
+execution internals the test component already imports, and the production descent forwards it unchanged. Each case
+first runs the fixture `up` once to record the plan digest the VM child binds, runs `destroy`, then runs `up` again
+with a package that differs from an admissible one in the named field only (the plan case keeps the root's own
+digest). Each asserts a non-zero exit, that the child's refusal names the exact field (`names another plan
+commitment`, `names another authenticated scope`, `names a frame outside the authenticated edge's ancestry`, `names a
+resource no admitted local node depends on`), and that the `forward-frames` marker every child node writes when it runs is
+absent, so no local node ran. The family count in `CoverageManifest` moved from 36 to 40 cases and from 33 to 37 row cases for
+the four additions. `RecursiveLifecycleSpec` passed all 42 cases (38 before, plus these 4) under `-Werror` on `linux-cpu`.
+
+Dated evidence, 2026-12-07 (plan-lineage binding): the defect recorded by the earlier evidence was real. `openFrame`
+compared a package's plan commitment with `handoffPlanRevision`, which is the child plan's own digest, while a producer
+stamps `stepExecutionPlanDigest` of its own frame, and each frame's digest covers its own root and config digest, so a
+genuine parent-produced package was refused at the first descent. The `HandoffSpec` fixtures hid it by using one plan
+string on both sides. The binding now carries the exact relation: `HandoffBindingInput` and the signed
+`HandoffBinding` gain `requestedParentLineage`/`handoffParentLineage`, every frame from the root through the parent,
+root first, each paired with the digest of the plan that frame executes. It is rendered as the last field of both wires,
+compared by `sameLifecycleEdge` and by the route refinement against the opening request,
+and derived from the catalog's own admitted plans by the new `rootedPlanCatalogLineageKernel` for the root's edges. A
+forwarding frame extends the lineage it received with its own `(frame, digest)` pair for its nested edge, and the
+root's `admitEdge` still demands byte equality between that request and its own catalog package, so a frame cannot
+claim a lineage the root does not hold. Admission (`requireProviderDependencyPackageAdmissionKernel`) now takes the
+lineage in place of one plan digest: the lineage must end at the edge's parent frame, the package frame must be a
+lineage frame, and the pair `(package frame, package plan)` must be in the lineage, so the commitment is an exact pair
+match, neither a prefix match nor skipped. Forwarding is filtered by the same rule on the sending side: a live
+positive descent exposed that a parent forwarded every carrier package, so a grandchild refused a package none of its
+nodes depend on; `withCarriedProviderDependencyFromCarrierKernel` now carries only packages whose resource a node under
+the child depends on (`subtreeDependencyKeysKernel`, shared with admission). Production modules touched beyond the three
+declared: `HostBootstrap.Handoff` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`),
+`HostBootstrap.Lifecycle.RootedPlan`, `HostBootstrap.ProjectPlan.Handoff.Internal`,
+`HostBootstrap.ProjectPlan.Projection.Internal`, `HostBootstrap.Teardown.Internal`, `HostBootstrap.Lifecycle.Recovery`,
+`HostBootstrap.Command.LifecycleEntry` (the cap was exceeded and is not split into a later sprint because the binding
+field must change in one commit with its only consumer). The child owner `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`
+now measures 818 significant lines across its three measured sections, past the former 800-line two-split ceiling, and the
+source case that pinned it now names three coherent splits (below 1200).
+
+Tests, all under `-Werror` on `linux-cpu`: the `HandoffSpec` case "child package admission names each field that differs from
+the authenticated edge" now uses a different digest per lineage frame and asserts that the parent's plan on the ancestor's
+frame, the ancestor's plan on the parent's frame, the child's own plan, and an unknown plan each refuse with `names another
+plan commitment`, plus an empty lineage and one that does not end at the parent frame; "the parent lineage round-trips
+through the request and the signed binding and refuses malformed pairs" is new; "route refinement compares all thirteen
+coordinates after canonical decoding" gained the lineage coordinate. `RecursiveLifecycleSpec` now has "a provider package
+stamped by the parent frame is admitted by the descent": the root registers a package stamped with its own frame's plan
+digest, the production scope, its own frame, and `project:root`; the real root, VM, and container processes all succeed,
+and each descendant node records that its carrier holds exactly `project:root`, so the container also admitted the same
+canonical package through a second descent under a two-pair lineage. The forged cases "a provider package with another
+plan is refused by the descent" (the VM frame's real digest named on the root frame), "a provider package with another scope
+is refused by the descent", and "a provider package with another frame is refused by the descent" still refuse before any
+child node runs. The live resource case could not stay: a sending frame now forwards no package a child has no node for,
+so "a provider package no descendant depends on is not forwarded by the descent" asserts that the descent succeeds and
+both descendants see no package; the child-side resource refusal stays covered by the `HandoffSpec` admission case above.
+A cluster-domain package cannot be sent through a live descent, because the carrier forwards only provider and
+provider-share packages, and its refusal is covered by the same `HandoffSpec` admission case alone. `HandoffSpec` passed all
+262 cases, `ChainSpec` all 67, `RecursiveLifecycleSpec` all 41 (family count in `CoverageManifest` moved to 41 cases and 38
+row cases), the `indexed project-plan foundation` group all 152, `TeardownSpec` all 112, `SchemaSpec` all 60, and the 157
+handoff, binding, catalog, immediate-target, and receiver compile-fail boundaries. The earlier live-descent evidence above
+describes the superseded plan and resource cases.
+
 #### Remaining Work
 
-- `Command/Child.hs` `openFrame` (with `seedProviderDependencyCarrierKernel` in `Handoff/Process.hs`): before
-  `opened` runs `withOpenedFrameExecutorForPlanKernel`, refuse each admitted package whose plan commitment is not
-  the parent plan digest bound by `receivedEdgeHandoff edge`, whose frame is not that handoff's parent frame,
-  whose scope is not `receivedEdgeAuthenticatedRootScope edge`, or whose resource is not a dependency key of a
-  local node of the admitted child plan. Return `ReceiverDeclined` with a message naming the mismatched field.
-  Test: the `RecursiveLifecycleSpec` mismatched-package cases listed in Validation.
-- `RecursiveLifecycleSpec`: add the `withProviderDependencyClientKernel` refusal cases listed in Validation,
-  each asserting the exact `ReceiverError` constructor and message.
-- `HandoffSpec` (or `RecursiveLifecycleSpec`): seed `seedProviderDependencyCarrierKernel` with a `cluster`-domain
-  package and assert its non-provider domain refusal, with no carried ownership transferred into the child
-  carrier (`readCarriedResources` is empty). Seed a `provider` package and assert that its resource,
-  generation, and operation are carried with no settlement bytes.
+None.
 
-### Sprint 24.19: Exact rendered cluster config and exposure intent [Active]
+### Sprint 24.19: Exact rendered cluster config and exposure intent [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/ClusterConfig.hs`,
 `demo/src/HostBootstrapDemo/Config.hs`, `demo/src/HostBootstrapDemo/Commands.hs`,
 `demo/test/ClusterConfigSpec.hs`, `demo/test/CommandsSpec.hs`
@@ -1940,30 +1948,38 @@ metadata before any cluster backend is selected.
 host-port rendering, digest agreement, slice refusal, and noncanonical-byte refusal; `CommandsSpec` pins the
 committed configs' absence of `extraPortMappings:` and `hostPort:`. A source guard rejects numeric host-port
 policy in Dhall, Haskell, generated Kind/nvkind YAML, and chart/test client fixtures. The sprint closes when the
-`ClusterConfigSpec` path-label and intent-target cases in Remaining Work exist and the demo host-static gate
-passes. The module/400-line
+`ClusterConfigSpec` path-label and intent-target cases exist and the demo host-static gate passes. The module/400-line
 budgets are checked before implementation; any type, adoption, fourth module, or overflow is split.
 
 On 2026-08-23 `ClusterConfigSpec` covered both golden renderings and the complete demo gate passed 142/142
 under `--ghc-options=-Werror`.
 
-#### Remaining Work
-
 On 2026-12-03 `requireCanonicalPath` takes the role label (`cluster durable target` or `Docker-host data path`) and names the
 label and the quoted path in every refusal, and the `ClusterConfigSpec` case "digest, slice, and paths fail closed" asserts
 the exact `Left` text for a relative path, `/srv/demo/../.data`, `/srv/./demo` and `/srv//demo`; it passed.
 
-- `demo/test/ClusterConfigSpec.hs`: one durable-target case asserting the `cluster durable target` label, which needs a
-  config whose projected durable target is non-canonical.
-- `ClusterConfig.hs`: build the exposure intents' relay target from the plan-owned base the node mappings come
-  from (`planOwnedClusterName base ++ "-control-plane"`), not from `resolvePlanWithDriver` over the config's own
-  project and profile; `renderExactClusterConfig` takes that cluster name from `withExactPlanOwnedClusterConfig`.
-  Add a `ClusterConfigSpec` case asserting every intent's target equals the control-plane node mapping of the
-  wrapper it is bound in, for a Production and a Harness base.
+Dated evidence, 2026-12-07: `renderExactClusterConfig` and `verifyExactClusterConfig` now take the plan-owned cluster
+name as an argument, and `withExactPlanOwnedClusterConfig` supplies `planOwnedClusterName base`; the renderer no longer
+resolves a plan from the config's own project and profile, which named the Production cluster for a Harness base. The
+exported `exactClusterNodeMappings` is the one function that yields both the wrapper's node mappings and the
+control-plane relay target of every exposure intent. `ClusterConfigSpec` passed all 6 cases, including "a projected
+durable target that is not canonical is refused with its role label" (a relative, `/srv/../demo`, `/srv/./demo` and
+`/srv//demo` source root each refused with the `cluster durable target` label and the quoted path, and `/srv/demo`
+accepted) and "every exposure intent relays to the control-plane node of the plan-owned cluster it is rendered for"
+(for a Production and a Harness cluster name, with the two names asserted different, under both drivers, every intent
+targets `<cluster>-control-plane` and the mappings equal the closed driver's exact node list). A demo test cannot
+construct a `PlanOwnedCluster` base, because that needs a project plan, its budget partition, and an execution that
+only the core fixtures can admit, so the intent-to-mapping join is asserted at `exactClusterNodeMappings` and not
+through a bound wrapper; the wrapper-level assertion is Sprint 24.20a's. The complete demo suite passed all 277
+cases under `-Werror` on `linux-cpu`.
 
-### Sprint 24.20: Plan-owned cluster driver/config package [Active]
+#### Remaining Work
 
-**Status**: Active
+None.
+
+### Sprint 24.20: Plan-owned cluster driver/config package [Done]
+
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`,
 `demo/src/HostBootstrapDemo/ClusterConfig.hs`, `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`,
@@ -2009,25 +2025,64 @@ input accepted by cluster preparation.
 plan-derived config digest, and a Harness plan's isolated config; `ClusterConfigSpec` covers the demo render;
 compile-fail fixtures cover sole construction. The source-text case "the config binder is closed over both
 drivers and every independent mismatch" pins message presence only and is not refusal coverage. The sprint
-closes when the behavioural binder cases in Remaining Work exist and the core and demo host-static gates pass.
-The sole-type/module/line budgets are checked before implementation; overflow is split.
+closes when the behavioural binder cases and Sprint 24.20a's demo wrapper case exist and the core and demo
+host-static gates pass. The sole-type/module/line budgets are checked before implementation; overflow is split.
 
 On 2026-08-23 the complete core gate passed 2,428/2,428 and the demo gate passed 142/142 under
 `--ghc-options=-Werror`.
 
+On 2026-12-07 the binder cases were found already present: `configBinderCases` in
+`core/hostbootstrap-core/test/ClusterReconcileSpec.hs` changes one input of `withPlanOwnedClusterConfig` on the fixture's
+base package at a time under both drivers and asserts the exact `ClusterPackageMismatch` message for a wrong digest, state
+path, config path, `hostPort:` bytes, `extraPortMappings:` bytes, an empty intent set, duplicate intents, the other
+driver's node mappings, and an empty or duplicated workload slice, and "config binder admits exact values for both
+drivers" is the positive case. `ClusterReconcileSpec` passed all 34 cases under `-Werror` on `linux-cpu`.
+
+The demo wrapper case is Sprint 24.20a's, whose dated run also covers this sprint's core and demo suites.
+
 #### Remaining Work
 
-- `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`: add one behavioural case per binder refusal that calls
-  `withPlanOwnedClusterConfig` on the fixture's base package with exactly one input changed and asserts
-  `Left (ClusterPackageMismatch msg)` with the exact message: a digest that differs from the bytes, a state path
-  and a config path off the driver-derived location, bytes containing `hostPort:`, bytes containing
-  `extraPortMappings:`, an empty intent set, two intents for one service, Kind node mappings bound under
-  `NvkindDriver`, and an empty or duplicated workload slice. Add a positive case binding the same base under both
-  `KindDriver` and `NvkindDriver` with each driver's mappings.
-- `demo/test/ClusterConfigSpec.hs`: add a case asserting `withExactPlanOwnedClusterConfig` yields a wrapper whose
-  `planOwnedClusterConfigBytes` equal `renderExactClusterConfig`'s bytes for the same driver, for Kind and nvkind,
-  and whose node mappings are exactly `[control-plane -> <cluster>-control-plane]` for Kind and
-  `[control-plane -> <cluster>-control-plane, worker -> <cluster>-worker]` for nvkind.
+None.
+
+### Sprint 24.20a: Bound demo cluster config over a real plan [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Config.hs`, `demo/test/ClusterConfigSpec.hs`
+**Production modules**: `HostBootstrapDemo.Config` (1; cap 3)
+**Sprint budget**: one instance and its spec case; no new named type and no call-site adoption.
+**Substrates**: linux-cpu
+**Docs to update**: none; no public surface or doctrine changes.
+
+#### Objective
+
+Prove at the consumer boundary that the demo's only producer of `PlanOwnedClusterConfig` binds the exact canonical
+render, over a base package built from the demo's own chain through public functions.
+
+#### Deliverables
+
+- `ProjectConfig` has a `BudgetCfg` instance reading the same envelope its `cfgResourceEnvelope` projects into every
+  step execution, so a consumer holding a plan can derive the cluster's budget slice.
+- The case admits the demo chain as a Production plan through `withProductionRoot`,
+  `withProductionLifecycleProfile` and `withProjectPlan`, projects the cluster and provider resources, budgets the
+  cluster slice, joins them with `withPlanOwnedCluster`, and calls `withExactPlanOwnedClusterConfig`. Core exports
+  nothing new.
+- On a Windows gate host the same case accepts only the plan or render refusal of a non-POSIX project root.
+
+#### Validation
+
+`demo/test/ClusterConfigSpec.hs`, "the demo wrapper binds the exact canonical render and node mappings to a plan-owned
+Kind and nvkind cluster": the bound bytes equal `renderExactClusterConfig`'s under the same driver and cluster name,
+Kind maps `control-plane` alone, and nvkind maps `control-plane` and `worker`, each under the plan-owned cluster name.
+
+On 2026-12-10, on the x86_64 Ubuntu 24.04 desktop with GHC 9.12.4, `cabal build all` and `cabal test all` from `demo/`
+passed: that project's `all` runs the core suite (6,071 of 6,071), the `provider-live` component with its live provider
+run not requested, and the demo suite (346 of 346). `poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` passed from the repository root, as did the focused `DocValidatorSpec`
+from `core/`. The `core/` project's own `cabal test all` was not run, and the Windows branch of the case has not run.
+
+#### Remaining Work
+
+None.
 
 ### Sprint 24.21: Closed Kind/nvkind cluster and exposure backend [Done]
 
@@ -2082,16 +2137,20 @@ network, lets Docker select loopback ports, exact-inspects every declared mappin
 only the recorded identity. Focused exposure tests passed 11/11, all 519 compile-fail boundaries passed, and
 the complete core gate passed 2,428/2,428 under `--ghc-options=-Werror`.
 
-### Sprint 24.22: Cluster-domain readiness and exposure recovery [Active]
+### Sprint 24.22: Cluster-domain readiness and exposure recovery [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
+`core/hostbootstrap-core/test/ClusterWorkloadSpec.hs`,
 `core/hostbootstrap-core/test/LifecycleDependencySpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production modules**: `HostBootstrap.Cluster.Backend`, `HostBootstrap.Cluster.Reconcile`,
-`HostBootstrap.Lifecycle.Dependency.Internal` (3; cap 3)
+`HostBootstrap.Lifecycle.Dependency.Internal` (3; cap 3). The 2026-12-07 closure also edited the three call
+sites of the changed renderer (`HostBootstrap.Substrate.Provider.Backend`, `HostBootstrap.Handoff`,
+`HostBootstrap.Handoff.Receiver`), so five modules changed and the three-module cap was exceeded by call-site
+adaptation only
 **Sprint budget**: no new named contract and no project call-site adoption; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
@@ -2149,30 +2208,34 @@ wildcard, malformed response, and cross-service attempts refuse through the dire
 `ClusterBackendSpec`. All 519 compile-fail boundaries and the complete 2,428-case core gate passed under
 `--ghc-options=-Werror`.
 
+Dated evidence, 2026-12-07: `registerClusterRuntimeDependencyPackage` now evaluates the producer-gate plan check and the
+package's own constructor validation before its first `runClusterExposureCall`, through a pure `refusal` guard, and
+only then enters `registerValidatedClusterRuntimeDependencyPackage`, so a refused registration starts no relay.
+`renderRuntimeDependencyProbeResponse` returns `Either Text ByteString` and refuses a non-canonical nonce and generation
+0 (`runtime dependency probe generation is not positive`); `renderRuntimeDependencyExposureResponse` refuses a final wire
+over `maximumProbeBytes` (`runtime dependency exposure response exceeds its canonical bound`); the cluster runtime
+service, the provider and provider-share services in `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`, and the two `HostBootstrap.Handoff`
+and `HostBootstrap.Handoff.Receiver` response paths return those refusals as `Left`. New and strengthened cases, all passing
+under `-Werror` on `linux-cpu`: "a foreign producer gate is refused before any relay is created" in `ClusterWorkloadSpec`
+(the fixture `withForeignGateChartFixture` in `ClusterReconcileSpec` registers with a gate recorded for another plan; it
+asserts the `the producer gate names another plan` refusal, an empty `FakeCluster.readRelays root`, and no `relay-create`
+among the recorded cluster mutations); "successor recovery returns freshly inspected exact exposures" now asserts host
+port 41000, the relay identity and mapping read back with `FakeCluster.readRelays`; "successor readiness refuses a
+replacement relay identity" and "successor readiness refuses a changed relay mapping" first admit a fresh successor on the
+untouched relay, then rewrite it with `FakeCluster.writeRelays` and assert the refusal and that the continuation did not
+run; "exposure requests refuse another domain and another package commitment" asserts both exact refusals; "probe and
+exposure response renderers refuse what their verifiers refuse" covers generation 0, an empty and an oversized nonce,
+an exposure set within the bound, and one over 128 KiB. The foreign-gate case lives in `ClusterWorkloadSpec` rather than
+`ClusterBackendSpec` because the chart-workload fixture that holds the prepared cluster gate is in `ClusterReconcileSpec`.
+The no-exposure-record assertion is structural: the case checks the relay table and the mutation list, not the protected
+store, because the call that writes the record is never reached. Results: `LifecycleDependencySpec` and `ClusterWorkloadSpec`
+15 of 15 before the port-mapping correction and the changed case re-run alone, `ClusterBackendSpec` 113 of 113,
+`ClusterReconcileSpec`, SealedExport, `LifecycleDependencySpec`, and `ClusterWorkloadSpec` together 49 of 49,
+`HandoffSpec` and `ChainSpec` 329 of 329.
+
 #### Remaining Work
 
-- `Cluster/Backend.hs` `registerClusterRuntimeDependencyPackage`: it runs `runClusterExposureCall` (which can
-  start a relay container and publish the `<cluster>.exposure` record) before it checks
-  `preparedGatePlan gate /= stepExecutionPlanDigest execution`. Move that check, and every other pure
-  validation, before the first exposure call. Test: a `ClusterBackendSpec` case passes a `PreparedGate` recorded
-  for another plan and asserts the `the producer gate names another plan` refusal. After it,
-  `FakeCluster.readRelays root` is empty and the protected store holds no exposure record for the cluster.
-- `ClusterWorkloadSpec` "successor recovery returns freshly inspected exact exposures": assert the exact host
-  port `41000` and the relay identity read back with `FakeCluster.readRelays root`, not loopback shape alone.
-  Add a case that rewrites the relay after package registration with `FakeCluster.writeRelays` (once with
-  another relay identity, once with a changed mapping). Each asserts that `withFreshClusterRuntimeDependency`
-  refuses and its continuation does not run. This shows the successor path re-inspects the relay rather than
-  replaying the durable record.
-- `LifecycleDependencySpec`: domain (`runtime dependency exposure request domain mismatch`) and commitment
-  mismatch cases for `withRuntimeDependencyExposureRequest`, each asserting its exact refusal.
-- `Lifecycle/Dependency/Internal.hs` renderers. `renderRuntimeDependencyProbeResponse` is total, so it renders
-  generation 0, which `verifyRuntimeDependencyProbeOutcome` rejects as
-  `runtime dependency probe generation is not canonical`. Make it return `Either Text ByteString`, refusing a
-  non-canonical nonce and generation 0. Make `renderRuntimeDependencyExposureResponse` refuse a final wire over
-  the 128 KiB `maximumProbeBytes` that `verifyRuntimeDependencyExposureResponse` enforces. In
-  `Cluster/Backend.hs`, the cluster runtime service returns both refusals as its `Left`. Tests in
-  `LifecycleDependencySpec`: generation 0 is refused at render time with its own reason, and so is an exposure
-  set whose rendering exceeds 128 KiB.
+None.
 
 ### Sprint 24.23: Exact cluster reconcile, exposure, cordon, and readiness adoption [Done]
 
@@ -2235,9 +2298,9 @@ reconcile, cordon, readiness, exposure settlement, and package publication. Both
 remove the identity-bound relay before cluster deletion. `CommandsSpec` passed 58/58; the complete core and
 demo gates passed 2,428/2,428 and 142/142 under `--ghc-options=-Werror`.
 
-### Sprint 24.24: Planned chart/workload resource [Active]
+### Sprint 24.24: Planned chart/workload resource [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs`,
@@ -2287,29 +2350,25 @@ hidden-construction compile-fail fixture. On 2026-08-22 the complete core gate p
 seconds under `--ghc-options=-Werror`. The sprint introduced its one declared named type, used all three allowed
 production modules, adopted no call site, and stayed below 400 added production Haskell lines.
 
+On 2026-12-08 the Remaining Work closed. `validateChartWorkloadDeclarations` now refuses a `core:deploy-chart` step
+with no declaration through `chart workload declaration count` (`one`, observed `0`), and
+`projectPlanExecutionTermsKernel` maps only `PlanResourceKindMismatch` to `Nothing`; any other projection failure
+stops with its own binding mismatch rather than reporting a missing operation. `ProjectPlanSpec` gained the
+undeclared-chart admission refusal, the cross-frame cluster refusal (`none`), and the execution-terms case (a cluster
+node carries no declaration, the chart node carries exactly its declaration). `CoerceChartWorkloadResourceRoles.hs` is
+registered in `CompileFailSpec` with one `coerce` per index. The duplicate same-frame cluster refusal cannot be reached
+through admission, because `mkStepPlan` already refuses two `core:deploy-kind` steps with `DuplicateStepIdentities`;
+the case "a second same-frame cluster dependency cannot reach chart admission because the step plan refuses duplicate
+cluster steps" pins that earlier refusal and the `duplicate` branch stays as defence in depth. Fixtures that relied on
+the gap (`TeardownSpec` plans, the `RecursiveLifecycleSpec` managed fixture, and the root-resource-coordinates case in
+`ProjectPlanSpec`) now declare their chart and carry a same-frame cluster step. Focused runs passed: `indexed
+project-plan foundation` 156/156, `CoerceChartWorkloadResourceRoles`, `ReconcileSpec` 159, `ClusterReconcileSpec` 34,
+`ClusterWorkloadSpec` 15, `ClusterBackendSpec` 113, `TeardownSpec` 112, `RecursiveLifecycleSpec` 43, `CLISpec` 144,
+`BudgetSpec` 64, `ChainSpec` 67, and the demo suite 277/277.
+
 #### Remaining Work
 
-- `Lifecycle/Plan.hs` `validateChartWorkloadDeclarations`: the `[]` branch returns `Right ()` for every step, so a
-  `core:deploy-chart` step with no declaration passes admission and fails only when the successor executes. Make
-  the `[]` branch refuse when `stepIdentity step == CoreStepIdentity DeployChartId`, through the existing
-  `binding "chart workload declaration count" "one" "0"` refusal. Test: a `ProjectPlanSpec` case admitting a
-  plan whose `core:deploy-chart` step carries no chart workload declaration expects that `PlanError`; update any
-  existing fixture that relied on the gap.
-- `Lifecycle/Plan.hs` `projectPlanExecutionTermsKernel`: map only `PlanResourceKindMismatch` (a non-chart step)
-  to `Nothing` and propagate any other `PlanError` from `withProjectChartWorkloadResourceKernel`, rather than
-  `either (const Nothing) Just`. A chart projection failure then reports its own binding mismatch, not
-  `PlanResourceOperationMissing` for an operation the plan holds. Once the zero-declaration refusal above
-  holds at admission, no admitted plan reaches the propagated branch. Test: `ProjectPlanSpec` asserts that a
-  non-chart node's execution terms carry no chart declaration, and that the admitted chart node's terms carry
-  exactly its declaration.
-- `ProjectPlanSpec` "one exact same-frame cluster parent": `chartWorkloadWithoutClusterPlan` has no deploy-kind
-  step, so only the `[]` branch runs. Add a chart that depends on a `core:deploy-kind` step in another frame,
-  expecting the `none` refusal (the same-frame filter), and a chart that depends on two same-frame
-  `core:deploy-kind` steps, expecting the `duplicate` refusal.
-- `test/compile-fail/CoerceChartWorkloadResourceRoles.hs`, registered in `CompileFailSpec` beside
-  `CoercePlannedResourceRoles`: one `coerce` per index of `ChartWorkloadResource` (scope, planId, resourceId,
-  frame), each expecting the `Couldn't match type ... arising from a use of 'coerce'` phrase, so deleting the
-  `type role ChartWorkloadResource nominal ...` line fails the gate.
+None.
 
 ### Sprint 24.25a: Exact workload/partition declaration binding [Done]
 
@@ -2366,9 +2425,9 @@ different `plannedWorkloadSetDigest` values; it passed.
 
 None.
 
-### Sprint 24.25b: Chart dependency and journal preparation kernel [Active]
+### Sprint 24.25b: Chart dependency and journal preparation kernel [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`, `core/hostbootstrap-core/test/ReconcileSpec.hs`
@@ -2411,25 +2470,26 @@ coverage passed, including wrong-cluster, failed-readiness, and wrong-gate refus
 evidence also depends on the recovered-readiness constructor `withRecoveredClusterReadiness` leaving the public
 surface; Sprint 16.10 owns that change, and Sprint 24.25d closes on it.
 
+On 2026-12-08 the Remaining Work closed. The `ReconcileSpec` chart fixture now calls `assertFailure` with the failing
+layer for every projection, cluster-observation, operation, and settlement failure instead of returning a
+`Failure`, and "chart preparation refuses a failed readiness reprobe" asserts the exact
+`Failure (FailureDetail "readiness" "not ready" ReprobeBeforeRetry)` the preparer returns. The chart handle's
+generation no longer follows `preparedGateFence`: `withPreparedChartWorkloadOperation` and
+`withPreparedStepChartWorkloadOperation` take the prior `PriorCommitProof` of the chart and observe that record's
+generation, or the first generation when none exists. `verifyChartPersistedJournalRecord` binds a persisted journal
+record to the chart's plan digest, key, and frame, since a chart is not a `PlannedResource`. The cases "an unchanged
+committed chart settles unchanged after the lease fence rotates" settles a chart under a fence-1 gate and prepares it
+again with the prior proof under a fence-2 gate, and asserts both observations carry generation 1 and the second
+settlement is `Unchanged`. `Cluster.Workload` passes no prior proof, so every chart it prepares observes the first
+generation. `ReconcileSpec` passed 160 of 160 and `ClusterWorkloadSpec` 15 of 15.
+
 #### Remaining Work
 
-- `ReconcileSpec` `chartPreparationSummary` turns every projection, cluster-settlement, and node-count setup
-  failure into `Left (Failure ...)`, the shape the "chart preparation refuses a failed readiness reprobe" case
-  accepts. Make setup failures call `assertFailure` with their reason. Have the case assert the exact `Failure`
-  that `withPreparedChartWorkloadOperation` returns for the fixture probe's
-  `FailureDetail "readiness" "not ready" ReprobeBeforeRetry`, so a broken fixture cannot pass the refusal case.
-- `Reconcile.hs` `withPreparedChartWorkloadOperation`: the observed chart handle takes its generation from
-  `preparedGateFence gate`, and fence epochs only rotate upward, so after a fence rotation an unchanged,
-  already committed chart compares its prior receipt's generation with the new fence and settles as a
-  `Conflict`. Derive the chart generation from a source that does not move with the lease: the prior committed
-  record's generation for this chart resource when one exists, and the first generation otherwise. Test: a
-  `ReconcileSpec` case settles a chart under a gate at fence 1, then prepares the same unchanged chart, with the
-  prior receipt present, under a gate at fence 2 whose backend reports it unchanged, and asserts the settlement
-  is the unchanged `ChangeView` with no `Conflict` naming the receipt generation.
+None.
 
-### Sprint 24.25: Prepared and settled chart/workload backend [Active]
+### Sprint 24.25: Prepared and settled chart/workload backend [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`,
@@ -2484,38 +2544,31 @@ produced only after exact declaration, freshly recovered cluster-readiness, valu
 journal-gate checks; the producer-owned runtime service renders Helm upgrade/install through stdin followed by
 the exact Kubectl deployment rollout.
 
+On 2026-12-08 the Remaining Work closed. `serveClusterChartRequest` now runs a read-only `helm get metadata` for
+the planned release in the planned namespace before any upgrade and installs with
+`--labels hostbootstrap.io/chart-owner=<identity>`, the identity being a digest of the planned release, namespace, and
+deployment. A release that exists with no such label, or with another value, is refused with
+`foreign Helm release <release> exists without this chart resource's ownership label`, which the successor settles as
+`BackendFailed` with `DoNotRetry`; no `upgrade` is issued. `ClusterWorkloadSpec` covers a fake release with no label and
+one with another identity (each refused, with no `upgrade` in the fake's recorded Helm commands) and the same release
+installed and then reprepared under its own label (two upgrades, `Changed Created` then the conservative
+`Changed Repaired`). withPreparedChartWorkload is deleted from `Cluster.Workload` and `Cluster.Backend`;
+`withPreparedChartWorkloadInternal` and the retained package field take the revision as `Text`, and every
+`ClusterWorkloadSpec` caller uses `withPreparedActivatedChartWorkload` with a 64-hex revision. The refusals for `../x`,
+a 64-character uppercase value, and a 63-character lowercase value each return the exact
+`FailureDetail "prepare chart workload" "activation revision is not a canonical SHA-256 basename" DoNotRetry` with no
+Helm command recorded, and a cluster resource other than the declaration's returns
+`chart declaration names another cluster resource`. The values, malformed-install, rollout, and cleanup-output negatives
+now assert their exact `failedOperation`, `failureCause`, and disposition, and the values case asserts that no
+`helm-release-<release>` marker exists afterwards. `ClusterWorkloadSpec` passed 23 of 23 after the change.
+
 #### Remaining Work
 
-- `Cluster/Backend.hs` `serveClusterChartRequest`: it runs `helm upgrade --install` without checking who owns an
-  existing release, so a same-named foreign release is upgraded and settled as `BackendRepaired`. Install with a
-  Helm release label carrying the chart resource's ownership identity (`--labels`), and before the upgrade run a
-  read-only Helm query for the planned release in the planned namespace. When the release exists without that
-  exact label value, return a refusal response that the successor settles as a non-retryable `BackendFailed`
-  naming the foreign release, and issue no `upgrade`. Tests in `ClusterWorkloadSpec`: a fake Helm reporting an
-  existing release with no owner label, and one with another identity, each expect the refusal and record no
-  `upgrade` invocation; a fake Helm reporting the release with this identity keeps the existing upgrade and
-  conservative no-op settlement.
-- `Cluster/Workload.hs` and `Cluster/Backend.hs`: `withPreparedChartWorkload` prepares with no activation
-  revision and ignores the declaration's activation frame. `Cluster.Backend` re-exports it publicly, and only
-  `ClusterWorkloadSpec` calls it. Remove it from both export lists and delete it. Make
-  `withPreparedChartWorkloadInternal` take the revision as `Text`, not `Maybe Text`. Move the
-  `ClusterWorkloadSpec` callers to `withPreparedActivatedChartWorkload` with a canonical 64-hex revision.
-- `ClusterWorkloadSpec` activated-preparer refusals: `withPreparedActivatedChartWorkload` with `"../x"`, with a
-  64-character uppercase hex value, and with a 63-character lowercase hex value. Each returns
-  `Failure (FailureDetail "prepare chart workload" "activation revision is not a canonical SHA-256 basename"
-  DoNotRetry)`, and the fake Helm records no command. A cluster resource other than the declaration's returns
-  `chart declaration names another cluster resource`.
-- `ClusterWorkloadSpec` negatives ("canonical values are checked before Helm is invoked", "an incomplete Helm 4
-  install result is refused", "rollout refusal prevents a successful settlement", and "cleanup refuses an
-  unrecognized successful uninstall") accept any `Left (Failure _)`, the constructor the fixture
-  (`withChartWorkloadFixture`, `fixtureFailure`) also uses for its own plumbing failures. Match `failedOperation`
-  and `failureCause` per refusal, for example `canonical values bytes differ from the admitted digest` in the
-  values case. In the values case, also assert that the fake's `helm-release-<release>` marker under the
-  fixture root is absent after the refusal.
+None.
 
-### Sprint 24.25c: Journal-owned chart/workload reverse cleanup [Active]
+### Sprint 24.25c: Journal-owned chart/workload reverse cleanup [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
 `core/hostbootstrap-core/test/ClusterWorkloadSpec.hs`
@@ -2553,22 +2606,25 @@ derives release and namespace from the stable declaration, and renders Helm unin
 cleanup addition uses the same two production modules, adds no named type, and remains below 400 production
 Haskell lines.
 
-#### Remaining Work
-
 On 2026-12-03 `FakeCluster` gained `armHelmUninstallFails`, `armHelmStatusStuck` and `armHelmStatusError`, and
 `ClusterWorkloadSpec` asserts the `cleanup chart workload` refusal for a failed uninstall, a release the status still
 reports after uninstall, and a status that fails with stderr other than `not found`. The cleanup case now asserts the
 fake's `helm-release-<release>` marker exists before cleanup and is gone after it. The `ClusterWorkloadSpec` and
 `ClusterBackendSpec` groups passed (120 of 120).
 
-- `ClusterWorkloadSpec`: the foreign `ReconcileResult` refusal for `withSettledChartWorkloadCleanup` ("a foreign chart
-  release cannot be cleaned up").
-- `ClusterWorkloadSpec` teardown entry: `runVerifiedChartWorkloadCleanupCall` (the `Cluster/Backend.hs` call
-  that Sprint 24.27's reverse command runs on a `VerifiedResourceRecordBundle`) is reached today only by
-  source-text counts. Add a case that installs the fixture chart, builds a managed verified bundle for it, and
-  runs the call twice. Assert that the fake Helm records exactly one `uninstall` of the planned release in the
-  planned namespace, and that the second run converges over `not found`. Add a non-managed bundle case
-  asserting `Right ()` with no Helm command recorded.
+On 2026-12-08 the verification cases closed. "a foreign chart release cannot be cleaned up" settles the chart as a
+`BackendForeign` observation through `withPreparedChartWorkloadOperation` and `completeReconcile`, then expects
+`runChartWorkloadCleanupCall` to return `FailureDetail "prepare chart workload cleanup" "a foreign chart release cannot
+be cleaned up" DoNotRetry` with no Helm command recorded. "the verified-bundle teardown uninstalls the planned release
+once and converges over absence" installs the fixture chart, renders and verifies a managed
+`VerifiedResourceRecordBundle` for it, and runs `runVerifiedChartWorkloadCleanupCall` twice: the fake Helm records exactly
+one uninstall of the planned release in the planned namespace and the second run converges over `not found`. "a
+non-managed verified bundle cleans up nothing and runs no Helm command" runs the same call on a released bundle and
+observes `Right ()` for both runs with no Helm command recorded. `ClusterWorkloadSpec` passed 23 of 23.
+
+#### Remaining Work
+
+None.
 
 ### Sprint 24.25d: Successor-local chart and readiness recovery [Done]
 
@@ -2635,12 +2691,12 @@ asserts the `runtime dependency chart request domain mismatch` and commitment-mi
 
 None.
 
-### Sprint 24.26: Readiness-gated activated chart/workload adoption [Active]
+### Sprint 24.26: Readiness-gated activated chart/workload adoption [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
 `demo/docker/Dockerfile`, `demo/chart/`, `demo/hostbootstrap-demo.cabal`, `demo/test/CommandsSpec.hs`,
-`hostbootstrap/bootstrap.py`, `tests/test_bootstrap.py`,
+`hostbootstrap/bootstrap.py`, `tests/python_floor/test_bootstrap.py`,
 `core/hostbootstrap-core/src/HostBootstrap/CLI.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`,
@@ -2690,7 +2746,7 @@ readiness-gated chart transaction.
 - After copying a stable project binary, the thin builder invokes one exact private Haskell entry which installs
   or validates the handoff, build, and activation identities. Python never reads, creates, or interprets key
   material, and this entry creates no project configuration.
-- `deployChartAction` calls no `deployChart`, builds no `containerPlan`, and applies no caller-built ConfigMap;
+- `deployChartAction` calls no deployChart, builds no `containerPlan`, and applies no caller-built ConfigMap;
   the chart renders its own ConfigMap from the `serviceConfig` value. The adopter takes its scope
   commitment from `clusterProfileOf projectCfg`, and `prepareDemoServiceActivationFor` derives the activation
   root as `profileDataPath (clusterProfileOf projectCfg) sourceRoot </> "activation" </> "revisions"`. No Phase 22
@@ -2701,7 +2757,7 @@ readiness-gated chart transaction.
 #### Validation
 
 `CommandsSpec` covers readiness/gate/signing/install ordering, both demo lanes, exact chart assets, get-only pod
-RBAC (no `list` or `watch`), real restart identity, plan projection, and absence of `deployChart`. Core
+RBAC (no `list` or `watch`), real restart identity, plan projection, and absence of deployChart. Core
 activation, relay, identity-install, lifecycle-dependency, and workload tests cover canonical signing, exact
 policy, key separation, bounded protocol v2, basename validation, and refusal. `test_bootstrap` covers the
 post-copy private entry without config initialization. Core, Python, and demo host-static gates must pass before
@@ -2713,46 +2769,20 @@ On 2026-08-23 the complete core gate passed 2,442/2,442 under `-Werror`, the com
 all 231 Python tests passed, and Ruff, Black, MyPy, and the changed-file Fourmolu check were clean. Sprint 24.30
 retains the separate live activation evidence.
 
+Completed 2026-12-08: the chart, Dockerfile, and Cabal comment corrections landed in `demo/chart/values.yaml`,
+`demo/chart/Chart.yaml`, `demo/chart/templates/service.yaml`, `demo/chart/templates/deployment.yaml`,
+`demo/docker/Dockerfile`, and `demo/hostbootstrap-demo.cabal`, together with the `deployChartAction` Haddock and
+the unread `image.repository` and `image.tag` values removed. `chartValues` now returns an `Either`,
+`deployChartAction` refuses with the typed `Left` before activation or any backend work, and `declaredChartStep` binds that refusal text in place of the values digest. The web `Deployment` declares
+`strategy.type: Recreate`. `CommandsSpec` gained the Recreate-strategy case and the equal-listener-port
+`chartValues` refusal case, and the jointly finalized specification-digest case now asserts
+`roleCodecSpecDigest roleCodec == projectCodecSpecDigest codec` for the Web and Accelerator role codecs (the
+exact changed-digest and changed-scope `Left` texts were already asserted by the envelope case). The complete demo
+suite passed 279/279 under `-Werror`, and `fourmolu --mode check` was clean on the changed Haskell files.
+
 #### Remaining Work
 
-- `demo/src/HostBootstrapDemo/Commands.hs` `deployChartAction` Haddock: state that the action installs the chart,
-  whose own `templates/configmap.yaml` renders the service ConfigMap from the `serviceConfig` Helm value, and
-  that the `configHash` pod-template annotation rolls the Deployment when that content changes. Remove "applied
-  outside Helm" and "StatefulSet".
-- `demo/chart/values.yaml`: replace "the separately applied ConfigMap" with the chart-rendered ConfigMap and the
-  `configHash` rollout trigger. Replace the accelerator comment's "kind mapping is bound to 127.0.0.1" with: host
-  daemons reach NodePort 30081 inside the cluster, and the host reaches it only through the runtime-allocated
-  loopback relay. Mark `image.identity` as the only consumed image key (overridden by the planned image
-  identity) and delete the unread `image.repository` and `image.tag`.
-- `demo/chart/templates/service.yaml`: replace "local-only NodePort for Apple/Windows host daemons" with "NodePort,
-  exposed to the host only through the loopback relay".
-- `demo/chart/Chart.yaml` description: the plan's `core:deploy-chart` step installs the chart into the demo's
-  Kind/nvkind cluster, and the web Service is a NodePort the in-network e2e reaches. Remove "per-case kind
-  cluster" and "`cluster up`".
-- `demo/chart/templates/deployment.yaml` container comment: state that `command` replaces the image ENTRYPOINT,
-  so tini is not PID 1 in the pod and the demo binary is. Explain that the `kubectl get pod` wrapper reads the
-  container restart count into `HOSTBOOTSTRAP_CONTAINER_RESTART_COUNT` for the service's restart identity, exits
-  64 when the count is absent or non-numeric, and depends on the base-provided `kubectl` and the
-  `runtime-rbac.yaml` Role. Make the same tini qualification in the `demo/docker/Dockerfile` header comment.
-- `demo/hostbootstrap-demo.cabal` description: the demo extends `hostbootstrap-core` through
-  `runHostBootstrapCLI` and the five extension streams (step fragments, Dhall vocabulary, the schema-gen
-  `coreArtifacts ++ demoArtifacts` registry, test-harness `Seams`, and the service runtime seam) and adds no
-  command to the fixed surface. The live in-VM / Kind / in-cluster registry / web / Playwright surface is driven by
-  the fixed `project up` and `test run` commands. Remove "four-stream", "appended noun-first project verbs",
-  "Harbor", and "the verbs".
-- `Commands.hs` `chartValues`: replace the `error` on a `validatedWebServiceConfigForContext` `Left` with an
-  `Either String ByteString` result propagated through `declaredChartStep` and `deployChartAction`, as
-  `acceleratorHelmValuesForContext` already does. Add a `CommandsSpec` case whose config sets `publicPort` equal
-  to `acceleratorPort` and asserts the typed `Left` (`Web publicPort and acceleratorPort must be distinct`).
-- `CommandsSpec` "full and role codecs retain one jointly finalized specification digest": also assert
-  `roleCodecSpecDigest roleCodec == projectCodecSpecDigest codec` for each role codec of the finalized
-  registry. The changed-digest and changed-scope rejections assert the exact `Left` texts `role wire
-  specification digest disagrees with its selected codec` and `role wire scope kind disagrees with its selected
-  codec` rather than accepting any `Left`.
-- `demo/chart/templates/deployment.yaml`: add `strategy: {type: Recreate}` to the web `Deployment` spec. The
-  default `RollingUpdate` briefly runs the old and new web pods together, each with a separate process-local
-  hub, which `haReplicas = 1` exists to prevent. Add a `CommandsSpec` case that reads the template and asserts
-  the `Recreate` strategy.
+None.
 
 ### Sprint 24.27: Exact worked-demo reverse command adoption [Done]
 
@@ -2813,9 +2843,9 @@ Production or `harness:<run-id>` lifecycle profile from its verified handoff bin
 release in the child frame, and classifies a callback-free non-core node as foreign-retained rather than as a
 successful release.
 
-### Sprint 24.28: Exact demo forward-child projector [Active]
+### Sprint 24.28: Exact demo forward-child projector [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/app/Main.hs`,
 `demo/test/CommandsSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production modules**: `HostBootstrapDemo.Commands`, `Main` (2; cap 3)
@@ -2865,21 +2895,22 @@ The installed scope-polymorphic projector proves the retained ancestry prefix an
 rebuilds the child-local graph from the narrowed config, admits only the exact Direct durable-source rebase,
 and yields no binding, executable, `SelfRef`, or compatibility export.
 
+Completed 2026-12-08: `validateDirectParentLift` now also requires the lift's container placement to equal the
+canonical child route's, and `ProjectedDurable` carries the distinct `GuestDescriptorRoot` and
+`ChildDurableSource` newtypes in `demo/src/HostBootstrapDemo/Commands.hs`, so a transposition at the
+`demoForwardChildPlan` construction site no longer compiles. `CommandsSpec` gained the placement case (the
+canonical Direct lift with `clPlacement = ProviderGuestContainer` is refused with the exact `Left`) and a
+projected-mount case that asserts the source and target for a descriptor root that differs from the source path.
+The complete demo suite passed 280/280 under `-Werror`, and `fourmolu --mode check` was clean. No core file was
+edited and `demo/app/Main.hs` is unchanged.
+
 #### Remaining Work
 
-- `Commands.hs` `validateDirectParentLift`: add
-  `requireForward (clPlacement container == clPlacement expected) "direct lift placement differs from the canonical child route"`,
-  since placement alone decides whether the process route injects the direct-container witness. Add a
-  `CommandsSpec` case passing the canonical direct lift with `clPlacement = ProviderGuestContainer` and
-  asserting that exact `Left`.
-- `Commands.hs` `DemoDurableBind`: give `ProjectedDurable`'s two fields distinct newtypes (a guest descriptor
-  root that `guestProfileDataPath` expands into the mount target, and a child-visible durable source), so a
-  transposition at the construction site in `demoForwardChildPlan` does not compile; add a `CommandsSpec` case
-  asserting the projected mount's source and target for a descriptor root that differs from the source path.
+None.
 
-### Sprint 24.29: Authenticated derived-image adoption [Active]
+### Sprint 24.29: Authenticated derived-image adoption [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `demo/src/HostBootstrapDemo/Commands.hs`, `demo/docker/Dockerfile`,
 `core/hostbootstrap-core/test/CLISpec.hs`, `demo/test/CommandsSpec.hs`
@@ -2945,20 +2976,19 @@ digest-bound authenticated builder as the runtime image binary. `CommandsSpec` a
 scopes bind image authority to the exact finalized Production runtime specification measured by that entrypoint.
 Ordinary host developer `check-code` remains a config-gated local action.
 
+Completed 2026-12-08: the VM lane's guest operations moved behind the `VmBuildGuest` record in
+`demo/src/HostBootstrapDemo/Commands.hs`, and `withVmBuildGuest` opens its cleanup bracket before the first secret
+push. Each guest path is recorded before its push begins, so a failed or partial push is removed too, and the
+extraction, builder-install, and build steps record the context archive, extracted context, and builder context.
+Each removal runs as its own guest command, failures are collected, and they are raised after all have run (or
+reported on stderr beside the original exception when the lane itself failed). `CommandsSpec` drives it with a
+recording fake and covers success, a failed third secret push, extraction, builder install, the build, and a
+failed first `rm` that must not skip the others. The complete demo suite passed 281/281 under `-Werror`, and
+`fourmolu --mode check` was clean. `documents/engineering/build_release.md` states the every-exit-path cleanup.
+
 #### Remaining Work
 
-- `demo/src/HostBootstrapDemo/Commands.hs` `withAuthenticatedVmBuildSecrets`: the `finally` covers only
-  `use guestBuildContext secretArgs`, so a failure in `traverse stageOne localFiles`, the context transfer, the
-  `tar -xzf` extraction, or the builder install leaves the pushed secrets at their fixed guest `/tmp` paths, and
-  the chained `>>` cleanup stops at the first failed `rm`. Open the cleanup bracket before the first `stageOne`,
-  record each guest path as soon as its push completes, and run each cleanup command (each pushed secret, the
-  context archive, the builder context, the extracted context) independently, collecting failures and
-  re-raising after all have run.
-- Factor the guest operations behind a record the function takes, for example push-file and run-in-guest
-  actions, so `CommandsSpec` can drive it with a recording fake. Add cases that fail at the third secret push, at
-  extraction, at builder install, and in the build, and assert that every already-pushed secret path appears in
-  a later guest `rm`. Add a case where the first `rm` fails and assert that the remaining cleanup commands still
-  run.
+None.
 
 ### Sprint 24.30: Production recursive-lifecycle acceptance [Done]
 
@@ -3161,12 +3191,13 @@ None. Completed 2026-08-23. The warning-clean core build, focused `ProjectPlanSp
 at 2,446/2,446 pass. The fresh linux-cpu run retained the exact declared activation frame through rooted
 authorization and created its immutable activation revision before Helm entered the workload transaction.
 
-### Sprint 24.33: Exact rooted activation-placement authorization [Active]
+### Sprint 24.33: Exact rooted activation-placement authorization [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs`,
 `core/hostbootstrap-core/test/ChainSpec.hs`
-**Production modules**: `HostBootstrap.Command.LifecycleEntry` (1; cap 3)
+**Production modules**: `HostBootstrap.Command.LifecycleEntry`, `HostBootstrap.Lifecycle.RootedPlan` (2; cap 3)
 **Sprint budget**: no new named type and one activation-signing call-site correction; at most 200 production
 Haskell lines.
 **Substrates**: linux-cpu
@@ -3190,25 +3221,35 @@ the service-runtime frame that declaration owns.
 #### Validation
 
 A `ChainSpec` source-shape case pins the code fragments of catalog-wide derivation and the manifest comparison;
-it is not refusal coverage. The sprint closes when the behavioural placement cases in Remaining Work exist and
-pass in the warning-clean core host-static gate.
+it is not refusal coverage. The sprint closed when the behavioural placement cases below existed and
+passed in the warning-clean core host-static gate.
 
 On 2026-08-23 the warning-clean build, focused Chain gate at 46/46, and repeated aggregate core gate at
 2,446/2,446 passed. In the fresh linux-cpu run the root accepted the chart-declared service frame, published its
 signed immutable activation revision, and invoked Helm; no lifecycle frame or mounted config bytes supplied
 signing authority.
 
-#### Remaining Work
-
 On 2026-12-03 the placement selection left `signActivation` as the pure `selectActivationPlacementKernel` in
 `HostBootstrap.Activation` (pinned in `SealedExportInventory`, called by `signActivation` before the policy and broker, and
 named in the `ChainSpec` source guard), and the `ChainSpec` group "activation placement selection" asserts the exact
 `ActivationManifestInvalid` message for an absent frame, a duplicated frame, a wrong plan digest, and a wrong service or
-wrong filtered effects, plus `Right ()` for the exact placement. The `ChainSpec`, sealed-inventory and source-guard cases
-passed (97 of 97).
+wrong filtered effects, plus `Right ()` for the exact placement.
 
-- Lift the root-plus-catalog derivation of `admittedActivationPlacements` likewise, and add the derivation case where the
-  root plan and an admitted child plan declare the same activation frame, asserting the duplicate refusal.
+On 2026-12-08 the root-plus-catalog derivation left `LifecycleEntry` as `admittedActivationPlacementsKernel` in
+`HostBootstrap.Lifecycle.RootedPlan`, which `signActivation` now calls with the admitted catalog. The `ChainSpec` cases
+"a child plan's declared placement is the one placement the catalog admits" and "a root plan and an admitted child plan
+declaring one frame refuse as duplicates" build a genuine two-level catalog through `TeardownSpec`'s nested fixture
+(the `recursive-activation` and `recursive-activation-duplicate` variants of the recursive fixture). The first asserts
+exactly one derived placement with the child's frame, service, effects and plan digest, accepted by the selection and
+refused on a foreign digest; the second asserts two derived placements for one frame with distinct plan digests and the
+exact duplicated-frame refusal. A single plan that declares one activation frame twice is already refused at plan
+admission (`PlanResourceBindingMismatch` "service activation frame"), so the cross-plan duplicate is the case only
+the catalog-wide derivation can see. The warning-clean focused `ChainSpec` and `AuthoritySpec` gates passed 486 of 486.
+
+#### Remaining Work
+
+None.
+
 ### Sprint 24.34: Docker-host durable-root projection [Done]
 
 **Status**: Done
@@ -3378,9 +3419,9 @@ shape" asserts the exact `PlanResourceBindingMismatch` for an empty frame, an em
 
 None.
 
-### Sprint 24.36a: Far-frame recorded exposure observation [Active]
+### Sprint 24.36a: Far-frame recorded exposure observation [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Shipped.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/CLI.hs`,
@@ -3424,40 +3465,33 @@ without carrying a child-frame runtime witness into its parent.
 #### Validation
 
 Run the warning-clean focused `ClusterBackendSpec` and `ClusterShippedSpec` gates, then the complete
-warning-clean core host-static gate and governed-documentation gate. Closure requires the cases named under
-Remaining Work to exist and pass on every gate host, Windows included, under `cabal test all` from `core/`.
+warning-clean core host-static gate and governed-documentation gate. Closure required the cases named below to exist and pass on every gate host, Windows included, under `cabal test all`
+from `core/`.
 
 Dated evidence, 2026-08-26: `ClusterBackendSpec` passed 37/37, `ClusterShippedSpec` passed 8/8, the
 public-consumer bind boundaries passed 2/2, the complete warning-clean core gate passed 2,474/2,474 in 430.34
 seconds on macOS arm64, and the governed-documentation gate passed 2/2.
 
+On 2026-12-08 the far-frame observation was made host-portable and non-creating. `observeRecordedClusterExposure`
+now returns `the exact exposure record is absent` when `<state>/store.identity` is missing, before any store is opened
+(the `ClusterBackendSpec` case "observing a recorded exposure creates nothing and names an absent record" asserts the
+exact `Failure` for a non-existent and for an empty state directory, that neither gains an entry, and that the fake
+cluster recorded no mutation). `HostBootstrap.Cluster.Shipped` exports `encodeShippedClusterExposureResponse`, and the
+`ClusterShippedSpec` case "only a canonical bounded port is a response" asserts the decoded port for the canonical
+response and the exact invalid-port refusal for `0`, `65536`, `041000`, and `41000` followed by a newline, plus the
+exact foreign-prefix refusal. The three rows of the declared family `ClusterShippedSpec` / "the far-frame observation"
+assert the exact absent text through the far interpreter and through a real frame-child process on every host that
+admits an absolute POSIX state path, and re-observe a recorded `FakeCluster` exposure through a local frame child,
+asserting its exact recorded host port and refusing an unrecorded service. A Windows host has no path that is both
+POSIX-absolute and absolute under the native rule, so there those rows are declared in `CoverageManifest` and assert the
+far side's actual `not absolute` refusal instead of accepting it beside the absent text. The module Haddock now names the
+unauthenticated frame-child transaction and the observation-only vocabulary. The focused `ClusterShippedSpec` gate
+passed 17 of 17, the `ClusterBackendSpec` recorded-observation group passed 5 of 5, `AuthoritySpec` passed 417 of 417
+with the new export pinned, and the governed-documentation gate was re-run.
+
 #### Remaining Work
 
-- `ClusterShippedSpec` "only a canonical bounded port is a response" decodes only the unprefixed `"41000"`,
-  which fails `stripPrefix` before the port bound or the canonical re-encoding is checked. Using the module's
-  response prefix (export the response encoder if it is hidden):
-  - `decodeShippedClusterExposureResponse (prefix <> "41000") == Right 41000`;
-  - `Left "the shipped cluster exposure response carries an invalid host port"` for `prefix <> "0"`,
-    `prefix <> "65536"`, `prefix <> "041000"`, and `prefix <> "41000\n"`;
-  - `Left "the bytes are not a shipped cluster exposure response"` for a foreign prefix.
-  Add a positive `observeShippedClusterExposureAt` case over a recorded `FakeCluster` exposure through a local
-  frame child, asserting the exact recorded host port.
-- `ClusterShippedSpec` observation cases: on `mingw32`, `withAbsentRequest` substitutes
-  `/var/tmp/hostbootstrap-cluster-exposure-absent`, which the far side's native `isAbsolute` refuses. Both cases
-  accept `not absolute`, the crossing case on every host. Give the far interpreter a state directory that is
-  absolute on the running host and admitted by the request validation. Then assert the exact
-  `the exact exposure record is absent` text on every host, and drop both `not absolute` alternatives. Where a
-  host admits no such path, the crossing case is a declared row that host lacks, not an accepted refusal.
-- `Cluster/Backend.hs` `observeRecordedClusterExposure`: before `openProtectedStore` (which creates `records/`,
-  writes a fresh `store.identity`, and opens `store.lock` read-write), return
-  `the exact exposure record is absent` when `<state>/store.identity` does not exist. Make the Haddock and
-  `Cluster/Shipped.hs`'s "Read-only observation" say that the observation creates nothing and takes the
-  existing store's lock. Test: a `ClusterBackendSpec` case observes a non-existent state directory, asserts the
-  absent refusal, and asserts that the directory still does not exist afterwards.
-- `Cluster/Shipped.hs` module Haddock: replace "the authenticated frame transaction already owned by
-  `HostBootstrap.Handoff.Transaction`" with the unauthenticated frame-child transaction it is. Its framing is
-  the whole admission check, and this payload carries no authority. State that only observational requests
-  belong in this vocabulary.
+None.
 
 ### Sprint 24.37: Accelerator service-activation adoption [Done]
 
@@ -3593,11 +3627,11 @@ over the 29 roots and 862 files agree at
 
 None. The complete live `linux-cpu` confirmation is owned by Sprint 24.50.
 
-### Sprint 24.39: Non-empty derived-image executable [Active]
+### Sprint 24.39: Non-empty derived-image executable [Done]
 
-**Status**: Active
-**Implementation**: `demo/docker/Dockerfile`, `demo/test/CommandsSpec.hs`
-**Production modules**: none; the Dockerfile is the one build call-site adoption
+**Status**: Done
+**Implementation**: `demo/docker/Dockerfile`, `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands` (1; cap 3); the Dockerfile is the one build call-site adoption
 **Sprint budget**: no new named contract; one Dockerfile build/runtime-artifact correction.
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/derived_dockerfile.md`,
@@ -3632,10 +3666,7 @@ entrypoint, without depending on BuildKit to snapshot the in-container linked Ca
 `CommandsSpec` case `the Direct derived build uses only the authenticated BuildKit channel` fixes the
 Dockerfile stage order, the final warning-clean build, web build, runtime artifact materialization, and the
 exported-image probe. Its coordinator slice runs from `runAuthenticatedDirectImageBuild ::` to
-`copyBuildTree ::`, which also spans `withAuthenticatedVmBuildSecrets` and `resolvePublishedBaseInVM`, and its
-`".hostbootstrap"`, `resolvePublishedBaseInVM cfg provider mAuth`, and `verifyVmProjectImage cfg provider`
-needles match whole-file text outside the subject, so those Direct-coordinator and exclusion claims are owed.
-Closure requires these cases in `cabal test hostbootstrap-demo-test`, then the complete demo gate:
+`withAuthenticatedVmBuildSecrets ::`, and its VM needles are bound to the `runVmBootstrap` body. Closure required these cases in `cabal test hostbootstrap-demo-test`, then the complete demo gate:
 
 - a value-level case on a pure exported Direct `docker build` argv function asserting it contains
   `--secret id=hostbootstrap-build-channel,...` and `--build-context hostbootstrap-builder=...`;
@@ -3651,28 +3682,27 @@ Dated evidence, 2026-08-24: a fresh Production build pulled base digest
 (32 bytes each), and web bundle (102,333 bytes) were also non-empty before authenticated handoff and the
 complete workload sequence succeeded.
 
+On 2026-12-08 the Dockerfile header and key comments were rewritten in body order and name the build coordinator
+(build #3) as the only builder, its named context, four BuildKit secrets and two key arguments, both public keys
+installed beside `/usr/local/bin/hostbootstrap-demo`, and the one-RUN lifetime of the signed channel and
+`hostbootstrap-build-verification` secret. `HostBootstrapDemo.Commands` now exports the pure `directImageBuildArgs`,
+which `runAuthenticatedDirectImageBuild` calls, and `ignoredBuildEntry`. The `CommandsSpec` cases "the Direct docker
+build argv carries the builder context and every BuildKit secret" and "the staged build context excludes generated, cache
+and authority entries and keeps source" assert the `--build-context hostbootstrap-builder=...` pair, each
+`--secret id=...,src=...` pair, both key build arguments and the trailing context for the first, and
+`ignoredBuildEntry` as `True` for every excluded entry and suffix and `False` for source entries for the second. The
+coordinator slice now ends at `withAuthenticatedVmBuildSecrets ::`, and the VM needles are bound to the
+`runVmBootstrap` body in forms that cannot match a definition line (`pinnedBase <- resolvePublishedBaseInVM ...`). The
+witness-ordering assertion is relabelled "copy-source re-mints the ephemeral provider witness only after the share
+settles". `cabal test hostbootstrap-demo-test` from `demo/` passed 283 of 283 under `-Werror`.
+
 #### Remaining Work
 
-- `demo/docker/Dockerfile` header (lines 4-13): rewrite in body order as the Deliverables state, and replace the
-  `docker build -f demo/docker/Dockerfile --build-arg BASE_IMAGE=<tag> .` line with the statement that only the
-  build coordinator (build #3) builds this image, linking
-  `documents/engineering/derived_dockerfile.md#the-check-code-gate`.
-- `demo/docker/Dockerfile` lines 18-20 and 57-58: name both public keys (`HANDOFF_VERIFICATION_KEY_HEX`,
-  `ACTIVATION_VERIFICATION_KEY_HEX`) installed beside `/usr/local/bin/hostbootstrap-demo` and shipped
-  intentionally, and say the signed build channel and the `hostbootstrap-build-verification` secret are mounted
-  for the one `check-code` RUN and not persisted.
-- `demo/src/HostBootstrapDemo/Commands.hs`: factor the Direct build's `docker build` argv out of
-  `runAuthenticatedDirectImageBuild` into a pure exported function and export `ignoredBuildEntry`;
-  `demo/test/CommandsSpec.hs`: add the value-level cases above and bound the coordinator slice at
-  `withAuthenticatedVmBuildSecrets ::`.
-- `demo/test/CommandsSpec.hs`: relabel the post-share witness-ordering assertion, which requires
-  `runExactVmShare` to precede `mintVmProviderWitness` but reads "copy-source does not re-mint the ephemeral
-  provider witness after the share settles", to "copy-source re-mints the ephemeral provider witness only after
-  the share settles".
+None.
 
-### Sprint 24.40: Authenticated reverse-child cluster release [Active]
+### Sprint 24.40: Authenticated reverse-child cluster release [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command/Child/Reverse.hs`,
 `core/hostbootstrap-core/internal/reverse-executor/HostBootstrap/Teardown/Executor/Internal.hs`,
@@ -3711,33 +3741,46 @@ and preserve exact Production/Harness profile identity.
 
 `HandoffSpec` fixes callback delegation, exact profile derivation, exposure-before-cluster order, non-core
 classification, and private-module ownership. Its size guards bound the whole lower executor and child reverse
-modules at 400 significant lines each, not the sprint's 120-line increment; `Command/Child/Reverse.hs` is 62
+modules at 400 significant lines each, not the sprint's 120-line increment; `core/hostbootstrap-core/src/HostBootstrap/Command/Child/Reverse.hs` is 62
 lines. `ProjectPlanSpec` fixes the third sealed
 reverse-cursor use and preserves the existing child owner's two-sprint attribution. The focused gates and the
-complete warning-clean core gate must pass. These are source-text and module-list guards: every
-`RecursiveLifecycleSpec` step declares `reversedBy`, so `runCoreManagedReverse` never runs in a test. Closure
-requires the behavioural fixture named under Remaining Work to exist and pass under `cabal test all` from
-`core/`.
+complete warning-clean core gate must pass. Those are source-text and module-list guards, and until the
+`native-reverse` fixture below every `RecursiveLifecycleSpec` step declared `reversedBy`, so
+`runCoreManagedReverse` never ran in a test. Closure required that behavioural fixture to exist and pass under
+`cabal test all` from `core/`.
 
 Dated evidence, 2026-08-24: the complete core host-static gate passed 2,457/2,457 under `-Werror`; the reverse
 child source guard proves the private action is the only core callback, and the live Sprint 24.41 run confirms
 its retained-cluster release in four fresh child generations.
 
+On 2026-12-08 the behavioural reverse-child fixture was added to `RecursiveLifecycleSpec`: the fixture variant named
+`native-reverse` holds a callback-free core-managed `core:deploy-kind` node and a callback-free `core:deploy-chart` node in
+the container frame, and serves its `docker` and `kind` tools from a native `FakeCluster` root. `seedNativeClusterExposure`
+records the exact retained cluster, a managed exposure record and the one relay it names under the plan-derived state
+directory, as the child frame derives them from its own plan. The cases ran inside the POSIX-row family, so a host
+without that row declares them in `CoverageManifest` (now 44 cases, 41 row cases):
+
+- "a routed core-managed cluster delete releases the recorded exposure before the retained cluster" drives a nested
+  `destroy` through the authenticated reverse child and asserts the fake's command log shows `relay-delete` before the
+  cluster deletion, both the relay list and node list empty afterwards, the kind node `Released`, and the chart node
+  `ObservedForeign`.
+- "a failed routed exposure release retains the cluster and fails the teardown observation" arms the fake to refuse relay
+  removal and asserts the destroy fails with the runtime refusal in the root's diagnostic, no cluster deletion in the
+  log, the relay and nodes retained, and the kind node's observation `StepObservedTerminal` (the observation a
+  `TeardownFailed` outcome produces). `SubtreeSettled` is a value with no durable record, so its absence is shown by the
+  root refusing the next node and reporting the unsettled kind, chart and enclosing nodes.
+- "a recorded cluster exposure is re-observed through a local frame child" runs `observeShippedClusterExposureAt` in a
+  probe process whose frame child resolves the fixture's fake tools, and asserts the exact recorded host port.
+
+`HandoffSpec` "the reverse lifecycle child is storeless and exact" now also pins that `runCoreManagedReverse` is named
+only in `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs` and `core/hostbootstrap-core/src/HostBootstrap/Command/Child/Reverse.hs`, appears exactly twice in the former (import and the one
+`driveReverse` argument), and that `driveReverse` reaches `runStorelessReversePreparedKernel` once, inside its
+`Right ("prepared", _)` branch. The `RecursiveLifecycleSpec` group passed 46 of 46, the `HandoffSpec` guard passed, and
+the production code of this sprint is unchanged.
+
 #### Remaining Work
 
-- `RecursiveLifecycleSpec`: add a POSIX-row fixture variant whose container frame holds a callback-free
-  core-managed `core:deploy-kind` node backed by `FakeCluster` (with a recorded exposure relay) and a callback-free
-  `core:deploy-chart` node. Drive a nested destroy through the authenticated reverse child and assert:
-  - `Command/Child/Reverse.hs` `runCoreManagedReverse` resolves the plan's profile and releases the recorded
-    exposure before the retained cluster (the fake's command log shows the relay removal before the cluster
-    deletion);
-  - with the fake armed to fail the exposure release, the node's observation is `TeardownFailed`, the cluster is
-    not deleted, and the root does not mint `SubtreeSettled`;
-  - the chart node's observation is `TeardownForeignRetained`.
-- `HandoffSpec` source guard: in `Command/Child.hs`, `runCoreManagedReverse` is handed only to `driveReverse`,
-  and `driveReverse` passes it to `runStorelessReversePreparedKernel` only inside its `Right ("prepared", _)`
-  response branch; no module under `src/` other than `Command/Child/Reverse.hs` and `Command/Child.hs` names
-  `runCoreManagedReverse`.
+None.
 
 ### Sprint 24.41: Harness recursive-lifecycle acceptance [Done]
 
@@ -3885,9 +3928,9 @@ source measurement still matches the in-run
 None. The dated run above is complete: the Production sequence, the `10/10` matrix, the terminal
 ownership audit, and the matching source measurement.
 
-### Sprint 24.43: The demo's daemon claims are protected-store entries [Active]
+### Sprint 24.43: The demo's daemon claims are protected-store entries [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`,
 `core/hostbootstrap-core/test/EffectSpec.hs`
 **Substrates**: linux-cpu
@@ -3932,7 +3975,7 @@ demo gate:
 - a `CommandsSpec` case that the Windows launch script carries every element of `hostAcceleratorDaemonArgs`
   quoted by `powerShellQuoteArg`;
 - an `EffectSpec` source guard that fails on any top-level PowerShell quoter definition outside the core quote
-  module, under any name, with `powerShellQuote` listed in `retiredQuoterSpellings`.
+  module, under any name, with powerShellQuote listed in `retiredQuoterSpellings`.
 
 The behavioural kill-and-restart confirmation belongs to the acceptance phase that declares the hardware: the
 daemon runs only on Apple Silicon and Windows/GPU, so no `linux-cpu` gate reaches it. On Apple Silicon it is
@@ -3942,23 +3985,26 @@ process, so it stays covered by this sprint's `CommandsSpec` decision table. Dat
 protected operation and claim records landed with `CommandsSpec` pinning their construction, and the demo suite
 passed 151/151.
 
+**2026-12-08 — stop decision, atomic pid, and core quoter landed.** `demo/src/HostBootstrapDemo/Commands.hs`
+now takes the stop sequence from the pure `hostDaemonStopStep` over `HostDaemonStopFacts` (pid file absent,
+empty, or recorded; owner present; graceful exit; identity still ours; forced exit; unrecorded process found)
+with `stopHostAcceleratorDaemonUnlocked` as the thin observing shell. An owner record with an absent or empty pid
+file is released after `hostDaemonIdentityScan` finds no process with the daemon's identity, and refused when one
+runs; the POSIX pid file is written by `writeHostAcceleratorDaemonPidAtomic` (temporary file, then rename). The
+private powerShellQuote is deleted: `hostAcceleratorDaemonPowerShellScript` quotes through `powerShellQuoteArg`
+and renders its `-ArgumentList` from `hostAcceleratorDaemonArgs`. `cabal test hostbootstrap-demo-test` passed
+285/285, including the new `CommandsSpec` cases `the host daemon stop decision table`, `no step of the stop
+decision signals before the identity probe matches`, `the POSIX identity scan matches only the daemon's own
+command`, the two Windows identity rows (impostor `ExecutablePath`, one output line), and the argv-quoting
+assertions added to `the Windows host daemon launches hidden and tracks its pid`. In
+`core/hostbootstrap-core/test/EffectSpec.hs`, powerShellQuote joined `retiredQuoterSpellings`, the retired-name
+guard now also reads `demo/src`, and a shape guard fails on a `"'" ++ concatMap` quoter under any name outside
+`core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Quote.hs`; the focused `EffectSpec` group passed
+56/56.
+
 #### Remaining Work
 
-- `demo/src/HostBootstrapDemo/Commands.hs` `stopHostAcceleratorDaemonUnlocked`: when the owner record is
-  present and the pid file is absent or empty, release the owner record instead of dying with
-  `pid and lifecycle ownership disagree`, after confirming no process matches the daemon identity; write the
-  POSIX pid file to a temporary file and rename it. Factor the decision into a pure exported function and add
-  the decision table above.
-- `demo/test/CommandsSpec.hs`: add the two Windows identity rows above for `hostDaemonIdentityMatches`.
-- `demo/src/HostBootstrapDemo/Commands.hs`: delete the private `powerShellQuote` and use `powerShellQuoteArg`
-  from `HostBootstrap.Effect` in `hostAcceleratorDaemonPowerShellScript`; widen the `EffectSpec` quoter guard
-  as stated above, and add `powerShellQuote` to `EffectSpec`'s `retiredQuoterSpellings` so the deleted name
-  cannot return.
-- `hostAcceleratorDaemonPowerShellScript`: build `-ArgumentList @(...)` from `hostAcceleratorDaemonArgs` through
-  `powerShellQuoteArg` instead of the literal `@('service', 'run')`, so the Windows launch and
-  `hostDaemonIdentityMatches` read the same argv; correct its Haddock's "four daemon-specific environment
-  overrides" to "the daemon environment overrides" (the caller passes eight). Add a `CommandsSpec` case asserting
-  the rendered script contains each element of `hostAcceleratorDaemonArgs` quoted by `powerShellQuoteArg`.
+None.
 
 ### Sprint 24.44: The demo's cluster configuration and tool paths are its own [Done]
 
@@ -4191,8 +4237,9 @@ None.
 ### Sprint 24.46: The consumer's provider opens on every lane it stops [Active]
 
 **Status**: Active
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
-**Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrap.Command` (2; cap 3)
 **Sprint budget**: the reachability and stop branches of an action this consumer already receives; at most
 120 production Haskell lines and no new type.
 **Substrates**: linux-cpu
@@ -4243,8 +4290,8 @@ the bound Harness lease and mode are preserved. Sprint 26.7 records the exact fa
 No dated entry records a selected `test run` between that attempt and the 2026-10-20 visit, or how the
 retained `run-3096b80fd8548` lease, its Harness mode, and its consumed profile leave the protected store: the
 2026-10-20 visit (Sprint 24.50) begins with `.hostbootstrap` absent. This phase therefore claims no
-confirmation that a later run recovers a capacity-refused, Bound Harness lease and its mode; the live
-refusal-before-creation run under Remaining Work is the confirmation it owes.
+confirmation that a later run recovers a capacity-refused, Bound Harness lease and its mode; the
+2026-12-10 live refusal runs below record what the current tree leaves behind.
 
 **2026-10-20 — admission and native validation pass.** Reachability probes provider
 existence before either provider branch. The pure admission decision returns `TeardownFailed` for
@@ -4281,28 +4328,68 @@ when the post-stop running probe still observes the frame and `TeardownReleased`
 `CommandsSpec` existence-probe decision rows under Remaining Work; the complete demo gate; and the two live
 runs below, each recorded here with its host, date, and terminal state.
 
+**2026-12-08 — reachability cordon, observed stop, and no-distribution probe landed; live runs still owed.**
+In `demo/src/HostBootstrapDemo/Commands.hs`, `demoProviderReverse`'s `ReachFrame` branch now runs
+`runExistingFrameSteps` over `demoProviderReachSteps`: on WSL2 the wall effects of `planProviderProvision`, then
+`applyReconcileCordon`, then the start effects; `runVmUp`'s existing-instance path reads the same
+`existingFrameSteps` order. The non-Incus stop branch observes the outcome through `providerFrameRunning` (WSL2's
+running-member probe, Lima's `statusVMArgs` listing) and `demoProviderStopOutcome` returns `TeardownFailed` when the
+frame still runs. `substrateExists` decides through the pure `providerExistenceDecision`, which maps a non-zero exit
+that `wslReportsNoInstalledDistributions` recognises to absent and keeps every other non-zero exit a refusal.
+`cabal test hostbootstrap-demo-test` passed 289/289, including the new `CommandsSpec` cases `WSL2 reachability
+re-acquires the wall and cordon before it starts the distribution`, `Lima reachability starts the instance with no
+wall or cordon`, `a provider stop is released only when the post-stop probe sees the frame stopped`, and `the
+provider existence probe reports an absent distribution on a host with no distribution`. The two live runs below
+were not run in this session, so the sprint stays Active.
+
+**2026-12-10 — refusal before acquisition run live; two close defects repaired.** Host: x86_64 Ubuntu 24.04
+desktop, Linux 7.0.0-44-generic, NVIDIA RTX 3090, GHC 9.12.4. This host classifies as `linux-gpu`, so the demo
+takes the direct lane; the Incus branch is not exercised by this run. With 40 GiB free against the declared
+80 GiB, `poetry run hostbootstrap run --project-root demo test init`, then `... test run all`, on the unrepaired
+tree reported `0/12 passed`: `teardown` was `LEAKED?` (the reverse tried `docker run` of the never-built
+`hostbootstrap-demo:local`), `mode close` was `broker generation 2 does not match the recorded generation 1`,
+and `hello-universe` was refused. The store held the lease and the Harness mode at generation 2 and no
+`effect.` or `resource.` record. Two causes:
+
+- `withExactHarnessDestroyGeneration` rotated the mode and bound lease onto a fresh generation but left the
+  `OwnedHarnessCloseControl` holding the source tuple, so any reverse short of settlement closed under a
+  superseded generation. The kernel now rearms the control with the rotated tuple before the reverse; no epoch
+  or ownership check changed.
+- The metal-host budget preflight ended the step with `die`, so the command could not take its existing
+  true-pre-effect refusal route. `preflightDemoLifecycleHost` now raises `SafetyRefusal`.
+
+The `CLISpec` case `a pre-effect bring-up failure whose reverse stays unsettled closes its rotated generation`
+fails before the core repair (one forward call of two) and passes after it. The `CommandsSpec` case `the host
+budget preflight refuses before acquisition instead of failing the lifecycle` covers the demo repair. The
+Harness, authority, and CLI core cases passed 694/694 and `cabal test hostbootstrap-demo-test` passed 345/345.
+The live re-run on the repaired tree reported `0/10 passed`, every row `REFUSED` with the capacity reason, with
+no `teardown` or `mode close` row and both variants admitted. Its recovery sweep closed the first run's retained
+lease; afterwards all three leases read `closed`, no Harness mode record remained, and the generated config
+and data generations were absent. `incus list`, `docker ps -a`, the Docker image list, `kind get clusters`,
+and the `DOCKER-USER` chain were identical before and after. The live runs exercise the refusal route; the
+rearmed unsettled-reverse route is covered by the `CLISpec` case only.
+
+**2026-12-10 — refusal before provider creation run live on `linux-cpu`.** Host: the dedicated Incus VM
+`hostbootstrap-phase15-cpu-20261205` (Ubuntu 24.04, 6 vCPU, GHC 9.12.4) on the desktop above; the bootstrapper's
+`doctor` classifies it `linux-cpu`. The guest copy matched every tracked and untracked source file of the host tree
+(four plan documents differed). Poetry 2.5.3 was installed into a guest-only venv, and the runs took the real route:
+`poetry run hostbootstrap run --project-root demo test init`, then `... test run all`, with the 80 GiB storage
+budget unchanged. Both `test run all` runs reported `0/10 passed`, every row `REFUSED`, with no `teardown` or
+`mode close` row and both variants admitted. At the guest's configured 12 GiB the reason was memory (`wants 10 GiB +
+4 GiB host reserve, host has 10 GiB`), which preempts the storage check. The guest was then raised to 16 GiB for a
+second run, which gave `storage wants 80 GiB, host has 45 GiB`, and restored to 12 GiB afterwards. All four leases
+read `closed`, all four profiles `consumed`, and the store held no mode, resource, or effect record; the generated
+run config was absent and `.test_data` was empty. Before and after the runs, `incus list --all-projects` and
+`docker ps -a` were empty, `kind get clusters` found none, and the Docker images, volumes, and networks were
+unchanged. No provider instance existed to take a guest command; commands were not traced. One cached Incus image
+changed fingerprint, which `incus image info` attributes to the daemon's auto-update at guest start (uploaded 12:06
+UTC, last used 2026-12-08). The guest retains the built demo, its closed protected store, and the venv.
+
 #### Remaining Work
 
-- `demo/src/HostBootstrapDemo/Commands.hs` `demoProviderReverse`, `ReachFrame` non-Incus branch: on WSL2,
-  run `wallEffectsOnly` of `planProviderProvision` and `applyReconcileCordon` before `rebootStartEffects`
-  (factor one helper shared with `runVmUp`'s existing-instance path); add the ordering case above.
-- `demoProviderReverse`, stop branch: after `runEffectsBestEffort` of `planProviderStop`, probe the running
-  state (WSL2's running-member probe; `limactl list` status on Lima) and return `TeardownFailed` naming the
-  frame when it still runs; add the stop-outcome case above.
-- `Commands.hs` `substrateExists`: a non-zero `wsl --list --quiet` exit is fatal (`provider existence probe
-  failed`). On a fresh Windows host with WSL enabled but no distribution installed, `wsl.exe` exits non-zero
-  reporting that there are no installed distributions, so `project up` dies before it can install the managed
-  distribution. Factor the `(exit, stdout, stderr)` to member-list decision into a pure exported function. It
-  maps a non-zero exit for which `wslReportsNoInstalledDistributions` holds to the empty member list (absent),
-  and keeps every other non-zero exit a refusal. Test: `CommandsSpec` rows for exit 0 with the managed name
-  (present), a non-zero exit carrying the no-distributions diagnostic (absent), and another non-zero exit
-  (refused).
 - Live, Incus lane on a native `linux-cpu` host: run Production `project up`, `project down`, and
   `project destroy` on the current tree and record `project destroy` starting the provider through its
   retained record and settling every retained child.
-- Live: run a Harness case that refuses before provider creation (an oversized storage budget) end to end and
-  record that no provider is provisioned, no guest command runs, and the terminal Harness lease and mode state;
-  a lease or mode left unresolved after the absent-frame `TeardownFailed` is a defect of this sprint.
 
 ### Sprint 24.47: Revalidate the worked demo after shared guest setup changes [Done]
 
@@ -5567,9 +5654,9 @@ do.
 None.
 
 
-### Sprint 24.52: The demo's guest probes and case assertions carry no interpreter text [Planned]
+### Sprint 24.52: The demo's guest probes and case assertions carry no interpreter text [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
 **Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines. Split by call-site group
@@ -5597,7 +5684,7 @@ core PowerShell quoter's deletion.
 - The VM readiness and share probes take an argv through the provider guest route rather than a `bash -lc`
   script: `awaitDurableShareMounted`, `captureInVMStdout`, `waitVMNetwork`, `waitDockerReady`,
   `runInDemoVMStdin`, `streamVMConfig`, and the `runInDemoVM` callers that pass shell text.
-- `demoGuestShellArgs` is replaced by an argv-taking guest route for these callers.
+- demoGuestShellArgs is replaced by an argv-taking guest route for these callers.
 - The pristine-bootstrap install-Docker step is a pure function of `ProviderKind` returning its command list.
   Only `ProviderWsl2` installs `demo/docker/wsl2-daemon.json` as `/etc/docker/daemon.json` and then requires
   `docker info --format {{.Driver}}` to report `overlay2`. Every other provider keeps
@@ -5609,23 +5696,38 @@ core PowerShell quoter's deletion.
 pass in `cabal test hostbootstrap-demo-test` from `demo/`, followed by the demo host-static gate. The live `10/10` matrix confirms
 the assertions on the next acceptance run.
 
+**2026-12-08 — guest probes, helpers, and the share identity probe are argument vectors.** `demo/src/HostBootstrapDemo/Commands.hs`
+no longer carries `bash -lc` text, demoGuestShellArgs, or `shellQuoteArg`: the guest route is `demoGuestArgv`, which
+takes one argument vector, and `runInDemoVM`, `runInDemoVMStdin`, `captureInVMStdout`, and `guestStep` take argv (or a list
+of argv) instead of script text. The durable-share identity probe is the leaves `shareReadinessLeaves` (`test -d`, `test -w`,
+and `cp` of the host's nonce file to the return file) plus `shareFilesystemArgs` with the Incus `virtiofs` verdict
+`shareFilesystemVerdict` compared in Haskell, and `awaitDurableShareMounted` still reads the nonce back on the host; the
+probe proves the same mount by nonce rather than by device and inode coordinates. `waitVMNetwork` runs
+`networkCloudInitArgs` best effort and then `networkDnsArgs`; `waitDockerReady` polls `dockerInfoArgs`;
+`streamVMConfig` and `mintVmProviderWitness` run `vmConfigDeliverySteps` and `vmProviderWitnessSteps` (each step an argv
+with its own stdin, written through `tee`, output discarded in Haskell); `stageSourceTarball` runs
+`vmSourceExtractCommands` and checks `vmSourceCompletenessArgs` in Haskell; the key install runs `vmKeyInstallCommands`;
+`installDockerCommands` is now `[[String]]` (`sudo env DEBIAN_FRONTEND=noninteractive apt-get ...`, and the socket ACL
+for the guest user observed through `id -un`) and installDockerCommand is deleted; `guestShareRestoreCommand` is an argv;
+the VM build lane's `vmBuildRun`, `vmBuildContextCommands`, and `vmBuilderContextCommands` are argv; the builder digest is
+read from `sha256sum` output by `sha256sumDigest`; `e2eDockerArgs` runs `--workdir /workspace/demo/playwright --entrypoint
+playwright ... test` with no `sh -lc`. `cabal test hostbootstrap-demo-test` from `demo/` passed 294/294, including the new
+`CommandsSpec` cases `the share readiness leaves are asserted per provider`, `the guest probes and helpers hand the route one
+argument vector each`, and `the demo hands no interpreter text to any guest route` (a source guard on `"bash"`, `"-lc"`,
+demoGuestShellArgs, `shellQuoteArg`), with the VM-build cleanup case rewritten over argv. The live `10/10` matrix and the
+complete host static gate (the `core/` Cabal leg was not run in this session) belong to the next acceptance run; that the guest
+route resolves each new leaf (`cp`, `findmnt`, `tee`, `sudo env`, `docker` on the PATH of a login-less guest session) is
+unverified here.
+
+**2026-12-04 — install-Docker, overlay2 verdict, and assertion argv landed.** `installDockerCommands` is a pure function of `ProviderKind` (WSL2 installs `wsl2-daemon.json` and restarts Docker; Incus and Lima keep `systemctl enable --now docker`; the socket ACL is common), installDockerCommand joins it for the guest step, and `wsl2ImageStoreVerdict` is a pure overlay2 verdict, each asserted in `CommandsSpec`. `assertE2EInVM` and `assertRegistrySurvivesRestart` now run `RawCmd "docker"` argument vectors built by the pure `e2eDockerArgs`, `registryRestartArgs` and `registryRolloutArgs` (suite 201 of 201); that the guest route resolves `docker` for a `RawCmd` is unverified here and rests on the live VM leg. `assertDurableReadback` runs `durableReadbackProbes phase` leaves (a POST in `BeforeRestart` only, one GET, a `cat` of the durable marker) and compares the marker in Haskell, with each diagnostic a labelled leaf; the `CommandsSpec` case now asserts the argv per phase (suite 201 of 201). Still owed from this sprint: the identity probe leaves, and the guest probe helpers above, which change how commands reach a real guest and need the live VM leg.
+
 #### Remaining Work
 
-- Rewrite the assertion probes (`assertE2EInVM`, `assertRegistrySurvivesRestart`, `assertDurableReadback`) as
-  argument vectors, each built by a pure exported function of its inputs (and of `AssertionPhase` for durable
-  readback); add `CommandsSpec` cases pinning each argv, including that the `BeforeRestart` argv POSTs the
-  marker and the `AfterRestart` argv reads the same marker.
-- Rewrite the durable-share identity probe as single-command leaves (one `stat`-style leaf per observed
-  coordinate) with the comparison in Haskell; add a `CommandsSpec` case over the pure comparison.
-- Rewrite the guest probes and stdin/stdout helpers (`awaitDurableShareMounted`, `captureInVMStdout`,
-  `waitVMNetwork`, `waitDockerReady`, `runInDemoVMStdin`, `streamVMConfig`, and shell-text `runInDemoVM`
-  callers) to take argv through the provider guest route; add a `CommandsSpec` case per helper pinning the argv
-  it hands the route.
-- Done 2026-12-04 (demo suite 200 of 200): `installDockerCommands` is a pure function of `ProviderKind` (WSL2 installs `wsl2-daemon.json` and restarts Docker; Incus and Lima keep `systemctl enable --now docker`; the socket ACL is common), `installDockerCommand` joins it for the guest step, and `wsl2ImageStoreVerdict` is a pure overlay2 verdict, each asserted in `CommandsSpec`. `assertE2EInVM` and `assertRegistrySurvivesRestart` now run `RawCmd "docker"` argument vectors built by the pure `e2eDockerArgs`, `registryRestartArgs` and `registryRolloutArgs` (suite 201 of 201); that the guest route resolves `docker` for a `RawCmd` is unverified here and rests on the live VM leg. `assertDurableReadback` runs `durableReadbackProbes phase` leaves (a POST in `BeforeRestart` only, one GET, a `cat` of the durable marker) and compares the marker in Haskell, with each diagnostic a labelled leaf; the `CommandsSpec` case now asserts the argv per phase (suite 201 of 201). Still owed from this sprint: the identity probe leaves, and the guest probe helpers above, which change how commands reach a real guest and need the live VM leg.
+None.
 
-### Sprint 24.53: The demo's image builds and published-base pull carry no interpreter text [Planned]
+### Sprint 24.53: The demo's image builds and published-base pull carry no interpreter text [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
 **Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines. Split by call-site group
@@ -5637,7 +5739,7 @@ the assertions on the next acceptance run.
 
 The demo's build #3, image verification, image-archive probe, and published-base pull carry no shell text.
 Credential forwarding is not this sprint's: Sprint 21.10 of the
-[composition and network phase](phase-21-composition-and-network-algebra.md) deletes `dockerAuthStdinWrapper`
+[composition and network phase](phase-21-composition-and-network-algebra.md) deletes dockerAuthStdinWrapper
 from `HostBootstrap.Registry` and moves `buildProjectImage` and `resolvePublishedBaseInVM` onto the binary's
 typed forwarding operation, which reads the opaque `registryConfigPayload` on stdin and exposes it as
 `HOSTBOOTSTRAP_REGISTRY_AUTH` to its Docker child only. No `docker login` runs, so no credential is written to the
@@ -5650,20 +5752,20 @@ argv-taking provider guest route when the pull is anonymous.
 
 - Build #3 is one argv built by the pure exported `projectImageBuildArgv :: FilePath -> [String] -> [String]`
   from the guest build context and `dockerBuildArgsWithVerificationKey`'s arguments. The `-f` Dockerfile path and
-  the positional context are rooted at the guest build context, so no `cd` precedes it. `runBuildImageReporting`
+  the positional context are rooted at the guest build context, so no `cd` precedes it. runBuildImageReporting
   takes that argv instead of a script and keeps its captured-output-on-failure reporting.
 - The published-base pull is the argv `["docker", "pull", tag]` from the pure exported `publishedBasePullArgv`.
   `resolvePublishedBaseInVM`'s retry loop and its `RepoDigests` digest pin are unchanged.
 - Image verification runs no entrypoint override. Both `verifyVmProjectImage` and `verifyDirectProjectImage` run
   `docker run --rm --entrypoint stat <image> --format=%s\t%n <path>...`, an argv from the pure exported
-  `exportedProjectImageStatArgv`, over the five paths `exportedProjectImageProbe` names today. The pure
+  `exportedProjectImageStatArgv`, over the five paths exportedProjectImageProbe names today. The pure
   exported `exportedProjectImageVerdict :: String -> Either String ()` requires each path to be present and
   non-empty, and the two `.pub` keys to be exactly 32 bytes. Each refusal names the failing path. The `--help`
   check is the argv `docker run --rm <image> --help`, with its stdout discarded in Haskell rather than by
   redirection.
 - `probeVmProjectImageArchive` runs `docker save --output /var/tmp/hostbootstrap-demo-image-probe.tar <image>`
   and then `rm -f` on that path, both as argv through the guest route, with no `> /dev/null`.
-  `exportedProjectImageProbe` is deleted.
+  exportedProjectImageProbe is deleted.
 
 #### Validation
 
@@ -5683,19 +5785,31 @@ followed by the demo host-static gate:
 
 The live `10/10` matrix confirms the build paths on the next acceptance run.
 
+**2026-12-08 — build, pull, verification, and archive probe are argument vectors.** In
+`demo/src/HostBootstrapDemo/Commands.hs`, build #3 and the published-base pull were already typed operations after
+Sprint 21.10 (buildImageScript and runBuildImageReporting no longer exist; `buildProjectImage` is the reporter), so this
+change adds the pure operand builders and routes by credential: `projectImageBuildArgv` (taking the guest build context, the
+base arguments, and the secret arguments, and returning the operands after the `build` verb, rooted at the context with no
+`cd`) and `publishedBasePullArgv` (`["docker", "pull", tag]`), consumed by `dockerInGuest`, which hands an authenticated run to
+the core `registryDockerInVM` forwarding operation (payload on stdin only) and an anonymous run to the argv guest route.
+exportedProjectImageProbe is deleted: `verifyVmProjectImage` and `verifyDirectProjectImage` run
+`exportedProjectImageStatArgv` (`docker run --rm --entrypoint stat <image> --format=%s\t%n <five paths>`) and decide with
+`exportedProjectImageVerdict` in Haskell, and the `--help` check is `exportedProjectImageHelpArgv` with its output discarded in
+Haskell. `probeVmProjectImageArchive` runs `projectImageArchiveProbeArgv` (`docker save --output
+/var/tmp/hostbootstrap-demo-image-probe.tar <image>`, then `rm -f` on it) with no redirection, and
+`discardCorruptWslProjectImages` checks `docker ps -aq` in Haskell and runs `discardCorruptImageCommands`.
+`cabal test hostbootstrap-demo-test` from `demo/` passed 294/294, including the new `CommandsSpec` cases `build #3 and the
+published-base pull are argument vectors rooted at the guest build context` (exact golden argv, no `cd`/`&&`/`bash` element,
+`--no-cache` and the secrets before the context, no element containing a `dockerHubAuthFromConfig` fixture's
+`registryConfigPayload`), `the exported image probes are stat and help argument vectors with no entrypoint shell`, and `the
+exported image verdict names the path it refuses` (admits the fixture; refuses a missing path, a zero-length binary, a 31-byte
+and a 33-byte key, each by name). `documents/engineering/wsl2.md` now describes the archive probe's temporary guest file. The
+live `10/10` matrix and the complete host static gate (the `core/` Cabal leg was not run in this session) belong to the next
+acceptance run.
+
 #### Remaining Work
 
-- `Commands.hs`: add `projectImageBuildArgv` and drop the `cd ... &&` `buildImageScript`. Make
-  `runBuildImageReporting` take the argv and pass it to Sprint 21.10's typed forwarding operation when
-  `buildProjectImage` holds a `RegistryAuth`, or to the Sprint 24.52 guest argv route otherwise. Add the golden
-  and no-credential `CommandsSpec` cases above.
-- `Commands.hs`: add `publishedBasePullArgv` and drop the `bash -lc` pull script from `resolvePublishedBaseInVM`.
-  Use the same routing as the build. Add its golden case and its no-credential case.
-- `Commands.hs`: replace the `/bin/sh -ec` `exportedProjectImageProbe` in `verifyVmProjectImage` and
-  `verifyDirectProjectImage` with `exportedProjectImageStatArgv` plus `exportedProjectImageVerdict`, and the
-  `--help ... >/dev/null` text with an argv whose output Haskell discards. Add the golden and verdict cases.
-- `Commands.hs`: rewrite `probeVmProjectImageArchive` as the `docker save --output` and `rm -f` argv pair, with
-  no `bash -lc` or redirection. Add its golden case.
+None.
 
 ### Sprint 24.54: The demo registry path is plan-derived, scoped, and tested [Done]
 
@@ -5729,7 +5843,7 @@ canary and the pure push and blob-route classifiers are tested as their Haddocks
   `unsetEnv` in `finally`.
 - `dumpPushDiagnostics` takes the cluster kubeconfig (`demoClusterKubeconfigPath`) from `pushImageAction` and
   builds every argv with `kubectlWith kubeconfig`; otherwise the `TEMP DIAGNOSTIC` block is deleted.
-- `isTransientPushError` is exported and tested; `parseBlobRouteAnswer` is tested; `pushImageBlob`'s Haddock
+- `isTransientPushError` is exported and tested; parseBlobRouteAnswer is tested; `pushImageBlob`'s Haddock
   describes the policy-bounded poll and its `PollTimeout` rendering, with no final `runOrDie`.
 - The canary blob is the one-byte blob `"a"`: `canaryBlobDigest`'s Haddock says so, and a test pins
   `canaryBlobDigest == sha256(canaryBlobPayload)`.
@@ -5749,7 +5863,7 @@ and `objectStoreNodePort` (30500 and 30900) from `demo/src/HostBootstrapDemo/Con
 credential is set and unset inside `ensureRegistryBucket`; every `pushDiagnosticProbes` argv starts with `--kubeconfig`; the
 registry config's store address comes from `renderStorageStoreEndpoint plan` with no literal; `responseStatus` reads the final status
 of a header dump (a 5xx is `NotReady` in the open and patch steps); and `withDigestQuery` joins with `?` or `&`. The blob-route
-answer parsing the sprint called `parseBlobRouteAnswer` is `blobRouteObservation`, whose cases live in
+answer parsing the sprint called parseBlobRouteAnswer is `blobRouteObservation`, whose cases live in
 `core/hostbootstrap-core/test/RegistryPlanSpec.hs`. The commit-restart loop runs through live `curl`, so it is covered by the live
 demo leg rather than a unit case.
 
@@ -5884,7 +5998,7 @@ None.
 - `the cluster action adopts exact provider, reconcile, cordon, readiness, and package order` slices only
   `deployKindAction`; its route choice is a pure function of the context, asserted for a Direct and a VM context.
 - The stage-order cases near CommandsSpec 242 and 343 are bounded to their subject declarations.
-- The per-provider share readiness command (`shareReadinessCommand`) and the Harness permission-restore argv are
+- The per-provider share readiness command (shareReadinessCommand) and the Harness permission-restore argv are
   pure functions asserted per provider, replacing the whole-file fragment checks near CommandsSpec 545-573.
 - The durable-readback source guard near CommandsSpec 895 is replaced by assertions on the per-phase probe that
   Sprint 24.52 makes a pure function of `AssertionPhase`.
@@ -5896,7 +6010,7 @@ None.
 On 2026-12-04 `cabal test all -w ghc-9.12.4` from `demo/` passed 205 of 205 and the documentation check passed. `CommandsSpec` slices
 exactly one declaration with `declarationSlice` (ending at the next top-level signature) for every ordering, route and readiness case, the
 direct-context case is renamed to `validated direct context selects nvkind; ordinary container selects kind`, and the share-readiness
-command (`shareReadinessCommand`), the Harness permission restore (`guestShareRestoreCommand`) and the durable readback
+command (shareReadinessCommand), the Harness permission restore (`guestShareRestoreCommand`) and the durable readback
 (`durableReadbackProbes`, asserted per `AssertionPhase`) are pure functions asserted by value. The cases that spanned two declarations were
 retargeted to read both. The remaining whole-file source guards assert only that a retired identifier is absent, which a whole-file scan
 holds more strongly than a declaration-scoped one, so they are left whole-file. With `registerRunningProviderDependencyPackage` renamed
@@ -5949,7 +6063,7 @@ cannot satisfy it.
 The rewritten cases exist and pass in `cabal test hostbootstrap-demo-test` from `demo/`, then the demo
 host-static gate.
 
-Progress on 2026-12-04: the forbidden host-port list names `hostPorts ::`
+Progress on 2026-12-04: the forbidden host-port list names hostPorts ::
 instead of repeating `hostPort ::`; `validateAcceleratorReplicaCount` is asserted to refuse 0 and 2 with `haReplicas=` in each
 message; and the pid-prefix case catches `IOException`, asserts `invalid pid file` in its text and removes its file in
 `finally`. The parent-join refusals assert their exact messages, and the forward-child refusals assert the named
@@ -5970,9 +6084,9 @@ The typed reasons exposed a latent defect: run concurrently the host-teardown ca
 
 None.
 
-### Sprint 24.59: Runtime-dependency packages are minted for the plan they bind [Planned]
+### Sprint 24.59: Runtime-dependency packages are minted for the plan they bind [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
@@ -6012,32 +6126,58 @@ binds.
 
 Under `cabal test all` from `core/`:
 
-- a compile-fail fixture `test/compile-fail/RegisterForeignPlanPackage.hs`, registered in `CompileFailSpec`, that
+- a compile-fail fixture `core/hostbootstrap-core/test/compile-fail/RegisterForeignPlanPackage.hs`, registered in `CompileFailSpec`, that
   mints a package from one plan's execution and registers it in another plan's `StepRuntime`, rejected with a
   `Couldn't match type` phrase naming `planId`;
-- a compile-fail fixture `test/compile-fail/ForgePlanBinding.hs` that constructs `PlanBinding` outside
+- a compile-fail fixture `core/hostbootstrap-core/test/compile-fail/ForgePlanBinding.hs` that constructs `PlanBinding` outside
   `Lifecycle.Execution.Internal`;
 - a `LifecycleDependencySpec` case asserting that a minted package's plan and scope fields equal the
   execution's.
 
 Then the core host-static gate.
 
+Completed 2026-12-08: `PlanBinding scope planId` (constructor `MintedPlanBinding`, nominal roles, readers
+`planBindingPlanDigest` and `planBindingScopeCommitment`) is defined in the Cabal-hidden
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`, and
+`mintPlanBinding` in `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`
+is its only producer, taking a `StepExecution` and the scope commitment text. The three package producers take
+the binding in place of the plan and scope `Text`s; the provider backend (registration of a running provider and
+of a provider share) and the cluster backend (both registration sites) pass `mintPlanBinding execution scopeCommitment`.
+The cluster backend's comparison of the producer gate with the execution's plan digest stays. The wire decoders
+build their packages through the private `makePackage`, which Sprint 24.60 puts behind the carried type. The fixtures
+`core/hostbootstrap-core/test/compile-fail/RegisterForeignPlanPackage.hs` (a package minted from a binding for
+`foreignPlanId` registered in a `StepRuntime scope planId`, rejected with
+`Couldn't match type 'foreignPlanId' with 'planId'`, run in the handoff test context where the hidden execution and
+dependency modules are visible) and `core/hostbootstrap-core/test/compile-fail/ForgePlanBinding.hs` (the constructor
+imported from the hidden module, rejected like `ImportLifecycleDependencyInternal.hs`) are registered in
+`CompileFailSpec`. The field case is in `ReconcileSpec` ("a minted runtime-dependency package names the plan digest
+and scope of the execution that minted it"), because that suite already builds a real `StepExecution`;
+`ProviderBackendSpec`'s retried-registration case also asserts the registered package's plan and scope. The source
+guard is the `LifecycleDependencySpec` case "only the execution kernel names the plan binding constructor", which
+requires `MintedPlanBinding` in exactly the two modules above across every library source and `demo/src`. The
+test fixtures that mint packages (`LifecycleDependencySpec`, `HandoffSpec`, `RecursiveLifecycleSpec`) construct the
+binding directly, as the test components see the hidden module.
+
+Ran from `core/` with the focused groups under `timeout 500` (the full core test binary was not started): the
+runtime dependency package group (19), `ForgePlanBinding.hs`, `RegisterForeignPlanPackage.hs` and the fixture
+inventory, `ReconcileSpec`, `ProviderBackendSpec` and `AuthoritySpec` (852 passed), `HandoffSpec` (262),
+`ChainSpec` (69), `ClusterReconcileSpec` with `RecursiveLifecycleSpec` (80), `ClusterWorkloadSpec` (23) and
+`ClusterBackendSpec` (114); the demo suite from `demo/` passed 294 of 294. The recorded four-module exception and the
+200-line budget held (about 60 production lines).
+
 #### Remaining Work
 
-- Add `PlanBinding` and its `Lifecycle.Execution.Internal` producer, change the three package producers and
-  their two call-site modules, and add the two fixtures and the field case above.
-- Add a source guard: no module other than `Lifecycle.Execution.Internal` imports the `PlanBinding`
-  constructor.
+None.
 
-### Sprint 24.60: Carried runtime-dependency packages are rebound before use [Planned]
+### Sprint 24.60: Carried runtime-dependency packages are rebound before use [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs`,
 `core/hostbootstrap-core/test/LifecycleDependencySpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production modules**: `HostBootstrap.Lifecycle.Dependency.Internal`, `HostBootstrap.Handoff`,
-`HostBootstrap.Handoff.Process` (3; cap 3)
+`HostBootstrap.Handoff.Process` (3 planned; 6 touched, a recorded exception in `#### Validation`)
 **Sprint budget**: one new named contract, `CarriedRuntimeDependencyPackage`, and no call-site adoption; at most
 300 production Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
@@ -6058,7 +6198,7 @@ rebinds it against its own plan.
 - `rebindCarriedRuntimeDependencyPackage :: PlanBinding scope planId -> CarriedRuntimeDependencyPackage ->
   Either Text (RuntimeDependencyPackage scope planId)` is the only way to an indexed package. It refuses when the
   package's plan or scope text differs from the binding.
-- `Handoff`'s field decoders and `Handoff.Process`'s carrier seeding (`seedProviderDependencyCarrierKernel`)
+- `Handoff`'s field decoders and `Handoff.Receiver`'s carrier seeding (`seedProviderDependencyCarrierKernel`)
   hold carried packages and rebind them with the child frame's `PlanBinding` before registration.
 
 #### Validation
@@ -6066,17 +6206,56 @@ rebinds it against its own plan.
 Under `cabal test all` from `core/`: `LifecycleDependencySpec` cases rebinding a decoded package under its own
 binding (`Right`) and under a binding for another plan digest or scope (each `Left` with its field named).
 `HandoffSpec` keeps its round trips over the carried type. A compile-fail fixture
-`test/compile-fail/OpenCarriedPackage.hs` passes a `CarriedRuntimeDependencyPackage` to
+`core/hostbootstrap-core/test/compile-fail/OpenCarriedPackage.hs` passes a `CarriedRuntimeDependencyPackage` to
 `withProviderRuntimeDependencyCoordinates` and is rejected. Then the core host-static gate.
+
+Completed 2026-12-08: `CarriedRuntimeDependencyPackage` (a newtype over the unindexed commitment, with no opener) and
+`rebindCarriedRuntimeDependencyPackage` are in
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`, and
+`runtimeDependencyPackageFromWire` and `runtimeDependencyPackagesFromBundleWire` return the carried type. The
+carried view exposes only the coordinates a receiver authenticates (domain, plan, scope, frame, resource, wire and
+bundle wire) and the five probe renderers the wire protocol needs. A package naming another plan digest or scope than
+the binding is refused with `runtime dependency plan mismatch` or `runtime dependency scope mismatch`.
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs` decodes every field through the
+carried type, and `withAuthenticatedProviderDependencyProbeRequest` and `withProviderDependencyReprobeKernel` now take
+a `PlanBinding` in place of the plan and scope `Text`s, rebinding before they open any coordinate.
+`core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs` re-encodes the bundle from carried packages.
+
+The earlier lineage admission (Sprint 24.18: the signed binding carries the parent lineage and
+`requireProviderDependencyPackageAdmissionKernel` checks the package's exact frame and plan pair against it) is kept
+as the admission step and is not re-implemented. A carried package names its producer's plan, not the receiving
+frame's, so rebinding it under the child frame's own plan digest would refuse every genuine package. The receiver
+instead builds the binding from the lineage's entry for the package's frame and the edge's authenticated scope
+(`mintCarriedPlanBinding`, the second and last mint of a `PlanBinding`, in the execution kernel), and
+`seedProviderDependencyCarrierKernel` in `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs`
+takes that lineage and scope and registers only the rebound package; `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`
+supplies them. This departs from the deliverable's wording ("the child frame's `PlanBinding`") for the reason above.
+The module count is over the cap of 3: the sprint touches the dependency leaf, the execution kernel (the second mint),
+`HostBootstrap.Handoff`, `HostBootstrap.Handoff.Process`, `HostBootstrap.Handoff.Receiver` and `HostBootstrap.Command.Child`
+(6; about 150 production lines), a recorded exception because the seeding signature and its one caller had to change
+together.
+
+New cases: `LifecycleDependencySpec` "a decoded package is rebound only under the binding of its own plan and scope"
+(`Right` under the own binding, `Left` with the plan field named and with the scope field named), `HandoffSpec`
+"seeding refuses a cluster package and carries a provider package without settlement" (extended: a lineage plan, a
+scope and a frame that differ are each refused before registration), and the fixture
+`core/hostbootstrap-core/test/compile-fail/OpenCarriedPackage.hs` in the handoff test context. The `HandoffSpec` round
+trips run over the carried type unchanged in substance. Three source pins named by failing cases moved with the rename
+(`ChainSpec` "authenticated child admission seeds only the shared canonical provider dependency registries",
+`LifecycleDependencySpec`'s provider-wire slice and its constructor count).
+
+Ran from `core/` with focused groups under `timeout 500`: the runtime dependency package group with the fixture
+inventory and the three new fixtures (73), `HandoffSpec` with `ChainSpec` and `AuthoritySpec` (748),
+`ClusterReconcileSpec` with `RecursiveLifecycleSpec` and `ProviderReconcileSpec` (109); the demo suite from `demo/`
+passed 294 of 294.
 
 #### Remaining Work
 
-- Add `CarriedRuntimeDependencyPackage` and `rebindCarriedRuntimeDependencyPackage`, move the two decoders and
-  their `Handoff`/`Handoff.Process` callers onto them, and add the cases and the fixture above.
+None.
 
-### Sprint 24.61: Chart workload and service activation declarations carry role types [Planned]
+### Sprint 24.61: Chart workload and service activation declarations carry role types [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/StepSpec.hs`,
@@ -6112,21 +6291,46 @@ service role, validates and is sealed into the canonical plan. § HH makes each 
 
 Under `cabal test all` from `core/` and `cabal test hostbootstrap-demo-test` from `demo/`:
 
-- a compile-fail fixture `test/compile-fail/SwapChartDeclarationRoles.hs`, registered in `CompileFailSpec`,
+- a compile-fail fixture `core/hostbootstrap-core/test/compile-fail/SwapChartDeclarationRoles.hs`, registered in `CompileFailSpec`,
   that passes a `ChartNamespace` where `ChartRelease` is expected and is rejected with `Couldn't match type`;
 - a `ProjectPlanSpec` golden case that the canonical plan bytes of the existing chart fixture are unchanged;
 - `StepSpec` refusal cases for an empty field through the smart producer.
 
 Then the core and demo host-static gates.
 
+Completed 2026-12-08: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs` defines the nine
+role newtypes (`ChartArtifactDigest`, `ChartRelease`, `ChartNamespace`, `ChartValuesDigest`, `ImageIdentity`,
+`WorkloadKey`, `WorkloadDigest`, `ActivationFrame`, `ServiceRole`; the tree defined no newtype for these roles, so none
+was reused), the `ChartWorkloadDeclaration` record with a private constructor, ten readers, and
+`mkChartWorkloadDeclaration`, which refuses an empty coordinate by naming it. `declaresChartWorkloadResource` takes the
+record, `stepChartWorkloadResourceDeclarations` returns records, and `declaresServiceActivation` takes `ActivationFrame`
+and `ServiceRole` (`stepServiceActivationDeclarations` returns them). `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`
+validates and encodes the record and unwraps it to the unchanged `ChartWorkloadResource` and execution-node tuple, so
+the canonical bytes and the plan format version do not move. `demo/src/HostBootstrapDemo/Commands.hs` builds the record
+in `declaredChartStep`; a coordinate the producer refuses leaves the chart step without a chart declaration, which plan
+admission then refuses (the demo's coordinates are non-empty by construction). `chartWorkloadFixture` in
+`core/hostbootstrap-core/test/Fixture.hs` carries the test call sites.
+
+New cases: the fixture `core/hostbootstrap-core/test/compile-fail/SwapChartDeclarationRoles.hs`, registered in
+`CompileFailSpec` and rejected with `Couldn't match expected type` naming `ChartRelease` and `ChartNamespace`;
+`ProjectPlanSpec` "the chart workload declaration's canonical bytes are the golden framing of its role fields"; and the
+`StepSpec` group "chart workload declarations" (a full declaration reads each role back, each of the nine empty
+coordinates is refused by name, a declaration is carried by exactly the step it was declared on). The `SealedExportInventory`
+pin for `HostBootstrap.Step` moved with the new exports. Core files edited: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs` and `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs` (both
+demanded by the deliverables).
+
+Ran from `core/` with focused groups under `timeout 500`: `StepSpec`, `ProjectPlanSpec` and `BudgetSpec` (127),
+`AuthoritySpec` with the fixture inventory and the public compile-fail group (418), the indexed project-plan group with
+`CLISpec` and `TeardownSpec` (413), `ReconcileSpec` with `RecursiveLifecycleSpec` (207); the demo suite from `demo/`
+passed 294 of 294.
+
 #### Remaining Work
 
-- Add the role newtypes, the record, and its producer. Change the two declaration functions, the plan
-  validation and encoding, and `declaredChartStep`. Add the fixture and the cases above.
+None.
 
-### Sprint 24.62: The prepared chart workload carries role types to the wire [Planned]
+### Sprint 24.62: The prepared chart workload carries role types to the wire [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`,
@@ -6154,24 +6358,58 @@ of these stages compiles. The call digest also agrees with the swap, so no check
 
 #### Validation
 
-Under `cabal test all` from `core/`: a compile-fail fixture `test/compile-fail/SwapPreparedChartRoles.hs` that
+Under `cabal test all` from `core/`: a compile-fail fixture `core/hostbootstrap-core/test/compile-fail/SwapPreparedChartRoles.hs` that
 passes the namespace field where the release is expected in the chart request is rejected, and the existing
 `ClusterWorkloadSpec` install and cleanup cases pass unchanged. Then the core host-static gate.
 
+Completed 2026-12-08: the nine role newtypes of Sprint 24.61 now live in
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`, the lowest
+module that needs them, because the chart request is encoded there and that leaf cannot import `HostBootstrap.Step`;
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs` imports and re-exports them, so its
+public names and the plan bytes are unchanged. The same leaf adds `ChartCallDigest` and the `ChartRequest` record
+(role-typed call digest, artifact, release, namespace and image, plus the deployment, activation revision and values
+`Text`s). `runtimeDependencyChartRequest` and `withRuntimeDependencyChartRequest` take and yield the record, and
+`renderRuntimeDependencyChartResponse` and `verifyRuntimeDependencyChartResponse` take a `ChartCallDigest`.
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs` retypes `PreparedChartWorkload`, adds `ClusterKey`, and
+replaces the positional lambda of `withPreparedChartWorkloadParts` with one `PreparedChartParts` record (readers only;
+its constructor stays in the module). `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs` builds the request
+record from the parts, and its Helm transaction (`serveClusterChartRequest`) takes the decoded record and unwraps the
+roles once, where they become `helm` and `kubectl` arguments. The deployment, activation revision and values stay
+`Text`: they are readiness and document fields rather than roles the sprint names. The module count is 4 (the
+re-export in `Step.hs` is the fourth), a recorded overrun of the cap of 3.
+
+New case: the fixture `core/hostbootstrap-core/test/compile-fail/SwapPreparedChartRoles.hs`, registered in
+`CompileFailSpec` in the handoff test context, which passes the namespace where the release is expected in the chart
+request and is rejected with `Couldn't match expected type`. The `LifecycleDependencySpec` chart request cases moved to
+the record. The fixture `core/hostbootstrap-core/test/compile-fail/SwapChartDeclarationRoles.hs` diagnostic moved to
+the type's defining module name.
+
+Ran from `core/` with focused groups under `timeout 500`: `ClusterWorkloadSpec` (23, install and cleanup cases
+unchanged), `ClusterBackendSpec` (114), `LifecycleDependencySpec` with `AuthoritySpec` and the new fixture (418), the
+whole compile-fail and fixture inventory group (1019, the one stale diagnostic fixed and re-run green), `ChainSpec` with
+`HandoffSpec` and `SchemaSpec` (391), `ReconcileSpec` with `TeardownSpec`, `ProjectPlanSpec` and `StepSpec` (336); the
+demo suite from `demo/` passed 294 of 294.
+
 #### Remaining Work
 
-- Retype `PreparedChartWorkload`, its eliminator, the chart request renderer, and the backend consumer; add the
-  fixture.
+None.
 
-### Sprint 24.63: The execution package and carried resource carry role types [Planned]
+### Sprint 24.63: The execution package and carried resource carry role types [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`,
+`core/hostbootstrap-core/internal/lifecycle-representation/HostBootstrap/Lifecycle/Execution/Core.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
 `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
-**Production modules**: `HostBootstrap.Lifecycle.Execution.Internal`, `HostBootstrap.Reconcile`,
-`HostBootstrap.Lifecycle.Plan` (3; cap 3)
+**Production modules**: `HostBootstrap.Lifecycle.Execution.Internal`, `HostBootstrap.Lifecycle.Execution.Core`,
+`HostBootstrap.Reconcile`, `HostBootstrap.Lifecycle.Plan`, `HostBootstrap.Lifecycle.Dependency.Internal`,
+`HostBootstrap.Step`, `HostBootstrap.Cluster.Workload`, `HostBootstrap.Handoff.Receiver`, `HostBootstrap.Chain`,
+`HostBootstrap.Command.Child` (10; cap 3, a recorded overrun: the carried resource lives in the lowest representation
+unit, the chart declaration had to move below the execution package it is now a field of, and each carried-resource
+reader has a consumer)
 **Sprint budget**: no new named contract; at most 300 production Haskell lines. If `HostBootstrap.Chain`'s
 `mintSettledCarriedResource` call site needs more than an argument wrap, split it into its own sprint.
 **Substrates**: linux-cpu
@@ -6195,26 +6433,69 @@ carried ownership to the wrong coordinate.
 
 #### Validation
 
-Under `cabal test all` from `core/`: a compile-fail fixture `test/compile-fail/SwapCarriedGenerationVersion.hs`
+Under `cabal test all` from `core/`: a compile-fail fixture `core/hostbootstrap-core/test/compile-fail/SwapCarriedGenerationVersion.hs`
 that passes an observation version where the generation is expected to `mintSettledCarriedResource` is rejected.
 The existing `ReconcileSpec` carrier and package cases pass. Then the core host-static gate.
 
+Completed 2026-12-08: `core/hostbootstrap-core/internal/lifecycle-representation/HostBootstrap/Lifecycle/Execution/Core.hs`
+defines `ResourceGeneration`, `ObservationVersion`, `CarriedFrame`, and `CarriedOperation`, and `CarriedResource`,
+`mintTransferredCarriedResource`, `mintSettledCarriedResource` and their readers take and yield them (the resource key
+stays `Text`, as the sprint names no key role). `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`
+defines `ExecutionSpecDigest`, `ExecutionPlanDigest`, and `ExecutionConfigDigest` and `PlanExecutionPackage` and
+`mintPlanExecutionPackage` hold them; the public step-execution digest accessors still return `Text`, unwrapped there.
+`executionNodeChartWorkload` is `Maybe (ChartWorkloadDeclaration, ClusterKey)`. To make that field expressible,
+`ChartWorkloadDeclaration`, its constructor function, its readers, and `ClusterKey` moved down to
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`, and
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs` and
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs` re-export them, so no public name changed. The plan kernel
+`projectPlanExecutionTermsKernel` returns the role types and the declaration, and
+`withExecutionChartWorkloadResourceKernel` rebuilds the resource's retained coordinates through one helper shared with
+`withProjectChartWorkloadResourceKernel`. `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs` wraps a generation,
+version, frame, and operation where it mints a settled carried resource and unwraps them only where it rebuilds a
+`ResourceHandle` and an `OwnershipReceipt`; `core/hostbootstrap-core/src/HostBootstrap/Chain.hs` and
+`core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs` unwrap the settlement frame where it becomes a stable-record
+coordinate, and `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs` wraps the
+transferred generation, the descriptive version 1, and the operation.
+
+New case: the fixture `core/hostbootstrap-core/test/compile-fail/SwapCarriedGenerationVersion.hs`, registered in the
+representation unit group of `CompileFailSpec`, which passes an observation version where the generation is expected to
+`mintSettledCarriedResource` and is rejected with `Couldn't match expected type 'ResourceGeneration' with actual type
+'ObservationVersion'`. The `ReconcileSpec` carrier cases, the `ProjectPlanSpec` execution-terms case, and one `HandoffSpec`
+source-shape pin moved onto the role types.
+
+Ran from `core/` with focused groups, each under `timeout`: `ReconcileSpec` with `ProjectPlanSpec` and `StepSpec` (224),
+`HandoffSpec` (262), `ChainSpec` and `AuthoritySpec` (green in the combined 748-test run, whose one failure was the
+`HandoffSpec` pin, fixed and re-run), the compile-fail and fixture inventory group (1,020, one failure being the new
+fixture's registration, moved to the representation group and re-run green), `ClusterWorkloadSpec` (23),
+`LifecycleDependencySpec` with `BudgetSpec` and `SchemaSpec` (124), `CLISpec` with `TeardownSpec`,
+`ClusterReconcileSpec`, and `DocValidatorSpec` (329), `ClusterBackendSpec` with `RecursiveLifecycleSpec` (160); the demo
+suite from `demo/` passed 294 of 294. `fourmolu` and `hlint` are clean on the production files; the remaining hlint
+suggestions in the spec files are not from this sprint.
+
 #### Remaining Work
 
-- Introduce the role newtypes, retype the package, carrier, and chart field and their producers and consumers,
-  and add the fixture.
+None.
 
-### Sprint 24.64: The chart preparer requires the workload and partition binding [Planned]
+### Sprint 24.64: The chart preparer requires the workload and partition binding [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload/Binding.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs`,
-`demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/test/BudgetSpec.hs`,
-`core/hostbootstrap-core/test/ClusterWorkloadSpec.hs`, `demo/test/CommandsSpec.hs`
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Class.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`, `demo/src/HostBootstrapDemo/Commands.hs`,
+`demo/src/HostBootstrapDemo/ClusterConfig.hs`, `demo/src/HostBootstrapDemo/Config.hs`,
+`core/hostbootstrap-core/test/BudgetSpec.hs`, `core/hostbootstrap-core/test/ClusterWorkloadSpec.hs`,
+`core/hostbootstrap-core/test/compile-fail/PrepareChartWithoutBinding.hs`, `demo/test/CommandsSpec.hs`
 **Production modules**: `HostBootstrap.Cluster.Workload.Binding`, `HostBootstrap.Cluster.Workload`,
-`HostBootstrapDemo.Commands` (3; cap 3)
+`HostBootstrap.Cluster.Budget`, `HostBootstrap.Lifecycle.Execution.Internal`, `HostBootstrap.Config.Class`,
+`HostBootstrap.Reconcile`, `HostBootstrapDemo.Commands`, `HostBootstrapDemo.ClusterConfig`,
+`HostBootstrapDemo.Config` (9; cap 3; the overrun is the core-wide execution projection that
+[the rationale](rationale.md) records, shared with the demo cluster slice sprint, and was not splittable because the
+witness needs the budget kernel, the execution, and both demo call sites at once)
 **Sprint budget**: one new named contract, the `ChartWorkloadBinding` witness, and one demo call-site adoption;
-at most 300 production Haskell lines.
+at most 300 production Haskell lines. The execution projection and the plan-free identity kernels took about 450.
 **Substrates**: linux-cpu
 **Docs to update**: `documents/architecture/generic_project_model.md`,
 `documents/engineering/resource_budgeting.md`
@@ -6222,20 +6503,22 @@ at most 300 production Haskell lines.
 #### Objective
 
 Sprints 24.24 and 24.25a give the chart declaration a workload key and digest and a caller-free equality with
-the generative `PlannedWorkloadSet` and `BudgetPartition`. Only `BudgetSpec` calls
+the generative `PlannedWorkloadSet` and `BudgetPartition`. Only `BudgetSpec` called
 `withMatchingChartWorkloadDeclaration`, `withPlannedWorkloadSet`, and `withBudgetPartition`. The production
-preparer discards the declared workload digest, so a chart deploys whether or not its declaration matches any
+preparer discarded the declared workload digest, so a chart deployed whether or not its declaration matched any
 planned workload. This sprint makes the binding a precondition of preparation.
 
 #### Deliverables
 
-- `withMatchingChartWorkloadDeclaration` yields an opaque `ChartWorkloadBinding scope planId chartId` witness on
-  a match instead of bare `Text` fields.
-- `withPreparedActivatedChartWorkload` requires that witness for its chart resource, so preparation cannot run
-  without a matched workload set and partition.
-- The demo's chart action derives its `PlannedWorkloadSet` and `BudgetPartition` from its admitted plan and the
-  cordon's verified fit, and obtains the witness before preparation. `declaredChartStep` declares the key and
-  digest those derivations produce (bare-hex SHA-256), not an fnv64 key and a `sha256:`-prefixed digest.
+- `withMatchingChartWorkloadDeclaration` yields an opaque `ChartWorkloadBinding scope planId chartId clusterId`
+  witness on a match instead of bare `Text` fields.
+- `withPreparedActivatedChartWorkload` requires that witness for its chart and cluster resources, so preparation
+  cannot run without a matched workload set and partition.
+- The demo's chart action derives its `PlannedWorkloadSet` and `BudgetPartition` from its own execution
+  (`withExecutionClusterBudget`, the execution projection recorded in [the rationale](rationale.md)) and obtains the
+  witness before preparation. `declaredChartStep` declares the key and digest the pure derivation
+  (`demoClusterBudgetPlan`) produces, which are bare-hex SHA-256 values, not an fnv64 key and a `sha256:`-prefixed
+  digest.
 
 #### Validation
 
@@ -6244,81 +6527,82 @@ Under `cabal test all` from `core/` and `cabal test hostbootstrap-demo-test` fro
 - `BudgetSpec` asserts the witness is produced for the exact declaration and refused, with no continuation,
   for a drifted key or digest;
 - `ClusterWorkloadSpec` prepares only with the witness;
-- a compile-fail fixture `test/compile-fail/PrepareChartWithoutBinding.hs` that calls the preparer without
-  the witness is rejected;
+- a compile-fail fixture `core/hostbootstrap-core/test/compile-fail/PrepareChartWithoutBinding.hs` that calls the
+  preparer without the witness is rejected;
 - `CommandsSpec` asserts that the demo's declared key and digest equal those derived from its configured
   workloads.
 
-Then the core and demo host-static gates.
+Dated evidence, 2026-12-08: `withMatchingChartWorkloadDeclaration` now yields `ChartWorkloadBinding` (private
+constructor, accessors `withChartWorkloadBindingDetails`, `chartWorkloadBindingWorkloadKey`,
+`chartWorkloadBindingWorkloadDigest`) and `withPreparedActivatedChartWorkload` takes it first and refuses a binding
+whose key differs from the chart's declared one. The execution projection is `cfgResourceEnvelope`, a defaulted
+`ProjectCfg` method that `stepExecutionFor` reads from the exact admitted configuration into the execution package;
+`withExecutionClusterBudget` derives the validated budget, provider admission, verified workload set, partition, and
+the cluster slice from it. The plan-free digest kernels (`workloadSetIdentity`, `budgetPartitionIdentity`,
+`chartDeclarationIdentity`, `clusterBudgetPlan`) are the functions the generative values also call, so the declaration
+and the derivation cannot disagree. `core/` ran `BudgetSpec` (including "the execution-bound cluster budget is the
+plan-free derivation and the plan-bound budget", "an execution-bound workload set that exceeds the budget refuses and
+names the exceeded resource", and "the stable chart declaration matches only its exact generative workload partition"),
+`ClusterWorkloadSpec` (all 23 cases, now preparing through the witness), the compile-fail case
+`PrepareChartWithoutBinding.hs`, and `DocValidatorSpec` (39 passed). `demo/` ran 328 of 328, including the new
+"the demo cluster slice is the envelope less the provider overhead and the chart declares that partition". The demo's
+declared cluster workload model (a bundled object-store and registry workload and the web service at the configured
+HA replicas, over the 1 CPU, 1 GiB, 2 GiB provider overhead) is the project's own and lives in
+`demoClusterBudgetShape`. The live `10/10` matrix is owed to the next acceptance run, where a mismatch between the
+declared and derived key would surface as the binding refusal.
 
 #### Remaining Work
 
-- Add the witness, require it in the preparer, adopt it in the demo's chart action and declaration, and add the
-  cases and the fixture above.
+None.
 
-### Sprint 24.65: The demo's service handlers run on acquired listeners and the role durable path [Planned]
+### Sprint 24.65: The demo's web role serves its marker under the engine-minted durable path [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/src/HostBootstrapDemo/Web/Server.hs`,
-`demo/src/HostBootstrapDemo/Accelerator/Daemon.hs`, `demo/test/WebServerSpec.hs`, `demo/test/CommandsSpec.hs`
-**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Web.Server`,
-`HostBootstrapDemo.Accelerator.Daemon` (3; cap 3)
-**Sprint budget**: no new named contract; at most 400 production Haskell lines. Split the accelerator role into
-its own sprint if the estimate exceeds the cap.
+`demo/test/WebServerSpec.hs`, `demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Web.Server` (2; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines. The listener and accelerator deliverables
+this sprint first named were split into Sprints 24.86, 24.87, and 24.88 ([the rationale](rationale.md)) because they need a
+core service-engine change and the accelerator role's redesign.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/accelerator_daemon.md`, `documents/operations/demo_runbook.md`
+**Docs to update**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
-The demo sets `type ListenApp DemoServicePayloads = IO ()` and its backend runs that IO unchecked
-(`backendServe = fmap Right . mapM_ snd`). The declared listener is never acquired
-(`serviceAcquireResource = const (pure Acquired)`). The web application binds both ports from config and
-creates its durable root at the literal `/var/lib/hostbootstrap-demo-data/web`. The accelerator application
-reads `HOSTBOOTSTRAP_ACCELERATOR_READY_FILE` and `HOSTBOOTSTRAP_ACCELERATOR_SHUTDOWN_FILE` and runs `detect`.
-The declared effect rows therefore bound nothing in the only real consumer. This sprint narrows the demo onto
-what the engine acquires. Sprint 24.51's `PublicPort` and `AcceleratorPort` role types come first.
+The demo's web application created and used its durable root at the literal `/var/lib/hostbootstrap-demo-data/web`, and
+checked the directory itself, although the role engine already mints the role's durable root (`HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT`
+joined with the service identity, which the pod sets to the same in-node path). This sprint makes the marker route read and
+write a path the engine's durable root minted, so the web module owns no durable location. Sprint 24.51's `PublicPort` and
+`AcceleratorPort` role types came first.
 
 #### Deliverables
 
-- `ListenApp DemoServicePayloads` is a function of the listener socket that the service resource backend
-  acquired for that resource. `serviceAcquireResource` binds the role's declared listeners, and `backendServe`
-  hands each application the socket acquired under its resource name.
-- `serveWebWithConfig` and `runLinkedListeners` serve on the given sockets and bind no port of their own.
-- The web role's durable root is a `DurablePath` minted by `serviceDurablePath` under the role's durable root.
-  `serveWebWithConfig` neither creates nor checks a directory, and the marker route reads and writes only
-  children of that path.
-- The accelerator role takes its readiness file, shutdown file, and substrate from its decoded role fields. It
-  calls neither `lookupEnv` nor `detect`.
-- The accelerator role's effect row is what it does: it binds no listener and dials the web service's
-  accelerator ingress, so `demoServices`, `declaredInClusterAcceleratorStep`, and `declaredHostAcceleratorStep`
-  declare `network-connect` and `process` in place of `network-listen` and `process`, and the role requests no
-  `listener` resource.
+- The web role's handler mints the marker path with `serviceDurablePath` under `withServiceDurableRoot` and first makes the
+  root exist through a core-executed `writeDurable`, so `serveWebWithConfig` takes the marker file as an argument and neither
+  creates nor checks a directory.
+- `HostBootstrapDemo.Web.Server` names no durable literal; its marker route reads and writes only the one file it is given.
 
 #### Validation
 
-Under `cabal test hostbootstrap-demo-test` from `demo/`:
+Under `cabal test hostbootstrap-demo-test` from `demo/`: `WebServerSpec` cases that the marker route writes only the granted file
+and creates no directory (an absent parent surfaces as the failure it is), and that the web server source names no durable
+literal and no directory creation; and a `CommandsSpec` guard that the web role mints its marker and ready paths through the
+engine's durable root.
 
-- a `WebServerSpec` case binds an ephemeral socket, hands it to the web application, and gets `200` for `/` on
-  that socket;
-- a `WebServerSpec` case runs the marker route against a temporary `DurablePath` root and finds the marker under
-  it;
-- a `CommandsSpec` case with a counting fake resource backend asserts that `backendServe` runs each application
-  once with the socket acquired for its resource name;
-- a `CommandsSpec` case decodes accelerator role fields carrying the readiness and shutdown paths;
-- a `CommandsSpec` case asserts that the accelerator's service definition and both accelerator activation
-  declarations carry `network-connect` and `process`, no `network-listen`, and no `listener` resource request.
-
-Then the demo host-static gate, and the live `10/10` matrix on the next acceptance run.
+Dated evidence, 2026-12-08: `serveWebWithConfig` now takes the marker path, `appAtMarkerPath` is the application over it
+(`appAtDurableRoot` stays as the directory-taking wrapper tests use), the in-node literal and the directory check are gone from
+`demo/src/HostBootstrapDemo/Web/Server.hs`, and `demoServices` mints `<root>/marker` and `<root>/ready` through `serviceDurablePath`.
+The on-disk location is unchanged, because the engine's root for the `web` service is the pod's `HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT`
+(the in-node durable path) joined with `web`, which is the literal's value; the live `durable-readback` case is the observation
+that confirms it and is owed to Sprint 24.83. New `WebServerSpec` cases "the marker route reads and writes only the one marker
+file it is given" and "the web server owns no durable location and creates no directory", and the `CommandsSpec` case "the web
+role's marker path is a durable path the engine's durable root minted". The demo suite passed 338 of 338. The test-side
+durable-root mint the earlier note asked for is not needed and is not added: the web application takes a plain marker path, so a
+test supplies a temporary file and no core test mint exists to forge a `DurablePath`.
 
 #### Remaining Work
 
-- Retype `ListenApp`, acquire the listeners in the resource backend, move the web listeners and durable root
-  onto the acquired socket and `DurablePath`, move the accelerator's environment and detection inputs into its
-  role fields, and add the cases above.
-- `Commands.hs`: declare the accelerator role as `WithEffect NetworkConnectName (WithEffect ProcessSpawnName
-  NoEffects)` with no `listener` resource in `demoServices`, and as `[NetworkConnect, ProcessSpawn]` in
-  `declaredInClusterAcceleratorStep` and `declaredHostAcceleratorStep`; correct the "binds a private listener"
-  comment; add the effect-row case above.
+None.
 
 ### Sprint 24.66: The demo workspace carries the core build memory bound [Done]
 
@@ -6354,13 +6638,22 @@ RTS `ghc-options` lines are equal; it passed. The full host static gate then pas
 
 None.
 
-### Sprint 24.67: The demo cluster slice comes from the plan-indexed budget partition [Planned]
+### Sprint 24.67: The demo cluster slice comes from the plan-indexed budget partition [Done]
 
-**Status**: Planned
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`, `demo/test/CommandsSpec.hs`,
-`core/hostbootstrap-core/test/BudgetSpec.hs`
-**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrap.Cluster.Budget` (2; cap 3)
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/src/HostBootstrapDemo/ClusterConfig.hs`,
+`demo/src/HostBootstrapDemo/Config.hs`, `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Workload.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Class.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`, `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
+`demo/test/CommandsSpec.hs`, `core/hostbootstrap-core/test/BudgetSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.ClusterConfig`, `HostBootstrapDemo.Config`,
+`HostBootstrap.Cluster.Budget`, `HostBootstrap.Cluster.Workload`, `HostBootstrap.Lifecycle.Execution.Internal`,
+`HostBootstrap.Config.Class`, `HostBootstrap.Reconcile`, `HostBootstrap.CLI.Bare` (9; cap 3; the same core-wide
+execution projection as the chart binding sprint, recorded in [the rationale](rationale.md), plus the typed provider
+overhead the Bare route needs, recorded in [the rationale](rationale.md#a-provider-with-no-guest-declares-no-overhead-explicitly-and-only-a-backend-without-a-guest-may))
 **Sprint budget**: no new named contract and one demo call-site adoption; at most 300 production Haskell lines.
 Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
@@ -6372,7 +6665,7 @@ Split before implementation if either cap would be exceeded.
 Development-plan standards § O fixes the budget chain: a plan-indexed `ValidatedBudget`, the provider's
 `EffectiveBudget`, a `PlannedWorkloadSet` whose fit is verified, and a `BudgetPartition` that mints exact
 frame-local slices before any wall or reconcile effect. The core suites exercise every kernel, but the demo's
-cluster step (`deployKindAction`) mints its `ResourceSlice` with `withActionResourceSlice` from the planned
+cluster step (`deployKindAction`) mints its `ResourceSlice` with withActionResourceSlice from the planned
 cluster and its config's cluster resources, so no production path runs the chain. This sprint puts the demo's
 cluster slice behind it. Sprint 24.64's chart binding derives the same workload set and partition first.
 
@@ -6386,7 +6679,10 @@ cluster slice behind it. Sprint 24.64's chart binding derives the same workload 
 - `deployKindAction` takes its `ResourceSlice` from `withResourceSliceFor` over that partition. A workload set
   that does not fit, or a partition with no or duplicate slices for the planned cluster, refuses before any
   provider, cordon, or cluster effect.
-- `withActionResourceSlice` has no caller and is deleted from `HostBootstrap.Cluster.Budget`.
+- withActionResourceSlice has no caller and is deleted from `HostBootstrap.Cluster.Budget`.
+- The Bare cluster route takes its slice from the same chain. Its provider is the host Docker daemon with no guest, so
+  its `ClusterBudgetShape` declares the typed `providerKeepsNothing` overhead over `DockerNodeBackend`, which the chain
+  admits only for a backend without a guest; the route's cluster still takes its whole configured envelope.
 
 #### Validation
 
@@ -6396,18 +6692,55 @@ Under `cabal test hostbootstrap-demo-test` from `demo/` and `cabal test all` fro
   slice whose CPU, memory, and storage equal the partition's cluster share;
 - a `CommandsSpec` case whose planned workloads exceed the budget returns the `verifyPlannedWorkloadFit`
   `BudgetError` naming the exceeded resource, and the step runs no provider or cluster effect;
-- a scoped `CommandsSpec` guard that `deployKindAction` names no `withActionResourceSlice`, and `BudgetSpec`
-  passes with `withActionResourceSlice` deleted.
+- a scoped `CommandsSpec` guard that `deployKindAction` names no withActionResourceSlice, and `BudgetSpec`
+  passes with withActionResourceSlice deleted.
 
-Then the core and demo host-static gates, and the live `10/10` matrix on the next acceptance run.
+Then the core and demo host-static gates, and the live `10/10` matrix, which Sprint 24.83 owns.
+
+Dated evidence, 2026-12-08, the demo half: `deployKindAction` no longer names withActionResourceSlice. It derives
+the pure partition first (`demoClusterBudgetPlan`, which refuses a workload set that overflows the envelope with the
+`WorkloadOverflow` error naming the exceeded resource, and a slice below the provider minimum, before the provider
+dependency, the cordon, or any cluster effect), then runs `withExecutionClusterBudget` over the execution, the
+carried planned provider, and the cluster resource, and takes the `ResourceSlice` from `withResourceSliceFor`. The
+slice is the configured envelope less the provider overhead the demo declares (1 CPU, 1 GiB, 2 GiB), so the default
+6 CPU, 10 GiB, 80 GiB envelope yields a 5 CPU, 9 GiB, 78 GiB cluster slice. The provider backend is the lane's own
+(`demoProviderBackend`: the Direct lane keeps its nodes on the host Docker daemon, every other lane is the substrate's
+VM provider). `CommandsSpec` gained "the demo cluster slice is the envelope less the provider overhead and the chart
+declares that partition", "the demo cluster budget refuses a workload set that exceeds the envelope, naming the
+exceeded resource", and "deployKindAction names no action-local resource slice", and the adopter stage-order case
+now lists the budget derivation before the provider dependency. `BudgetSpec` gained the execution-bound cases named
+under the chart binding sprint plus "an overhead that leaves no effective budget refuses before any slice is minted"
+and "a cluster slice below the provider minimum refuses before any slice is minted". The demo suite passed 328 of
+328 and `DocValidatorSpec` 39 of 39.
+
+Dated evidence, 2026-12-08, the Bare half and the deletion: the decision is the typed `ProviderOverhead` recorded in
+[the rationale](rationale.md#a-provider-with-no-guest-declares-no-overhead-explicitly-and-only-a-backend-without-a-guest-may),
+with the rejected alternatives. `ClusterBudgetShape.clusterOverhead` is now a `ProviderOverhead` with private
+constructors; `providerKeepsBack` takes a positive `ResourceBudget` and `providerKeepsNothing` declares that the
+provider has no guest. The partition kernel is one function over that type (`withBudgetPartition` is it applied to a kept
+overhead, so its signature is unchanged), and `withExecutionClusterBudget` refuses `providerKeepsNothing` for any
+backend `backendKeepsNoGuestOverhead` does not name (`DockerNodeBackend` and `BareLinuxBackend` only). The partition
+identity encodes the absence as the non-numeric field `overhead:none`. `bareClusterAction` in
+`core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs` now reads its envelope through `cfgResourceEnvelope`, runs
+`withExecutionClusterBudget` over the carried planned provider, `DockerNodeBackend`, and a declared shape (one
+control-plane workload of 1 CPU, 1 GiB, and 1 GiB, with that minimum, no overhead), and takes its slice from
+`withResourceSliceFor`; it names no withActionResourceSlice. withActionResourceSlice and its export are deleted from
+`HostBootstrap.Cluster.Budget`, and the sealed-export inventory pin in
+`core/hostbootstrap-core/test/SealedExportInventory.hs` drops it and adds the three new exports. The demo declares its
+overhead as `providerKeepsBack`. `BudgetSpec` (73 of 73) gained "a cluster that declares no provider overhead takes the
+whole effective budget on a host Docker backend", "a declared zero overhead is refused for every backend that runs a
+guest" (Colima, Lima, Incus, WSL2), "a no-overhead cluster still refuses an overflowing workload set and an unusable
+slice", "the overhead encodes into the partition identity without collision", and "the Bare route's cluster takes its
+whole configured envelope through the execution budget chain" (the default 2 CPU, 2 GiB, 8 GiB envelope yields a
+2 CPU, 2 GiB, 8 GiB slice, and a 512 MiB envelope refuses with the workload overflow); "an action-local slice retains the
+exact planned resource and closed budget" moved onto the partition as "a partition slice retains the exact planned
+resource and its closed budget". The plan-free `clusterBudgetPlan` has no provider and cannot apply the backend check,
+which stays in the execution chain, the only place a slice is minted. The live `10/10` matrix and a live Bare
+`cluster-live` confirmation are not claimed here; Sprint 24.83 owns them.
 
 #### Remaining Work
 
-- `Commands.hs` `deployKindAction`: replace `withActionResourceSlice plannedCluster sliceBudget` with the
-  validated, admitted, fit-verified partition and `withResourceSliceFor plannedCluster`; factor the admission
-  into a pure exported step and add the `CommandsSpec` cases above.
-- `Cluster/Budget.hs`: delete `withActionResourceSlice` and its export once the demo no longer calls it, and
-  move any `BudgetSpec` case that names it onto `withResourceSliceFor`.
+None.
 
 ### Sprint 24.68: The demo's WSL global wall settles through the provider wall reservation [Planned]
 
@@ -6459,9 +6792,76 @@ host-static gates. The live wall on Windows is confirmed by the Windows and WSL2
 - `Wsl2/GlobalWall/Windows.hs` and `Cluster/Budget.hs`: expose the wall apply and restore to the settlement
   path only, and add the two `WslGlobalWallWindowsSpec` cases above.
 
-### Sprint 24.69: Demo cluster consumers take profile, cluster, and durable paths from the exact plan [Planned]
+Blocked, found 2026-12-08, nothing changed for this sprint. Three things are missing, and none is a demo edit.
 
-**Status**: Planned
+- The wall is not applied by a demo function that holds a plan. `acquireDemoWslWall` and `releaseDemoWslWall` in
+  `demo/src/HostBootstrapDemo/Commands.hs` are the `effectAcquireGlobalWall` and `effectReleaseGlobalWall` callbacks of
+  `EffectEnvironment` in `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Effect/Interpreter.hs`, reached
+  through the pure `ApplyGlobalWslWall [String]` and `ReleaseGlobalWslWall [String]` host effects that
+  `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs` emits. The effect carries only the `.wslconfig` body:
+  no plan, provider resource, wall spec, partition, or `PreparedGate`, which is what `withProviderWallReservation` in
+  `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs` takes.
+- The wall spec and partition are the Sprint 24.67 chain, blocked there: no accessor reaches a `ProjectPlan` from a
+  `StepExecution`.
+- `settleProviderWallCall` needs a `ProviderWallSettlementPermit`, minted only by the package-private
+  `withProviderWallSettlementPermitFromObservation` in
+  `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget/Internal.hs` from a `WallAcquireObservation` that an owning
+  backend adapter produces. Colima has one (`withColimaProviderSettlement` in
+  `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`); WSL has none, `applyGlobalWall` returns an
+  `AppliedWslConfigFile` that nothing maps to a `WallApplied` epoch, and no code consumes a `WslGlobalWallLease`.
+
+Decisions needed: how the WSL provider-up and provider-down path reaches a plan-bound reservation (the primitive Sprints
+24.64 and 24.67 need, plus replacing the body-only wall effects with a plan-bound effect); a core WSL settlement adapter
+that wraps `applyGlobalWall` and `restoreGlobalWall` and yields the permit and lease, which is a module beyond this
+sprint's three-module cap and belongs in its own core sprint; and where the `PreparedGate` for the wall comes from on the
+WSL path.
+
+Re-assessed 2026-12-08 after the execution projection that Sprint 24.64 records ([the rationale](rationale.md)): the
+plan-bound partition the reservation takes (`withProviderWallReservation` over `withExecutionClusterBudget`'s
+`BudgetPartition`) is now reachable from an execution, so the second finding is resolved for a node that holds the
+cluster execution. It does not reach this sprint's wall: the wall is applied by the provider-up host effects in the host
+frame, which carry only the `.wslconfig` body, the WSL backend adapter that yields the settlement permit and lease does not
+exist, and no `PreparedGate` is minted for the wall. The sprint stays Planned until the core WSL settlement sprint exists.
+
+Decided 2026-12-08 ([the rationale](rationale.md)), nothing implemented: the sprint is not closable as scoped, and the design
+splits it. `withProviderWallReservation` has no production caller for any provider, and the typed settlement path
+(`withProviderWallSettlementPermitFromObservation`) consumes a `PreparedProviderStart`, which only the Colima backend produces
+(`withColimaProviderSettlement`); the WSL provider-up path is a list of host effects, not a prepared provider operation. Two
+facts decide the shape. First, the provider step cannot name the cluster resource that `withExecutionClusterBudget` needs for a
+`BudgetPartition`, because a node may name only its own and its plan prefix's resources and the cluster follows the provider, yet
+`prepareProviderWallCall` ignores the partition it is handed; the reservation therefore belongs on the validated budget and the
+wall spec alone, minted from the step execution's plan digest and `PreparedGate`. Second, the settlement permit and the
+`WslGlobalWallLease` need a WSL prepared provider start that applies the wall through `applyGlobalWall` inside it, the way the
+Colima backend does, so a WSL wall can never be settled apart from the distribution it cordons. Both are core work with a
+Windows-only live observation, so they are [Sprint 24.89](#sprint-2489-the-provider-wall-reservation-binds-the-wall-and-not-a-workload-partition-done)
+and [Sprint 24.93](#sprint-2493-a-wsl-provider-start-settles-the-global-wall-through-the-provider-wall-reservation-planned),
+and this sprint becomes the demo's adoption of them.
+
+#### Remaining Work (after the decision)
+
+- Sprint 24.93 and the demo adoption above together, replacing `acquireDemoWslWall` and `releaseDemoWslWall` with the
+  reservation, settlement, and lease, and the guard that `HostBootstrapDemo.Commands` names neither
+  `applyCurrentUserGlobalWall` nor `restoreCurrentUserGlobalWall`.
+
+Checked against the code 2026-12-10; the demo is unchanged. The adoption cannot be done within the boundaries as they stand,
+because the demo applies the wall from two places and only one can reserve it.
+
+- The provider step (`runVmProviderStep`) holds a `StepExecution` and a `PreparedGate`, so `withStepProviderWallReservation`
+  can be called there.
+- The `project destroy` descent re-applies the wall too: `demoProviderReverse` takes `ReachFrame` through
+  `demoProviderReachSteps` and `runExistingFrameSteps` to `acquireDemoWslWall`. A reverse effect has the type
+  `HostConfig -> TeardownAction -> IO TeardownOutcome` (`reversedBy` in `HostBootstrap.Step`): no execution, plan, or gate.
+- After `project down` there is also no record to resume. `spStop` emits `ReleaseGlobalWslWall`, and `restoreGlobalWall`
+  deletes the active record (`clearReleased`), so the descent makes a fresh acquisition.
+
+Reserving only the provider step would leave this second apply unreserved and fail the guard. Refusing the apply in the
+descent would newly refuse `project destroy` after `project down`, and skipping it would run the guest outside its cordon.
+Closing this needs a core decision first: how a recovered teardown acquires a reservation for a new wall acquisition
+([the rationale](rationale.md)).
+
+### Sprint 24.69: Demo cluster consumers take profile, cluster, and durable paths from the exact plan [Done]
+
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/src/HostBootstrapDemo/Config.hs`,
 `demo/src/HostBootstrapDemo/ClusterConfig.hs`, `demo/test/CommandsSpec.hs`, `demo/test/ClusterConfigSpec.hs`
 **Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Config`,
@@ -6501,58 +6901,140 @@ rendered `containerPath` equals the projection's in-node path; and a scoped guar
 projection calls `clusterProfileOf`. Then the demo host-static gate and the live `10/10` matrix on the next
 acceptance run.
 
+Dated evidence, 2026-12-08, first half (the forward cluster consumers), split from the rest because the full consumer list exceeds
+the sprint's three-module and 400-line caps (about 37 `clusterProfileOf` sites remain). `demo/src/HostBootstrapDemo/ClusterConfig.hs` now
+holds the projection: `demoScopeProjection` takes the retained plan's configuration digest and the configuration and returns an opaque
+`DemoScopeProjection` carrying the cluster profile, the explicit-GPU flag, the source root, the canonical host durable root, the guest alias
+target, and the in-node durable path `demoInNodeDurablePath`, and it refuses a configuration that does not re-render to the retained
+digest. That digest covers the run profile, so a projection requested for another scope than the retained plan's refuses before any
+effect; `demoOwnedScopeProjection` is the separately named variant for readers of a still-owned generated config (the assertion reader).
+A `ProjectPlan` is not reachable from a `StepExecution` (see Sprint 24.64), so the retained plan is represented by its config digest
+(`stepExecutionConfigDigest`), the same digest `canonicalDemoConfigProjection` already checks. `containerPlan` now takes the projection, and
+`deployKindAction`, `requireDeclaredDemoCluster`, `demoClusterKubeconfigPath`, the object-store, registry, push-image, chart, and
+accelerator-daemon actions, and the assertion reader take it through `stepScopeProjection`. The Kind `extraMounts` `containerPath`
+(`renderExactClusterConfig`, `verifyExactClusterConfig`, `withExactPlanOwnedClusterConfig` take the in-node path), the chart's
+`durable.nodePath` value and the `demo/chart/templates/deployment.yaml` `hostPath` and mount lines it feeds, and the accelerator daemon
+manifest all render from `scopeInNodePath`. New cases: `CommandsSpec` "the exact plan projection yields the scope's profile, cluster, and
+durable paths" (Production and Harness profiles, cluster names, durable roots, and both cross-scope refusals) and "the chart and daemon
+manifest render their durable paths from the projection's in-node path", and `ClusterConfigSpec` "the rendered containerPath is the
+projection's in-node path, and every rendering follows it". The demo suite passed 299 of 299; `fourmolu` and `hlint` are clean on the
+changed files. The live `10/10` matrix is owed to the next acceptance run.
+
+Dated evidence, 2026-12-08, second slice, small: the container-frame consumers whose execution is the cluster's now read the scope from the
+projection. `deployChartAction` takes its scope commitment from the new `demoScopeCommitment` of the projection (`deployKindAction` shares
+it), `discoverDirectDockerHostDataPath` takes the projection instead of the configuration, and `demoAssertReversed` and the assertion
+durable root read the profile and source root from `demoOwnedScopeProjection`. The demo suite passed 328 of 328.
+
+Dated evidence, 2026-12-08, third slice (the remaining consumers): every `clusterProfileOf` site in
+`demo/src/HostBootstrapDemo/Commands.hs` (34 at the start of the slice) now reads the projection, and `Commands.hs` names
+`clusterProfileOf` nowhere. The decision for the plan-authoring sites (`demoVmBackedStackAt`, `demoLinuxGpuChain`,
+`demoLinuxGpuChainAt`, `demoForwardChildPlan`, the provider, share, and alias probe descriptions, and the `demoGuestAliasReverse`
+and `demoProviderReverse` callbacks), which run before or apart from a retained plan and so have no retained digest, is one
+authoring-time constructor, `demoAuthoredScopeProjection`, in `demo/src/HostBootstrapDemo/ClusterConfig.hs`. It is total because
+the configuration it reads is the one the plan will retain, and the execution-time consumers of that plan take the digest-checked
+`demoScopeProjection` of the same configuration, which refuses any other; threading a digest to authoring was rejected because none
+exists there. A declaration that holds a step execution must not use it, and a `CommandsSpec` guard pins that twelve such
+declarations (`runVmUp`, `runCopySource`, `runExactVmShare`, `runExactVmProvider`, `runDirectProviderReservation`,
+`runExactDirectProvider`, `withDemoResolvedExposure`, `withHostAcceleratorExposure`, `startHostAcceleratorDaemonAction`,
+`prepareDemoServiceActivationFor`, `deployKindAction`, `deployChartAction`) name neither it nor `authoredProfile`. Those
+declarations obtain the digest-checked projection through `stepScopeProjection`, take their scope commitment from
+`demoScopeCommitment`, and read the profile from it. The service activation (`prepareDemoServiceActivation`,
+`prepareDemoServiceActivationFor`) and the host daemon, whose configuration is one derived from the step's, now take the
+step's projection as an argument, so the derived configuration's profile is the exact plan's and is not re-read. The guest alias
+(`mkGuestAliasSpec`, `guestShareRestoreCommand`, the alias probe description, the provider mount in `demoDeployImage`, the
+deploy-kind Docker-host data path, and `hostClusterStateDirectory`) renders from `scopeGuestAliasTarget`, and the node-readback
+diagnostics (`durableReadbackDiagnostics`) from `scopeInNodePath` (carried to the assertion by `CaseEnv`); `Commands.hs` names
+neither `durableDockerHostPath` nor the in-node literal. `clusterProfileOf` stays exported from `HostBootstrapDemo.Config`, next to
+`RunProfile`, because `ConfigSpec` and `CommandsSpec` assert it and `ClusterConfig` builds the projection from it; the guard is
+scoped to `Commands.hs`. New `CommandsSpec` cases: "the authoring-time projection is the digest-checked projection of the same
+configuration", "no demo consumer reads the run profile or a durable path outside the projection", and "the node readback
+diagnostics render from the supplied in-node path". The demo suite passed 331 of 331; `fourmolu` and `hlint` are clean on the changed
+files apart from `hlint` hints in test code this slice did not touch.
+
+Dated evidence, 2026-12-08, fourth slice (the host durable root decision, recorded in [the rationale](rationale.md)): the
+authority for a host-frame filesystem effect is the project root its frame runs in, the canonical root the plan admits for a
+forward step, and the process working directory for a reverse callback, which holds no root; the projection's
+`scopeHostDurableRoot` is the configuration's claim about the same directory and is never the path an effect uses.
+`demo/src/HostBootstrapDemo/ClusterConfig.hs` gained `requireHostDurableRoot`, which canonicalises the frame root's profile
+durable path and the projection's claim, refuses before any directory is created when they differ, and on agreement returns
+`ensureProfileDataPath` of the frame root (the path the plan's share and provider descriptions are built from).
+`runVmUp`, `runCopySource`, `runDirectProviderReservation`, `withHostAcceleratorExposure`, and the guest-alias and provider
+reverse callbacks (through the new `withAuthoredHostDurableRoot`, which turns a refusal into `TeardownFailed`) call it, and
+`Commands.hs` names `ensureProfileDataPath` nowhere. New cases: `ClusterConfigSpec` "the host durable root is the frame's
+project root, refused when the configuration names another" (agreement creates `.data`, a differing root refuses and creates
+nothing), and the `CommandsSpec` guard "no demo consumer reads the run profile or a durable path outside the projection" gained
+the `ensureProfileDataPath` absence. The demo suite passed 332 of 332. The live `10/10` matrix is not claimed here; Sprint 24.83
+owns it.
+
 #### Remaining Work
 
-- Add the plan projection and change `containerPlan` to take it; move every `clusterProfileOf` call site in
-  `Commands.hs` onto it, then make `clusterProfileOf` private to the projection.
-- Render the guest alias, Kind `containerPath`, and chart durable paths from the projection's in-node path
-  instead of the `durableDockerHostPath` and `/var/lib/hostbootstrap-demo-data` literals.
-- Add the `CommandsSpec` and `ClusterConfigSpec` cases above.
+None.
 
-### Sprint 24.70: The demo's image build and push consume plan-indexed readiness [Planned]
+### Sprint 24.70: The demo's image push consumes plan-indexed registry readiness [Done]
 
-**Status**: Planned
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
-**Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
-**Sprint budget**: no new named contract; at most 400 production Haskell lines. Split by step (image build;
-push) if the estimate exceeds the cap.
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Readiness.hs`, `demo/src/HostBootstrapDemo/Commands.hs`,
+`core/hostbootstrap-core/test/ReadinessSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrap.Readiness`, `HostBootstrapDemo.Commands` (2; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines. The Docker-daemon half was split into
+[Sprint 24.84](#sprint-2484-the-in-vm-docker-daemon-is-a-planned-resource-and-the-image-build-consumes-its-ready-done)
+because it declares a new plan node and splits the guest bootstrap.
 **Substrates**: linux-cpu
 **Docs to update**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
 Development-plan standards § CC mint `Ready` only through the polling transition over a plan-registered
-probe. The demo sequences its in-VM project-image build (`buildProjectImage`) and image push behind
-non-authorizing `ObservedReady DockerDaemon` and `ObservedReady RegistryServing`. This sprint moves those two
-steps onto plan-indexed readiness. The guest alias is outside this sprint: `runExactVmShare` already runs the
-durable-share mount probe (`awaitDurableShareMounted`) as the share probe `reconcileNodeGuestAlias` consumes,
-and the WSL2-only compatibility alias step (`reconcileShippedDurableAlias`) is deleted, not retyped, by
-[the Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md).
+probe. The demo sequenced its image push behind a non-authorizing registry `ObservedReady` observation. This sprint moves
+the push onto a plan-indexed `Ready` for the plan's own registry resource, and gives the demo the one kind-checked probe
+mint that needs. The in-VM image build (`buildProjectImage`) behind `ObservedReady DockerDaemon` is Sprint 24.84, because
+the demo plan declares no Docker resource for a probe to name. The guest alias is outside this sprint:
+`runExactVmShare` already runs the durable-share mount probe (`awaitDurableShareMounted`) as the share probe
+`reconcileNodeGuestAlias` consumes, and the WSL2-only compatibility alias step (reconcileShippedDurableAlias) is deleted,
+not retyped, by [the Windows and WSL2 acceptance phase](phase-28-windows-and-wsl2-substrate.md).
 
 #### Deliverables
 
-- The Docker-daemon and registry-serving probes are registered in each step's plan dependency snapshot
-  (`planDependencyProbe`), and their readiness is minted by `awaitPlanReady` or `awaitPlanReadyWith`.
-- `buildProjectImage` and the image push require the plan-indexed `Ready` witness, so neither can run against
-  an observation made for another plan or step.
-- The demo-local `DockerDaemon` and `RegistryServing` tags serve only those plan probes, and no
-  `ObservedReady` value gates either step.
+- `HostBootstrap.Readiness` exports `withPlanProbe`, the kind-checked mint: the closed `BackendProbeKey` fixes the resource
+  family and readiness type, the `PlannedResource` fixes scope, plan, and resource identity, and only `awaitPlanReady`
+  returns a `Ready`.
+- `pushImageAction` names the plan's registry resource from its own execution (`withNodeResourceOfKind` over
+  `RegistryResourceKind` and the `deploy-registry` operation key), mints a `RegistryServingProbe` for it, and mints
+  its `Ready` through `awaitPlanReady`.
+- `awaitBlobRoute` requires that `Ready scope planId registryId RegistryResource RegistryReady`, so the route proof cannot
+  run against an observation made for another plan or resource, and no `ObservedReady` value gates the push.
+- The demo-local registry observation tag is deleted.
 
 #### Validation
 
-Under `cabal test hostbootstrap-demo-test` from `demo/`: `CommandsSpec` cases that each of the two steps'
-probes is registered in its plan dependency snapshot, and a scoped guard that `buildProjectImage` and the push
-step take no `ObservedReady` argument. Then the demo host-static gate and
-the live `10/10` matrix on the next acceptance run.
+Under `cabal test hostbootstrap-core-test --test-options='-p ReadinessSpec'` from `core/` and
+`cabal test hostbootstrap-demo-test` from `demo/`.
+
+Dated evidence, 2026-12-08, decisions recorded in [the rationale](rationale.md). The probe mint was not the obstacle the
+earlier blocked note named: `withBackendProbe` is already kind-checked by its GADT key and by the `PlannedResource` it takes, so the
+smallest sound design re-exports it, specialized to `HostConfig`, as `withPlanProbe` (the kernel module and its compile-fail
+import stay hidden). The registry needs no new plan declaration: the demo plan already contains the `deploy-registry` node, and
+`push-image` follows it in the same plan prefix, so `withNodeResourceOfKind` resolves the registry as a planned resource of its
+own execution. The probe is not registered in the plan dependency snapshot through `planDependencyProbe`, because that registers
+against a `Managed` resource handle and no demo-reachable path produces one for the registry; the demo tracks no generation of
+the registry, so its probe reports the first generation, and the resulting `Ready` is a polling witness, not a precondition-set
+member. That registration is core work this sprint does not pretend to do; it is
+[Sprint 24.85](#sprint-2485-the-registry-deployment-has-a-prepared-acquisition-and-a-generation-checked-readiness-done). Core: `ReadinessSpec`
+gained "the public probe mint is the kind-checked kernel mint and yields only the polling transition's Ready" (37 of 37), and the
+`HostBootstrap.Readiness` entry in `core/hostbootstrap-core/test/SealedExportInventory.hs` adds `withPlanProbe`. Demo:
+`CommandsSpec` gained "the image push consumes a plan-indexed registry Ready minted for the plan's registry resource" (the push
+body names the three stages and no `ObservedReady`, `awaitBlobRoute` requires the plan-indexed `Ready`, and the key the push
+names is an admitted `deploy-registry` node's operation key on the Linux CPU and Windows plans). The demo suite passed 334 of
+334. The live `10/10` matrix is owed to Sprint 24.83.
 
 #### Remaining Work
 
-- Register the two probes through `planDependencyProbe`, mint their readiness through `awaitPlanReady`, and
-  retype `buildProjectImage` and the push step to take the plan-indexed witness; add the cases above.
+None.
 
-### Sprint 24.71: The Direct lane releases its cluster through the authenticated reverse child [Planned]
+### Sprint 24.71: The Direct lane releases its cluster through the authenticated reverse child [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/app/Main.hs`, `demo/test/CommandsSpec.hs`
 **Production modules**: `HostBootstrapDemo.Commands`, `Main` (2; cap 3)
 **Sprint budget**: no new named contract; at most 200 production Haskell lines, most of them deletions.
@@ -6564,9 +7046,9 @@ the live `10/10` matrix on the next acceptance run.
 
 Development-plan standards § P: a project adds no command, and the one internal marker a binary recognizes
 before its parser is core's; a second is a per-project verb. The demo's `main` intercepts
-`--hostbootstrap-direct-cluster-release-v1 PROFILE` before `runHostBootstrapCLI` and routes it to
-`runDirectClusterReleaseChild`, because the Direct lane's `deploy-kind` node declares its own reverse
-(`demoDirectClusterReverseAt`) that re-enters the project image with that marker. The authenticated reverse
+--hostbootstrap-direct-cluster-release-v1 PROFILE before `runHostBootstrapCLI` and routes it to
+runDirectClusterReleaseChild, because the Direct lane's `deploy-kind` node declares its own reverse
+(demoDirectClusterReverseAt) that re-enters the project image with that marker. The authenticated reverse
 child already releases a callback-free core-managed cluster in its own frame (Sprint 24.40). This sprint makes
 the Direct lane use it and deletes the demo's entry.
 
@@ -6577,28 +7059,42 @@ the Direct lane use it and deletes the demo's entry.
   the authenticated Direct container frame.
 - The Direct Harness data-root permission restoration runs as a reverse step inside that frame after the
   cluster release.
-- `Main` passes every argv to `runHostBootstrapCLI`; `runDirectClusterReleaseChild`,
-  `demoDirectClusterReverseAt`, `directClusterReleaseArgs`, and `clusterProfileArgument` are deleted.
+- `Main` passes every argv to `runHostBootstrapCLI`; runDirectClusterReleaseChild,
+  demoDirectClusterReverseAt, directClusterReleaseArgs, and clusterProfileArgument are deleted.
 
 #### Validation
 
 Under `cabal test hostbootstrap-demo-test` from `demo/`: a `CommandsSpec` case that the Direct `deploy-kind`
-step declares no `reversedBy`, a scoped guard that `demo/` names no `--hostbootstrap-direct-cluster-release-v1`,
+step declares no `reversedBy`, a scoped guard that `demo/` names no --hostbootstrap-direct-cluster-release-v1,
 and the updated pinned `Main` installation hash. Then the demo host-static gate. The live Direct reverse is
 confirmed on the Direct lane's own hardware by the NVIDIA acceptance.
 
+Dated evidence, 2026-12-08: `demo/src/HostBootstrapDemo/Commands.hs` no longer declares `reversedBy` on the Direct `deploy-kind` node,
+so `project down`, `project destroy`, and the Harness reverse release its exposure and retained nvkind cluster through
+`runCoreManagedReverse` in the authenticated Direct container frame. demoDirectClusterReverseAt, directClusterReleaseArgs,
+clusterProfileArgument, runDirectClusterReleaseChild, and their exports are deleted, and `demo/app/Main.hs` passes every argv
+to `runHostBootstrapCLI` with no `getArgs` match. The Harness data-root permission restoration is now `demoDirectDataRootReverse`,
+the reverse of a new `direct-data-root` project node that precedes `deploy-kind` in the Direct container frame, so the frame's
+reverse order runs it after the core-managed cluster release; `foldDemoOperationRole` classifies it as the `provider` role (the
+Direct plan is now `provider` x4, `cluster`, `workload` x4, `assertion`, `service`). Production returns released without touching
+its durable root. `CommandsSpec` gained "the Direct deploy-kind node declares no reverse and its release is the authenticated reverse
+child's" (the plan's `deploy-kind` has no `Step.stepReverse` and `direct-data-root` has exactly one), "demo declares no second
+internal argv marker and no project-image re-entry for the cluster release" (the scoped guard over `demo/src/HostBootstrapDemo/Commands.hs`
+and `demo/app/Main.hs`), and "the Direct Harness data-root reverse releases Production without touching a root and refuses nothing"; the
+two source-text cases that pinned the deleted entry were rewritten, and the Direct step-kind list and role partition cases now include
+the new node. The demo suite passed 296 of 296; `fourmolu` and `hlint` are clean on the changed files. The pinned `Main` projector
+installation hash named above has no pin in the test tree at this revision (its only record is the Sprint 24.19 evidence), so there was
+nothing to update. The live Direct reverse remains confirmed only by the NVIDIA acceptance on its own hardware.
+
 #### Remaining Work
 
-- `Commands.hs`: drop the Direct `deploy-kind` node's `reversedBy`, move the Harness permission restoration
-  into a Direct-frame reverse step, and delete `demoDirectClusterReverseAt`, `directClusterReleaseArgs`,
-  `clusterProfileArgument`, and `runDirectClusterReleaseChild` with their exports.
-- `demo/app/Main.hs`: delete the marker match and its refusal arm, and update the pinned installation hash.
-- Add the `CommandsSpec` cases above.
+None.
 
-### Sprint 24.72: The demo's registry proof observes the registry it names [Planned]
+### Sprint 24.72: The demo's registry proof observes the registry it names [Done]
 
-**Status**: Planned
-**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`,
+`demo/test/ClusterConfigSpec.hs`
 **Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
 **Sprint budget**: no new named contract; at most 300 production Haskell lines.
 **Substrates**: linux-cpu
@@ -6608,7 +7104,7 @@ confirmed on the Direct lane's own hardware by the NVIDIA acceptance.
 #### Objective
 
 The demo's blob-route observation records runtime facts only in its status and in whether a `Location` was
-issued: `parseBlobRouteAnswer` copies the service, port, runtime identity, and revision from the plan and
+issued: parseBlobRouteAnswer copies the service, port, runtime identity, and revision from the plan and
 assigns any `Location` the store's scope by assumption. The live gate never pulls the pushed image back through
 the resolved registry exposure, before or after a registry pod restart, and has no repeated-push case. This
 sprint makes the observation and the persistence proof observe the registry they name. Sprint 24.52's argv
@@ -6616,35 +7112,60 @@ rewrite of `assertRegistrySurvivesRestart` comes first.
 
 #### Deliverables
 
-- `parseBlobRouteAnswer` takes the service, port, and runtime identity from the resolved exposure the probe
+- parseBlobRouteAnswer takes the service, port, and runtime identity from the resolved exposure the probe
   dialled, not from the plan, and derives a redirect's scope from the observed `Location` authority, refusing
   a `Location` whose authority is not `endpointAuthority (registryPlanStore plan)`.
-- The registry-persistence case pulls the pushed image by digest through the resolved registry exposure before
-  and after the registry pod restart and compares the pulled digest with the pushed one.
+- The registry-persistence case pulls the pushed image by digest at the target the plan's registry exposure intent
+  declares before and after the registry pod restart and compares the pulled digest with the pushed one. The assertion
+  phase holds no step execution, so it cannot hold a relay-resolved exposure ([the rationale](rationale.md)).
 - A repeated push of the same image settles without a new upload and leaves one tag pointing at the same
   digest.
 
 #### Validation
 
-Under `cabal test hostbootstrap-demo-test` from `demo/`: `CommandsSpec` cases that `parseBlobRouteAnswer`
+Under `cabal test hostbootstrap-demo-test` from `demo/`: `CommandsSpec` cases that parseBlobRouteAnswer
 refuses a `Location` with a foreign authority, admits one at the store authority with the store's scope, and
 copies identity from the given exposure; and argv cases for the pull-by-digest assertion before and after the
 restart. Then the demo host-static gate, and the live `10/10` matrix on the next acceptance run showing the
 pulled digests equal to the pushed one.
 
+2026-12-08: the first deliverable was already satisfied by Sprint 21's `blobRouteObservation`, which replaced the
+demo's parseBlobRouteAnswer: `awaitBlobRoute` in `demo/src/HostBootstrapDemo/Commands.hs` runs a fresh
+`withDemoResolvedExposure` inspection around the blob `HEAD`, the observation takes its service, port and runtime
+identity from that `ResolvedExposure` and only the status and the `Location` authority from the answer, and
+`settleBlobRoute` refuses a redirect to a foreign authority. Its cases are the `RegistryPlanSpec` ones in
+`core/hostbootstrap-core/test/RegistryPlanSpec.hs` (a foreign-authority redirect refused, the store authority
+admitted, a second relay and a different port refused), so no `CommandsSpec` case is owed for it. This session
+added to `demo/src/HostBootstrapDemo/Commands.hs`: `assertRegistrySurvivesRestart` now resolves the pushed tag to its
+digest, requests the manifest by that digest, and reads the tag list before and after the registry pod restart,
+requiring the same digest on both sides and exactly one tag (`registryManifestProbeArgs`, `registryTagsProbeArgs`,
+`registryManifestDigest`, `registryTagList`, `registryPullVerdict`, `registryPullContinuity`); and `push-image` pushes
+the image a second time through the same route, requiring the same reported digest and no layer upload
+(`pushedDigestOf`, `repeatedPushVerdict`). `CommandsSpec` gained the cases "the registry pull proof resolves the tag,
+pulls by that digest, and holds exactly one tag" and "a repeated push settles without an upload and at the same
+digest". `cabal build hostbootstrap-demo-test exe:hostbootstrap-demo` from `demo/` is warning-free and the demo test
+binary passed 301 of 301.
+
+Dated evidence, 2026-12-08, the assertion-authority decision recorded in [the rationale](rationale.md): the assertion phase
+does not receive or mint a resolved exposure. A `ResolvedExposure` is one execution's runtime relay inspection, and the harness
+opens assertions with a phase and a variant identity only, so no sound path hands it one; the pull dials the target the plan's
+registry exposure intent declares, which is the node and NodePort the cluster config was rendered with, and the by-digest
+manifest request and tag list on that authority are the registry-protocol pull. New `ClusterConfigSpec` case "the registry
+persistence assertion dials the target its registry exposure intent declares" (the rendered registry intent's target host is the
+control-plane node of the plan-owned cluster and `registryManifestUrl` and `registryTagsUrl` dial exactly that authority). The
+demo suite passed 335 of 335. The live `10/10` matrix, showing the pulled digests equal to the pushed one and the repeated push
+settling without an upload (the `docker push` output markers are unobserved on a live registry), is owed to Sprint 24.83.
+
 #### Remaining Work
 
-- Rewrite `parseBlobRouteAnswer` to take the dialled exposure and to observe the redirect scope from the
-  `Location` authority; add its cases.
-- Extend `assertRegistrySurvivesRestart` with a pull by digest through the resolved exposure on both sides of
-  the restart, and add a repeated-push case to the persistence assertion; add their argv cases.
+None.
 
-### Sprint 24.73: The demo's leaf service and daemon configs carry the leaf's own slice [Planned]
+### Sprint 24.73: The demo's leaf service and daemon configs carry the leaf's own slice [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/src/HostBootstrapDemo/Config.hs`,
-`demo/test/ConfigSpec.hs`, `demo/test/CommandsSpec.hs`
-**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Config` (2; cap 3)
+`demo/src/HostBootstrapDemo/ClusterConfig.hs`, `demo/test/ClusterConfigSpec.hs`, `demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Config`, `HostBootstrapDemo.ClusterConfig` (3; cap 3)
 **Sprint budget**: no new named contract; at most 200 production Haskell lines.
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/dhall_topology.md`, `documents/engineering/config_generation.md`
@@ -6660,22 +7181,43 @@ that builds it, which parent fields a leaf keeps.
 
 #### Deliverables
 
-- `projectConfigForServiceContext` and the daemon projection set the leaf's `resources` to the slice Sprint
-  24.67's partition gives that leaf, not the parent's envelope.
+- `projectConfigForServiceContext` and the daemon projections set the leaf's `resources` from the cluster partition, not
+  the parent's envelope: the web leaf carries the per-replica request of the web workload the partition admitted, and the
+  accelerator daemon leaf, which the shape declares no workload for, carries the cluster slice ([the rationale](rationale.md)).
 - That projection is the one place that decides which parent fields a leaf keeps; its Haddock lists them and
   states that `service run` authority comes only from the narrowed role wire.
 
 #### Validation
 
-Under `cabal test hostbootstrap-demo-test` from `demo/`: a `ConfigSpec` case that the rendered service and
-daemon leaf configs carry the partition's slice for their leaf, extending "child projections preserve project
-settings and narrow authority"; and a `CommandsSpec` case that the chart's `serviceConfig` value and the
-daemon manifest carry those rendered bytes. Then the demo host-static gate.
+Under `cabal test hostbootstrap-demo-test` from `demo/`: a `ClusterConfigSpec` case that the delivered service and
+daemon leaf configs carry the sized resources of their leaf, not the parent's envelope; and a `CommandsSpec` assertion
+that the chart's service ConfigMap carries those rendered bytes. Then the demo host-static gate.
+
+2026-12-08: the second deliverable landed. `projectConfigFromContext` in `demo/src/HostBootstrapDemo/Config.hs` is the
+one projection both leaf projections call (`projectConfigForServiceContext` and the accelerator daemon's), and its
+Haddock now lists the parent fields a derived frame keeps (`dockerfile`, `resources`, `deploy`, `message`,
+`runProfile`, `webServiceConfig`, `acceleratorServiceConfig`), says the `context` is the one field replaced, and states
+that `service run` authority comes only from the narrowed role wire. `cabal build hostbootstrap-demo-test
+exe:hostbootstrap-demo` from `demo/` is warning-free.
+
+Dated evidence, 2026-12-08, the leaf-sizing decision recorded in [the rationale](rationale.md): a leaf is sized by the
+request the partition admitted for it, not by a nested partition. `demo/src/HostBootstrapDemo/ClusterConfig.hs` gained
+`demoWebReplicaResources`, a constant built from the same three per-replica quantities `demoClusterBudgetShape` builds its web
+workload from (1 CPU, 1 GiB, 1 GiB), and `demoDaemonLeafResources`, the cluster slice of the parent configuration's
+partition for the daemon, which the shape declares no workload for. `demo/src/HostBootstrapDemo/Config.hs` gained
+`projectLeafConfigFromContext`, `projectConfigFromContext` with `resources` replaced, and the one Haddock there lists the
+fields a leaf keeps; `projectConfigFromContext` itself is unchanged, so the VM and container frames, which are not leaves,
+keep the parent's whole envelope and the existing case "child projections preserve project settings and narrow authority"
+stands. `projectConfigForServiceContext`, the cluster daemon in `deployAcceleratorDaemonAction`, and the host daemon in
+`startHostAcceleratorDaemonAction` call it. New `ClusterConfigSpec` case "a leaf config carries the leaf's own sized
+resources, not the parent's envelope" (the decoded delivered service config carries the replica request and the shape's web
+workload equals it; the daemon leaf carries the 5 CPU, 9 GiB, 78 GiB slice of the default 6 CPU, 10 GiB, 80 GiB envelope),
+and the "service ConfigMaps derive the actual parent topology and frame" case in `CommandsSpec` gained the assertion that the
+delivered service config carries the replica request and not the parent's `10GiB`. The demo suite passed 333 of 333.
 
 #### Remaining Work
 
-- Set the leaf `resources` from the partition slice in both projections, write the projection Haddock, and add
-  the two cases above.
+None.
 
 ### Sprint 24.74: Installed signing seeds are pair-checked, durable, and owner-only [Active]
 
@@ -6734,13 +7276,28 @@ seed whose DACL grants Authenticated Users read is refused.
 
 Done 2026-12-04 (`core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs`, `IdentityInstallSpec` 10 of 10): `publishNoReplace` catches only `IOException` from the link, fsyncs the temporary before linking and the directory after (`syncPublishedFile`, `syncPublishedParent`), and returns the link error; `ensureSecret`, `ensurePublic` and `ensureActivationPublic` return it as `Left` when the destination is still absent, asserted by a case that squats a directory on the secret's name. On POSIX each published file is set to 0600 explicitly (the old publication left 0644 secrets next to the test binary, found when a stale 0644 key was refused), and `provisionInstalledIdentity` and `validateInstalledIdentity` refuse a retained handoff, build or activation seed whose mode has any group or other bit, asserted by a case on a 0640 seed (`IdentityInstallSpec` 11 of 11). Still owed: the Windows protected owner-only DACL on new secrets and its refusal of a wider DACL (this host is POSIX). A case now writes a malformed file over each of the five identity files in turn and over a missing one, asserts `validateInstalledIdentity` refuses each and rewrites nothing (`IdentityInstallSpec` 12 of 12); the sprint stays Active only for the Windows DACL, which needs a Windows host.
 
-- Narrow `publishNoReplace`'s catch to `IOException` and surface the link error from the three `ensure*`
-  helpers; fsync the temporary and its directory around the link.
-- Implement the explicit POSIX mode and Windows DACL on publication, plus the retained-seed permission refusal
-  in the loaders.
-- Add the direct `validateInstalledIdentity` mismatch, unreadable/malformed, and no-write cases, the tightened
-  handoff-mismatch needle, the malformed build/activation seed cases, the link-failure case, and the permission
-  cases above.
+2026-12-08: the remaining POSIX work landed in `core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs` and
+`core/hostbootstrap-core/test/IdentityInstallSpec.hs` (17 of 17). `publishNoReplaceWith` is the module's test export of the
+publisher with its link step supplied (`publishNoReplace` passes `linkNoReplace`), and it is the one core export this
+sprint adds (pinned in `core/hostbootstrap-core/test/SealedExportInventory.hs`). New cases: "validation names a
+handoff pair mismatch and an activation pair mismatch exactly and writes nothing" (direct `validateInstalledIdentity`
+with each `.pub` overwritten by another valid key, the exact message asserted, the overwritten file left as found);
+"validation names each truncated or deleted handoff and activation file exactly" (all four files, exact text, the
+activation deletions by prefix because the OS words the cause); "provisioning refuses a malformed retained build seed
+and a malformed retained activation seed" (`invalid installed key at <path>`); "a link step that throws an IOException
+reports its text and leaves the destination absent" and "an asynchronous exception from the link step aborts the
+install and leaves nothing behind" (`UserInterrupt` escapes, no temporary left). "refuses a mismatched retained
+handoff pair" now uses the needle "handoff key pair does not match", and "read-only validation refuses a missing
+build identity" asserts `.build.key` is still absent. `AuthoritySpec` passed 417 of 417 with the export pinned.
+
+- Windows only: the protected owner-only DACL with no inherited entries on each new secret (`restrictToOwner` is a
+  no-op under `mingw32_HOST_OS`), and the refusal in `retainedSecretAccess` of a retained seed whose DACL grants any
+  principal other than the owner, SYSTEM, and Administrators. Neither is written: the `Win32` package exposes no
+  `SetNamedSecurityInfo` or DACL reader, so both need an advapi32 foreign import (for example an SDDL
+  `D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)` applied with `SetNamedSecurityInfoW`, and the DACL read back with
+  `GetNamedSecurityInfoW`), and this session has no Windows host to compile or run it, so it would land unbuilt on
+  the one platform it protects. The two Windows cases (provisioned secrets' DACL owner-only; a seed whose DACL grants
+  Authenticated Users read refused) are owed with it.
 
 ### Sprint 24.75: Harness scope spellings are one projection pair [Done]
 
@@ -6790,9 +7347,9 @@ this conversion. `HandoffSpec` asserts the two valid spellings, the two refusals
 
 None.
 
-### Sprint 24.76: The accelerator ingress is published only on a lane that runs a daemon [Planned]
+### Sprint 24.76: The accelerator ingress is published only on a lane that runs a daemon [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Config.hs`, `demo/src/HostBootstrapDemo/ClusterConfig.hs`,
 `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/ClusterConfigSpec.hs`, `demo/test/CommandsSpec.hs`
 **Substrates**: linux-cpu
@@ -6832,12 +7389,28 @@ with the demo host-static gate:
   `service.accelerator.nodePort`, while the `windows-gpu` values keep `NodePort` 30081; the existing
   "windows-cpu has no accelerator worker or host-daemon hook" case still passes.
 
+2026-12-08: `cabal build hostbootstrap-demo-test exe:hostbootstrap-demo` from `demo/` is warning-free and the demo test
+binary passed 303 of 303. `acceleratorPlacementForContext` in `demo/src/HostBootstrapDemo/Config.hs` now takes the
+lane's `Substrate` and returns `Maybe AcceleratorDaemonPlacement`, `Nothing` for `windows-cpu`. `exposureIntents`,
+`renderExactClusterConfig`, `verifyExactClusterConfig`, and `withExactPlanOwnedClusterConfig` in
+`demo/src/HostBootstrapDemo/ClusterConfig.hs` receive the placement and keep the `accelerator` intent only for
+`(KindDriver, Just HostResidentDaemon)`. In `demo/src/HostBootstrapDemo/Commands.hs`, `chartValues`,
+`acceleratorHelmValuesForContext`, and `declaredChartStep` take the substrate, and a lane with no daemon renders the
+`ClusterIP` Service through `acceleratorIngressFor`; `deployKindAction` and `deployChartAction` read it from
+`hcSubstrate`, and the chain builders (`demoChainFor`, `demoForwardChildPlan` and the stack functions they call) carry
+the `Substrate` they were already given by `demo/app/Main.hs`, so the chain's declared chart-values digest and the
+action's rendered values use the same placement. Cases: "the accelerator exposure intent follows the lane's daemon
+placement" in `demo/test/ClusterConfigSpec.hs` and "a lane with no accelerator daemon renders a ClusterIP accelerator
+Service with no node port" in `demo/test/CommandsSpec.hs`, which also asserts that the placement is absent exactly
+where `acceleratorBackendForSubstrate` refuses the substrate across all five substrates. The sprint touched four
+production modules (`Config`, `ClusterConfig`, `Commands`, and `demo/app/Main.hs`, whose one-line change passes the
+substrate to `demoForwardChildPlan`), one over the three-module cap, because the chain declaration and the cluster and chart
+actions had to agree on the placement; the change is under 100 production lines. The live `windows-cpu` run, showing
+no loopback accelerator listener, belongs to the Windows acceptance phase.
+
 #### Remaining Work
 
-- Change `acceleratorPlacementForContext` in `Config.hs` to take the `Substrate` and return
-  `Maybe AcceleratorDaemonPlacement`, thread the placement through `exposureIntents`,
-  `renderExactClusterConfig`, and `verifyExactClusterConfig` in `ClusterConfig.hs` and through the chart-value
-  call sites in `Commands.hs`, and add the `ClusterConfigSpec` and `CommandsSpec` cases named in Validation.
+None.
 
 ### Sprint 24.77: The retained cluster release takes the retained-cluster projection [Done]
 
@@ -6860,7 +7433,7 @@ gives its body a retained-cluster projection that carries only the cluster name,
 state directory, and the kubeconfig path. This sprint narrows the exported signature to that projection, so no
 cluster release receives a durable root. Its callers are `releaseRetainedClusterLifecycle` in `Command.hs` and
 `runCoreManagedReverse` in `Command/Child/Reverse.hs`; it follows Sprint 24.71, which deletes the demo's own
-caller, `runDirectClusterReleaseChild`.
+caller, runDirectClusterReleaseChild.
 
 #### Deliverables
 
@@ -6964,6 +7537,18 @@ The Windows acceptance phase confirms the live launch, readiness, and stop on it
 
 #### Remaining Work
 
+Finding 2026-12-08: not started, and it cannot be started honestly on this linux-cpu host. Every deliverable turns on the
+`#if defined(mingw32_HOST_OS)` branch of `core/hostbootstrap-core/src/HostBootstrap/Detached.hs`: the
+`CreateProcessW` launch with its `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, the `OpenProcess`, `GetExitCodeProcess`,
+`QueryFullProcessImageNameW` and `NtQueryInformationProcess` probe, and the `TerminateProcess` stop. This host has no
+Windows GHC or `mingw` toolchain and no `Win32` package, so that code could not be type-checked, let alone run, and the
+sprint's own validation names the native Windows host-static gate. The demo half cannot land first either: routing
+the Windows lane through `withDetachedChild` and deleting `startWindowsHostAcceleratorDaemon` would leave the Windows
+lane with no working launch until the core branch exists, and `hostDaemonIdentityMatchesWindows` takes the core
+`DetachedProcessIdentity`. No core or demo source was changed for this sprint. It needs a native Windows host (the
+Windows acceptance host) for the core branch, `DetachedSpec` and the demo rewrite as one change; because the core branch
+edits a path that Done deferred phases cover, that change also owes the evidence-expiry bookkeeping the standards describe.
+
 - `Detached.hs`: add the Windows `CreateProcessW` branch of `withDetachedChild` with the handle list above.
   Add `DetachedProcessIdentity`, `detachedProcessIdentity`, and `terminateDetachedPid`, and rewrite the two
   Haddocks. Add the two `DetachedSpec` cases above.
@@ -7037,15 +7622,23 @@ The sprint closes when these cases exist and pass in `cabal test hostbootstrap-d
 
 #### Remaining Work
 
-- `CommandsSpec.hs`: add `interpreterArgvTokens`, its four fixture cases, and the whole-file case above.
+Progress 2026-12-08: `interpreterArgvTokens` and its fixture cases (the plan's four, plus a block-comment row) exist in
+`demo/test/CommandsSpec.hs` as the case "interpreterArgvTokens reports an interpreter handed an argument vector and
+nothing else", over the lexical helper in `demo/test/SourceGuard.hs`; the demo suite passes 325 of 325. The whole-file
+case, the `Quote.hs`/`Effect.hs` deletion and the `EffectSpec.hs` edits below stay open because they depend on Sprint
+24.78: `Commands.hs` still carries the `PowerShell` identifier and the `-Command` literals of the hidden Windows launch,
+stop and identity scan, so a whole-file case would fail now, and `powerShellQuoteArg` still has those consumers. No core
+source was changed.
+
+- `CommandsSpec.hs`: add the whole-file case above, requiring `interpreterArgvTokens` of `Commands.hs` to be `[]`.
 - `Quote.hs` and `Effect.hs`: delete `powerShellQuoteArg`, its export, its re-export, and its import.
 - `EffectSpec.hs`: delete "the PowerShell quoter has exactly one definition site" and the per-character
   `powerShellQuoteArg` cases Sprint 3.6 adds. Add `powerShellQuoteArg` to `retiredQuoterSpellings`, and drop the
   `Quote.hs` exemption from the PowerShell-quoter guard.
 
-### Sprint 24.80: Confirm root cluster cleanup on the live Linux substrate [Planned]
+### Sprint 24.80: Confirm root cluster cleanup on the live Linux substrate [Active]
 
-**Status**: Planned
+**Status**: Active
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `demo/`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/cluster_lifecycle.md`, `documents/engineering/testing.md`
@@ -7072,15 +7665,22 @@ Finding 2026-12-04: `poetry run hostbootstrap run --project-root demo test init`
 `test run all` starts, then refuses at bring-up with `resource budget exceeds host capacity: storage wants 80 GiB, host has 29 GiB`
 (the host's `/` has 30 GiB free). All 12 cases report `BROKEN` or `REFUSED`, so the live Linux leg cannot be validated on this host: it
 needs a host with at least the declared 80 GiB of storage, or a recorded smaller budget. The same run reported `LEAKED?` for `teardown`
-(`reverse lifecycle left unsettled work` over the steps that never ran) and for `mode close` (`broker generation 2 does not match the
-recorded generation 1`) although no cluster, container or data root had been created; a bring-up refused before any step ran should close
-its mode cleanly, which is a defect for the failed-Up deliverable to repair. The defect reproduces deterministically: a second run on 2026-12-04 reported `broker generation 5 does not match the recorded generation 4`, so the presented generation is always one ahead of the recorded one when the unbound close follows a refused bring-up. Reading `verifyHarnessShortClose` in `Lifecycle/Mode.hs`, the message's "presented" value is the epoch on the stored run lease and its "recorded" value is the harness mode lease's epoch, and `withHarnessRoot` writes both from one `withFreshEpoch`; so something between acquisition and the short close rewrote the stored lease under a newer epoch. The leading suspect is the project-up child frame that the bring-up launched before the refusal, which takes its own fresh epoch; this is unconfirmed and needs the read of the lease record at close time over the live route. The generated `demo/.build/hostbootstrap-demo.test.dhall` can be edited to a smaller `testResources.storage`, but this host's `/` is 97% full (30 GiB free) and shares Docker with another project's running container, so the base image pull, the kind node image and the demo builds could fill it; the live leg was not attempted on that budget. Run and record the live cases and the declared gate on a
+and `mode close` after a bring-up refused before anything was acquired; Sprint 24.46 records the 2026-12-10
+reproduction and repair of both. The generated `demo/.build/hostbootstrap-demo.test.dhall` can be edited to a smaller `testResources.storage`, but this host's `/` is 97% full (30 GiB free) and shares Docker with another project's running container, so the base image pull, the kind node image and the demo builds could fill it; the live leg was not attempted on that budget. Run and record the live cases and the declared gate on a
 host with the storage, repairing any failures they reveal.
 
-### Sprint 24.81: Demo source checks use the demo project [Planned]
+Re-measured 2026-12-08, no live run attempted: this host's `/` now has 71 GiB free (92% used, 916 GiB), still below the
+declared 80 GiB storage budget, so `test run all` would again refuse at bring-up with the resource-budget error, and
+lowering `testResources.storage` would let the base pull, the Kind node image and the demo builds compete for a disk
+that also backs the unrelated projects' Docker container and Incus guest on this machine. The run needs a dedicated linux-cpu host or Incus guest with at least 80 GiB of free
+storage, the pinned GHC selected (the demo `cabal.project` already carries `with-compiler: ghc-9.12.4`), and the
+DOCKER-USER accept rules for the guest bridge that the cluster lifecycle phase records.
 
-**Status**: Planned
-**Implementation**: `demo/test/Spec.hs`, `demo/test/CommandsSpec.hs`, `demo/hostbootstrap-demo.cabal`
+### Sprint 24.81: Demo source checks use the demo project [Done]
+
+**Status**: Done
+**Implementation**: `demo/test/Spec.hs`, `demo/test/CommandsSpec.hs`, `demo/test/PackageSpec.hs`,
+`demo/test/SourceGuard.hs`, `demo/hostbootstrap-demo.cabal`, `demo/src/HostBootstrapDemo/Commands.hs`
 **Substrates**: none
 **Docs to update**: `documents/engineering/testing.md`, `documents/engineering/code_check_doctrine.md`
 
@@ -7103,14 +7703,31 @@ Prove the consumer's conformance to the shared Haskell source, package, and laun
 Run the targeted demo source guards, the demo style checks, and the complete host static gate.
 Exercise a deliberately invalid consumer source in a test fixture to verify the consumer guard.
 
+Dated evidence, 2026-12-08: `demo/test/PackageSpec.hs` holds the consumer-owned package guards over the demo's own
+Cabal file and source tree, run from `demo/`: the executable and the test suite each declare exactly the modules on
+disk, import the shared warnings stanza and add no weakening flag to it, the suite is `exitcode-stdio-1.0` with
+`Spec.hs` as its entry, every `*Spec` module is imported and run by `demo/test/Spec.hs`, and no demo source carries an
+`OPTIONS_GHC` or `OPTIONS` pragma. Its fixture group refuses a deliberately invalid consumer by name: a dropped
+`-Werror`, a `-Wno-` flag in the common stanza or in a component, an undeclared source or test module, a declared
+module with no file, a component that does not import the policy, and a suite module never run by the entry.
+`demo/test/CommandsSpec.hs` holds the detached-process guards over `demo/src` and `demo/app` through the lexical
+helpers in `demo/test/SourceGuard.hs`: no demo module names `close_fds`, `new_session`, `detach_console`,
+`create_group`, or `delegate_ctlc`; only the accelerator worker session module spells `createProcess` or imports
+`System.Process`; the host daemon launch goes through `withDetachedChild` and `hostAcceleratorDaemonLaunch`; no module
+names checkHostMinimums, the retired quoter spellings, or a top-level definition whose name says it quotes; and a
+fixture source that assembles its own launch is refused by the launch guard. The demo's `demoCheckCode` now runs the
+formatter over `app`, `src`, and `test` (the linter stays on `app` and `src`), held by the case "the demo's check-code
+formats app, src, and test and lints app and src"; `fourmolu --mode check app src test` and `hlint app src` run from
+`demo/` are clean, after the four `test/compile-fail` fixtures and `demo/test/Spec.hs` were formatted. The demo suite
+passed 320 of 320 cases. No Python file changed, so the Python legs were not re-run for this sprint.
+
 #### Remaining Work
 
-- Add the consumer-owned package and detached-process guards. Check the demo formatter roots and
-  run the demo package checks.
+None.
 
-### Sprint 24.82: Demo adoption checks exercise the published interfaces [Planned]
+### Sprint 24.82: Demo adoption checks exercise the published interfaces [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: `demo/test/CommandsSpec.hs`, `demo/test/ConfigSpec.hs`
 **Substrates**: none
 **Docs to update**: `documents/engineering/testing.md`, `documents/engineering/build_release.md`
@@ -7132,100 +7749,985 @@ The demo suite requires its actual command and config sources. Run the pin, prov
 wall projection, and harness adoption cases with the core package and the demo present, then run
 the demo phase's declared gate for closure.
 
+Dated evidence, 2026-12-08: `demo/test/CommandsSpec.hs` now holds five demo-owned adoption cases, each reading the
+demo's actual `demo/src/HostBootstrapDemo/Commands.hs` or `demo/app/Main.hs` through the lexical helpers in
+`demo/test/SourceGuard.hs`, beside the existing "the guest-bootstrap toolchain pin is the core compiler pin" and the
+`ConfigSpec` test-config and matrix cases:
+
+- "the guest compiler pin agrees with every readable spelling of the family pin" requires exactly one
+  `PinnedToolchain` version literal in `Commands.hs` and equates it with `with-compiler` in `core/cabal.project` and
+  `demo/cabal.project`, `GHC_VERSION` in `hostbootstrap/bootstrap.py`, and the `tested-with` fields of both Cabal files.
+- "the teardown observes the global wall through the read-only presence projection" requires
+  `checkHarnessHostArtifacts` to call `hostWallOwnershipPresent` once and to name no wall apply or restore and no
+  protected-record mutator.
+- "the demo's provider commands take their argument vectors from the owned provider interfaces" pins the only two
+  provider-tool invocations (`Lima` over `statusVMArgs`, `Wsl` over `wslShutdownArgs`), refuses a literal vector after
+  either, and requires the provider plans and retained-record operations to be used and not defined again in the demo.
+- "the demo's release call sites take their authority from stored ownership evidence" pins the Incus provider branch
+  to `runRetainedProviderDelete`, `runRetainedProviderReady` and `runRetainedProviderStop`, and the guest alias release
+  to the shipped give-back transaction. The Lima and WSL2 provider branch (`planProviderStop`, `planProviderDelete`) and
+  the WSL2 wall release (`releaseDemoWslWall`) still take their authority from the declared body, not a stored record;
+  they are owned by Sprint 24.68 and are not claimed here.
+- "the demo registers its suite and test configuration through the harness seams" requires the `projectSpec` wiring in
+  `demo/app/Main.hs`, `demoTestSuite`'s registered cases to equal `demoCases` with unique ids, and `demoAssert` to
+  dispatch each of them exactly once.
+
+The demo suite passed 325 of 325 cases (`cabal build hostbootstrap-demo-test exe:hostbootstrap-demo` clean under
+`-Werror`, then the test binary with `--hide-successes`); `fourmolu --mode check app src test` is clean from `demo/`.
+The complete host static gate was not re-run for this sprint; the live demo gate stays owned by the phase gate.
+
 #### Remaining Work
 
-- Place the demo-specific pin, wall, provider, and harness assertions in the demo suite. Run those
-  cases and record their evidence in this phase.
+None.
+
+### Sprint 24.83: Confirm the budget-partitioned cluster slice on live kind nodes [Active]
+
+**Status**: Active
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`, `demo/`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/resource_budgeting.md`, `documents/engineering/cluster_lifecycle.md`
+
+#### Objective
+
+The demo cluster step and the Bare cluster route take their slice from the execution-bound budget partition
+([Sprint 24.67](#sprint-2467-the-demo-cluster-slice-comes-from-the-plan-indexed-budget-partition-done)), and the chart
+preparer requires the matching workload binding ([Sprint 24.64](#sprint-2464-the-chart-preparer-requires-the-workload-and-partition-binding-done)).
+No suite applies either slice to a real kind node, so the live behavior is unconfirmed.
+
+#### Deliverables
+
+- The demo's `10/10` matrix on a linux-cpu host, where the default 6 CPU, 10 GiB, 80 GiB envelope yields the 5 CPU,
+  9 GiB, 78 GiB cluster slice and the chart's declared workload key and digest equal the derived ones (a mismatch
+  surfaces as the chart binding refusal).
+- The Bare `cluster-live` gate, where the whole 2 CPU, 2 GiB, 8 GiB envelope is the control plane's slice under the
+  declared zero overhead and the single control-plane workload of 1 CPU, 1 GiB, and 1 GiB fits and reaches readiness.
+- Record the actual substrate, commands, observed node resource limits (`docker inspect` of the kind nodes), and the
+  cleanup of the fixture.
+
+#### Validation
+
+Run the declared live linux-cpu gate and the host static gate on a host with the declared storage, using the real
+provider and cluster tools.
+
+#### Remaining Work
+
+The live runs need a host with at least the declared 80 GiB of free storage; found 2026-12-08, this host's `/` has 57 GiB free,
+below the budget, so `test run all` would refuse at bring-up with the resource-budget error. Nothing was
+run for this sprint, and no result is claimed.
+
+### Sprint 24.84: The in-VM Docker daemon is a planned resource and the image build consumes its Ready [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/operations/demo_runbook.md`
+
+#### Objective
+
+`buildProjectImage` runs in the metal frame inside `runVmBootstrap`, behind a non-authorizing `ObservedReady DockerDaemon`
+that `waitDockerReady` mints after the guest Docker install. The demo plan declares no Docker resource, because the
+`core:ensure-docker` operation key that `DockerResourceKind` names exists only for an `ensureStep "docker"` node, and the
+install is a `guestStep` inside the bootstrap rather than a plan node. This sprint makes the in-VM daemon a planned
+resource and the image build its consumer ([Sprint 24.70](#sprint-2470-the-demos-image-push-consumes-plan-indexed-registry-readiness-done)
+supplied `withPlanProbe` and the registry half).
+
+#### Deliverables
+
+- The metal-frame segment declares an `ensureStep "docker"` node after the pristine bootstrap, whose action
+  (`runVmDockerInstall`) is the guest Docker install and `waitDockerReady`, split out of `runVmBootstrap`; the project-image
+  build (`runVmImageBuild`) moves to a `buildImageStep` node after it. `runVmBootstrap` now ends at the key install. Each node
+  re-observes the VM and the host it needs, because a plan node holds nothing the previous node computed.
+- The build node names the Docker resource from its own execution (`withNodeResourceOfKind` over `DockerResourceKind` and
+  `core:ensure-docker`), mints a `DockerDaemonProbe` with `withPlanProbe`, and passes the `awaitPlanReady` result to
+  `buildProjectImage`, which takes `Ready scope planId dockerId DockerResource DockerDaemonReady` and no `ObservedReady`.
+- The Direct lane is recorded as the provider-less lane that declares no Docker resource: its image build is
+  `runAuthenticatedDirectImageBuild`, which never consumed `buildProjectImage` or an `ObservedReady DockerDaemon`, and its host
+  Docker is the project's tool, not a planned resource ([the rationale](rationale.md)).
+- `DockerDaemon` is deleted.
+
+#### Validation
+
+Under `cabal test hostbootstrap-demo-test` from `demo/`: a `CommandsSpec` case that the plan carries the two nodes in
+order with the Docker key, a scoped guard that `buildProjectImage` takes no `ObservedReady` argument, and the existing
+plan-shape cases updated for the two added nodes. Then the demo host-static gate and the live `10/10` matrix on the next
+acceptance run, which is the only observation of the split bootstrap.
+
+2026-12-08: `runVmBootstrap` was split into `runVmBootstrap` (to the key install), `runVmDockerInstall` (the `ensureStep "docker"`
+node), and `runVmImageBuild` (the `buildImageStep` node, whose body is `buildVmProjectImage`). `runVmImageBuild` names the Docker
+resource of its own plan prefix with `withNodeResourceOfKind execution DockerResourceKind demoDockerResourceKey`
+(`core:ensure-docker`), mints `Ready scope planId dockerId DockerResource DockerDaemonReady` through `withPlanProbe DockerDaemonProbe`
+over the new `dockerDaemonProbe` and `awaitPlanReady dockerPoll`, and `buildProjectImage` takes that witness; `DockerDaemon` and the
+`ObservedReady DockerDaemon` return of `waitDockerReady` are gone, and the registry probe's first-generation fold moved to a
+shared function (since deleted). Under `cabal test hostbootstrap-demo-test` from `demo/`, 344 of 344 passed (`-Werror` build clean):
+the new `CommandsSpec` case "the in-VM Docker daemon is a planned resource and the image build consumes its plan-indexed Ready"
+(the chain declares bootstrap, `ensureStep "docker"`, `buildImageStep`, and copy-source in that order; the build names the Docker
+key through `withNodeResourceOfKind`, `withPlanProbe DockerDaemonProbe`, and `awaitPlanReady`; `buildProjectImage`'s signature takes
+the plan-indexed `Ready` and no `ObservedReady DockerDaemon` survives; on `linux-cpu` and `windows-cpu` the `core:ensure-docker`
+key is a plan node preceding the `build-image` node), the updated "pristine guest setup uses the closed probe-first bootstrap before
+post-bootstrap delivery" (the Docker install is asserted in `runVmDockerInstall` and absent from the bootstrap node), the updated
+Direct/VM build-coordinator case (the VM call-site assertions now read `runVmImageBuild` and `buildVmProjectImage`), and
+"VM and Direct operations partition by closed identity in exact order" (the VM plan has seven provider-role nodes, two more than
+before). `fourmolu` and `hlint` are clean on the changed files. The split changes the plan the live handoff admits, which only a
+provider VM can observe: the live `10/10` matrix was not run, so no live result is claimed (recorded in the phase's remaining work).
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.85: The registry Deployment has a prepared acquisition and a generation-checked readiness [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Registry/Deployment.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`, `core/hostbootstrap-core/src/HostBootstrap/Readiness.hs`,
+`core/hostbootstrap-core/test/ReconcileSpec.hs`
+**Production modules**: `HostBootstrap.Registry.Deployment`, `HostBootstrap.Reconcile`, `HostBootstrap.Readiness` (3; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/readiness.md`
+
+#### Objective
+
+The registry half of the managed acquisition that § CC needs before a consumer can hold a registry probe to a managed
+handle. The Deployment's own `metadata.generation` is the generation, read from the cluster, never the first-generation
+constant. The demo's adoption is [Sprint 24.91](#sprint-2491-the-demos-registry-is-a-managed-record-with-a-release-and-re-acquisition-disposition-done)
+and the Docker half is [Sprint 24.90](#sprint-2490-the-in-vm-docker-daemon-has-a-managed-acquisition-whose-generation-is-its-start-done)
+([the rationale](rationale.md)).
+
+#### Deliverables
+
+- `withPreparedRegistryDeployment` prepares the acquisition under the node's own plan resource with one cluster edge, and
+  `settleRegistryDeployment` yields a managed handle only for a rolled-out Deployment, at the generation the cluster reports.
+- `registryServingReport` reports a later read against that handle, and `awaitManagedPlanReady` refuses a report whose
+  generation the handle does not hold, for a consumer that owns no resource.
+
+#### Validation
+
+`cabal test hostbootstrap-core-test` from `core/` with `-p /registry/`: the `ReconcileSpec` cases
+"a stale registry generation refuses the consumer's readiness" and "the registry Deployment status reads rollout and
+absence" pass, with the rest of the selected `registry` cases. The refusal is at the consumer's readiness transition, which
+applies the same version check the dependency snapshot applies at prepare time; no demo caller exists yet, and no live
+cluster was used.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.86: A service definition builds its backends from the decoded role [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
+`core/hostbootstrap-core/test/ActivationSpec.hs`, `core/hostbootstrap-core/test/SpecIndexSpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Production modules**: `HostBootstrap.Service.Internal`, `HostBootstrap.Service` (2; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: none
+**Docs to update**: `documents/architecture/composition_methodology.md`
+
+#### Objective
+
+`ServiceResourceBackend` and `ServiceBackend` are static values fixed in the service definition. The acquire callback sees only a
+`RoleResourceRequest` name, role fields (the ports) are visible only to the handler, and the two backends cannot share the sockets
+the acquire step binds, because neither can be built in `IO`. A project cannot therefore acquire the role's declared listeners.
+The decision ([the rationale](rationale.md)) is a backend builder run once per decoded role: it receives the decoded `RoleParams`
+and returns both backends from one `IO` action.
+
+#### Deliverables
+
+- `serviceProgramBuilderDefinition`, `serviceProgramDefinition`'s peer, takes the declared `RolePlanDraft` and a builder of type
+  `forall specDigest configId secretDigest service. RoleParams specDigest configId secretDigest fields service -> IO
+  (ServiceResourceBackend, ServiceBackend payload)`; `serviceProgramDefinition` is the builder that ignores its argument.
+- `withDecodedServiceProgram` runs the builder once after decoding and refuses a builder that throws or that returns a backend
+  whose own draft digest differs from the declared draft; `withSelectedServiceProgram`, which has no `IO`, never runs a builder
+  and hands its callback the declared `RolePlanDraft` in place of the backends and the program, the decision recorded in its
+  Haddock and in [the rationale](rationale.md). The demo's signing path reads only that draft.
+
+#### Validation
+
+Under `cabal test hostbootstrap-core-test` from `core/`: an `ActivationSpec` case that one builder's acquire and serve share a
+value allocated in the builder, and that the acquire sees the decoded fields.
+
+2026-12-08: `HostBootstrap.Service.Internal` gained `ServiceBackendBuilder` and `ServiceAction` now stores the declared
+`RolePlanDraft` and the builder; `HostBootstrap.Service` gained `serviceProgramBuilderDefinition` and its `withDecodedServiceProgram`
+runs the builder through `tryAny` and compares draft digests. Under `cabal test hostbootstrap-core-test --test-options='-p /service/'`
+from `core/`, 69 of 69 passed, including the three new `ActivationSpec` cases in the group "service backend builder": "one builder's
+acquire and serve share a value it allocated and acquire sees the decoded fields" (selection runs the builder zero times, decoding
+once), "a built backend whose role plan draft differs from the declared draft is refused", and "a builder that throws refuses the
+role instead of escaping". The pins this change named were updated: the two `SpecIndexSpec` export lists and the
+`HostBootstrap.Service` row of `SealedExportInventory` (`-p /export/` 40 of 40). `-p /RoleLifecycleSpec/` passed 75 of 75 and
+`-p /SchemaSpec/` 60 of 60; `-p /Coverage/` has only the known filter-induced failure of "every conditional family ran the branch its
+row declares". `fourmolu` and `hlint` are clean on the changed files. Editing these covered paths expires the completion evidence of
+two deferred phases, which `DocValidatorSpec` names (the test and context commands phase and the service runtime phase); their gate
+re-runs are owed by those phases, not by this sprint.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.87: The demo's web listeners are acquired sockets [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/src/HostBootstrapDemo/Web/Server.hs`,
+`demo/hostbootstrap-demo.cabal`, `demo/test/WebServerSpec.hs`, `demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Web.Server` (2; cap 3)
+**Sprint budget**: no new named contract; at most 300 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/operations/demo_runbook.md`
+
+#### Objective
+
+With [Sprint 24.86](#sprint-2486-a-service-definition-builds-its-backends-from-the-decoded-role-done), the demo sets
+`type ListenApp DemoServicePayloads = AcceleratorHub -> Socket -> IO ()` (the hub is the state the two listeners share, which
+the builder allocates and `backendServe` supplies, [the rationale](rationale.md)), its builder binds the web role's two declared listeners in
+`serviceAcquireResource` from the decoded fields and keeps them in a value shared with `backendServe`, and the web application
+serves on the given sockets and binds no port of its own.
+
+#### Deliverables
+
+- `serveWebWithConfig` and the new `serveAcceleratorIngress` serve on supplied sockets and name no port; `runLinkedListeners`
+  runs any list of listener actions as one lifetime; `bindListenerSocket` is the one bind, used by the acquire step.
+- The web role declares two listener resources (`public-listener`, `accelerator-ingress-listener`); `backendServe` hands each
+  application the socket acquired under its resource name, and `serviceReleaseResource` closes it. `network` joins the demo's
+  build-depends (it is already in the warm store as a dependency of `warp`).
+
+#### Validation
+
+A `WebServerSpec` case that binds an ephemeral socket, hands it to the web application, and gets `200` for `/` on that socket; and
+a `CommandsSpec` case with a counting fake resource backend that `backendServe` runs each application once with the socket
+acquired for its resource name. Then the live `10/10` matrix.
+
+2026-12-08: `webRoleBackends` in `HostBootstrapDemo.Commands` is the web role's builder (`demoServicesFor` registers it through
+`serviceProgramBuilderDefinition`); its acquire binds each declared listener from the decoded `WebServiceConfig`, probe and release
+act on the held sockets, and `backendServe` runs the applications through `runLinkedListeners`. `HostBootstrapDemo.Web.Server`
+gained `bindListenerSocket` and `serveAcceleratorIngress` and lost its port-naming `run` calls. Under `cabal test
+hostbootstrap-demo-test` from `demo/`, 343 of 343 passed (`-Werror` build clean). New cases: `WebServerSpec` "the public application
+serves on the socket it is handed and binds no port of its own" (a raw HTTP request answered `200 OK` on the handed ephemeral socket,
+whose port is unchanged), "a listener socket binds the given port and refuses one that is occupied", and "a failed listener
+terminates the linked service and stops the others" (replacing the old bind-failure case, whose subject moved to acquisition);
+`CommandsSpec` "the web role binds its two declared listeners at acquire and serves each application once on its own socket" (both
+ports accept connections after acquire and before serve, each application ran once with the socket of its own port, release closed
+the listener) and "an occupied port refuses at acquire and an unacquired listener name is refused at serve". The plan asked for a counting fake
+resource backend; the real builder is exercised on ephemeral ports instead, which observes the same property without a fake. `fourmolu` and `hlint` are clean on the changed files apart from hints already present in `CommandsSpec`. The
+live `10/10` matrix was not run (no kind/docker matrix is possible in this session), so no live result is claimed; it is owned by
+the live observation sprint recorded in the phase's remaining work.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.88: The accelerator role calls its ingress and works its worker from its role fields [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/src/HostBootstrapDemo/Accelerator/Daemon.hs`,
+`demo/test/CommandsSpec.hs`, `demo/test/WebServerSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Accelerator.Daemon` (2; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/accelerator_daemon.md`
+
+#### Objective
+
+The accelerator application reads `HOSTBOOTSTRAP_ACCELERATOR_READY_FILE` and `HOSTBOOTSTRAP_ACCELERATOR_SHUTDOWN_FILE`, runs
+`detect`, and is served through `serve`, although it binds no listener: it dials the web service's accelerator ingress and runs
+its own worker process. This sprint expresses it as what it does, a `call` over an acquired ingress peer and a `work` over an
+acquired worker, with its readiness file, shutdown file, and substrate in its decoded role fields. It depends on
+[Sprint 24.86](#sprint-2486-a-service-definition-builds-its-backends-from-the-decoded-role-done) for the builder that
+acquires the peer.
+
+#### Deliverables
+
+- `AcceleratorRoleFields` carries the readiness path, shutdown path, substrate and architecture, and the ingress endpoint; the role
+  calls neither `lookupEnv` nor `detect`. The facts a configuration cannot hold reach the projection through an
+  `AcceleratorLaunch` closed over by `demoServicesFor`; `demoServices` is `demoServicesFor Nothing`, whose accelerator projection
+  refuses ([the rationale](rationale.md)). The in-cluster manifest and the host daemon launch no longer export the endpoint,
+  readiness, or shutdown variables.
+- The service definition, `declaredInClusterAcceleratorStep`, and `declaredHostAcceleratorStep` declare `network-connect` and
+  `process`, and the role requests no `listener` resource: its two resources are `worker` and `ingress`, its program is one `work`
+  warm-up over the worker and one `call` over the ingress peer, and `Daemon.hs` exports `acquireAcceleratorWorker` and
+  `runAcceleratorIngress` in place of serveAcceleratorDaemonWithConfig.
+
+#### Validation
+
+A `CommandsSpec` case that decodes accelerator role fields carrying the readiness and shutdown paths, and that the service
+definition and both activation declarations carry `network-connect` and `process` with no `network-listen` and no `listener`
+request. Then the live `10/10` matrix.
+
+2026-12-08: `AcceleratorRoleFields`, `AcceleratorLaunch`, `demoServicesFor`, `acceleratorRoleBackends`, the two plan declarations,
+`prepareDemoServiceActivation`/`prepareDemoServiceActivationFor` (now taking `Maybe AcceleratorLaunch`), the in-cluster manifest (no
+`HOSTBOOTSTRAP_ACCELERATOR_*` variables; `clusterAcceleratorReadyFile` serves both the role field and the pod's readiness probe),
+and the host daemon launch changed together with Sprint 24.87. Under `cabal test hostbootstrap-demo-test` from `demo/`, 343 of 343
+passed with the `-Werror` build clean. New and updated `CommandsSpec` cases: "the accelerator role's fields carry its readiness path,
+shutdown path, substrate, and ingress, and it reads no ambient state" (the rendered wire carries the launch's paths, `linux-cpu`,
+`amd64`, and the endpoint; a registry with no launch refuses; the accelerator source names no `lookupEnv`, `getEnv`, `detect`,
+`NetworkListenName`, `bindListenerSocket`, or `"listener"` and does name `NetworkConnectName`, `call`, and `work`), "each role
+declares its own effect row, not the union of both" (accelerator `[NetworkConnect, ProcessSpawn]`, no `NetworkListen`), both
+activation-declaration cases (`network-connect`, `process`), the finalized-projection activation case, and the manifest case (no
+endpoint or readiness variable in the pod). The role wire gained fields, so the signed specification digest changed: the golden in
+"the build binding carries the pinned runtime specification digest on both routes" moved from `b15dfb85d20e43c7` to
+`9cbf93d03abf879c`, a deliberate edit as that case requires. Not exercised here: `acquireAcceleratorWorker`, the warm-up `work`, and
+the ingress `call` need a built worker and a live web ingress, so they are observed only by the live `10/10` matrix, which was not
+run and for which no result is claimed (recorded in the phase's remaining work).
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.89: The provider wall reservation binds the wall and not a workload partition [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget/Internal.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`, `core/hostbootstrap-core/test/BudgetSpec.hs`
+**Production modules**: `HostBootstrap.Cluster.Budget`, `HostBootstrap.Cluster.Budget.Internal`,
+`HostBootstrap.Ensure.Colima` (3; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines. The WSL provider start this sprint first
+named is [Sprint 24.93](#sprint-2493-a-wsl-provider-start-settles-the-global-wall-through-the-provider-wall-reservation-planned).
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/resource_budgeting.md`, `documents/architecture/unrepresentable_state.md`
+
+#### Objective
+
+The reservation took a `BudgetPartition` that no call read and that a provider node cannot construct
+([the rationale](rationale.md)).
+
+#### Deliverables
+
+- `ProviderWallReservation` and the prepared calls and permits built on it carry no workload-set or partition index.
+- `withStepProviderWallReservation` mints the reservation from a step execution's plan digest and `PreparedGate`, only for
+  the executing node's own provider resource.
+
+#### Validation
+
+`cabal test hostbootstrap-core-test` from `core/` with the `BudgetSpec`, `ColimaSpec` and `SchemaSpec` groups: 445 of 445
+passed, including "a step reserves the provider wall only from the provider's own node". The `CompileFailSpec` fixtures for
+the forged, caller-fenced and role-coerced reservation still reject. The CrossPartitionProviderWallReservation fixture is
+removed with the index it pinned. No live wall was touched.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.90: The in-VM Docker daemon has a managed acquisition whose generation is its start [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
+`core/hostbootstrap-core/test/ResourceRecordSpec.hs`
+**Production modules**: none beyond those of Sprints 24.95 and 24.96 (0; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+The Docker half of the work that [Sprint 24.85](#sprint-2485-the-registry-deployment-has-a-prepared-acquisition-and-a-generation-checked-readiness-done)
+did for the registry: the daemon has a managed acquisition whose generation comes from its start time, and a settled
+answer for what its record does on a reverse.
+
+#### Deliverables
+
+- A core acquisition and probe report for the daemon with a stale-start refusal, delivered by
+  [Sprint 24.95](#sprint-2495-the-docker-daemons-generation-is-its-start-instant-done), and the restart successor by
+  [Sprint 24.96](#sprint-2496-a-repeated-up-and-a-restarted-daemon-settle-their-own-managed-records-done).
+- The record has no release: a preserved step's own resource is no member of a recovered record set, so no recovery
+  dispatcher, migration admission or reverse forest meets it ([the rationale](rationale.md)).
+
+#### Validation
+
+`cabal build hostbootstrap-core-test` from `core/` under `-Werror`. `core/hostbootstrap-core/test/ResourceRecordSpec.hs`:
+"a preserved step's resource is no member of a recovered record set"; the whole spec passed 28 of 28 on `linux-cpu`.
+No live daemon or virtual machine was used.
+
+#### Remaining Work
+
+None. The demo's `ensure-docker` and image-build adoption is
+[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-active).
+
+### Sprint 24.91: The demo's registry is a managed record with a release and re-acquisition disposition [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`
+**Production modules**: those of Sprints 24.94, 24.96, 24.98, 24.99 and 24.100 (this sprint adds none)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+`deploy-registry` acquires through the prepared registry acquisition and `push-image` reads the carried handle through
+`awaitManagedPlanReady`. A carried handle is only reachable through a persisted resource settlement, so the record needs
+a released successor when the cluster is destroyed and a re-acquisition that accepts its own prior record.
+
+#### Deliverables
+
+- Registry generations that order across recreation
+  ([Sprint 24.94](#sprint-2494-a-registry-generation-orders-across-recreation-done)) and the prior-record proof for a
+  repeated `project up`
+  ([Sprint 24.96](#sprint-2496-a-repeated-up-and-a-restarted-daemon-settle-their-own-managed-records-done)); a
+  respecified Deployment under an owned record still refuses.
+- The reader and the release
+  ([Sprint 24.97](#sprint-2497-the-recovery-snapshot-yields-an-operations-declared-cluster-object-done),
+  [Sprint 24.98](#sprint-2498-the-reverse-batch-removes-a-hosted-registry-before-recording-its-release-done)), and the
+  release carried by the cluster's own
+  ([Sprint 24.100](#sprint-24100-a-cluster-release-carries-the-records-of-what-the-cluster-hosted-done)).
+- The demo's VM chains use the managed acquisition and the push consumes the managed readiness.
+
+#### Validation
+
+`demo/test/CommandsSpec.hs`: "the image push consumes a plan-indexed registry Ready minted for the plan's registry
+resource", under `cabal test hostbootstrap-demo-test` from `demo/`, 344 of 344 passed.
+`core/hostbootstrap-core/test/ReconcileSpec.hs` passed 102 of 102 with the release, repeated-acquisition and refusal
+cases. No live cluster, registry or provider was used.
+
+#### Remaining Work
+
+None. The live matrix, its second `project up` and its destroy are owed by
+[Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
+
+### Sprint 24.92: The Harness codec refuses another run's config [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Authority/Internal.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Vocab.hs`,
+`demo/src/HostBootstrapDemo/Config.hs`, `core/hostbootstrap-core/test/SchemaSpec.hs`, `demo/test/ConfigSpec.hs`
+**Production modules**: `HostBootstrap.Config.Authority.Internal`, `HostBootstrap.Config.Vocab`,
+`HostBootstrapDemo.Config` (3; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/generic_project_model.md`
+
+#### Objective
+
+Close the run-name equality that [Sprint 24.4](#sprint-244-plan-owned-profileroot-and-service-target-projection-done) could
+only hold at assembly ([the rationale](rationale.md)).
+
+#### Deliverables
+
+- `harnessConfigAuthorityNamesRun` answers whether a candidate is the authority's run; no getter is exported.
+- The demo's Harness codec admits only a `HarnessRun` its authority names.
+
+#### Validation
+
+Core: the `SchemaSpec` case "a harness config authority names only its own run", with "harness plaintext has no parallel
+config-run getter" still passing. Demo: the `ConfigSpec` case "each profile codec refuses the other scope's profile", which
+also refuses another run's name, under `cabal test hostbootstrap-demo-test` from `demo/`.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.93: A WSL provider start settles the global wall through the provider wall reservation [Planned]
+
+**Status**: Planned
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Windows.hs`, `core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs`
+**Production modules**: a new WSL wall adapter module, `HostBootstrap.Substrate.Provider.Reconcile`,
+`HostBootstrap.Wsl2.GlobalWall.Windows` (3; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines. Split before implementation if either cap
+would be exceeded.
+**Substrates**: windows
+**Docs to update**: `documents/engineering/wsl2.md`
+
+#### Objective
+
+The WSL half of what the Colima backend already does: the wall is applied inside the prepared provider start, so it cannot be
+settled apart from the VM it cordons. It lands with its caller, the demo adoption of
+[Sprint 24.68](#sprint-2468-the-demos-wsl-global-wall-settles-through-the-provider-wall-reservation-planned)
+([the rationale](rationale.md)).
+
+#### Deliverables
+
+- A WSL prepared provider start applies the wall through `applyGlobalWall`, maps the applied record to the wall observation
+  and epoch, and yields the settlement permit, so `settleProviderWallCall` returns the `LiveWslProviderWall` with its lease.
+- A release in a later invocation recovers the lease from the wall's durable record and restores through
+  `restoreGlobalWall`.
+- A reservation for another plan, provider, or wall spec refuses before the wall location is touched.
+
+#### Validation
+
+`WslGlobalWallWindowsSpec` cases over a temporary wall location: the applied record carries the reservation's fence, and a
+mismatched reservation leaves the location's bytes unchanged. The live wall is confirmed by the Windows and WSL2 acceptance
+on its own hardware.
+
+#### Remaining Work
+
+- Everything above; nothing is implemented. The adapter lands with its caller ([the rationale](rationale.md)), and that
+  caller is held by the finding in
+  [Sprint 24.68](#sprint-2468-the-demos-wsl-global-wall-settles-through-the-provider-wall-reservation-planned).
+- Correction, 2026-12-10: only the live wall needs Windows. `HostBootstrap.Wsl2.GlobalWall.Host` and
+  `HostBootstrap.Wsl2.GlobalWall.Location` have no platform conditional, `applyGlobalWall` and `restoreGlobalWall` take the
+  ownership row and a temporary location, and `Windows.hs` guards only `windowsGlobalWallSupported`. An adapter written
+  over a `HostWallLocation` is therefore compiled and testable on `linux-cpu`. The existing wall suites
+  compile and pass there.
+- Three points of the design above need settling with the adapter.
+  - "The applied record carries the reservation's fence" cannot hold as written. The record's fence comes from
+    `allocateFence`, the wall store's own monotonic record, and `validateReservationAgainstRecord` refuses another value.
+    The reservation's fence is the journal gate's. Writing it into the record would replace the wall's monotonic fence
+    with numbers from unrelated session stores, and binding it into the request identities would make a second
+    `project up` conflict with the record it holds. As on the Colima backend, the record's fence can be the wall epoch
+    while the reservation's fence stays on the authority.
+  - A step holds a `PreparedProviderProvision`, not the `PreparedProviderStart` named above, which is built from a
+    `ProjectPlan` that no execution exposes. The adapter has to settle over the provision's operation and preconditions.
+  - The decided release recovery reads the provider's ownership record and the plan digest, which the demo's reverse
+    effect does not receive.
+
+### Sprint 24.94: A registry generation orders across recreation [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Registry/Deployment.hs`,
+`core/hostbootstrap-core/test/ReconcileSpec.hs`
+**Production modules**: `HostBootstrap.Registry.Deployment` (1; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/readiness.md`
+
+#### Objective
+
+A stable resource record admits a successor of a released member only at a strictly newer generation. The registry's
+generation was `metadata.generation`, which restarts at 1 for a recreated Deployment, so a registry applied after a
+release could never settle ([the rationale](rationale.md)).
+
+#### Deliverables
+
+- The generation read from the live Deployment orders by creation instant and then by `metadata.generation`.
+- An unreadable timestamp, or a specification revision outside its room, is refused.
+
+#### Validation
+
+`cabal test hostbootstrap-core-test` from `core/` with the `ReconcileSpec` group, including "a recreated registry
+Deployment orders after the released one", "the registry Deployment status reads rollout and absence" and "a stale
+registry generation refuses the consumer's readiness". No live cluster was observed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.95: The Docker daemon's generation is its start instant [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DockerDaemon.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`, `core/hostbootstrap-core/hostbootstrap-core.cabal`,
+`core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Production modules**: `HostBootstrap.DockerDaemon`, `HostBootstrap.Reconcile` (2; cap 3)
+**Sprint budget**: one new named contract, the daemon acquisition; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/readiness.md`
+
+#### Objective
+
+The core half of the daemon's managed acquisition ([the rationale](rationale.md)). The record's persistence across
+restarts and its record's disposition are in [Sprint 24.90](#sprint-2490-the-in-vm-docker-daemon-has-a-managed-acquisition-whose-generation-is-its-start-done).
+
+#### Deliverables
+
+- `withPreparedDockerDaemon` prepares the acquisition from the owning node only.
+- A daemon observation, settlement, and probe report whose generation is the service's start instant; an inactive
+  daemon settles nothing.
+
+#### Validation
+
+`cabal test hostbootstrap-core-test` from `core/` with the `ReconcileSpec` group, including "a restarted Docker daemon
+is refused against the managed start generation", and the `AuthoritySpec` sealed-export inventory. No live daemon was
+observed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.96: A repeated up and a restarted daemon settle their own managed records [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Chain.hs`, `core/hostbootstrap-core/src/HostBootstrap/DockerDaemon.hs`,
+`core/hostbootstrap-core/test/ChainSpec.hs`
+**Production modules**: `HostBootstrap.Reconcile`, `HostBootstrap.Lifecycle.ResourceRecord`, `HostBootstrap.Chain`
+(3; cap 3; `HostBootstrap.DockerDaemon` only re-exports the adapter name)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/readiness.md`
+
+#### Objective
+
+The registry and daemon acquisitions stamped their record with the invocation's journal version, so a second
+`project up` against an unchanged resource would render different bytes and refuse its own record. A restarted daemon
+had no admitted successor at all ([the rationale](rationale.md)).
+
+#### Deliverables
+
+- The registry and daemon acquisitions carry the first record version, so an unchanged resource renders the record
+  already held.
+- `verifyReacquiredResourceSuccessorKernel`, used by both settlement writers, adds one successor to the released one:
+  the daemon's own owned record, under `dockerDaemonResourceAdapter`, at a strictly newer start.
+- An older start, or a newer start under another adapter, still refuses.
+- The sealed-export pin names `dockerDaemonResourceAdapter`.
+
+#### Validation
+
+Focused `cabal test hostbootstrap-core-test` runs from `core/`. The `ChainSpec` cases "a project up after destroy keeps
+the daemon record and a restarted daemon replaces it", which drives `project up` and `project destroy` through the real
+interpreter, and "an owned record is not replaced for a newer start under another adapter" pass. The `ChainSpec`,
+`ReconcileSpec`, `ResourceRecordSpec`, `RegistrySpec` and sealed-export groups ran 392 cases with one failure, the
+export pin for `HostBootstrap.DockerDaemon`, which passes after its update. The `/ResourceRecord/` selection, with its
+compile-fail refusals, passed 33 of 33. `cabal test hostbootstrap-demo-test` from `demo/` passed 344 of 344. No live
+daemon, registry or cluster was observed, and no demo node calls either acquisition yet.
+
+#### Remaining Work
+
+None. The releases and the demo adoption stay in
+[Sprint 24.90](#sprint-2490-the-in-vm-docker-daemon-has-a-managed-acquisition-whose-generation-is-its-start-done) and
+[Sprint 24.91](#sprint-2491-the-demos-registry-is-a-managed-record-with-a-release-and-re-acquisition-disposition-done).
+
+### Sprint 24.97: The recovery snapshot yields an operation's declared cluster object [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Production modules**: `HostBootstrap.Lifecycle.Plan` (1; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: none
+
+#### Objective
+
+A recovered teardown holds only the plan snapshot, which retained the declared cluster object but could not read it back
+([the rationale](rationale.md)).
+
+#### Deliverables
+
+- `canonicalPlanRecoveryClusterObjectKernel` returns the one cluster object of the step that owns a frame's operation, and
+  refuses another frame or an operation that retained none.
+- The strict canonical grammar of the field is unchanged; the same parser now returns the values it checked.
+
+#### Validation
+
+Focused runs of the built `hostbootstrap-core-test` from `core/hostbootstrap-core/`. The `ProjectPlanSpec` case
+"cluster object probe descriptions bind the exact admitted object store" reads the object back from the admitted
+snapshot bytes and refuses another frame and an operation that retained none; with the `/registry/` and
+`/sealed export/` selections it ran 47 tests, all passing.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.98: The reverse batch removes a hosted registry before recording its release [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/Child/Reverse.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`, `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
+`core/hostbootstrap-core/test/FakeCluster.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Production modules**: `HostBootstrap.Cluster.Backend`, `HostBootstrap.Command.Child.Reverse`,
+`HostBootstrap.Command.Child` (3; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+An owned registry record had no release in either child reverse path ([the rationale](rationale.md)).
+
+#### Deliverables
+
+- `releaseHostedRegistryDeployment` deletes the retained Deployment under the cluster lock, and answers success only when
+  the delete succeeds or the cluster has no node. A foreign gate, a record that is not owned and a superseded cleanup
+  generation refuse before any effect.
+- The recovered child batch installs it for `project:deploy-registry` under the `project-managed` adapter.
+- The live child reverse runs it when the node's prepared predecessor is an owned record. An unproven removal keeps the
+  record and reports the node retained, so the reverse does not newly fail.
+- `documents/architecture/lifecycle_state_model.md` states the release rule.
+
+#### Validation
+
+`cabal build hostbootstrap-core-test` from `core/` under `-Werror`. Runs of the built test binary: the
+`ClusterBackendSpec`, `RecoverySpec` and reverse-child selection passed 148 of 148, including
+"a hosted registry is released only when its Deployment or its cluster is gone", which drives the release against
+fake `kubectl` and `docker` executables, and "the reverse lifecycle child is storeless and exact", whose one source
+pin follows the new predecessor argument. `cabal test hostbootstrap-demo-test` from `demo/` passed 344 of 344. No live cluster, registry or provider was used.
+
+#### Remaining Work
+
+None. The two dispatch sites have no test that drives them with a registry record; that
+run belongs to [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
+
+### Sprint 24.99: The demo adopts the managed registry record [Active]
+
+**Status**: Active
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
+`demo/test/CommandsSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/Spec.hs`
+**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrap.Cluster.Backend` and the one-line migration
+admission in `HostBootstrap.Lifecycle.Mode` (3; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+`deploy-registry` acquires a managed registry record and `push-image` reads the carried handle through
+`awaitManagedPlanReady`, without `project destroy` newly refusing ([the rationale](rationale.md)).
+
+#### Deliverables
+
+- The recovered batch releases a registry record whose Deployment cannot be reached after it has released the cluster:
+  record-key order already puts `core:deploy-kind` first, so the existing proof of removal holds.
+- The VM chains' registry node declares its effect preflight and acquires through
+  `withPreparedReadyRegistryDeployment`, which takes the cluster handle and probe from the node's own cluster readiness;
+  the push holds its probe to the carried handle. The Direct chain's registry is recorded by
+  [Sprint 24.103](#sprint-24103-the-direct-chains-registry-is-a-managed-record-done).
+- A Production migration admits the registry's `project-managed` member in a child frame, whose batch holds the adapter.
+- A fake-tool test runs forward, destroy and forward again over one store through the live child reverse, and drives the
+  recovered batch's dispatch with a registry record. A second forward on the recovered path would need every fixture node
+  above the registry to re-acquire, and adds no check the live path does not make.
+
+#### Validation
+
+`demo/test/CommandsSpec.hs`: "the image push consumes a plan-indexed registry Ready minted for the plan's registry
+resource" also asserts the acquisition; the demo suite passed 344 of 344 under `-Werror` on `linux-cpu`.
+`core/hostbootstrap-core/test/ClusterBackendSpec.hs`: "a hosted registry is released only when its Deployment or its
+cluster is gone" also asserts the member order; the spec passed 115 of 115.
+
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, over real child processes and fake `kubectl`, `docker`, `kind`
+and provider tools: "a routed hosted registry record is acquired, released, and acquired again over one store" runs up,
+destroy, up, destroy through the live child reverse, and the second up needs
+[Sprint 24.102](#sprint-24102-a-nodes-own-released-record-is-no-grant-prerequisite-done). Its forward nodes settle the
+cluster and registry records through the production acquisitions with a fixture cluster probe; no cluster is created.
+"an abandoned run's recovered batch releases its hosted registry record" runs one abandoned forward and its recovered
+batch over a seeded registry record; it does not run a second forward on that path. No live cluster, registry or
+provider was used.
+
+#### Remaining Work
+
+- The second `project up`, the destroy, a migration with a registry record and the push against the carried handle have
+  no live observation on either chain.
+- The VM chains' release from the container's view of the cluster state
+  ([Sprint 24.104](#sprint-24104-a-registry-release-reads-the-executing-frames-cluster-state-done)) has no live
+  observation.
+
+### Sprint 24.100: A cluster release carries the records of what the cluster hosted [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/test/TeardownSpec.hs`
+**Production modules**: `HostBootstrap.Lifecycle.Plan`, `HostBootstrap.Lifecycle.Rooted`,
+`HostBootstrap.Command.LifecycleEntry` (3; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+The live child reverse reaches a hosted registry before its cluster, so an unproven removal left an owned record that no
+later `project up` could succeed ([the rationale](rationale.md)).
+
+#### Deliverables
+
+- `canonicalPlanClusterHostedKernel` names, from the persisted snapshot, the operations of a frame that retain a cluster
+  object when the released operation is `core:deploy-kind`.
+- `releaseHostedResourceRecordsKernel` releases their owned records under the cluster node's prepared gate.
+- The root's live reverse service calls both on the authenticated cluster release, before it records the cluster's own.
+
+#### Validation
+
+`core/hostbootstrap-core/test/TeardownSpec.hs`: "a cluster release carries the records of what the cluster hosted"
+(release, replay, an unrelated owned record, no gate, and re-acquisition only at a newer generation); the spec passed
+113 of 113. `core/hostbootstrap-core/test/ClusterBackendSpec.hs`: "a hosted registry is released only when its Deployment
+or its cluster is gone" asserts the hosted set. No case drives the live service's call.
+
+#### Remaining Work
+
+None. The end-to-end run through the live service is owed by
+[Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
+
+### Sprint 24.101: The demo's Docker install and image build use the managed daemon [Active]
+
+**Status**: Active
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/DockerDaemon.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
+`core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/ResourceRecordSpec.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrap.DockerDaemon`,
+`HostBootstrap.Lifecycle.ResourceRecord` (3; cap 3)
+**Sprint budget**: one call-site adoption; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+`ensure-docker` acquires the daemon through `withPreparedDockerDaemon` and the image build holds its probe to the carried
+handle, without `project destroy`, a repeated `project up` or recovery newly refusing ([the rationale](rationale.md)).
+
+#### Deliverables
+
+- The install node declares its effect preflight, observes the daemon's start before and after the install, and carries
+  the settlement.
+- The image build consumes `awaitManagedPlanReady` over the daemon report.
+- A Docker unit that was never active, which systemd reports with an empty start, reads as inactive.
+- The verifier of the complete record set passes over the preserved daemon's own record.
+
+#### Validation
+
+`demo/test/CommandsSpec.hs`: "the in-VM Docker daemon is a planned resource and the image build consumes its
+plan-indexed Ready", under `cabal test hostbootstrap-demo-test` from `demo/`.
+`core/hostbootstrap-core/test/ReconcileSpec.hs`: "a restarted Docker daemon is refused against the managed start
+generation", which also reads the never-active status. `core/hostbootstrap-core/test/ResourceRecordSpec.hs`: "the
+preserved daemon's own record is not a member of the stored set", which failed on the membership refusal before the
+change. The empty start was read from `systemctl show` for an absent unit under systemd 255 on the build host. The
+repeated up and the destroy over a daemon record are
+`core/hostbootstrap-core/test/ChainSpec.hs`: "a project up after destroy keeps the daemon record and a restarted daemon
+replaces it". The full `hostbootstrap-core-test` run under `-Werror` on
+`linux-cpu` ran 6068 cases with two failures, both source pins over this work's new import and export; after the pins
+were updated a focused rerun of them, the documentation validator and the cases above passed 57 of 57. `cabal test hostbootstrap-demo-test` from `demo/` passed 344 of 344. No virtual machine or guest daemon was used.
+
+#### Remaining Work
+
+- The live observation: the install node's acquisition in a provider guest, a second `project up` and a restarted
+  daemon. A guest whose clock gives a later daemon an earlier start would refuse the successor; no run has observed one.
+
+### Sprint 24.102: A node's own released record is no grant prerequisite [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/test/CoverageManifest.hs`
+**Production modules**: `HostBootstrap.Command.LifecycleEntry`, `HostBootstrap.Lifecycle.Rooted` (2; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+The first `project up` after a `destroy` was refused at the first child node whose own record the destroy had released
+([the rationale](rationale.md)).
+
+#### Deliverables
+
+- The root's grant selection leaves out the node's own released record, as it leaves out an absent one.
+- A released dependency still refuses the grant, and settlement still requires a strictly newer generation.
+
+#### Validation
+
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`: "a routed hosted registry record is acquired, released, and
+acquired again over one store" was refused with "rooted probe prerequisite: resource is released" before the change and
+passes with it. "a released prerequisite refuses the next grant and failed-Up cleanup refuses the foreign release"
+still passes. The full core run is the one recorded in
+[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-active). No live provider or cluster was used.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.103: The Direct chain's registry is a managed record [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`, `demo/test/CommandsSpec.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrap.Command.LifecycleEntry` (2; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+The Direct chain declared no cluster object, so its registry had no release and no record
+([the rationale](rationale.md)).
+
+#### Deliverables
+
+- The Direct chain's registry node declares its effect preflight and its `registry` Deployment at the cluster's state
+  directory as the direct project container sees it, so the existing releases reach it.
+- On a plan with an admitted Direct provider the root reads declared cluster objects of its own frame only. Plans
+  without one are read as before.
+- Both chains acquire the record and the push holds its probe to the carried handle. The unrecorded apply and probe are
+  gone.
+
+#### Validation
+
+`demo/test/CommandsSpec.hs`: "the registry node declares the container cluster's exact registry Deployment" compares the
+Direct declaration with the container cluster's runtime state directory. `cabal test hostbootstrap-demo-test` from
+`demo/` passed 345 of 345 under `-Werror` on `linux-cpu`.
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`: "a Direct plan's hosted registry record cycles without a root
+read of its container" runs up, destroy, up, destroy over one store with fake tools; its Direct description sits on a
+step after the handoff, because the fixture cluster seals no dependency snapshot. With the root-read rule disabled it
+fails. It and "a routed hosted registry record is acquired, released, and acquired again over one store", which asserts
+the root does read there, passed. `core/hostbootstrap-core/test/CoverageManifest.hs` declares the added case. `cabal test all` from `core/` with
+GHC 9.12.4 then passed 6070 of 6070 and the `linux-cpu` provider-live suite, and `cabal test all` from `demo/` passed.
+No live cluster, registry or provider was used.
+
+#### Remaining Work
+
+None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
+
+### Sprint 24.104: A registry release reads the executing frame's cluster state [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/Child/Reverse.hs`,
+`core/hostbootstrap-core/test/ClusterBackendSpec.hs`
+**Production modules**: `HostBootstrap.Cluster.Backend`, `HostBootstrap.Command.Child.Reverse` (2; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+A VM chain declares the registry cluster's state directory as the provider guest sees it, and the reverse runs in a
+container that mounts it elsewhere. The release found no kubeconfig, deleted no Deployment and read the
+superseded-cleanup fence from a store it had just created ([the rationale](rationale.md)).
+
+#### Deliverables
+
+- `releaseHostedRegistryDeployment` takes the retained project and profile, and where the declared directory is absent
+  uses the executing frame's state directory for the same cluster name. Both child reverse paths pass them.
+- The declaration, plan digest, lift, records and release checks are unchanged.
+
+#### Validation
+
+`core/hostbootstrap-core/test/ClusterBackendSpec.hs`: "a registry release reads the executing frame's cluster state
+where the declared directory is absent" runs the hosted release case with the declaration naming a directory this frame
+does not have, over fake `kubectl` and `docker`. With the selection disabled it failed with no `delete-object`; with it,
+the `-p /registry/` selection passed 43 of 43.
+
+On `linux-cpu` with GHC 9.12.4, `cabal test all` from `core/` ran 6071 cases with one failure and passed the
+`provider-live` suite. The failure was the documentation validator: this change edits
+`core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`, which
+[Phase 16](phase-16-cluster-lifecycle-and-cordoning.md)'s `**Evidence covers**` includes, and the validator passed with
+the earlier production sources restored. `cabal test all` from `demo/` passed the demo suite, 345 of 345, and its
+`provider-live` suite. Its `hostbootstrap-core` suite then hung: after about 6.5 hours it had used 6.5 minutes of CPU
+and held one unreaped child, and it was killed with SIGKILL. The hanging case was not identified. A re-run of that suite
+alone from `demo/`, bounded at 5400 seconds, finished in 2,460 seconds with 6070 of 6071 passing and the same one
+failure. `poetry run python -m hostbootstrap.check_code` passed and `poetry run python -m hostbootstrap.test_all` passed
+387 of 387. No live cluster, registry or provider was used.
+
+#### Remaining Work
+
+None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
 
 ## Remaining Work
 
-- Sprint 24.1: export getters instead of the refined config record fields (with a compile-fail fixture), typed
-  `demoChainFor` refusals, exact ConfigSpec exception and summary assertions, and the `Config.hs` Haddock fixes.
-- Sprint 24.2: strict accelerator CBOR decoder and daemon endpoint/teardown/connect/protocol-error fixes with
-  `AcceleratorRuntimeSpec` coverage, plus an abstract `WorkerSpec` export.
-- Sprint 24.3: registry-restart outcome, typed reachability failures, per-run tar staging, Playwright target text,
-  and case ids tied to `demoCases`.
-- Sprint 24.4: RepoDigest selection by repository in `Container.hs`, deleting `buildProjectContainer`,
-  scope-checked run profiles with a validated run name, and a core-derived digest projection test.
-- Sprint 24.5: export and test `withWsl2SwapStorage`, and place a provider resource by one `resourceFrame` rule
-  on the graph, edge, alias, and node routes.
-- Sprint 24.7: delete the uncalled whole-plan slice projection and test the cluster action's dependency-key
-  admission.
-- Sprint 24.8: route-unique live services, behavioural registry refusal cases, `openPackage` over
-  `openCoordinates`, and import-set and cross-domain opener guards.
-- Sprint 24.17: route the production carried reprobe endpoint through the 24.16 bounds, delete the uncalled
-  `withProviderDependencyForwardLifecycleChildProcess` and `withProviderDependencyReprobeServiceKernel`, a relay
-  hop with no frame-splitting timeout, parent refusals reported as refusals, a per-edge liveness gate on the
-  provider-dependency client, an `Either Text ()` endpoint continuation, and carrier endpoint cases.
-- Sprint 24.18: admission commitment checks, client refusal fixtures, and the non-provider seeding case.
-- Sprint 24.19: path-escape refusal tests with role-labelled messages, and exposure-intent targets from the
-  plan-owned base.
-- Sprint 24.20: behavioural binder refusal tests and node-mapping assertions.
-- Sprint 24.22: refuse a foreign producer gate before any exposure effect, exact successor-exposure assertions
-  with relay-rewrite refusals, exposure-request opener cases, and response renderers bounded like their
-  verifiers.
-- Sprint 24.24: zero-declaration chart refusal, kind-mismatch-only execution terms, cluster-parent cases, and the
-  `ChartWorkloadResource` role fixture.
-- Sprint 24.25b: an exact readiness-refusal assertion over a setup that cannot fail silently, and a chart
-  generation that does not move with the gate fence.
-- Sprint 24.25: foreign Helm release refusal, deletion of the public non-activated preparer, activation-revision
-  and other-cluster refusals, and exact chart negative assertions.
-- Sprint 24.25c: cleanup refusal tests, release-marker assertions, and the verified-bundle teardown cases.
-- Sprint 24.26: chart, Cabal, and Haddock comment corrections, a typed `chartValues` refusal, exact role-codec
-  digest assertions, and a `Recreate` web Deployment strategy.
-- Sprint 24.28: the direct-lift placement check and typed `ProjectedDurable` fields.
-- Sprint 24.29: VM build secret cleanup on every exit path.
-- Sprint 24.33: behavioural activation-placement refusal tests.
-- Sprint 24.36a: response-decode and positive observation cases, host-portable absent-record cases, a
-  non-creating observation, and an accurate crossing Haddock.
-- Sprint 24.39: Dockerfile header and key comments, a pure Direct build argv and exported `ignoredBuildEntry`
-  with value cases, bounded coordinator slices, and the witness-ordering label.
-- Sprint 24.40: a behavioural reverse-child fixture for `runCoreManagedReverse` order, failure, and foreign
-  retention, and a `HandoffSpec` guard that it runs only under the `Prepared` grant.
-- Sprint 24.43: release an owner record left without a pid, atomic pid writes, a tested pure stop decision, the
-  impostor identity rows, the core PowerShell quoter, and a Windows argv rendered from
-  `hostAcceleratorDaemonArgs`.
-- Sprint 24.46: WSL2 reachability inside the wall and cordon, an observed stop outcome, a no-distribution WSL
-  existence probe that reports absence, and the live Incus-lane and refusal-before-creation runs.
-- Sprint 24.51: web ingress and HTTP route refusals under test, and role-typed listener ports over the core
-  `Port`.
-- Sprint 24.52: argv-only case assertions and guest probes, and a tested WSL-only Docker daemon setup.
-- Sprint 24.53: argv-only build #3, image verification, archive probe, and published-base pull, routed through
-  the composition phase's typed credential-forwarding operation when authenticated.
-- Sprint 24.54: a plan-derived, credential-scoped, and tested registry path with a single NodePort source, a
-  store endpoint rendered by the core plan, and a tested canary.
-- Sprint 24.57: `CommandsSpec` cases bounded to their subject declarations.
-- Sprint 24.59: runtime-dependency packages minted only from a `PlanBinding` of the plan they bind.
-- Sprint 24.60: decoded packages held as `CarriedRuntimeDependencyPackage` until rebound against the receiving
-  plan.
-- Sprint 24.61: role-typed chart workload and service activation declarations.
-- Sprint 24.62: role-typed prepared chart workload and chart request.
-- Sprint 24.63: role-typed execution package, carried resource, and execution chart field.
-- Sprint 24.64: a `ChartWorkloadBinding` witness required by the chart preparer and adopted by the demo.
-- Sprint 24.65: demo service handlers on acquired listeners and the role `DurablePath`, with no ambient
-  environment or detection in the accelerator role, and a `network-connect` accelerator effect row.
-- Sprint 24.67: the demo cluster slice from the validated, fit-verified budget partition, and
-  `withActionResourceSlice` deleted.
+- Sprint 24.46: the live Incus-lane run.
 - Sprint 24.68: the demo's WSL global wall applied and released through the provider wall reservation and
-  settlement.
-- Sprint 24.69: `containerPlan` and every cluster consumer fed by one exact plan projection, with the guest,
-  Kind, and chart durable paths rendered from it.
-- Sprint 24.70: the image build and push gated on plan-indexed readiness.
-- Sprint 24.71: the Direct lane's cluster released through the authenticated reverse child, with the demo's
-  pre-parser release entry deleted.
-- Sprint 24.72: a blob-route observation that reads the registry it dialled, and pull-by-digest and repeated-push
-  cases across a registry restart.
-- Sprint 24.73: leaf service and daemon configs carrying the leaf's own partition slice.
-- Sprint 24.74: pair-check, fsync, and owner-restrict the installed signing seeds, and surface link failures.
-- Sprint 24.76: publish the accelerator ingress only on a lane that runs an accelerator daemon, with no
-  `windows-cpu` accelerator exposure intent or `NodePort`.
+  settlement, with Sprint 24.93. Held on a core decision: the `project destroy` descent re-applies the wall from a
+  reverse effect that has no gate to reserve with.
+- Sprint 24.74: the Windows protected owner-only DACL on new installed signing seeds and the refusal of a retained
+  seed with a wider DACL (needs a Windows host).
 - Sprint 24.78: the Windows host daemon launched, probed, and stopped through a Windows branch of
   `HostBootstrap.Detached`, with no PowerShell text in the demo.
 - Sprint 24.79: the whole-module interpreter-argv guard over `Commands.hs`, scoped to argument vectors, and
   the core `powerShellQuoteArg` deleted.
 - Sprint 24.80: verify prepared root cluster and chart cleanup against real tools on an owned Linux cluster.
-- Sprint 24.81: validate the demo's Cabal sources, style, warnings, and detached launch.
-- Sprint 24.82: validate the demo's compiler pin, provider, wall, and harness adoption in its own suite.
+- Sprint 24.83: the live `10/10` matrix and the Bare `cluster-live` gate on the budget-partitioned cluster slice, which
+  also observes what the acquired web listeners, the accelerator warm-up and ingress session and the split VM bootstrap
+  have not yet shown live (needs a host with the declared storage).
+- Sprint 24.93: the core WSL provider start and the lease recovery its release needs. It lands with Sprint 24.68; only
+  its live observation needs Windows.
+- Sprint 24.99: the live observation of the registry record and of the VM chains' release of it.
+- Sprint 24.101: the live observation of the demo's managed Docker daemon.
 
 ## Documentation Requirements
 

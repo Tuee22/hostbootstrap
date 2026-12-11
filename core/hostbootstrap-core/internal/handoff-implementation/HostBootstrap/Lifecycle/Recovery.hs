@@ -115,8 +115,8 @@ import qualified HostBootstrap.Lifecycle.RootedPlan.Internal as Catalog
 import HostBootstrap.Lift.Context (LiftContext, liftContextFromLayers, liftLayers)
 import HostBootstrap.ProjectScope (Harness, Production)
 import HostBootstrap.Protected (
-    ProtectedStore,
     ProtectedSession,
+    ProtectedStore,
     mkRecordKey,
     mkRecordName,
     protectedErrorMessage,
@@ -145,7 +145,7 @@ type role RecoveredFrameTarget nominal nominal nominal
 data RecoveredFrameTarget scope planId brokerGeneration
     = forall frame. RecoveredRootTarget (RecoveredProjectFrame scope planId brokerGeneration frame)
     | forall parent child.
-      RecoveredChildTarget
+        RecoveredChildTarget
         (RecoveredProjectFrame scope planId brokerGeneration parent)
         (RecoveredProjectFrame scope planId brokerGeneration child)
 
@@ -154,7 +154,8 @@ withRecoveredFrameTarget ::
     (forall frame. RecoveredProjectFrame scope planId brokerGeneration frame -> result) ->
     ( forall parent child.
       RecoveredProjectFrame scope planId brokerGeneration parent ->
-      RecoveredProjectFrame scope planId brokerGeneration child -> result
+      RecoveredProjectFrame scope planId brokerGeneration child ->
+      result
     ) ->
     result
 withRecoveredFrameTarget target forRoot forChild = case target of
@@ -167,22 +168,27 @@ recoveredFrameTargetName target = withRecoveredFrameTarget target recoveredFrame
 -- | The non-secret plan and process route of one exact archived child edge.
 type role RecoveredChildMaterial nominal nominal nominal
 
-data RecoveredChildMaterial scope rootPlanId brokerGeneration =
-    RecoveredChildMaterial Text Text Text CanonicalPlanSnapshot LiftContext
+data RecoveredChildMaterial scope rootPlanId brokerGeneration
+    = RecoveredChildMaterial Text Text Text CanonicalPlanSnapshot LiftContext
 
 recoveredChildMaterialParts ::
     RecoveredChildMaterial scope rootPlanId brokerGeneration ->
-    (Text -> Text -> Text -> CanonicalPlanSnapshot -> LiftContext -> result) -> result
+    (Text -> Text -> Text -> CanonicalPlanSnapshot -> LiftContext -> result) ->
+    result
 recoveredChildMaterialParts (RecoveredChildMaterial parent frame lineage plan route) use = use parent frame lineage plan route
 
 withRecoveredChildMaterialKernel ::
-    ProtectedStore -> RecoveredRunContext projectId runId brokerGeneration ->
+    ProtectedStore ->
+    RecoveredRunContext projectId runId brokerGeneration ->
     RecoveredFrameTarget (Harness projectId runId) rootPlanId brokerGeneration ->
     (RecoveredChildMaterial (Harness projectId runId) rootPlanId brokerGeneration -> IO (Either Text result)) ->
     IO (Either Text result)
 withRecoveredChildMaterialKernel store context =
-    withRecoveredChildMaterialAtRoot store (recoveredRunDestroyRoot context)
-        ("harness:" <> recoveredRunId context) (recoveredRunSnapshot context)
+    withRecoveredChildMaterialAtRoot
+        store
+        (recoveredRunDestroyRoot context)
+        ("harness:" <> recoveredRunId context)
+        (recoveredRunSnapshot context)
 
 withRecoveredProductionChildMaterialKernel ::
     ProtectedStore ->
@@ -196,7 +202,8 @@ withRecoveredProductionChildMaterialKernel store root = withRecoveredChildMateri
 withRecoveredChildMaterialAtRoot ::
     ProtectedStore ->
     RootInvocationAuthority scope brokerGeneration verb ->
-    Text -> CanonicalPlanSnapshot ->
+    Text ->
+    CanonicalPlanSnapshot ->
     RecoveredFrameTarget scope rootPlanId brokerGeneration ->
     (RecoveredChildMaterial scope rootPlanId brokerGeneration -> IO (Either Text result)) ->
     IO (Either Text result)
@@ -205,13 +212,20 @@ withRecoveredChildMaterialAtRoot store root profile snapshot target use
         pure (Left "the child material belongs to another protected store")
     | otherwise =
         withRecoveredFrameTarget target (const (pure (Left "a recovered root has no child material"))) $ \parent child -> do
-            material <- withProtectedEntry store $ \session -> Right <$> do
-                live <- validateAllocatedBrokerEpochKernel session epoch
-                case live of
-                    Left failure -> pure (Left (Text.pack (show failure)))
-                    Right () ->
-                        readRecoveredChildMaterialAtEntry session (rootAuthorityProjectName root) profile (brokerEpochWord epoch) snapshot
-                            (recoveredFrameName parent) (recoveredFrameName child)
+            material <- withProtectedEntry store $ \session ->
+                Right <$> do
+                    live <- validateAllocatedBrokerEpochKernel session epoch
+                    case live of
+                        Left failure -> pure (Left (Text.pack (show failure)))
+                        Right () ->
+                            readRecoveredChildMaterialAtEntry
+                                session
+                                (rootAuthorityProjectName root)
+                                profile
+                                (brokerEpochWord epoch)
+                                snapshot
+                                (recoveredFrameName parent)
+                                (recoveredFrameName child)
             case material of
                 Left failure -> pure (Left (protectedErrorMessage failure))
                 Right (Left failure) -> pure (Left failure)
@@ -219,10 +233,15 @@ withRecoveredChildMaterialAtRoot store root profile snapshot target use
   where
     epoch = rootAuthorityEpoch root
 
--- | Verify the original physical snapshots and lift routes without creating
--- a broker, journal, or handoff record.
+{- | Verify the original physical snapshots and lift routes without creating
+a broker, journal, or handoff record.
+-}
 verifyRecoveredProductionChildRoutesInEntryKernel ::
-    ProtectedSession session -> Text -> Word64 -> CanonicalPlanSnapshot -> Map.Map Text Text ->
+    ProtectedSession session ->
+    Text ->
+    Word64 ->
+    CanonicalPlanSnapshot ->
+    Map.Map Text Text ->
     IO (Either Text ())
 verifyRecoveredProductionChildRoutesInEntryKernel protected project generation snapshot required =
     case canonicalPlanRecoveryEdgesKernel snapshot of
@@ -243,7 +262,13 @@ verifyRecoveredProductionChildRoutesInEntryKernel protected project generation s
                     else Left "the recovered route does not select the physical Production child plan"
 
 readRecoveredChildMaterialAtEntry ::
-    ProtectedSession session -> Text -> Text -> Word64 -> CanonicalPlanSnapshot -> Text -> Text ->
+    ProtectedSession session ->
+    Text ->
+    Text ->
+    Word64 ->
+    CanonicalPlanSnapshot ->
+    Text ->
+    Text ->
     IO (Either Text (RecoveredChildMaterial scope rootPlanId brokerGeneration))
 readRecoveredChildMaterialAtEntry protectedEntry project profile generation snapshot parentName frameName =
     case coordinates parentName frameName of
@@ -268,8 +293,9 @@ readRecoveredChildMaterialAtEntry protectedEntry project profile generation snap
         case Map.lookup child routeMap of
             Just (observedParent, _) | observedParent == parent -> do
                 path <- ascend routeMap rootFrame child []
-                key <- either (Left . protectedErrorMessage) Right $
-                    mkRecordName ("catalog/" <> project <> "/" <> profile <> "/" <> Text.pack (show generation)) >>= mkRecordKey
+                key <-
+                    either (Left . protectedErrorMessage) Right $
+                        mkRecordName ("catalog/" <> project <> "/" <> profile <> "/" <> Text.pack (show generation)) >>= mkRecordKey
                 Right (key, rootFrame, path)
             _ -> Left "the retained child route names another parent"
 
@@ -289,7 +315,12 @@ readRecoveredChildMaterialAtEntry protectedEntry project profile generation snap
             then Catalog.recordedRootedChildSnapshotsKernel project profile generation storeIdentity spec lineage rootFrame (protectedRecordBytes retained)
             else Left "the recovery catalog is not at its initial version"
 
-    readMaterial :: ProtectedSession session -> Text -> Text -> [Catalog.RecordedRootedChildSnapshot] -> [(Text, ByteString)] ->
+    readMaterial ::
+        ProtectedSession session ->
+        Text ->
+        Text ->
+        [Catalog.RecordedRootedChildSnapshot] ->
+        [(Text, ByteString)] ->
         IO (Either Text (RecoveredChildMaterial scope rootPlanId brokerGeneration))
     readMaterial session parent frame entries path =
         case catalogChild frame entries of
@@ -319,17 +350,20 @@ readRecoveredChildMaterialAtEntry protectedEntry project profile generation snap
 
     requiredRecord diagnostic = either (Left . protectedErrorMessage) (maybe (Left diagnostic) Right)
 
--- | A private entry token for low-level forest tests and the checked sweep.
--- The package facade cannot supply a driver that skips resource settlement.
+{- | A private entry token for low-level forest tests and the checked sweep.
+The package facade cannot supply a driver that skips resource settlement.
+-}
 data RecoveredForestDriveKernel = RecoveredForestDriveKernel
 
 -- | The actual reopened run, with Destroy as its only root authority.
 type role RecoveredRunContext nominal nominal nominal
+
 data RecoveredRunContext projectId runId brokerGeneration = RecoveredRunContext
     { recoveredRunId :: Text
     , recoveredRunSnapshot :: CanonicalPlanSnapshot
     , recoveredRunDestroyRoot :: RootInvocationAuthority (Harness projectId runId) brokerGeneration VerbDestroy
-    , withRecoveredRunBroker :: forall result.
+    , withRecoveredRunBroker ::
+        forall result.
         ProjectSigningKey ->
         (HandoffScope (Harness projectId runId) -> RootBroker (Harness projectId runId) brokerGeneration VerbDestroy -> IO result) ->
         IO (Either Text result)
@@ -337,6 +371,7 @@ data RecoveredRunContext projectId runId brokerGeneration = RecoveredRunContext
 
 -- | A request projected from one verified member of the recovered forest.
 type role RecoveredResourceRequest nominal nominal nominal
+
 data RecoveredResourceRequest scope planId brokerGeneration = RecoveredResourceRequest
     { recoveredRequestTarget :: RecoveredFrameTarget scope planId brokerGeneration
     , recoveredRequestAdapter :: Text
@@ -347,8 +382,9 @@ data RecoveredResourceRequest scope planId brokerGeneration = RecoveredResourceR
     , recoveredRequestSuccessor :: ByteString
     }
 
--- | Enter one frame and acknowledge each authenticated reverse observation
--- before requesting its next member. The constructor is package-private.
+{- | Enter one frame and acknowledge each authenticated reverse observation
+before requesting its next member. The constructor is package-private.
+-}
 newtype RecoveredResourceExecutor = RecoveredResourceExecutor
     { executeRecoveredFrame ::
         forall projectId runId planId brokerGeneration.
@@ -359,9 +395,11 @@ newtype RecoveredResourceExecutor = RecoveredResourceExecutor
         IO (Either Text ())
     }
 
--- | A checked outcome of the exact requested ownership transition. The
--- writer also checks this broker against the store's current allocation.
+{- | A checked outcome of the exact requested ownership transition. The
+writer also checks this broker against the store's current allocation.
+-}
 type role RecoveredResourceRelease nominal nominal nominal nominal
+
 data RecoveredResourceRelease scope planId id brokerGeneration
     = RecoveredResourceRelease (BrokerEpoch brokerGeneration) Text ByteString ByteString
 
@@ -409,14 +447,17 @@ runRecoveredFrameExecutor executor context =
         (executeRecoveredFrame executor context)
         Nothing
 
--- | Retain the exact source addresses and acknowledge each verified settlement
--- in request order while its frame executor is live.
+{- | Retain the exact source addresses and acknowledge each verified settlement
+in request order while its frame executor is live.
+-}
 withVerifiedRecoveredFrameRequestsKernel ::
     BrokerEpoch brokerGeneration ->
     Text ->
-    (RecoveredFrameTarget scope planId brokerGeneration ->
-       NonEmpty (RecoveredResourceRequest scope planId brokerGeneration) ->
-       (Text -> ByteString -> IO (Either Text ())) -> IO (Either Text ())) ->
+    ( RecoveredFrameTarget scope planId brokerGeneration ->
+      NonEmpty (RecoveredResourceRequest scope planId brokerGeneration) ->
+      (Text -> ByteString -> IO (Either Text ())) ->
+      IO (Either Text ())
+    ) ->
     Maybe (RecoveredResourceRequest scope planId brokerGeneration -> IO (Either Text ())) ->
     RecoveredFrameTarget scope planId brokerGeneration ->
     NonEmpty (RecoveredOwnedMember scope planId brokerGeneration) ->
@@ -458,7 +499,8 @@ withVerifiedRecoveredFrameRequestsKernel epoch sourcePlan execute retain target 
     settleOne key observed (Right (RecoveredRequestedMember requested handle receipt : pending))
         | key /= recoveredRequestRecordKey requested = pure (Left "the recovered frame reported another resource address")
         | observed == recoveredRequestPredecessor requested
-        , Just verifyRetained <- retain = fmap (pending <$) (verifyRetained requested)
+        , Just verifyRetained <- retain =
+            fmap (pending <$) (verifyRetained requested)
         | otherwise = case verifyRecoveredForestReleaseKernel epoch handle receipt observed of
             Left failure -> pure (Left failure)
             Right proof -> fmap (pending <$) (publish proof)
@@ -602,15 +644,17 @@ withRecoveredResourceBatchBinding kind broker target retained requests use =
                 else Left "the recovered child plan produces a different resource release"
             package <- Wire.recoveryChildPackageKernel payload descriptor
             pure (descriptor, package)
-        let bindingInput = HandoffBindingInput
-                { requestedSpecDigest = spec
-                , requestedPlanRevision = lineage
-                , requestedParentFrame = parentName
-                , requestedChildFrame = childName
-                , requestedPayloadKind = kind
-                , requestedChildConfigDigest = childConfigDigest (Wire.renderRecoveryChildPackageKernel package)
-                , requestedPhase = "teardown"
-                }
+        let bindingInput =
+                HandoffBindingInput
+                    { requestedSpecDigest = spec
+                    , requestedPlanRevision = lineage
+                    , requestedParentLineage = []
+                    , requestedParentFrame = parentName
+                    , requestedChildFrame = childName
+                    , requestedPayloadKind = kind
+                    , requestedChildConfigDigest = childConfigDigest (Wire.renderRecoveryChildPackageKernel package)
+                    , requestedPhase = "teardown"
+                    }
         nested <- withRecoveryProjectionBindingInput lineage parentName childName $ \input ->
             mkRecoveryProjectionBinding broker input descriptor (use bindingInput package)
         nested
@@ -620,7 +664,10 @@ successor is descriptive here; executing the release still needs the live
 Destroy exchange and its prepared permissions.
 -}
 withVerifiedRecoveredFrameWorkKernel ::
-    Text -> Text -> ByteString -> ByteString ->
+    Text ->
+    Text ->
+    ByteString ->
+    ByteString ->
     (CanonicalPlanSnapshot -> [(Wire.RecoveredFrameMember, ByteString)] -> result) ->
     Either Text result
 withVerifiedRecoveredFrameWorkKernel expectedSpec expectedFrame descriptor payload use = do
@@ -629,8 +676,12 @@ withVerifiedRecoveredFrameWorkKernel expectedSpec expectedFrame descriptor paylo
     if (frame, Wire.recoveredWorkFrame work, Wire.recoveredWorkSpec work, Wire.recoveredWorkSetDigest work) == (expectedFrame, expectedFrame, expectedSpec, digest)
         then Right ()
         else Left "the recovered startup work differs from the signed frame and set"
-    snapshot <- admitPersistedCanonicalPlanSnapshotKernel (Wire.recoveredWorkSpec work) (Wire.recoveredWorkPlan work)
-        (Just (Wire.recoveredWorkConfigDigest work)) (Just (Wire.recoveredWorkSnapshot work))
+    snapshot <-
+        admitPersistedCanonicalPlanSnapshotKernel
+            (Wire.recoveredWorkSpec work)
+            (Wire.recoveredWorkPlan work)
+            (Just (Wire.recoveredWorkConfigDigest work))
+            (Just (Wire.recoveredWorkSnapshot work))
     catalog <- canonicalPlanRecoveryFramesKernel snapshot
     resources <- canonicalPlanResourceMembersKernel snapshot
     pairs <- pairedMembers adapters (Wire.recoveredWorkMembers work)
@@ -741,8 +792,10 @@ withMigratedRecoveredProjectFramesKernel candidate superseded resources consume 
     recoverProjectFrames candidate resources consume initial
 
 validateMigratedRecovery ::
-    CanonicalPlanSnapshot -> CanonicalPlanSnapshot ->
-    RehydratedResourceSet scope planId brokerGeneration -> Either Text ()
+    CanonicalPlanSnapshot ->
+    CanonicalPlanSnapshot ->
+    RehydratedResourceSet scope planId brokerGeneration ->
+    Either Text ()
 validateMigratedRecovery candidate superseded resources = do
     if rehydratedResourceSetPlanKernel resources == canonicalPlanSnapshotDigest superseded
         then Right ()
@@ -868,10 +921,12 @@ driveRecoveredForestByFrameKernel snapshot resources runFrame =
         then driveAdmittedRecoveredFrames snapshot resources runFrame
         else pure (Left "the recovered forest resource set belongs to another plan")
 
--- | Drive the activated plan in its own frame order while retaining the
--- physical resource addresses proved by the superseded revision.
+{- | Drive the activated plan in its own frame order while retaining the
+physical resource addresses proved by the superseded revision.
+-}
 driveMigratedRecoveredForestByFrameKernel ::
-    CanonicalPlanSnapshot -> CanonicalPlanSnapshot ->
+    CanonicalPlanSnapshot ->
+    CanonicalPlanSnapshot ->
     RehydratedResourceSet scope planId brokerGeneration ->
     (RecoveredFrameTarget scope planId brokerGeneration -> NonEmpty (RecoveredOwnedMember scope planId brokerGeneration) -> IO (Either Text ())) ->
     IO (Either Text (RecoveredForestSettled scope planId brokerGeneration))
@@ -923,7 +978,7 @@ driveAdmittedRecoveredFrames snapshot resources runFrame =
                                 then (pending, count + 1)
                                 else (pending, count)
                         )
-        outcome <- case traverse id (reverse members) of
+        outcome <- case sequenceA (reverse members) of
             Left failure -> pure (Left failure)
             Right admitted -> case NonEmpty.nonEmpty admitted of
                 Nothing -> pure (Right 0)

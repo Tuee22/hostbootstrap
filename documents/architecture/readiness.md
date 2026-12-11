@@ -66,8 +66,21 @@ guest-alias share probe for a durable share, and `reprobeClusterReadiness` for a
 running-provider reprobe observes the owned Incus or guest VM and probes its guest only while it is
 already running. A stopped VM is not ready; this check never starts it. Starting a provider remains a
 separate prepared operation.
-The `Ready`-based path — `withBackendProbe`, `awaitPlanReady`, and `planDependencyProbe` — has no production
-caller. `ReadinessSpec` exercises the complete indexed path, including dependency-snapshot traversal.
+The `Ready`-based path's registry consumer is the worked demo: `deploy-registry` acquires the Deployment through
+`withPreparedReadyRegistryDeployment`, which takes the cluster handle and its dependency probe from the readiness the
+node obtains, and carries the managed record; the image push holds its probe to that handle through
+`awaitManagedPlanReady`. The Deployment's generation is its creation instant followed by its `metadata.generation`.
+`planDependencyProbe` has no production caller. The demo's `ensure-docker` node acquires the daemon through
+`withPreparedDockerDaemon`: it reads the service's start before and after the install, settles with
+`settleDockerDaemon` and carries the managed record. The image build holds its `DockerDaemonProbe` to that handle:
+`docker info` must answer and `dockerDaemonReport` must report the handle's start through `awaitManagedPlanReady`, so a
+daemon restarted since the install is refused. The generation is the daemon service's start instant, and a unit that
+was never active reads as inactive. The registry record is released by the cluster's reverse
+([lifecycle_state_model](lifecycle_state_model.md)); the daemon record has no release.
+Both acquisitions carry the first record version, so a
+forward run that re-settles an unchanged resource renders the record already held. A restarted daemon's strictly newer
+start replaces its own owned record under `dockerDaemonResourceAdapter`; every other owned successor is refused.
+`ReadinessSpec` exercises the complete indexed path, including dependency-snapshot traversal.
 `awaitPlanReady` retains the versions from the backend's successful `BackendReady` payload and refuses a
 zero generation, phase version, or observation version as `PollInvalidReady` with its specific
 `ProbeVersionError`. `planDependencyProbe` compares that fresh report with the managed handle's generation
@@ -166,11 +179,12 @@ signatures that can drift from the compiled API.
 | `Decision a`, `pollStep` | `Yield` / `Retry` / `GiveUp`; scripted tests drive the same `pollUntilReadyWith` loop as production |
 | `pollUntilReady`, `pollUntilReadyWith` | The effectful loop over a `HostConfig -> IO (ProbeResult a)` probe |
 | `ObservedReady`, `awaitObservedReady`, `awaitObservedReadyWith` | The non-authorizing compatibility observation, which mints no readiness evidence |
-| `BackendProbeKey` | The closed resource/dependency relation: eight keys, each fixing which dependency evidence a probe of one resource family can mint. The key carries no plan index; the plan indices come from the `PlannedResource` given to `withBackendProbe` |
+| `BackendProbeKey` | The closed resource/dependency relation: eight keys, each fixing which dependency evidence a probe of one resource family can mint. The key carries no plan index; the plan indices come from the `PlannedResource` given to `withPlanProbe` |
 | `Probe`, `BackendReady`, `ProbeVersionError` | The public host-config-specialized probe type, raw backend report, and version refusals. `BackendReady` reports three observed versions and the backend payload. Awaiting refuses `ZeroProbeGeneration`, `ZeroProbePhaseVersion`, or `ZeroProbeObservationVersion` before constructing `Ready` |
-| `withBackendProbe`, `observeBackendProbe` | Cabal-private kernel operations. The factory takes a key, the exact `PlannedResource`, and an observation function, then hands the `Probe` to a rank-2 continuation under a fresh probe index. The observer runs an existing probe with its supplied configuration |
+| `withPlanProbe` | The public, host-config-specialized probe mint. It takes a key, the exact `PlannedResource`, and an observation function, then hands the `Probe` to a rank-2 continuation under a fresh probe index. The key fixes the resource family and readiness type and the resource fixes the plan and identity, so only the polling transition can return a `Ready`; the worked demo's image push is its one production caller |
+| `withBackendProbe`, `observeBackendProbe` | The Cabal-private kernel operations `withPlanProbe` specializes. The observer runs an existing probe with its supplied configuration |
 | `Ready`, `readyGeneration`, `readyPhaseVersion`, `readyObservationVersion` | The plan-, resource-, and dependency-indexed readiness value and its three retained versions |
-| `awaitPlanReady`, `awaitPlanReadyWith`, `planDependencyProbe` | Poll a `Probe` to a `Ready`, and wrap that poll as a `DependencyProbe` checked against a managed handle. No production code calls them (see [Current Status](#current-status)) |
+| `awaitPlanReady`, `awaitPlanReadyWith`, `planDependencyProbe` | Poll a `Probe` to a `Ready`, and wrap that poll as a `DependencyProbe` checked against a managed handle. Production code calls `awaitPlanReady` (the demo's image push); no production code calls `planDependencyProbe` (see [Current Status](#current-status)) |
 
 `Ready`, version validation, and the one polling loop remain in `Readiness`. Its seven-parameter `Probe`
 is a synonym for the private kernel's eight-parameter type, specialized to the existing `HostConfig`.

@@ -10,7 +10,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from hostbootstrap import bootstrap
 from hostbootstrap import substrate as substrate_module
 from hostbootstrap.substrate import Arch, Substrate, SubstrateName

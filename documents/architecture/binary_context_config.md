@@ -103,7 +103,9 @@ entry joins that package to the exact durable origin before it interprets effect
 ### Installed Identity and the Lower Authority Kernel
 
 [Identity.Install](../../core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs) provisions identity
-beside the installed executable. [Authority](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Authority.hs)
+beside the installed executable: each seed is fsynced before and its directory after publication, is owner-only
+(mode 0600 on POSIX), and a retained seed with group or other access is refused; the installed halves of a handoff
+or activation pair that do not match are refused by the read-only validation. [Authority](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Authority.hs)
 verifies that executable identity and the exact protected-store origin and introduces the live root scope.
 Private kernels own constructors; public consumers receive only the evidence and eliminators they require.
 
@@ -172,6 +174,12 @@ retain those exact bytes and receive no signer. The receiver verifies the capsul
 installed identity and key before interpreting the payload. Ordinary offers bind exact configuration bytes;
 recovery offers retain the complete `RecoveryChildPackage` and distinct `RootedPayloadBinding`. Truncated,
 trailing, mismatched, or noncanonical packages refuse.
+
+A runtime-dependency package that arrives on an edge is decoded as a `CarriedRuntimeDependencyPackage`, which
+has no `scope` or `planId` index and no opener. The receiving frame admits it against the signed lineage and
+scope, then rebinds it with `rebindCarriedRuntimeDependencyPackage` under a binding built from the lineage's
+entry for the package's own frame and the edge's authenticated scope; a package naming any other plan digest or
+scope is refused with the differing field named, before it is registered in the child's carrier.
 
 The nominal `AuthenticatedRootScope scope` proves installed project scope and key identity only; it has
 no broker-generation index and conveys no root, Harness, command, store or signing authority. Its seven

@@ -183,11 +183,11 @@ See [binary context](../architecture/binary_context_config.md).
 Then the Dockerfile runs `/usr/local/libexec/<project> check-code` with the fresh signed channel,
 verification material, and coordinator identity mounted as required secrets. This
 is the inherited core `check-code` verb whose body is supplied through the project's `ProjectSpec`; the
-demo's `demoCheckCode` runs `fourmolu --mode check` and `hlint` over `app` and `src`, then the full
+demo's `demoCheckCode` runs `fourmolu --mode check` over `app`, `src`, and `test` and `hlint` over `app` and `src`, then the full
 `cabal build -j1 --enable-tests --enable-benchmarks all --ghc-options=-Werror`. Because it is a `RUN`
 step, a non-zero exit fails the image build: the image cannot exist with style or lint violations in the
-sources the project's `check-code` covers (for the demo, `app/` and `src/`; its `test/` sources are
-style-checked by the host source gate, not in the image). This is the derived-project half of the rule in
+sources the project's `check-code` covers (for the demo, the formatter covers `app/`, `src/`, and `test/`, and the
+linter covers `app/` and `src/`; the demo's `CommandsSpec` case "the demo's check-code formats app, src, and test and lints app and src" holds those roots). This is the derived-project half of the rule in
 [code check doctrine](code_check_doctrine.md). The signing and verification protocol behind the builder,
 channel, and coordinator secrets is canonical in
 [build and release](build_release.md#authenticated-derived-image-gates).

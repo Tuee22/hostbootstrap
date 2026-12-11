@@ -1,6 +1,6 @@
 # Phase 14 — The four ownership clauses and host-local reservations
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 3 (host tools and the closed effect vocabulary), Phase 4 (protected store),
 Phase 11 (prepared operations and preconditions)
 **Substrates**: linux-cpu
@@ -9,6 +9,7 @@ Phase 11 (prepared operations and preconditions)
 **Gate evidence**: 2026-11-16 ; hostbootstrap-linux-ssd, Ubuntu 24.04.5 x86_64 on WSL2, GHC 9.12.4, Cabal 3.16.1.0 ;
 `cabal test all -j4 --test-show-details=direct --test-option=--hide-successes` from `core/` ;
 pass ; covers in-gate
+**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
 
 > **Purpose**: Define the four Locked-Origin Identity Ownership clauses once, supply the one seam that
 > holds them, and supply the platform rows beneath it.
@@ -1934,9 +1935,9 @@ The scoped plan/README diff check passes.
 
 None.
 
-### Sprint 14.15: A read-only wall-presence projection [Active]
+### Sprint 14.15: A read-only wall-presence projection [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Host.hs`,
 `core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
@@ -2038,10 +2039,14 @@ Closed-status native DocValidatorSpec passed all 17 cases at 2026-11-03T04:28:04
 5.888695 wall seconds, exit 0/empty stderr, with closed status and frozen test/Cabal bytes unchanged.
 The scoped plan/README diff check passes.
 
+`WslGlobalWallHostSpec` case "the projection is read-only" reads the `HostBootstrap.Wsl2.GlobalWall.Location`
+source of the core package and asserts the `hostWallOwnershipPresent` definition names no store-opening or
+compare-and-swap/delete call. It reads no consumer file; the worked demo's own gate asserts that its teardown
+adoption imports no raw location helper.
+
 #### Remaining Work
 
-- Remove the consumer file read and raw-helper assertion from the core projection case. Retain
-  the real-store and core source checks and run the declared phase gate.
+None.
 
 ### Sprint 14.16: The host-wall location boundary is private [Done]
 
@@ -2231,7 +2236,7 @@ claim needs a second machine and § C forbids a baseline phase owing hardware it
 
 Several refusals of the driver are reached by no case. "clause 4 refuses to delete a replaced managed
 target" swaps the file before restore begins, so its refusal comes from the model's
-`classifyAppliedForRestore` and `withConfirmedIdentity`'s `TargetReplaced` and `UnexpectedTargetAbsent`
+`classifyAppliedForRestore` and withConfirmedIdentity's `TargetReplaced` and `UnexpectedTargetAbsent`
 branches are never produced. No case reaches a resume with a foreign reservation or receipt, a pre-applied
 or teardown phase, a `WallStageBound` armed-stage recovery, a colliding stage or retained name, a
 `decodeWallRecord` tag or bound refusal, or the Windows lane's `USERPROFILE` refusals.
@@ -2960,11 +2965,11 @@ clearest demonstration that the adapter was duplicated rather than independently
 Both owners hold a subject, a tape, and an `OwnershipCarrier` instance; the publish and bind helpers and
 the twelve-line import block are deleted, and the two modules are 48 and 53 lines shorter. Two helpers
 of the adapter still stand in each module, near-verbatim: `readRecord`, a raw `readProtectedRecord`
-lifted into the domain's store-failure constructor, and `forgetFailure`, which carries the domain error
+lifted into the domain's store-failure constructor, and forgetFailure, which carries the domain error
 back into `OwnershipFault` under the same doc comment "Carry a store failure into the seam's fault
 vocabulary". The sprint closes when neither module defines either, `OwnershipSpec`'s "every owner behind
 the seam reaches the store through the tape" guard also asserts that `DataRoot.hs` and
-`GeneratedConfig.hs` name neither `readProtectedRecord` nor `forgetFailure`, and `cabal test all` from
+`GeneratedConfig.hs` name neither `readProtectedRecord` nor forgetFailure, and `cabal test all` from
 `core/` passes. Each keeps its own removal-set rule — the data root's parent-is-scaffolding and preserve-found
 policy, the generated config's payload digest and refuse-found policy.
 
@@ -3231,7 +3236,7 @@ the clause.
   absent or different object with `releaseConflict`, and otherwise runs the act against the same row.
 - `reobserveOwnedIdentity` and `withReobservedIdentity` share one comparison function, so the two cannot
   disagree about what a match is.
-- `GlobalWall/Host.hs` `withConfirmedIdentity` is deleted. `deleteWallFile` and `renameOpenFile` call
+- `GlobalWall/Host.hs` withConfirmedIdentity is deleted. `deleteWallFile` and `renameOpenFile` call
   `withReobservedIdentity` and map its conflict to `HostWallConflict (TargetReplaced _ _)` for a
   different identity and `HostWallConflict (UnexpectedTargetAbsent _)` for absence.
 - The ledger row for the wall's second clause-4 copy is removed in the same change.
@@ -3241,7 +3246,7 @@ the clause.
 `OwnershipSpec` cases run against rows whose `rowObserveIdentity` is pure and whose other primitives
 diverge: an observe answering `Right Nothing` returns the absent conflict and never runs the act; a
 different identity returns the replaced conflict and never runs the act; the bound identity runs the act.
-A source guard asserts that `Host.hs` names `withConfirmedIdentity` zero times. The Sprint 14.17
+A source guard asserts that `Host.hs` names withConfirmedIdentity zero times. The Sprint 14.17
 swap-at-act cases in `WslGlobalWallHostSpec` still return their exact constructors. `cabal test all` from
 `core/` passes.
 
@@ -4050,9 +4055,9 @@ The scoped plan/README diff check passes.
 
 None.
 
-### Sprint 14.34: Re-entry accepts only evidence read from the protected store [Active]
+### Sprint 14.34: Re-entry accepts only evidence read from the protected store [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Primitive.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
@@ -4142,10 +4147,14 @@ Closed-status native DocValidatorSpec passed all 17 cases at 2026-11-03T16:20:43
 8.177528 wall seconds, exit 0/empty stderr, with closed status and frozen test/Cabal bytes unchanged.
 The scoped plan/README diff check passes.
 
+`OwnershipSpec` case "all production re-entry requires the exact stored-evidence boundary" reads the
+`src`, `internal`, `app`, and `provider-live` roots of the core package and the actual primitive export list,
+and names no consumer root. The protected-store re-entry cases and the stored-evidence compiler fixtures run
+with no consumer tree.
+
 #### Remaining Work
 
-- Scope the exact stored-evidence source case to the core package. Verify the protected-store re-entry
-  behavior and existing core boundary cases without a consumer tree.
+None.
 
 ### Sprint 14.35: Windows admits stable identity only on NTFS and ReFS [Done]
 
@@ -4678,7 +4687,7 @@ None.
 
 § NN decides `Unsupported` by a declaration the classifier reads, so `OwnershipCapabilities` declares only
 the capabilities some clause requires: stable identity, no-replace publication and durable parent sync.
-`holdsExclusiveOpen` gates no clause and no owner reads it before `rowOpenExclusive`, whose unavailable
+holdsExclusiveOpen gates no clause and no owner reads it before `rowOpenExclusive`, whose unavailable
 rows refuse in the primitive. Its deletion touches both rows' declarations and the suites of the data
 root, the generated config and the Windows row, so it lands after Sprints 14.8 and 14.10, where all of
 them exist.
@@ -5230,8 +5239,7 @@ None.
 
 ## Remaining Work
 
-- Sprint 14.15 validates the core wall-presence projection without a consumer source input.
-- Sprint 14.34 verifies core re-entry with the exact protected-store evidence.
+None.
 
 ## Documentation Requirements
 

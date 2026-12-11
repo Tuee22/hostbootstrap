@@ -31,6 +31,8 @@ module HostBootstrap.Lifecycle.ResourceRecord (
     commitRecoveredResourceReleaseKernel,
     prepareRecoveredResourceReleaseKernel,
     checkResourceSettlementKernel,
+    dockerDaemonResourceAdapter,
+    verifyReacquiredResourceSuccessorKernel,
     persistResourceSettlementKernel,
     persistResourcePhasePredecessorKernel,
     verifyResourceRecordSetKernel,
@@ -64,6 +66,7 @@ import HostBootstrap.Lifecycle.Plan (
     BoundPlanSnapshot,
     CanonicalPlanSnapshot,
     boundPlanSnapshotBytesKernel,
+    canonicalPlanRecoveryFramesKernel,
     canonicalPlanResourceMembersKernel,
     canonicalPlanSnapshotBytes,
     canonicalPlanSnapshotDigest,
@@ -131,8 +134,9 @@ data RehydratedReleasedTombstone scope planId id brokerGeneration
 
 type role RehydratedReleasedTombstone nominal nominal nominal nominal
 
--- | Exact transition admitted from an abandoned rooted session's durable
--- checkpoint, usable only inside the protected entry that verified it.
+{- | Exact transition admitted from an abandoned rooted session's durable
+checkpoint, usable only inside the protected entry that verified it.
+-}
 type role AbandonedRootedRelease nominal
 
 data AbandonedRootedRelease session = AbandonedRootedRelease
@@ -146,8 +150,9 @@ data AbandonedRootedRelease session = AbandonedRootedRelease
     , abandonedReleaseSuccessor :: ByteString
     }
 
--- | Publish the admitted transition while its operation is still checked in
--- the same protected entry.
+{- | Publish the admitted transition while its operation is still checked in
+the same protected entry.
+-}
 persistAbandonedRootedReleaseKernel :: ProtectedSession session -> AbandonedRootedRelease session -> IO (Either Text ())
 persistAbandonedRootedReleaseKernel session proof =
     persistResourceSettlementKernel
@@ -255,7 +260,16 @@ verifyResourceRecordSetKernel bound canonical expectedStore framePlans keyedByte
     require "resource record set store identity is empty" (not (Text.null expectedStore))
     require "resource record set plan digest is empty" (not (Text.null expectedPlan))
     expectedMembers <- canonicalPlanResourceMembersKernel canonical
-    members <- traverse verifyOne keyedBytes
+    frames <- canonicalPlanRecoveryFramesKernel canonical
+    verified <- traverse verifyOne keyedBytes
+    -- A preserved step's own resource is no member. The Docker daemon is the one
+    -- such resource with a record, and no release or recovery reads it.
+    let preservedDaemon (ResourceRecordMember _ frame resource _ _ _ _ adapter _ _) =
+            resource == "core:ensure-docker"
+                && adapter == dockerDaemonResourceAdapter
+                && (frame, resource) `notElem` expectedMembers
+                && any (\(owner, operations, _, _) -> owner == frame && take 1 operations == [resource]) frames
+        members = filter (not . preservedDaemon . fst) verified
     let actual = sort [(frame, resource) | (ResourceRecordMember _ frame resource _ _ _ _ _ _ _, _) <- members]
         expected = sort expectedMembers
     require "resource record set contains duplicate members" (length actual == length (nub actual))
@@ -376,7 +390,7 @@ withResourceSettlement session plan frame resource expected bytes retains use =
                         | retains (protectedRecordBytes record) -> use key Nothing
                         | Just (protectedRecordBytes record) == expected -> use key (Just (ExpectVersion (protectedRecordVersion record)))
                         | Nothing <- expected
-                        , Right () <- verifyReleasedResourceSuccessorKernel (protectedRecordBytes record) bytes ->
+                        , Right () <- verifyReacquiredResourceSuccessorKernel (protectedRecordBytes record) bytes ->
                             use key (Just (ExpectVersion (protectedRecordVersion record)))
                         | otherwise -> pure (Left "resource settlement conflicts with its predecessor")
 
@@ -402,6 +416,40 @@ verifyReleasedResourceSuccessorKernel predecessor successor = do
     require "resource successor predecessor is not released" (not oldOwned)
     require "resource successor is not owned" newOwned
     require "resource successor generation did not advance" (newGeneration > oldGeneration)
+
+{- | The adapter name of the Docker daemon's record, the one resource whose
+owned record a restart replaces.
+-}
+dockerDaemonResourceAdapter :: Text
+dockerDaemonResourceAdapter = "docker-daemon-v1"
+
+{- | A fresh invocation, which carries no predecessor bytes, replaces a stable
+member either after its durable release or after the Docker daemon restarted.
+-}
+verifyReacquiredResourceSuccessorKernel :: ByteString -> ByteString -> Either Text ()
+verifyReacquiredResourceSuccessorKernel predecessor successor =
+    case verifyReleasedResourceSuccessorKernel predecessor successor of
+        Left refusal -> either (const (Left refusal)) Right (verifyRestartedDaemonSuccessorKernel predecessor successor)
+        Right () -> Right ()
+
+{- | A restarted daemon is a new generation of the record it already owns. Both
+records must name the daemon's own resource and adapter with an unchanged
+coordinate and operation, both must be owned, and the start must advance
+strictly.
+-}
+verifyRestartedDaemonSuccessorKernel :: ByteString -> ByteString -> Either Text ()
+verifyRestartedDaemonSuccessorKernel predecessor successor = do
+    ResourceRecordMember oldPlan oldFrame oldResource oldGeneration oldOperation _ _ oldAdapter oldOwned _ <-
+        parseResourceRecord predecessor
+    ResourceRecordMember newPlan newFrame newResource newGeneration newOperation _ _ newAdapter newOwned _ <-
+        parseResourceRecord successor
+    require "restarted daemon plan differs" (newPlan == oldPlan)
+    require "restarted daemon frame differs" (newFrame == oldFrame)
+    require "restarted daemon identity differs" (newResource == oldResource && newResource == "core:ensure-docker")
+    require "restarted daemon operation differs" (newOperation == oldOperation)
+    require "restarted daemon adapter differs" (oldAdapter == dockerDaemonResourceAdapter && newAdapter == dockerDaemonResourceAdapter)
+    require "restarted daemon records are not both owned" (oldOwned && newOwned)
+    require "restarted daemon start did not advance" (newGeneration > oldGeneration)
 
 -- | Check a retained target by rendering the only successor of this predecessor.
 verifyRecordedResourcePhaseSuccessorKernel :: (Text, Text) -> ByteString -> ByteString -> Either Text ()
@@ -457,9 +505,11 @@ commitRecoveredResourceReleaseKernel session key released =
 the exact current predecessor. Older release evidence is inert after a
 new generation has acquired the resource.
 -}
--- | Read a pending release without publishing it. The caller must verify the
--- entire resource set before it completes any of the returned writes under
--- this same protected entry.
+
+{- | Read a pending release without publishing it. The caller must verify the
+entire resource set before it completes any of the returned writes under
+this same protected entry.
+-}
 prepareRecoveredResourceReleaseKernel ::
     ProtectedSession session ->
     Text ->
@@ -579,8 +629,9 @@ rehydratedResourceSetPlanKernel (RehydratedResourceSet plan _ _ _) = plan
 rehydratedResourceSetDigestKernel :: RehydratedResourceSet scope planId brokerGeneration -> Text
 rehydratedResourceSetDigestKernel (RehydratedResourceSet _ digest _ _) = digest
 
--- | Retain only addresses whose original record still carried ownership.
--- They distinguish later releases from tombstones which preceded recovery.
+{- | Retain only addresses whose original record still carried ownership.
+They distinguish later releases from tombstones which preceded recovery.
+-}
 recoveredResourceOwnershipAddressesKernel ::
     RehydratedResourceSet scope planId brokerGeneration -> Either Text [Text]
 recoveredResourceOwnershipAddressesKernel (RehydratedResourceSet _ _ _ members) =
@@ -589,9 +640,10 @@ recoveredResourceOwnershipAddressesKernel (RehydratedResourceSet _ _ _ members) 
     address (ResourceRecordMember plan frame operation _ _ _ _ _ _ _) =
         resourceRecordKeyKernel plan frame operation
 
--- | Join a reread resource set with the exact committed source. Once a
--- verified release has published its successor, re-rendering only its
--- ownership disposition reproduces the predecessor committed by the source.
+{- | Join a reread resource set with the exact committed source. Once a
+verified release has published its successor, re-rendering only its
+ownership disposition reproduces the predecessor committed by the source.
+-}
 verifyRecoveredResourceSetOriginKernel ::
     [Text] -> Text -> RehydratedResourceSet scope planId brokerGeneration -> Either Text ()
 verifyRecoveredResourceSetOriginKernel originallyOwned expected (RehydratedResourceSet plan _ _ members) = do

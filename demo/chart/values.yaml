@@ -1,21 +1,29 @@
 # The project image the in-cluster webservice runs from. Built host-native into
 # the project container (build #3) and loaded into / pulled by the kind cluster;
 # IfNotPresent so a kind-loaded image is used without a registry round-trip.
+# `identity` is the only consumed image key: the planned image identity
+# overrides it at install time.
 image:
   identity: hostbootstrap-demo:local
-  repository: hostbootstrap-demo
-  tag: local
   pullPolicy: IfNotPresent
 
 # Applied to the Deployment and overridden from the live project config.
 haReplicas: 1
+
+# The kind node's durable path. The demo overrides it from its exact plan
+# projection, so the kind `extraMounts` `containerPath` and every durable
+# `hostPath` and mount here are one value.
+durable:
+  nodePath: /var/lib/hostbootstrap-demo-data
 
 activation:
   revision: ""
 
 service:
   # Overridden with the frame id and fingerprint of the parent-derived service
-  # config. The hash rolls the pod when the separately applied ConfigMap changes.
+  # config. The chart renders its own ConfigMap from the `serviceConfig` value
+  # below; the `configHash` pod-template annotation rolls the Deployment when
+  # that rendered content changes.
   currentFrame: cluster-service-3
   configHash: fnv64:0000000000000000
   # The default in-cluster service port (the webservice binds the configured value) and the NodePort the
@@ -25,8 +33,9 @@ service:
   # Placement-specific accelerator ingress (a private listener in the same web
   # pod, separate from the configured public application port): the chain
   # overrides `type` from the validated topology. In-cluster Linux daemons use
-  # ClusterIP; Apple/Windows host daemons use NodePort 30081, whose kind mapping
-  # is bound to 127.0.0.1.
+  # ClusterIP; Apple/Windows host daemons reach NodePort 30081 inside the
+  # cluster, and the host reaches it only through the runtime-allocated
+  # loopback relay.
   accelerator:
     type: NodePort
     port: 8081

@@ -267,10 +267,10 @@ remain runtime results owned by that run. The demo's adopted lifecycle actions t
 cluster, provider, durable-share, and workload nodes from the exact retained plan's step execution (for
 example `withExactPlanOwnedClusterConfig` and `withNodeResourceOfKind`), and source guards in
 `CommandsSpec` pin those call shapes. The cluster profile, cluster name, and durable root those actions use
-are not plan projections: they compute the profile as `clusterProfileOf` of the working configuration
-and the durable root through `ensureProfileDataPath` over the process working directory (`runVmUp`,
-`runCopySource`, and `withHostAcceleratorExposure` each do both), and the guest-alias, kind-node, and pod
-durable paths are fixed demo constants. The run-scoped identity still holds because the generated config
+read the profile and the guest-alias, kind-node, and pod durable paths from the exact plan projection
+(`demoScopeProjection` through the execution, or `demoAuthoredScopeProjection` where a plan node or a reverse callback
+is authored before a plan is retained), but still create the host durable root through `ensureProfileDataPath` over
+the process working directory (`runVmUp`, `runCopySource`, and `withHostAcceleratorExposure` each do). The run-scoped identity still holds because the generated config
 carries `HarnessRun <runId>`; the [worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns
 projecting every such term from the retained plan (see [Current Status](#current-status)).
 
@@ -541,6 +541,9 @@ The ownership finalizer receives no caller-supplied close action: after generate
 cleanup it consumes the control exactly once and calls the trusted finalizer only from the retained
 authorization. Binding-in-progress and Closing-pending states fail closed. A genuinely pre-effect bound
 run instead takes the separate verified no-project-resources short-close path.
+Opening the destroy generation rearms the control with that generation's close root, mode lease, and bound
+lease before any reverse effect. A reverse that stops short of settlement therefore reaches the short close
+under the current broker generation, where the no-project-resources and closed-session checks still decide it.
 A fresh Harness Up can reopen the closed journal once its own broker and live lease are verified.
 
 The bound-run finalizer verifies settled reverse or pre-effect closure before removing the run's generated

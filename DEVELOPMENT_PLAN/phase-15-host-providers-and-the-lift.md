@@ -1,6 +1,6 @@
 # Phase 15 — Host providers and the self-reference lift
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 8 (ensure reconcilers), Phase 12 (step algebra and plan-owned resource
 projections), Phase 13 (authenticated handoff and the frame-child entry), Phase 14 (the four ownership
 clauses and host-local reservations)
@@ -14,12 +14,7 @@ and
 Incus — the suite is built by the ordinary gate on every host and decides at runtime whether its
 subject is present
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-06 ; x86_64 Ubuntu 24.04.5 desktop with Linux 7.0.0-44 and dedicated
-x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0, and QEMU 8.2.2,
-both with GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/`
-on the desktop and `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all
---test-show-details=direct` from `core/` in the CPU guest ; pass ; covers
-ce693415c8bc2f2212b43d4ec674cb6b623140d42db46ced5254159be4d4a87f
+**Gate evidence**: 2026-12-08 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, both with GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest (6046 of 6046 cases in 2,249 s, and `provider-live: PASS`) ; pass ; covers 477531b8dfc7bce5ec4e4fdf9ea4878d28bdf6f30c0dcddc4db1baaf4efaa0af
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Incus.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider`
@@ -1858,7 +1853,7 @@ same question the same way (§ LL).
 - Two degenerate inputs refuse before the prefix is compared: an empty guard prefix, which is a prefix of
   every name, and an empty name. Each of the three rows independently admitted an empty prefix, and each
   passed its own test, because each test only asked whether a differently-prefixed name refused.
-- Lima's `deleteVMArgs`, Incus's `destroyVMArgs`, and WSL2's `wslUnregisterArgs` are three rows over that one
+- Lima's `deleteVMArgs`, Incus's destroyVMArgs, and WSL2's `wslUnregisterArgs` are three rows over that one
   computation. The frames still spell the removal differently — WSL2's is `--unregister` — and that
   difference is the row's argv rather than a second guard.
 - The dependency direction is unchanged: the shared table is below the realizations, and each provider
@@ -3325,7 +3320,7 @@ Provision and readiness holding their clauses through the reported face.
   identity — in that order, because the tokens admit no other.
 - Clause 2's publication continuation is idempotent, so a resumed transaction mints its token honestly: a
   first attempt is the store's compare-and-swap from absent, a resumed one accepts the record already
-  there when its kind and origin are this transaction's (the record tape's `extendsThisRecord`, reached
+  there when its kind and origin are this transaction's (the record tape's extendsThisRecord, reached
   through `publishFreshRecord`), so a record a previous entry already bound is accepted, and either way the
   token asserts the same fact — this record is durable.
 - Provision answers AlreadyOwned only for an instance bound under this run's own claim; an instance the
@@ -3761,7 +3756,7 @@ enumeration narrows there rather than here.
 #### Validation
 
 The guest-VM share observation sends `test -d <target>` and, only after success,
-`test -w <target>` as separate `runGuestVm` calls. The first refusal keeps its existing
+`test -w <target>` as separate runGuestVm calls. The first refusal keeps its existing
 classification and prevents the second probe. Provisioning egress sends
 `getent hosts archive.ubuntu.com` directly. Neither route resolves an interpreter.
 
@@ -4315,7 +4310,7 @@ cases execute compiled fake clients with the same argv and stream boundary as in
 
 - Guest commands, existence, readiness, share probes and bound guest-VM host-tool requests reach
   `classifyProviderReport` before an outcome is admitted. Noisy success and control characters are
-  refused; a readiness command's ordinary non-zero exit remains NotReady. `firstDiagnosticLine` is absent.
+  refused; a readiness command's ordinary non-zero exit remains NotReady. firstDiagnosticLine is absent.
 - The WSL2 existence probe treats the recognized no-installed-distributions outcome as an empty member
   list. Other non-zero list outcomes are failures. Recognition uses the existing
   `Ensure.Wsl2.wslReportsNoInstalledDistributions` vocabulary.
@@ -4928,7 +4923,7 @@ chose, not evidence of a real provider's behaviour.
   text (`^`, `%`, `&`, `|`, `<`, `>`), through one shared `escapeCmdEcho`. On POSIX, the text is
   single-quoted with each `'` written as `'\''` rather than quoted with `show`, so `$` and backticks are not
   expanded and non-ASCII characters are not turned into decimal escapes.
-- `newRefusingFakeTool` and `refusingToolProgram` are deleted with their export, since no spec calls them.
+- newRefusingFakeTool and refusingToolProgram are deleted with their export, since no spec calls them.
   The egress-unavailable and daemon-stopped contracts their comment describes are the `FakeProvider`
   behaviours Sprint 15.32 exercises.
 - The Haddocks of `newFakeTool`, `newExhaustingFakeTool`, and `newRecordingFakeTool` say these are stand-in
@@ -4946,7 +4941,7 @@ gains no file. A tool written by `newExhaustingFakeTool` with the same text as i
 diagnostic returns that text exactly on the first call's standard output and the second call's standard
 error. On a POSIX host the report also carries `é`, which comes back as that character rather than as
 `\233`. A source guard asserts that no file under `core/hostbootstrap-core/test/` names
-`newRefusingFakeTool`.
+newRefusingFakeTool.
 
 Implemented on 2026-11-05. All three generators use a shared host-specific data
 quoter; Windows also escapes quotes and parentheses so quoted JSON cannot change how its
@@ -5300,8 +5295,8 @@ None.
 #### Objective
 
 Every Incus outer-host command is rendered once, by `Command.hs` (§ W). `HostBootstrap.Incus` also
-renders `createVMArgs` (sized by `incusSizingArgs`), `startVMArgs`, `stopVMArgs`, `deviceListArgs`,
-`addDiskDeviceArgs`, and `destroyVMArgs`, which only the Incus row of `selectProviderKind` in
+renders createVMArgs (sized by `incusSizingArgs`), `startVMArgs`, `stopVMArgs`, deviceListArgs,
+addDiskDeviceArgs, and destroyVMArgs, which only the Incus row of `selectProviderKind` in
 `Provider.hs` consumes; no production route runs that row's launch, share, stop, or delete
 effects, because Incus mutation goes through the prepared calls. The same Incus operation therefore has
 two renderers, and only one is exercised against a provider.
@@ -7131,9 +7126,9 @@ cases in 2,160.61 seconds. The ordinary provider-live driver also completed.
 
 None.
 
-### Sprint 15.66: The provider owns an exact retained-generation transaction [Active]
+### Sprint 15.66: The provider owns an exact retained-generation transaction [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/provider-live`
@@ -7158,14 +7153,25 @@ Core provider tests exercise exact-generation stop, foreign-claim refusal, and i
 release on the provider boundary. Prove the provider test subject can build and run from the provider
 prefix and run the core static leg.
 
+On 2026-12-07 `ProviderBackendSpec` "retained generation transactions" exercises the boundary through the
+provider's own fake backend and protected store: an exact-generation stop stops the provider and retains its record;
+a foreign generation or plan is refused by stop and by release with the provider and its records untouched; an
+exact-generation release removes the provider and its record and is idempotent; a same-named replacement is refused by
+both operations; and a backend without the operation answers `Unsupported`. Stop and release take the retained origin
+claim through `stopRecoveredOwnedInstance` and `deleteRecoveredOwnedInstance`, so both compare the stored claim under
+the held entry before any provider command runs. `RetainedProviderGeneration` carries only the plan digest, the
+operation key, and the generation number; the provider modules neither import nor mention a gate, a snapshot, or a
+predecessor wire (Sprint 18.21bc moved that interpretation to `HostBootstrap.Recovery.Provider`). The complete
+`cabal test all` from `core/` passed with the host static gate's Fourmolu and HLint checks clean over `src`, `internal`,
+`app`, `test`, and `provider-live`.
+
 #### Remaining Work
 
-- Define the retained-generation operation at the provider boundary and test it with provider-owned
-  fixtures.
+None.
 
-### Sprint 15.67: Confirm the retained-generation provider transaction live [Planned]
+### Sprint 15.67: Confirm the retained-generation provider transaction live [Done]
 
-**Status**: Planned
+**Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/incus.md`
@@ -7183,14 +7189,54 @@ Prove the provider transaction using the provider's own live fixture on the nati
 Run both legs of the declared gate. The live Incus suite exercises the transaction on native
 Linux/x86_64 with KVM. The provider fixture supplies the retained-generation input.
 
+On 2026-12-07 the static leg (`cabal test all` from the desktop `core/`) and the live leg ran against the digest
+`7f548e707f0b32eb1351599b938d17cc032e028f9bf68dc563212e5bc57cf1ba`. In the dedicated CPU guest (Linux 6.8.0-151 with
+nested KVM, Incus 6.0.0, QEMU 8.2.2, GHC 9.12.4, Cabal 3.16.1.0, 6 CPUs and 12 GiB), the checkout was an exact copy of
+the desktop tree, and the guest's own digest over this phase's `**Evidence covers**` set equalled the desktop's.
+`HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` ran the
+provider-live suite first and reported `provider-live: PASS — prepared Incus lifecycle/share/alias/restart/delete and
+mutation-free Direct refusal`. The guest's image egress first failed because the desktop's Docker `FORWARD` policy
+dropped the `incusbr0` bridge; the two `DOCKER-USER` accept rules that `HostBootstrap.Ensure.Incus` itself installs
+were inserted for that bridge for the run and removed afterwards.
+
+The desktop's single full `cabal test all` passed 5,971 of 5,972 cases; its one failure was the plan-document
+validator while these plan edits were in progress, and `DocValidatorSpec` then passed 39 of 39 alone. The same tree's full
+run in the CPU guest passed 5,972 of 5,972 cases in 2,273 s.
+
 #### Remaining Work
 
-- Run the static and live Incus legs and record the current evidence digest.
+None.
+
+### Sprint 15.68: Refresh provider evidence after the retained-generation handoff edits [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/incus.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that later worked-demo sprints edited (`Substrate/Provider/Backend.hs` and the provider dependency renderers).
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-08 `DocValidatorSpec` reported this phase's
+`**Evidence covers**` digest changed after the worked-demo sprints edited covered sources. The phase's own declared
+`**Gate**` re-runs once, after the last worked-demo core edit, so the digest is measured and recorded a single time.
+
+On 2026-12-08, after the last worked-demo core edit, the covered-source digest measured `477531b8dfc7bce5ec4e4fdf9ea4878d28bdf6f30c0dcddc4db1baaf4efaa0af` on the desktop and, over an exact copy of the tree, in the dedicated CPU guest. `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest (6046 of 6046 cases in 2,249 s, and `provider-live: PASS`) passed in the guest. The desktop's full core run (6,046 cases) had 11 failures, all stale test fixtures that still minted the execution package without its new resource-envelope argument; those fixtures were corrected and re-passed, and the desktop's demo suite, `DocValidatorSpec`, `check_code` and the Python suite also passed.
+
+#### Remaining Work
+
+None.
 
 ## Remaining Work
 
-- Sprint 15.66 proves the retained-generation provider operation in core.
-- Sprint 15.67 reruns both legs of the declared provider gate.
+None.
 
 ## Documentation Requirements
 

@@ -5,8 +5,25 @@
 
 module HostBootstrap.Cluster.Workload (
     PreparedChartWorkload,
+    ClusterKey (..),
+    PreparedChartParts,
+    partsExecution,
+    partsValues,
+    partsActivationRevision,
+    partsArtifact,
+    partsRelease,
+    partsNamespace,
+    partsValuesDigest,
+    partsImage,
+    partsWorkloadKey,
+    partsRole,
+    partsEffects,
+    partsClusterKey,
+    partsCallDigest,
+    partsObserved,
+    partsOperation,
+    partsPreconditions,
     describeChartWorkloadEffect,
-    withPreparedChartWorkload,
     withPreparedActivatedChartWorkload,
     withPreparedChartWorkloadParts,
     settlePreparedChartWorkload,
@@ -24,6 +41,18 @@ import HostBootstrap.Cluster.Reconcile (
     ClusterReadiness,
     clusterReadinessProbe,
     withClusterReadinessResourceHandle,
+ )
+import HostBootstrap.Cluster.Workload.Binding (ChartWorkloadBinding, chartWorkloadBindingWorkloadKey)
+import HostBootstrap.Lifecycle.Dependency.Internal (
+    ChartArtifactDigest (..),
+    ChartCallDigest (..),
+    ChartNamespace (..),
+    ChartRelease (..),
+    ChartValuesDigest (..),
+    ClusterKey (..),
+    ImageIdentity (..),
+    ServiceRole (..),
+    WorkloadKey (..),
  )
 import HostBootstrap.Lifecycle.Execution (StepExecution)
 import HostBootstrap.Lifecycle.Plan (ChartWorkloadResource, ClusterResource, PlannedResource, chartWorkloadResourceKeyKernel, withChartWorkloadResourceDetailsKernel)
@@ -54,17 +83,17 @@ data PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhas
         ClusterReadiness scope planId clusterId clusterPhase ->
         StepExecution scope planId ->
         ByteString ->
-        Maybe Text ->
         Text ->
-        Text ->
-        Text ->
-        Text ->
-        Text ->
-        Text ->
-        Text ->
+        ChartArtifactDigest ->
+        ChartRelease ->
+        ChartNamespace ->
+        ChartValuesDigest ->
+        ImageIdentity ->
+        WorkloadKey ->
+        ServiceRole ->
         [Text] ->
-        Text ->
-        Text ->
+        ClusterKey ->
+        ChartCallDigest ->
         ResourceHandle scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) Unclassified Observed ->
         PreparedOperation scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) operationKey callDigest attempt journalVersion ->
         PreparedPreconditions scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) operationKey callDigest attempt journalVersion ->
@@ -93,19 +122,8 @@ describeChartWorkloadEffect chart values revision
 chartPreparationFailure :: Text -> Either ReconcileError result
 chartPreparationFailure reason = Left (Failure (FailureDetail "prepare chart workload" reason DoNotRetry))
 
-withPreparedChartWorkload ::
-    ChartWorkloadResource scope planId chartId chartFrame ->
-    PlannedResource scope planId clusterId ClusterResource clusterFrame ->
-    ClusterReadiness scope planId clusterId clusterPhase ->
-    StepExecution scope planId ->
-    ByteString ->
-    PreparedGate ->
-    (forall operationKey callDigest attempt journalVersion. PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhase operationKey callDigest attempt journalVersion -> result) ->
-    IO (Either ReconcileError result)
-withPreparedChartWorkload chart cluster readiness execution valuesBytes gate consume =
-    withPreparedChartWorkloadInternal chart cluster readiness execution valuesBytes Nothing gate consume
-
 withPreparedActivatedChartWorkload ::
+    ChartWorkloadBinding scope planId chartId clusterId ->
     ChartWorkloadResource scope planId chartId chartFrame ->
     PlannedResource scope planId clusterId ClusterResource clusterFrame ->
     ClusterReadiness scope planId clusterId clusterPhase ->
@@ -115,9 +133,11 @@ withPreparedActivatedChartWorkload ::
     PreparedGate ->
     (forall operationKey callDigest attempt journalVersion. PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhase operationKey callDigest attempt journalVersion -> result) ->
     IO (Either ReconcileError result)
-withPreparedActivatedChartWorkload chart cluster readiness execution valuesBytes activationRevision gate consume
+withPreparedActivatedChartWorkload binding chart cluster readiness execution valuesBytes activationRevision gate consume
     | not (validActivationRevision activationRevision) = pure (chartPreparationFailure "activation revision is not a canonical SHA-256 basename")
-    | otherwise = withPreparedChartWorkloadInternal chart cluster readiness execution valuesBytes (Just activationRevision) gate consume
+    | withChartWorkloadResourceDetailsKernel chart (\_ _ _ _ _ workloadKey _ _ _ _ _ _ -> workloadKey /= chartWorkloadBindingWorkloadKey binding) =
+        pure (chartPreparationFailure "the workload binding names another workload set")
+    | otherwise = withPreparedChartWorkloadInternal chart cluster readiness execution valuesBytes activationRevision gate consume
 
 withPreparedChartWorkloadInternal ::
     ChartWorkloadResource scope planId chartId chartFrame ->
@@ -125,7 +145,7 @@ withPreparedChartWorkloadInternal ::
     ClusterReadiness scope planId clusterId clusterPhase ->
     StepExecution scope planId ->
     ByteString ->
-    Maybe Text ->
+    Text ->
     PreparedGate ->
     (forall operationKey callDigest attempt journalVersion. PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhase operationKey callDigest attempt journalVersion -> result) ->
     IO (Either ReconcileError result)
@@ -133,7 +153,7 @@ withPreparedChartWorkloadInternal chart cluster readiness execution valuesBytes 
     withChartWorkloadResourceDetailsKernel chart $ \artifact release namespace valuesDigest image workloadKey _ _ role effects _ clusterKey ->
         if plannedResourceKey cluster /= clusterKey
             then pure (chartPreparationFailure "chart declaration names another cluster resource")
-            else case describeChartWorkloadEffect chart valuesBytes activationRevision of
+            else case describeChartWorkloadEffect chart valuesBytes (Just activationRevision) of
                 Left failure -> pure (Left failure)
                 Right (_, _, digest) -> withClusterReadinessResourceHandle readiness $ \clusterHandle ->
                     withPreparedStepChartWorkloadOperation
@@ -142,48 +162,57 @@ withPreparedChartWorkloadInternal chart cluster readiness execution valuesBytes 
                         clusterHandle
                         (clusterReadinessProbe readiness)
                         digest
+                        Nothing
                         gate
-                        (\_dependencyKeys observed prepared preconditions -> consume (PreparedChartWorkload chart readiness execution valuesBytes activationRevision artifact release namespace valuesDigest image workloadKey role effects clusterKey digest observed prepared preconditions))
+                        (\_dependencyKeys observed prepared preconditions -> consume (PreparedChartWorkload chart readiness execution valuesBytes activationRevision (ChartArtifactDigest artifact) (ChartRelease release) (ChartNamespace namespace) (ChartValuesDigest valuesDigest) (ImageIdentity image) (WorkloadKey workloadKey) (ServiceRole role) effects (ClusterKey clusterKey) (ChartCallDigest digest) observed prepared preconditions))
+
+{- | The parts of one prepared chart workload: each coordinate keeps its role type, and the
+prepared operation and its preconditions are the ones the workload was minted with.
+Only this module builds one.
+-}
+data PreparedChartParts scope planId chartId chartFrame operationKey callDigest attempt journalVersion = PreparedChartParts
+    { partsExecution :: StepExecution scope planId
+    , partsValues :: ByteString
+    , partsActivationRevision :: Text
+    , partsArtifact :: ChartArtifactDigest
+    , partsRelease :: ChartRelease
+    , partsNamespace :: ChartNamespace
+    , partsValuesDigest :: ChartValuesDigest
+    , partsImage :: ImageIdentity
+    , partsWorkloadKey :: WorkloadKey
+    , partsRole :: ServiceRole
+    , partsEffects :: [Text]
+    , partsClusterKey :: ClusterKey
+    , partsCallDigest :: ChartCallDigest
+    , partsObserved :: ResourceHandle scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) Unclassified Observed
+    , partsOperation :: PreparedOperation scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) operationKey callDigest attempt journalVersion
+    , partsPreconditions :: PreparedPreconditions scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) operationKey callDigest attempt journalVersion
+    }
+
+type role PreparedChartParts nominal nominal nominal nominal nominal nominal nominal nominal
 
 withPreparedChartWorkloadParts ::
     PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhase operationKey callDigest attempt journalVersion ->
-    ( StepExecution scope planId ->
-      ByteString ->
-      Maybe Text ->
-      Text ->
-      Text ->
-      Text ->
-      Text ->
-      Text ->
-      Text ->
-      Text ->
-      [Text] ->
-      Text ->
-      Text ->
-      ResourceHandle scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) Unclassified Observed ->
-      PreparedOperation scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) operationKey callDigest attempt journalVersion ->
-      PreparedPreconditions scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) operationKey callDigest attempt journalVersion ->
-      result
-    ) ->
+    (PreparedChartParts scope planId chartId chartFrame operationKey callDigest attempt journalVersion -> result) ->
     result
 withPreparedChartWorkloadParts (PreparedChartWorkload _ _ execution values activationRevision artifact release namespace valuesDigest image workloadKey role effects clusterKey operationCallDigest observed prepared preconditions) consume =
-    consume execution values activationRevision artifact release namespace valuesDigest image workloadKey role effects clusterKey operationCallDigest observed prepared preconditions
+    consume (PreparedChartParts execution values activationRevision artifact release namespace valuesDigest image workloadKey role effects clusterKey operationCallDigest observed prepared preconditions)
 
 settlePreparedChartWorkload ::
     PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhase operationKey callDigest attempt journalVersion ->
     BackendReconcileObservation ->
     Either ReconcileError (ReconcileResult scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) Provisioned)
 settlePreparedChartWorkload prepared observation =
-    withPreparedChartWorkloadParts prepared $ \_ _ _ _ _ _ _ _ _ _ _ _ _ observed operation preconditions ->
-        completeReconcile observed operation preconditions observation
+    withPreparedChartWorkloadParts prepared $ \parts ->
+        completeReconcile (partsObserved parts) (partsOperation parts) (partsPreconditions parts) observation
 
 settlePreparedChartWorkloadUnchanged ::
     PreparedChartWorkload scope planId chartId chartFrame clusterId clusterPhase operationKey callDigest attempt journalVersion ->
     PriorCommitProof scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) ->
     Either ReconcileError (ReconcileResult scope planId chartId (ChartWorkloadResource scope planId chartId chartFrame) Provisioned)
 settlePreparedChartWorkloadUnchanged prepared proof =
-    withPreparedChartWorkloadParts prepared $ \_ _ _ _ _ _ _ _ _ _ _ _ _ observed operation preconditions ->
-        completePreparedUnchanged observed operation preconditions proof
+    withPreparedChartWorkloadParts prepared $ \parts ->
+        completePreparedUnchanged (partsObserved parts) (partsOperation parts) (partsPreconditions parts) proof
 
 withSettledChartWorkloadCleanup ::
     ChartWorkloadResource scope planId chartId chartFrame ->

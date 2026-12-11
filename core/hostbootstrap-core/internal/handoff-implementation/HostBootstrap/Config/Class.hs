@@ -130,6 +130,15 @@ class ProjectCfg (cfg :: Type -> Type) where
     -}
     cfgContext :: cfg scope -> Context.BinaryContext
 
+    {- | The optional resource envelope this config retains. Core projects it
+    once, from the exact admitted plan, into every 'StepExecution' it mints
+    (the execution-bound budget chain reads it there), so a step that holds
+    only its execution can still reach a plan-indexed 'ValidatedBudget'. A
+    config family that carries no resource envelope keeps the default.
+    -}
+    cfgResourceEnvelope :: cfg scope -> Maybe Context.ResourceEnvelope
+    cfgResourceEnvelope _ = Nothing
+
 {- | A project's typed test-config projection. The associated payload remains
 pure data inside an opaque validated 'TestMatrix'; project-config generation is
 kept in 'HostBootstrap.CLI.ProjectSpec', outside the draft.

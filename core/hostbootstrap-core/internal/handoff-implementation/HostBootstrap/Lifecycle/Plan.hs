@@ -153,6 +153,8 @@ module HostBootstrap.Lifecycle.Plan (
     canonicalPlanRecoveryEdgesKernel,
     canonicalPlanRecoveryLiftRoutesKernel,
     canonicalPlanRecoveryProviderKernel,
+    canonicalPlanRecoveryClusterObjectKernel,
+    canonicalPlanClusterHostedKernel,
     decodeCanonicalRecoveryLiftKernel,
     StepImplementationId,
     stepImplementationId,
@@ -185,7 +187,13 @@ import HostBootstrap.Config.Schema (
 import HostBootstrap.Config.Vocab (Mount (..))
 import HostBootstrap.Digest (sha256Hex)
 import HostBootstrap.HostConfig (HostConfig)
+import HostBootstrap.Lifecycle.Dependency.Internal (ClusterKey (..))
 import HostBootstrap.Lifecycle.Execution (StepExecution, stepExecutionFrame, stepExecutionOperationKey)
+import HostBootstrap.Lifecycle.Execution.Internal (
+    ExecutionConfigDigest (..),
+    ExecutionPlanDigest (..),
+    ExecutionSpecDigest (..),
+ )
 import HostBootstrap.Lifecycle.Prepared.Internal (
     GateCallDigest (GateCallDigest),
     GateOperationKey (GateOperationKey),
@@ -225,14 +233,22 @@ import HostBootstrap.ProjectRoot (
     canonicalProjectRootPath,
  )
 import HostBootstrap.Step (
+    ActivationFrame (..),
     AliasProbeDescription (..),
+    ChartArtifactDigest (..),
+    ChartNamespace (..),
+    ChartRelease (..),
+    ChartValuesDigest (..),
+    ChartWorkloadDeclaration,
     ClusterObjectProbeDescription (..),
     CoreStepId (..),
+    ImageIdentity (..),
     OperationKey,
     ProviderProbeDescription (..),
     ProviderResourceDeclaration,
     RecoveryObserver,
     ReversePolicy (..),
+    ServiceRole (..),
     ShareProbeDescription (..),
     Step,
     StepFrame,
@@ -242,7 +258,19 @@ import HostBootstrap.Step (
     StepPlan,
     StepPlanError,
     StepReverseAdapterRevision,
+    WorkloadDigest (..),
+    WorkloadKey (..),
     chainFrames,
+    chartDeclarationActivationFrame,
+    chartDeclarationArtifact,
+    chartDeclarationEffects,
+    chartDeclarationImage,
+    chartDeclarationNamespace,
+    chartDeclarationRelease,
+    chartDeclarationServiceRole,
+    chartDeclarationValuesDigest,
+    chartDeclarationWorkloadDigest,
+    chartDeclarationWorkloadKey,
     frameDescents,
     frameId,
     frameLabel,
@@ -256,7 +284,6 @@ import HostBootstrap.Step (
     stepChartWorkloadResourceDeclarations,
     stepClusterObjectProbeDescriptions,
     stepDependencies,
-    stepPlanDescentTargets,
     stepEffectPreflight,
     stepEmptyChildFrames,
     stepFrame,
@@ -265,6 +292,7 @@ import HostBootstrap.Step (
     stepImplementationRevisionNumber,
     stepLabel,
     stepOperationKey,
+    stepPlanDescentTargets,
     stepPlanSteps,
     stepProjectedOperations,
     stepProviderProbeDescriptions,
@@ -362,7 +390,8 @@ later interpreters do not need the whole graph, or a second dependency
 derivation, to mint the node's execution descriptor.
 -}
 data PlannedStep scope planId configId config
-    = PlannedStep Text Step [(OperationKey, Text)]
+    = -- | digest, step, raw dependency view, resource members (key, resource frame, provider admission)
+      PlannedStep Text Step [(OperationKey, Text)] [(Text, Text, Bool)]
 
 type role PlannedStep nominal nominal nominal nominal
 
@@ -492,15 +521,15 @@ the execution representation.
 projectPlanExecutionTermsKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     PlannedStep scope planId configId (cfg scope) ->
-    ( (Text, Text, Text, Text)
+    ( (ExecutionSpecDigest, ExecutionPlanDigest, ExecutionConfigDigest, Text)
     , (Text, Word64, Text, FilePath)
-    , (Text, Text, [(Text, Text)], [Text], Maybe (Text, Text, Text, Text, Text, Text, Text, Text, Text, [Text], Text))
+    , (Text, Text, [(Text, Text)], [Text], Maybe (ChartWorkloadDeclaration, ClusterKey))
     )
 projectPlanExecutionTermsKernel plan plannedStep =
     (
-        ( validatedConfigSpecDigest (projectPlanValidatedConfigKernel plan)
-        , canonicalPlanSnapshotDigest snapshot
-        , canonicalPlanSnapshotConfigDigest snapshot
+        ( ExecutionSpecDigest (validatedConfigSpecDigest (projectPlanValidatedConfigKernel plan))
+        , ExecutionPlanDigest (canonicalPlanSnapshotDigest snapshot)
+        , ExecutionConfigDigest (canonicalPlanSnapshotConfigDigest snapshot)
         , Text.pack (show (stepIdentity step))
         )
     ,
@@ -519,25 +548,57 @@ projectPlanExecutionTermsKernel plan plannedStep =
     )
   where
     snapshot = projectPlanCanonicalSnapshotKernel plan
-    PlannedStep _ step dependencies = plannedStep
+    PlannedStep _ step dependencies _ = plannedStep
+    -- Only a non-chart node carries no declaration.  Admission refuses every
+    -- other projection failure, so one reaching this branch is a defect and is
+    -- reported as its own binding mismatch rather than as a missing operation.
     chartDeclaration =
-        either (const Nothing) Just $
-            withProjectChartWorkloadResourceKernel plan (stepOperationKey step) $ \chart ->
-                withChartWorkloadResourceDetailsKernel chart $ \artifact release namespace values image workloadKey workloadDigest activationFrame role effects _planDigest clusterKey ->
-                    (artifact, release, namespace, values, image, workloadKey, workloadDigest, activationFrame, role, effects, clusterKey)
+        case withProjectChartWorkloadResourceKernel plan (stepOperationKey step) projectClusterKey of
+            Right clusterKey -> case stepChartWorkloadResourceDeclarations step of
+                [declaration] -> Just (declaration, ClusterKey clusterKey)
+                _ -> error "admitted chart workload lost its single declaration"
+            Left (PlanResourceKindMismatch _ _) -> Nothing
+            Left failure -> error ("admitted chart workload failed projection: " <> show failure)
+    projectClusterKey chart =
+        withChartWorkloadResourceDetailsKernel chart $ \_ _ _ _ _ _ _ _ _ _ _ clusterKey -> clusterKey
 
 withExecutionChartWorkloadResourceKernel ::
     Text ->
     Text ->
     Text ->
-    Maybe (Text, Text, Text, Text, Text, Text, Text, Text, Text, [Text], Text) ->
+    Maybe (ChartWorkloadDeclaration, ClusterKey) ->
     (forall resourceId frame. ChartWorkloadResource scope planId resourceId frame -> result) ->
     Either PlanError result
 withExecutionChartWorkloadResourceKernel planDigest operation frame declaration consume =
     case declaration of
         Nothing -> Left (PlanResourceOperationMissing operation)
-        Just (artifact, release, namespace, values, image, workloadKey, workloadDigest, activationFrame, role, effects, clusterKey) ->
-            Right (consume (ChartWorkloadResource artifact release namespace values image workloadKey workloadDigest activationFrame role effects operation frame planDigest clusterKey))
+        Just (chart, ClusterKey clusterKey) ->
+            Right (consume (chartWorkloadResourceOf chart operation frame planDigest clusterKey))
+
+-- | Unwrap one declaration's role types into the resource's retained coordinates.
+chartWorkloadResourceOf ::
+    ChartWorkloadDeclaration ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    ChartWorkloadResource scope planId resourceId frame
+chartWorkloadResourceOf declaration key frame planDigest clusterKey =
+    ChartWorkloadResource
+        (chartArtifactDigestText (chartDeclarationArtifact declaration))
+        (chartReleaseText (chartDeclarationRelease declaration))
+        (chartNamespaceText (chartDeclarationNamespace declaration))
+        (chartValuesDigestText (chartDeclarationValuesDigest declaration))
+        (imageIdentityText (chartDeclarationImage declaration))
+        (workloadKeyText (chartDeclarationWorkloadKey declaration))
+        (workloadDigestText (chartDeclarationWorkloadDigest declaration))
+        (activationFrameText (chartDeclarationActivationFrame declaration))
+        (serviceRoleText (chartDeclarationServiceRole declaration))
+        (chartDeclarationEffects declaration)
+        key
+        frame
+        planDigest
+        clusterKey
 
 -- | Package-private access used by the transitional reconciliation consumer.
 projectPlanCanonicalSnapshotKernel ::
@@ -748,7 +809,7 @@ check as resource membership applies.
 -}
 canonicalPlanRecoveryFramesKernel :: CanonicalPlanSnapshot -> Either Text [(Text, [Text], Text, Word64)]
 canonicalPlanRecoveryFramesKernel snapshot =
-    map (\(RecoveryRow frame operations kind revision _ _) -> (frame, operations, kind, revision)) . snd
+    map (\(RecoveryRow frame operations kind revision _ _ _) -> (frame, operations, kind, revision)) . snd
         <$> decodeRecoveryRows snapshot
 
 {- | The durable parent-to-child frame edges. Version 11 reads each descent's
@@ -759,8 +820,8 @@ Conflicting parents, a root with a parent, and cycles refuse.
 canonicalPlanRecoveryEdgesKernel :: CanonicalPlanSnapshot -> Either Text [(Text, Text)]
 canonicalPlanRecoveryEdgesKernel snapshot = do
     (formatVersion, rows) <- decodeRecoveryRows snapshot
-    let names = List.nub [frame | RecoveryRow frame _ _ _ _ _ <- rows]
-        declared = List.nub [(frame, child) | RecoveryRow frame _ _ _ children _ <- rows, (Just child, _) <- children]
+    let names = List.nub [frame | RecoveryRow frame _ _ _ _ _ _ <- rows]
+        declared = List.nub [(frame, child) | RecoveryRow frame _ _ _ children _ _ <- rows, (Just child, _) <- children]
         edges
             | formatVersion == historicalLinearSnapshotFormatVersion = zip names (drop 1 names)
             | otherwise = declared
@@ -794,7 +855,7 @@ canonicalPlanRecoveryLiftRoutesKernel snapshot = do
     traverse (select rows) edges
   where
     select rows (parent, child) =
-        case List.nub [wire | RecoveryRow frame _ _ _ descents _ <- rows, frame == parent, (destination, wire) <- descents, maybe True (== child) destination] of
+        case List.nub [wire | RecoveryRow frame _ _ _ descents _ _ <- rows, frame == parent, (destination, wire) <- descents, maybe True (== child) destination] of
             [wire] -> Right (parent, child, wire)
             [] -> Left "the recovered descent has no canonical lift"
             _ -> Left "the recovered descent has conflicting canonical lifts"
@@ -803,10 +864,32 @@ canonicalPlanRecoveryLiftRoutesKernel snapshot = do
 canonicalPlanRecoveryProviderKernel :: CanonicalPlanSnapshot -> Text -> Text -> Either Text ProviderProbeDescription
 canonicalPlanRecoveryProviderKernel snapshot frame operation = do
     (_, rows) <- decodeRecoveryRows snapshot
-    case [description | RecoveryRow ownerFrame (owner : _) _ _ _ (Just description) <- rows, ownerFrame == frame, owner == operation] of
+    case [description | RecoveryRow ownerFrame (owner : _) _ _ _ (Just description) _ <- rows, ownerFrame == frame, owner == operation] of
         [description] -> Right description
         [] -> Left "the recovered provider operation has no retained backend description"
         _ -> Left "the recovered provider operation has more than one backend description"
+
+{- | Select the declared cluster object retained by the step that owns an
+operation. Only the owning step's own operation key selects it.
+-}
+canonicalPlanRecoveryClusterObjectKernel :: CanonicalPlanSnapshot -> Text -> Text -> Either Text ClusterObjectProbeDescription
+canonicalPlanRecoveryClusterObjectKernel snapshot frame operation = do
+    (_, rows) <- decodeRecoveryRows snapshot
+    case [description | RecoveryRow ownerFrame (owner : _) _ _ _ _ (Just description) <- rows, ownerFrame == frame, owner == operation] of
+        [description] -> Right description
+        [] -> Left "the recovered operation has no retained cluster object"
+        _ -> Left "the recovered operation has more than one retained cluster object"
+
+{- | The operations of a frame whose retained object lives in the cluster that
+the released operation removes. Only the cluster operation hosts anything, so
+every other operation hosts nothing.
+-}
+canonicalPlanClusterHostedKernel :: CanonicalPlanSnapshot -> Text -> Text -> Either Text [Text]
+canonicalPlanClusterHostedKernel snapshot frame released
+    | released /= "core:deploy-kind" = Right []
+    | otherwise = do
+        (_, rows) <- decodeRecoveryRows snapshot
+        Right [owner | RecoveryRow ownerFrame (owner : _) _ _ _ _ (Just _) <- rows, ownerFrame == frame, owner /= released]
 
 {- | Decode an exact retained lift without delivering a config payload. The
 caller supplies the placement from the admitted execution context, alongside
@@ -897,7 +980,7 @@ takeCanonicalList tag takeItem input = do
         (rest, final) <- go (remaining - 1) remainder
         Right (item : rest, final)
 
-data RecoveryRow = RecoveryRow Text [Text] Text Word64 [(Maybe Text, ByteString)] (Maybe ProviderProbeDescription)
+data RecoveryRow = RecoveryRow Text [Text] Text Word64 [(Maybe Text, ByteString)] (Maybe ProviderProbeDescription) (Maybe ClusterObjectProbeDescription)
 
 decodeRecoveryRows :: CanonicalPlanSnapshot -> Either Text (Word64, [RecoveryRow])
 decodeRecoveryRows snapshot = do
@@ -932,7 +1015,8 @@ decodeRecoveryFrame version input = do
     (projected, remainder5) <- takeCanonicalTextList "projected-operations" remainder4
     remainder5a <- consumeCanonicalProviderResources remainder5
     (providerDescription, remainder5p) <- takeCanonicalProviderProbe remainder5a
-    remainder5o <- consumeCanonicalShareProbes remainder5p >>= consumeCanonicalAliasProbes >>= consumeCanonicalClusterObjectProbes
+    remainderObject <- consumeCanonicalShareProbes remainder5p >>= consumeCanonicalAliasProbes
+    (clusterObject, remainder5o) <- takeCanonicalClusterObjectProbe remainderObject
     (emptyChild, remainder5e) <- takeCanonicalEmptyChildFrame remainder5o
     remainder5s <- consumeCanonicalRecoveryObservers remainder5e
     remainder5b <- consumeCanonicalList "chart-workloads" consumeCanonicalChartWorkload remainder5s
@@ -947,8 +1031,8 @@ decodeRecoveryFrame version input = do
         if version == historicalLinearSnapshotFormatVersion
             then takeCanonicalList "descents" (fmap (\(wire, rest) -> ((Nothing, wire), rest)) . takeLiftWire) remainder11
             else fmap (\(descents, rest) -> (map (\(child, wire) -> (Just child, wire)) descents, rest)) (takeCanonicalDescents remainder11)
-    let current = RecoveryRow frame (operation : projected) kind revision destinations providerDescription
-        children = maybe [] (\child -> [RecoveryRow child [] "preserve" 0 [] Nothing]) emptyChild
+    let current = RecoveryRow frame (operation : projected) kind revision destinations providerDescription clusterObject
+        children = maybe [] (\child -> [RecoveryRow child [] "preserve" 0 [] Nothing Nothing]) emptyChild
     Right (current : children, trailing)
 
 takeCanonicalRecoveryAdapter :: ByteString -> Either Text ((Text, Word64), ByteString)
@@ -1051,18 +1135,22 @@ consumeCanonicalAliasProbes input = do
         _ -> Left "the canonical alias probe count is malformed"
 
 consumeCanonicalClusterObjectProbes :: ByteString -> Either Text ByteString
-consumeCanonicalClusterObjectProbes input = do
+consumeCanonicalClusterObjectProbes = fmap snd . takeCanonicalClusterObjectProbe
+
+takeCanonicalClusterObjectProbe :: ByteString -> Either Text (Maybe ClusterObjectProbeDescription, ByteString)
+takeCanonicalClusterObjectProbe input = do
     remainder <- consumeCanonicalTag "cluster-object-probes" input
     (count, items) <- takeCanonicalWord "cluster-object-probes count" remainder
     case count of
-        0 -> Right items
+        0 -> Right (Nothing, items)
         1 -> do
             fields <- consumeCanonicalRecordHeader "cluster-object-probe" 5 items
-            afterState <- consumeProbePath "state" Posix.isAbsolute fields
-            afterCluster <- consumeProbeText "cluster" afterState
-            afterNamespace <- consumeProbeText "namespace" afterCluster
-            afterKind <- consumeProbeText "kind" afterNamespace
-            consumeProbeText "name" afterKind
+            (state, afterState) <- takeProbePath "state" Posix.isAbsolute fields
+            (cluster, afterCluster) <- takeProbeText "cluster" afterState
+            (namespace, afterNamespace) <- takeProbeText "namespace" afterCluster
+            (kind, afterKind) <- takeProbeText "kind" afterNamespace
+            (name, trailing) <- takeProbeText "name" afterKind
+            Right (Just (ClusterObjectProbeDescription state cluster namespace kind name), trailing)
         _ -> Left "the canonical cluster object probe count is malformed"
 
 consumeCanonicalRecoveryObservers :: ByteString -> Either Text ByteString
@@ -1860,7 +1948,10 @@ validateChartWorkloadDeclarations :: StepPlan -> Either PlanError ()
 validateChartWorkloadDeclarations plan = mapM_ validate (NonEmpty.toList (stepPlanSteps plan))
   where
     validate step = case stepChartWorkloadResourceDeclarations step of
-        [] -> Right ()
+        []
+            | stepIdentity step == CoreStepIdentity DeployChartId ->
+                binding "chart workload declaration count" "one" "0"
+            | otherwise -> Right ()
         [declaration]
             | stepIdentity step /= CoreStepIdentity DeployChartId ->
                 binding "chart operation" "core:deploy-chart" (Text.pack (operationKeyText (stepOperationKey step)))
@@ -1878,35 +1969,25 @@ validateChartWorkloadDeclarations plan = mapM_ validate (NonEmpty.toList (stepPl
                     [] -> binding "chart cluster parent" "one same-frame cluster dependency" "none"
                     _ -> binding "chart cluster parent" "one same-frame cluster dependency" "duplicate"
         declarations -> binding "chart workload declaration count" "one" (Text.pack (show (length declarations)))
-    validateFields (artifact, release, namespace, valuesDigest, imageIdentity, workloadKey, workloadDigest, activationFrame, serviceRole, effects) = do
-        mapM_
-            (\(label, value) -> if Text.null value then binding label "non-empty" "empty" else Right ())
-            [ ("chart artifact digest", artifact)
-            , ("chart release", release)
-            , ("chart namespace", namespace)
-            , ("chart values digest", valuesDigest)
-            , ("chart image identity", imageIdentity)
-            , ("chart workload declaration key", workloadKey)
-            , ("chart workload declaration digest", workloadDigest)
-            , ("chart activation frame", activationFrame)
-            , ("chart service role", serviceRole)
-            ]
-        if null effects || length effects /= length (List.nub effects) || any Text.null effects
-            then binding "chart effects" "a non-empty unique set" "empty or duplicate"
-            else Right ()
+    -- The declaration's coordinates are non-empty by construction; its effect set is checked here.
+    validateFields declaration =
+        let effects = chartDeclarationEffects declaration
+         in if null effects || length effects /= length (List.nub effects) || any Text.null effects
+                then binding "chart effects" "a non-empty unique set" "empty or duplicate"
+                else Right ()
     binding field expected observed = Left (PlanResourceBindingMismatch field expected observed)
 
 validateServiceActivationDeclarations :: StepPlan -> Either PlanError ()
 validateServiceActivationDeclarations plan = do
     mapM_ validate (NonEmpty.toList (stepPlanSteps plan))
     let frames =
-            [ activationFrame
+            [ activationFrameText activationFrame
             | step <- NonEmpty.toList (stepPlanSteps plan)
             , (activationFrame, _, _) <- stepServiceActivationDeclarations step
             ]
-                ++ [ activationFrame
+                ++ [ activationFrameText (chartDeclarationActivationFrame declaration)
                    | step <- NonEmpty.toList (stepPlanSteps plan)
-                   , (_, _, _, _, _, _, _, activationFrame, _, _) <- stepChartWorkloadResourceDeclarations step
+                   , declaration <- stepChartWorkloadResourceDeclarations step
                    ]
     if length frames == length (List.nub frames)
         then Right ()
@@ -1917,7 +1998,7 @@ validateServiceActivationDeclarations plan = do
         [(activationFrame, serviceRole, effects)] -> do
             mapM_
                 (\(label, value) -> if Text.null value then binding label "non-empty" "empty" else Right ())
-                [("service activation frame", activationFrame), ("service activation role", serviceRole)]
+                [("service activation frame", activationFrameText activationFrame), ("service activation role", serviceRoleText serviceRole)]
             if null effects || length effects /= length (List.nub effects) || any Text.null effects
                 then binding "service activation effects" "a non-empty unique set" "empty or duplicate"
                 else Right ()
@@ -1928,7 +2009,7 @@ serviceActivationPlacementsKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     [(Text, Text, Text, [Text])]
 serviceActivationPlacementsKernel plan =
-    [ (activationFrame, planDigest, serviceRole, effects)
+    [ (activationFrameText activationFrame, planDigest, serviceRoleText serviceRole, effects)
     | step <- NonEmpty.toList (stepPlanSteps (projectPlanStepPlanKernel plan))
     , (activationFrame, serviceRole, effects) <- stepServiceActivationDeclarations step
     ]
@@ -1945,7 +2026,7 @@ withProjectChartWorkloadResourceKernel plan operation consume = do
     if stepIdentity step /= CoreStepIdentity DeployChartId
         then Left (PlanResourceKindMismatch key "chart workload")
         else case stepChartWorkloadResourceDeclarations step of
-            [(artifact, release, namespace, valuesDigest, imageIdentity, workloadKey, workloadDigest, activationFrame, serviceRole, effects)] ->
+            [declaration] ->
                 case [ Text.pack (operationKeyText (stepOperationKey dependency))
                      | dependencyIdentity <- stepDependencies graph step
                      , Just dependency <- [find ((== dependencyIdentity) . stepIdentity) (NonEmpty.toList (stepPlanSteps graph))]
@@ -1955,17 +2036,8 @@ withProjectChartWorkloadResourceKernel plan operation consume = do
                     [clusterKey] ->
                         pure
                             ( consume
-                                ( ChartWorkloadResource
-                                    artifact
-                                    release
-                                    namespace
-                                    valuesDigest
-                                    imageIdentity
-                                    workloadKey
-                                    workloadDigest
-                                    activationFrame
-                                    serviceRole
-                                    effects
+                                ( chartWorkloadResourceOf
+                                    declaration
                                     key
                                     (Text.pack (frameId (stepFrame step)))
                                     (canonicalPlanSnapshotDigest snapshot)
@@ -1996,32 +2068,51 @@ forwardKernel
 plannedStepsOfKernel :: Text -> StepPlan -> NonEmpty (PlannedStep scope planId configId config)
 plannedStepsOfKernel digest plan =
     let firstStep :| remainingSteps = stepPlanSteps plan
-     in PlannedStep digest firstStep [] :| go [firstStep] remainingSteps
+     in PlannedStep digest firstStep [] (resourceMembers [firstStep]) :| go [firstStep] remainingSteps
   where
     go _ [] = []
     go preceding (step : rest) =
-        PlannedStep digest step (map dependencyView preceding)
+        PlannedStep digest step (map dependencyView preceding) (resourceMembers (preceding ++ [step]))
             : go (preceding ++ [step]) rest
     dependencyView dependency =
         ( stepOperationKey dependency
         , Text.pack (frameId (stepFrame dependency))
         )
+    -- The resource-bearing steps of a node's prefix and the node itself, each placed
+    -- by the one 'resourceFrame' rule and marked provider or not, so the node route
+    -- places and admits a provider exactly as the plan route does.
+    resourceMembers steps =
+        [ member
+        | step <- steps
+        , Just member <- [resourceMember plan step]
+        ]
+
+-- | The one resource a step bears, with its placed frame and provider admission.
+resourceMember :: StepPlan -> Step -> Maybe (Text, Text, Bool)
+resourceMember graph step =
+    case resourceKindsForStep step of
+        [SomePlannedResourceKind kind] ->
+            either
+                (const Nothing)
+                (\frame -> Just (Text.pack (operationKeyText (stepOperationKey step)), frame, providerKind kind))
+                (resourceFrame graph kind step)
+        _ -> Nothing
 
 -- | Retain raw-step projection inside the kernel and its facade/child consumers.
 plannedStepStepKernel :: PlannedStep scope planId configId config -> Step
-plannedStepStepKernel (PlannedStep _ step _) = step
+plannedStepStepKernel (PlannedStep _ step _ _) = step
 
 plannedStepLabelKernel :: PlannedStep scope planId configId config -> Text
-plannedStepLabelKernel (PlannedStep _ step _) = Text.pack (stepLabel step)
+plannedStepLabelKernel (PlannedStep _ step _ _) = Text.pack (stepLabel step)
 
 plannedStepFrameIdKernel :: PlannedStep scope planId configId config -> Text
-plannedStepFrameIdKernel (PlannedStep _ step _) = Text.pack (frameId (stepFrame step))
+plannedStepFrameIdKernel (PlannedStep _ step _ _) = Text.pack (frameId (stepFrame step))
 
 plannedStepFrameLabelKernel :: PlannedStep scope planId configId config -> Text
-plannedStepFrameLabelKernel (PlannedStep _ step _) = Text.pack (frameLabel (stepFrame step))
+plannedStepFrameLabelKernel (PlannedStep _ step _ _) = Text.pack (frameLabel (stepFrame step))
 
 plannedStepOperationKeyKernel :: PlannedStep scope planId configId config -> OperationKey
-plannedStepOperationKeyKernel (PlannedStep _ step _) = stepOperationKey step
+plannedStepOperationKeyKernel (PlannedStep _ step _ _) = stepOperationKey step
 
 {- | The recovery observer the admitted plan binds to one of its operations:
 the operation's frame, its step, and the step's declared observer. Descriptive
@@ -2032,7 +2123,7 @@ plannedRecoveryObserverKernel ::
     ProjectPlan scope specDigest planId configId cfg -> Text -> Maybe (Text, Step, RecoveryObserver)
 plannedRecoveryObserverKernel plan operation =
     case [ (Text.pack (frameId (stepFrame step)), step, observer)
-         | PlannedStep _ step _ <- NonEmpty.toList (forwardKernel plan)
+         | PlannedStep _ step _ _ <- NonEmpty.toList (forwardKernel plan)
          , Text.pack (operationKeyText (stepOperationKey step)) == operation
          , Just observer <- [stepRecoveryObserver step]
          ] of
@@ -2042,7 +2133,7 @@ plannedRecoveryObserverKernel plan operation =
 plannedStepDependencyOperationsKernel ::
     PlannedStep scope planId configId config ->
     [(OperationKey, Text)]
-plannedStepDependencyOperationsKernel (PlannedStep _ _ dependencies) = dependencies
+plannedStepDependencyOperationsKernel (PlannedStep _ _ dependencies _) = dependencies
 
 {- | Resolve closed-family and declared provider dependencies to resource frames
 from the admitted graph. Synthetic resources need their own projections.
@@ -2052,7 +2143,7 @@ plannedResourceDependencyFramesKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
     PlannedStep scope planId configId (cfg scope) ->
     Either PlanError [(OperationKey, Text)]
-plannedResourceDependencyFramesKernel plan planned@(PlannedStep digest _ dependencies) = do
+plannedResourceDependencyFramesKernel plan planned@(PlannedStep digest _ dependencies _) = do
     requireBinding "resource prerequisite plan" (projectPlanDigestKernel plan) digest
     targetStep <- maybe (Left (PlanResourceOperationMissing targetKey)) Right (findStep graph targetKey)
     let exact = [(stepOperationKey step, Text.pack (frameId (stepFrame step))) | step <- NonEmpty.toList (stepPlanSteps graph), stepIdentity step `elem` stepDependencies graph targetStep]
@@ -2436,7 +2527,7 @@ plannedGuestAliasCoordinatesKernel plan planned requested = do
 plannedStepProjectedOperationKeysKernel ::
     PlannedStep scope planId configId config ->
     [OperationKey]
-plannedStepProjectedOperationKeysKernel (PlannedStep _ step _) =
+plannedStepProjectedOperationKeysKernel (PlannedStep _ step _ _) =
     stepProjectedOperations step
 
 plannedResourceKeyKernel ::
@@ -2534,8 +2625,8 @@ withProjectPlannedEdgeKernel ::
     ) ->
     Either PlanError result
 withProjectPlannedEdgeKernel plan targetResource dependency consume = do
-    targetStep <- validateGraphResource digest graph targetResource
-    dependencyStep <- validateGraphResource digest graph dependency
+    targetStep <- validateGraphResource digest graph Nothing targetResource
+    dependencyStep <- validateGraphResource digest graph Nothing dependency
     if stepIdentity dependencyStep `elem` stepDependencies graph targetStep
         then
             Right
@@ -2574,8 +2665,8 @@ withProjectProviderGuestAliasProjectionKernel ::
     ) ->
     Either PlanError result
 withProjectProviderGuestAliasProjectionKernel plan provider share consume = do
-    providerStep <- validateGraphResource digest graph provider
-    shareStep <- validateGraphResource digest graph share
+    providerStep <- validateGraphResource digest graph (Just (SomePlannedResourceKind ProviderResourceKind)) provider
+    shareStep <- validateGraphResource digest graph (Just (SomePlannedResourceKind DurableShareResourceKind)) share
     requireKind ProviderResourceKind provider
     requireKind DurableShareResourceKind share
     requireDependency providerStep shareStep
@@ -2610,7 +2701,7 @@ withPlannedStepResourceOfKindKernel ::
 withPlannedStepResourceOfKindKernel plannedStep resourceKind operationKey =
     withNodeResourceOfKind
         (plannedStepDigest plannedStep)
-        (plannedStepResourcePrefix plannedStep)
+        (plannedStepResourceMembers plannedStep)
         resourceKind
         (Text.pack (operationKeyText operationKey))
 
@@ -2698,7 +2789,7 @@ withGraphResourceOfKind digest graph resourceKind requestedKey consume
 
 withNodeResourceOfKind ::
     Text ->
-    [(Text, Text)] ->
+    [(Text, Text, Bool)] ->
     PlannedResourceKind resource ->
     Text ->
     ( forall resourceId frame.
@@ -2706,13 +2797,15 @@ withNodeResourceOfKind ::
       result
     ) ->
     Either PlanError result
-withNodeResourceOfKind digest resources resourceKind requestedKey consume
-    | requestedKey /= plannedKindKey resourceKind =
+withNodeResourceOfKind digest members resourceKind requestedKey consume
+    | not (providerKind resourceKind) && requestedKey /= plannedKindKey resourceKind =
         Left (PlanResourceKindMismatch requestedKey (plannedKindName resourceKind))
     | otherwise =
-        case find ((== requestedKey) . fst) resources of
+        case find (\(key, _, _) -> key == requestedKey) members of
             Nothing -> Left (PlanNodeResourceOutsidePrefix requestedKey)
-            Just (_, frame) -> Right (consume (PlannedResource digest requestedKey frame))
+            Just (_, frame, admitted)
+                | admitted == providerKind resourceKind -> Right (consume (PlannedResource digest requestedKey frame))
+                | otherwise -> Left (PlanResourceKindMismatch requestedKey (plannedKindName resourceKind))
 
 withNodeGuestAliasProjection ::
     Text ->
@@ -2756,23 +2849,41 @@ withNodeGuestAliasProjection digest resources projected provider share consume =
   where
     aliasKey = guestAliasKey provider share
 
+{- | Check a minted resource against the graph: the plan, the operation, and the
+frame the one 'resourceFrame' rule places it at. A provider resource is placed by
+its declaration, so it is checked against that frame rather than the authoring
+step's own. A caller that knows the resource's kind names it; an edge, whose two
+resources are kind-agnostic, passes 'Nothing' and the step's own admitted kinds
+decide the accepted frames.
+-}
 validateGraphResource ::
     Text ->
     StepPlan ->
+    Maybe SomePlannedResourceKind ->
     PlannedResource scope planId resourceId resource frame ->
     Either PlanError Step
-validateGraphResource digest graph resource = do
+validateGraphResource digest graph requestedKind resource = do
     requireBinding "plan digest" digest (plannedResourcePlanDigestKernel resource)
     step <-
         maybe
             (Left (PlanResourceOperationMissing (plannedResourceKeyKernel resource)))
             Right
             (findStep graph (plannedResourceKeyKernel resource))
-    requireBinding
-        "resource frame"
-        (Text.pack (frameId (stepFrame step)))
-        (plannedResourceFrameKernel resource)
-    Right step
+    let current = Text.pack (frameId (stepFrame step))
+        placed (SomePlannedResourceKind kind)
+            | providerKind kind = resourceFrame graph kind step
+            | otherwise = Right current
+    accepted <- case requestedKind of
+        Just kind -> (: []) <$> placed kind
+        Nothing -> case resourceKindsForStep step of
+            [] -> Right [current]
+            kinds -> traverse placed kinds
+    let observed = plannedResourceFrameKernel resource
+    if observed `elem` accepted
+        then Right step
+        else case accepted of
+            expected : _ -> Left (PlanResourceBindingMismatch "resource frame" expected observed)
+            [] -> Left (PlanResourceBindingMismatch "resource frame" current observed)
 
 validateNodeResource ::
     Text ->
@@ -2871,20 +2982,18 @@ guestAliasKey provider share =
         <> "/guest-alias"
 
 plannedStepDigest :: PlannedStep scope planId configId config -> Text
-plannedStepDigest (PlannedStep digest _ _) = digest
+plannedStepDigest (PlannedStep digest _ _ _) = digest
+
+plannedStepResourceMembers ::
+    PlannedStep scope planId configId config ->
+    [(Text, Text, Bool)]
+plannedStepResourceMembers (PlannedStep _ _ _ members) = members
 
 plannedStepResourcePrefix ::
     PlannedStep scope planId configId config ->
     [(Text, Text)]
-plannedStepResourcePrefix (PlannedStep _ step dependencies) =
-    [ (Text.pack (operationKeyText key), frame)
-    | (key, frame) <- dependencies
-    ]
-        ++ [
-               ( Text.pack (operationKeyText (stepOperationKey step))
-               , Text.pack (frameId (stepFrame step))
-               )
-           ]
+plannedStepResourcePrefix (PlannedStep _ _ _ members) =
+    [(key, frame) | (key, frame, _) <- members]
 
 projectPlanDigestKernel ::
     ProjectPlan scope specDigest planId configId cfg ->
@@ -2902,7 +3011,7 @@ preflightDeclaredPlannedStepKernel ::
     PlannedStep scope planId configId config ->
     HostConfig ->
     Maybe (Either Text (PlannedEffectProposal scope planId))
-preflightDeclaredPlannedStepKernel planned@(PlannedStep _ step _) host =
+preflightDeclaredPlannedStepKernel planned@(PlannedStep _ step _ _) host =
     fmap (>>= validate) (stepEffectPreflight step host (operation :| projected))
   where
     operation = Text.pack (operationKeyText (plannedStepOperationKeyKernel planned))
@@ -2929,7 +3038,7 @@ runPlannedStepKernel ::
     PlannedStep scope planId configId config ->
     StepExecution scope planId ->
     IO StepObservation
-runPlannedStepKernel planned@(PlannedStep _ step _) execution
+runPlannedStepKernel planned@(PlannedStep _ step _ _) execution
     | observedOperation /= expectedOperation || observedFrame /= expectedFrame =
         pure $
             StepRefused
@@ -3353,28 +3462,28 @@ encodeProviderProbeDescription description = case description of
             , path "guest" guest
             ]
 
-encodeChartWorkloadDeclaration :: (Text, Text, Text, Text, Text, Text, Text, Text, Text, [Text]) -> Builder.Builder
-encodeChartWorkloadDeclaration (artifact, release, namespace, valuesDigest, imageIdentity, workloadKey, workloadDigest, activationFrame, serviceRole, effects) =
+encodeChartWorkloadDeclaration :: ChartWorkloadDeclaration -> Builder.Builder
+encodeChartWorkloadDeclaration declaration =
     taggedRecord
         "chart-workload"
-        [ taggedText "artifact-digest" artifact
-        , taggedText "release" release
-        , taggedText "namespace" namespace
-        , taggedText "values-digest" valuesDigest
-        , taggedText "image-identity" imageIdentity
-        , taggedText "workload-key" workloadKey
-        , taggedText "workload-digest" workloadDigest
-        , taggedText "activation-frame" activationFrame
-        , taggedText "service-role" serviceRole
-        , taggedList "effects" encodeText effects
+        [ taggedText "artifact-digest" (chartArtifactDigestText (chartDeclarationArtifact declaration))
+        , taggedText "release" (chartReleaseText (chartDeclarationRelease declaration))
+        , taggedText "namespace" (chartNamespaceText (chartDeclarationNamespace declaration))
+        , taggedText "values-digest" (chartValuesDigestText (chartDeclarationValuesDigest declaration))
+        , taggedText "image-identity" (imageIdentityText (chartDeclarationImage declaration))
+        , taggedText "workload-key" (workloadKeyText (chartDeclarationWorkloadKey declaration))
+        , taggedText "workload-digest" (workloadDigestText (chartDeclarationWorkloadDigest declaration))
+        , taggedText "activation-frame" (activationFrameText (chartDeclarationActivationFrame declaration))
+        , taggedText "service-role" (serviceRoleText (chartDeclarationServiceRole declaration))
+        , taggedList "effects" encodeText (chartDeclarationEffects declaration)
         ]
 
-encodeServiceActivationDeclaration :: (Text, Text, [Text]) -> Builder.Builder
+encodeServiceActivationDeclaration :: (ActivationFrame, ServiceRole, [Text]) -> Builder.Builder
 encodeServiceActivationDeclaration (activationFrame, serviceRole, effects) =
     taggedRecord
         "service-activation"
-        [ taggedText "activation-frame" activationFrame
-        , taggedText "service-role" serviceRole
+        [ taggedText "activation-frame" (activationFrameText activationFrame)
+        , taggedText "service-role" (serviceRoleText serviceRole)
         , taggedList "effects" encodeText effects
         ]
 

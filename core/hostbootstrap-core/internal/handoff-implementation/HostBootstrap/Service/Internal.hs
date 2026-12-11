@@ -17,6 +17,7 @@ module HostBootstrap.Service.Internal (
     ServiceId (..),
     ProgramServiceHandler,
     ServiceResourceBackend (..),
+    ServiceBackendBuilder,
     ServiceAction (..),
     FinalizedServiceDefinition (..),
     FinalizedServiceRegistry (..),
@@ -73,11 +74,27 @@ data ServiceResourceBackend = ServiceResourceBackend
     , serviceReleaseResource :: RoleResourceRequest -> IO RoleReleaseOutcome
     }
 
+{- | A backend builder, run once per decoded role.
+
+It receives the decoded 'RoleParams' and returns the lifecycle backend and the
+effect backend from one 'IO' action, so state the builder allocates (a socket
+the acquire step binds, for example) is shared by both closures.  The static
+form of a definition is the builder that ignores its argument.
+-}
+type ServiceBackendBuilder payload fields =
+    forall specDigest configId secretDigest service.
+    RoleParams specDigest configId secretDigest fields service ->
+    IO (ServiceResourceBackend, ServiceBackend payload)
+
+{- | The declared 'RolePlanDraft' is the one the signed activation measures, so it
+is available without running the builder; the builder's own backend must carry
+a draft with the same digest or the role is refused when it is built.
+-}
 data ServiceAction fields effects
     = forall payload.
         ProgramServiceAction
-        ServiceResourceBackend
-        (ServiceBackend payload)
+        RolePlanDraft
+        (ServiceBackendBuilder payload fields)
         (ProgramServiceHandler payload effects fields)
 
 {- | One finalized service's identity, scope-specialized projection, declared

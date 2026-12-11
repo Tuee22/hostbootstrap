@@ -71,6 +71,7 @@ module HostBootstrap.Substrate.Provider.Ownership (
     deleteOwnedInstance,
     deleteRetainedOwnedInstance,
     deleteRecoveredOwnedInstance,
+    stopRecoveredOwnedInstance,
     attachOwnedShare,
     execInOwnedInstance,
 
@@ -828,24 +829,51 @@ deleteRetainedOwnedInstance cfg session key owned = do
                         identity
                         (removeInstance cfg session key owned identity)
 
--- | Recovery names the origin claim of one exact abandoned generation. Read
--- it under the entry that will hold the conditional stop and removal.
+{- | Recovery names the origin claim of one exact abandoned generation. Read
+it under the entry that will hold the conditional stop and removal.
+-}
 deleteRecoveredOwnedInstance ::
     HostConfig ->
     ProtectedSession session ->
     RecordKey ->
     OwnedProviderInstance ->
     IO (Either ProviderOwnershipFault ProviderDeleteOutcome)
-deleteRecoveredOwnedInstance cfg session key owned = do
+deleteRecoveredOwnedInstance cfg session key owned =
+    withRecoveredClaim session key owned (deleteRetainedOwnedInstance cfg session key owned)
+
+{- | Stop the exact retained generation. The claim the caller names is compared
+with the stored origin claim under the entry that holds the stop, so a foreign
+generation refuses before any provider command runs.
+-}
+stopRecoveredOwnedInstance ::
+    HostConfig ->
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedProviderInstance ->
+    IO (Either ProviderOwnershipFault ProviderStopOutcome)
+stopRecoveredOwnedInstance cfg session key owned =
+    withRecoveredClaim session key owned (stopOwnedInstance cfg session key owned)
+
+-- | Continue only when the stored origin claim is the claim the caller names, or no record exists.
+withRecoveredClaim ::
+    ProtectedSession session ->
+    RecordKey ->
+    OwnedProviderInstance ->
+    IO (Either ProviderOwnershipFault result) ->
+    IO (Either ProviderOwnershipFault result)
+withRecoveredClaim session key owned continue = do
     stored <- readRecordUnder (providerTape session) key
     case stored of
         Left fault -> pure (Left fault)
-        Right Nothing -> deleteRetainedOwnedInstance cfg session key owned
+        Right Nothing -> continue
         Right (Just record) -> case originRecordKind record of
             ReportedObject claim
-                | claim == ownedInstanceClaim owned -> deleteRetainedOwnedInstance cfg session key owned
-                | otherwise -> pure $ Left $ ProviderOwnershipStanding $
-                    InstanceUnderAnotherClaim (ownerClaimText (ownedInstanceClaim owned)) (ownerClaimText claim)
+                | claim == ownedInstanceClaim owned -> continue
+                | otherwise ->
+                    pure $
+                        Left $
+                            ProviderOwnershipStanding $
+                                InstanceUnderAnotherClaim (ownerClaimText (ownedInstanceClaim owned)) (ownerClaimText claim)
             _ -> pure (Left (ProviderOwnershipClause (OwnershipMalformed "the recovered provider record describes a kernel object")))
 
 -- | Bind the interrupted launch before the retained release stops and removes it.

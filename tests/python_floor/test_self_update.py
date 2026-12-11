@@ -6,7 +6,6 @@ import json
 from collections.abc import Sequence
 
 import pytest
-
 from hostbootstrap import process, self_update
 
 

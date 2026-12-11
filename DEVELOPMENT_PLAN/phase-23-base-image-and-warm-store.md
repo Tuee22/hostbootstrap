@@ -32,7 +32,7 @@ The warm Cabal store inside the image is a cache and nothing more. A miss resolv
 
 **Status**: Done
 **Implementation**: `docker/basecontainer.Dockerfile`, `hostbootstrap/base_image.py`,
-`hostbootstrap/docker_ops.py`, `hostbootstrap/cli.py`, `.dockerignore`, `tests/test_cli.py`,
+`hostbootstrap/docker_ops.py`, `hostbootstrap/cli.py`, `.dockerignore`, `tests/python_floor/test_cli.py`,
 `tests/test_base_image.py`, `tests/test_docker_ops.py`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/base_image.md`, `documents/engineering/build_release.md`
@@ -67,7 +67,7 @@ evidence: a published rolling tag pulled and smoked against the real consumer on
 The sprint closes when these cases exist and pass under `poetry run python -m hostbootstrap.check_code` and
 `poetry run python -m hostbootstrap.test_all` (coverage at 100%):
 
-- `tests/test_cli.py::test_native_architecture_requires_request_host_and_engine_match` also asserts that
+- `tests/python_floor/test_cli.py::test_native_architecture_requires_request_host_and_engine_match` also asserts that
   requested = host = `Arch.AMD64` with the engine stubbed to `Arch.ARM64` raises `click.ClickException`
   matching `must be native`.
 - A `tests/test_base_image.py` case gives one architecture several candidates — an older tag listed first,
@@ -99,7 +99,7 @@ None.
 
 **Status**: Done
 **Implementation**: `hostbootstrap/base_image.py`, `hostbootstrap/cli.py`, `hostbootstrap/docker_ops.py`, `docker/`,
-`tests/test_base_image.py`, `tests/test_cli.py`, `tests/test_docker_ops.py`
+`tests/test_base_image.py`, `tests/python_floor/test_cli.py`, `tests/test_docker_ops.py`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/base_image.md`
 
@@ -273,10 +273,10 @@ Fourmolu 0.19.0.1 and HLint 3.10.
 
 None.
 
-### Sprint 23.6: The publisher checks the core Haskell sources [Active]
+### Sprint 23.6: The publisher checks the core Haskell sources [Done]
 
-**Status**: Active
-**Implementation**: `hostbootstrap/cli.py`, `tests/test_cli.py`, `tests/test_base_image.py`
+**Status**: Done
+**Implementation**: `hostbootstrap/cli.py`, `tests/python_floor/test_cli.py`, `tests/test_base_image.py`
 **Substrates**: none
 **Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/build_release.md`
 
@@ -294,7 +294,7 @@ Apply the committed Haskell style contract to the core inputs of the base publis
 
 #### Validation
 
-`tests/test_cli.py` checks core root coverage, named CPP exclusions, and ordering before Cabal.
+`tests/python_floor/test_cli.py` checks core root coverage, named CPP exclusions, and ordering before Cabal.
 Exercise both a fixture with only core Haskell inputs and one with an unrelated consumer containing
 a formatter error. The publisher schedules the same core checks in both runs, and a core
 formatting failure still stops the workflow. Run the Python checks and full Python suite.
@@ -304,16 +304,31 @@ also found source differences. HLint 3.10 reported findings in the core Registry
 Lifecycle Mode, and Lifecycle Recovery modules. These findings identify source-owner work under § R.
 The check reported differences without editing the source.
 
+`_FORMATTER_ROOTS` and `_LINTER_ROOTS` in `hostbootstrap/cli.py` name core roots only, and the path guard
+`test_python_owns_no_demo_path` in `tests/test_base_image.py` has no allow-list: no module under
+`hostbootstrap/` names a `demo` path segment. On 2026-12-07 these cases passed under
+`poetry run python -m hostbootstrap.test_all`:
+
+- `test_style_gates_enumerate_sources_and_skip_the_modules_fourmolu_cannot_read` in
+  `tests/python_floor/test_cli.py` writes a core tree and an unrelated consumer containing a source error and
+  asserts the core formatter and linter gates, the named CPP exclusions, and that no gate names the consumer.
+- `test_style_gates_run_before_the_cabal_legs` asserts both style gates precede `core Haskell build`.
+- `test_the_publication_preflight_is_independent_of_an_unrelated_consumer` schedules the gates with and
+  without a failing consumer and requires the same commands; a core formatter failure raises before any
+  Docker build.
+- `test_formatter_roots_cover_every_cabal_source_directory` in `tests/test_haskell_source_guards.py` derives
+  formatter coverage from the core Cabal `hs-source-dirs`.
+- `test_demo_path_check_refuses_a_segment_spelling` in `tests/test_base_image.py` holds the guard.
+
 #### Remaining Work
 
-- Remove the demo style roots from the publisher and the corresponding path exception from its
-  Python source guard. Validate the core-only style selection and failure cases above.
+None.
 
-### Sprint 23.7: The publication preflight runs with its own inputs [Active]
+### Sprint 23.7: The publication preflight runs with its own inputs [Done]
 
-**Status**: Active
-**Implementation**: `hostbootstrap/cli.py`, `tests/test_cli.py`, `tests/test_base_image.py`,
-`tests/test_packaging.py`
+**Status**: Done
+**Implementation**: `hostbootstrap/cli.py`, `tests/python_floor/test_cli.py`, `tests/test_base_image.py`,
+`tests/test_haskell_source_guards.py`
 **Substrates**: none
 **Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/build_release.md`
 
@@ -333,16 +348,32 @@ the publisher's own fixtures.
 
 #### Validation
 
-`tests/test_cli.py` exercises the real gate enumeration and prerequisite failure handling in a
+`tests/python_floor/test_cli.py` exercises the real gate enumeration and prerequisite failure handling in a
 checkout fixture without a demo. Add a second fixture with a failing later consumer and assert
 the same commands and results. Run the supported Python and core commands with no demo tree in
 the fixture, including the core governance tests on the corresponding plan state. A failing core
 check must still stop both build and publication before any Docker build.
 
+`_quality_gates` schedules the Python code check, the Python tests, the core style checks, and the core Cabal
+build and tests, and no demo leg. On 2026-12-07 `poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` passed (387 tests, 100% coverage) in the full checkout and in a
+copy of the checkout with `demo/` removed. These cases hold the boundary:
+
+- `test_quality_gates_run_the_python_and_core_commands` in `tests/python_floor/test_cli.py` asserts the exact
+  gate list and that every gate runs before Docker.
+- `test_the_publication_preflight_is_independent_of_an_unrelated_consumer` (above) holds the failing-consumer
+  fixture.
+- `test_one_ghc_version_governs_host_and_image` in `tests/test_base_image.py` checks the bootstrapper pin, the
+  core Cabal pin, and the image build argument; the guest-toolchain pin is the consumer's own assertion in
+  `demo/test/CommandsSpec.hs`, case "the guest-bootstrap toolchain pin is the core compiler pin".
+- `tests/test_haskell_source_guards.py` reads only `core/hostbootstrap-core`, and `tests/test_warm_store.py`
+  reads only the base Dockerfile and the core warm-store project. The consumer's Cabal project and Dockerfile
+  assertions live in `demo/test/CommandsSpec.hs`, case "the consumer uses one host-compatible Cabal project
+  and allows online cache misses".
+
 #### Remaining Work
 
-- Remove the publisher's demo Cabal legs and the demo reads and assertions in the Python preflight
-  tests. Keep compiler-pin and provider assertions over the inputs this preflight owns.
+None.
 - Run both input-boundary fixtures and the preflight's declared checks.
 
 ### Sprint 23.8: The compatibility smoke asks a consumer's question [Done]
@@ -420,15 +451,15 @@ suppression, and no second `docker run` vocabulary whose mount rendering mixes h
   or `ClassicBuilder`, the only builder that honours them and the only place a cap can be written.
 - The package carries no type suppression.
 - `hostbootstrap/docker_ops.py` holds only the vocabulary the publication pipeline calls. RunSpec,
-  `run_command`, `tag_command`, `image_exists_command`, `image_exists`, `image_entrypoint_command`,
-  `image_entrypoint` and `parse_image_entrypoint` have no production caller and are deleted with their tests;
+  run_command, tag_command, image_exists_command, image_exists, image_entrypoint_command,
+  image_entrypoint and parse_image_entrypoint have no production caller and are deleted with their tests;
   `_NO_ENV` goes with RunSpec, its only user.
 
 #### Validation
 
 The host static gate, with coverage at 100%.
 
-`substrate_to_flavor` is absent and has no test; `BuildSpec` carries a `Builder` and `_has_resource_caps` is
+substrate_to_flavor is absent and has no test; `BuildSpec` carries a `Builder` and `_has_resource_caps` is
 absent; `hostbootstrap/` carries no `type: ignore`. Coverage is 100% with no omissions.
 
 The sprint closes when `grep -rnw` over `hostbootstrap/` and `tests/` finds none of the eight deleted names,
@@ -436,8 +467,8 @@ The sprint closes when `grep -rnw` over `hostbootstrap/` and `tests/` finds none
 with coverage at 100%.
 
 Closing evidence, 2026-11-09, native Windows 11 Pro 10.0.26300 (Python 3.14.3, Poetry 2.4.1):
-RunSpec, `run_command`, `tag_command`, `image_exists_command`, `image_exists`, `image_entrypoint_command`,
-`image_entrypoint`, `parse_image_entrypoint`, and `_NO_ENV` are deleted from `hostbootstrap/docker_ops.py` with
+RunSpec, run_command, tag_command, image_exists_command, image_exists, image_entrypoint_command,
+image_entrypoint, parse_image_entrypoint, and `_NO_ENV` are deleted from `hostbootstrap/docker_ops.py` with
 their tests; `grep -rnw` over `hostbootstrap/` and `tests/` finds none of the names;
 `poetry run python -m hostbootstrap.check_code` passes; and `poetry run python -m hostbootstrap.test_all` passes
 (372 tests) and reports coverage 100% on the 12 package modules. The separate
@@ -610,9 +641,9 @@ preflight before the Docker build and push.
 
 ## Remaining Work
 
-- Sprint 23.6 scopes the publisher style checks to core Haskell.
-- Sprint 23.7 closes the Python and core publication preflight over its declared inputs.
-- Sprint 23.12 runs the native publication gate and records current pulled evidence.
+- Sprint 23.12 republishes `basecontainer-cpu-arm64` on a native Apple Silicon host and records the pulled
+  digest. The 2026-12-07 working tree changes no input of the amd64 publication (`docker/basecontainer.Dockerfile` and
+  `core/warm-deps` are unchanged), so no amd64 tag is owed.
 
 ## Documentation Requirements
 

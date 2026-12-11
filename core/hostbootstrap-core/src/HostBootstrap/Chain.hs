@@ -47,6 +47,7 @@ import HostBootstrap.Lifecycle.Execution (
     stepExecutionProjectedOperations,
  )
 import HostBootstrap.Lifecycle.Execution.Internal (
+    CarriedFrame (..),
     ResourceCarrier,
     carriedResourceKey,
     carriedResourceSettlement,
@@ -81,7 +82,7 @@ import HostBootstrap.Lifecycle.Prepared.Internal (
 import HostBootstrap.Lifecycle.ResourceRecord (
     resourceRecordKeyKernel,
     verifyRecordedResourcePhaseSuccessorKernel,
-    verifyReleasedResourceSuccessorKernel,
+    verifyReacquiredResourceSuccessorKernel,
  )
 import HostBootstrap.Lifecycle.Session (
     FenceEpoch,
@@ -196,7 +197,7 @@ identical at this boundary: none has yet been admitted for unwind settlement.
 -}
 runChainFromFrameWithDescentFailure ::
     forall scope specDigest planId configId cfg frame brokerGeneration.
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     HostConfig ->
     SelfRef ->
     ProtectedStore ->
@@ -226,7 +227,7 @@ runChainFromFrameWithDescentFailure cfg _self store plan authority cursor runDes
 
 runChainFromFrameWithDescentObserved ::
     forall scope specDigest planId configId cfg frame brokerGeneration.
-    ProjectCfg cfg =>
+    (ProjectCfg cfg) =>
     HostConfig ->
     ProtectedStore ->
     ProjectPlan scope specDigest planId configId cfg ->
@@ -557,7 +558,7 @@ runChainFromFrameWithDescentObserved cfg store plan authority cursor runDescent 
             [] -> pure (Right ())
             [resource] -> case carriedResourceSettlement resource of
                 Nothing -> pure (Left (SessionPreparedGateMismatch "managed resource has no durable settlement"))
-                Just (frame, expected, bytes) -> writeStableMember protected frame operation expected bytes retainedPhases
+                Just (CarriedFrame frame, expected, bytes) -> writeStableMember protected frame operation expected bytes retainedPhases
             _ -> pure (Left (SessionPreparedGateMismatch "duplicate carried resource settlement"))
 
     writeStableMember protected frame resource expected bytes retainedPhases =
@@ -587,7 +588,7 @@ runChainFromFrameWithDescentObserved cfg store plan authority cursor runDescent 
                                     bytes
                             pure (either (Left . SessionStoreFailure) (const (Right ())) written)
                         | Nothing <- expected
-                        , Right () <- verifyReleasedResourceSuccessorKernel (protectedRecordBytes record) bytes -> do
+                        , Right () <- verifyReacquiredResourceSuccessorKernel (protectedRecordBytes record) bytes -> do
                             written <-
                                 compareAndSwapProtectedRecord
                                     protected

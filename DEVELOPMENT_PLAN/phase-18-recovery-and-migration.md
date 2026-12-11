@@ -1,11 +1,12 @@
 # Phase 18 — Recovery and migration
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 17 (the recursive lifecycle command)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
 **Gate kind**: self-verifying
 **Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
 
 > **Purpose**: Let the next invocation resolve whatever a killed predecessor left, without ever adopting state
 > it cannot attribute.
@@ -454,8 +455,8 @@ Derive recovered release from the exact rehydrated handle and receipt.
 
 - Each rehydrated handle retains the set's plan digest. The release transition derives its key
   and bytes from that digest.
-- Remove the unused `withVerifiedResourceRecordSetKernel`, `rehydratedHandleResourceKernel`,
-  and `rehydratedTombstoneResourceKernel` exports. Document the rehydrated receipt minting path.
+- Remove the unused withVerifiedResourceRecordSetKernel, rehydratedHandleResourceKernel,
+  and rehydratedTombstoneResourceKernel exports. Document the rehydrated receipt minting path.
 
 #### Validation
 
@@ -2786,10 +2787,11 @@ The complete workspace results are recorded in this phase's gate evidence and Sp
 
 None.
 
-### Sprint 18.21bc: Interpret provider recovery at the lifecycle boundary [Active]
+### Sprint 18.21bc: Interpret provider recovery at the lifecycle boundary [Done]
 
-**Status**: Active
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Recovery/Provider.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: none
@@ -2814,15 +2816,26 @@ the dependency direction. Check the recovery declarations with the committed sty
 declared core suite. On 2026-12-06 Fourmolu 0.19.0.1 reported differences in the existing recovered
 provider declarations.
 
+On 2026-12-07 `HostBootstrap.Recovery.Provider` owns `runRecoveredProviderDelete` and
+`runRecoveredProviderStop`: each verifies the protected gate (plan, `core:deploy-vm` operation, fence, supersession
+generation, session), the exact owned predecessor bundle through `verifyExactResourceRecordBundleKernel`, and the
+retained plan's provider description, then asks the provider backend for the exact retained generation. The provider
+backend exports only `RetainedProviderGeneration`, the two retained-generation operations and `rootedProviderBackendSpec`;
+it no longer imports the gate, snapshot, or predecessor modules. The native stop now takes the origin claim through
+`stopRecoveredOwnedInstance`, as the release does through `deleteRecoveredOwnedInstance`, so a foreign generation or plan is
+refused by both operations before any provider command (the foreign-generation case in `ProviderBackendSpec` caught the
+stop path accepting one). `Command.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command/Child/Reverse.hs`, and `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs` import the recovery
+module, `ProjectPlanSpec` adds it to the audited plan-kernel importers, and `SealedExportInventory` pins the new
+export list. The foreign-predecessor case in `ProjectPlanSpec` still refuses a foreign generation without a native
+mutation. Fourmolu and HLint are clean over the changed declarations, and `cabal test all` from `core/` passed.
+
 #### Remaining Work
 
-- Extract the recovery interpretation and delete the recovery wire exports from the provider backend.
-  Update the recovery callers and preserve exact native claim validation. Split call-site adoptions
-  by owning surface if they exceed the sprint budget.
+None.
 
-### Sprint 18.21c: Run configless Production root teardown from the operator entry [Active]
+### Sprint 18.21c: Run configless Production root teardown from the operator entry [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
@@ -2861,9 +2874,15 @@ core and demo files matched the provider validation tree. The 18 covered files m
 
 The complete workspace results are recorded in this phase's gate evidence and Sprint 18.19.
 
+On 2026-12-07 the operator entry (`Command.hs`) and the harness recovery executor (`core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`) select
+the provider release and stop through `HostBootstrap.Recovery.Provider`, and `core/hostbootstrap-core/src/HostBootstrap/Command/Child/Reverse.hs` does the same for
+a recovered child frame. The public Down and Destroy cases in `CLISpec`, `LifecycleSpec`, `RecursiveLifecycleSpec` and
+the `recovery-interruption` group ran in the complete `cabal test all` from `core/` and, for the CLI and the interruption
+group, again in the realized CPU guest (144 and 21 cases).
+
 #### Remaining Work
 
-- Use the recovery-owned checked adapter at the root entry and run the public Down and Destroy cases.
+None.
 
 ### Sprint 18.21d: Bind migration reverse signing to the pending intent [Done]
 
@@ -3170,7 +3189,7 @@ observation for a harness run.
 - `resolveBoundRun` refuses a harness run whose recorded revision kind is `IncompleteMigration` or
   `CompletedMigration` with `ModeWrongRecoveryScope`, retaining the lease, mode, snapshot, and records;
   Production migration recovery is Sprint 18.21's.
-- `HostBootstrap.Lifecycle.Mode` exports neither `recordOpenRevisionMigration` nor `classifyAbandonedBoundRun`,
+- `HostBootstrap.Lifecycle.Mode` exports neither recordOpenRevisionMigration nor classifyAbandonedBoundRun,
   and `retainBoundLeaseGeneration` carries one Haddock that matches its comparison.
 
 #### Validation
@@ -3188,7 +3207,7 @@ On 2026-11-26, the harness sweep began refusing a harness lease holding `LeaseFr
 `ModeMalformedRecord` naming the key; `withAbandonedHarnessRun` no longer exempts a crossed activation barrier
 from the snapshot-digest comparison; and `resolveBoundRun` refuses a harness run whose recorded revision kind is
 `IncompleteMigration` or `CompletedMigration` with `ModeWrongRecoveryScope`, retaining the lease, mode, and
-snapshot. `resumeCompletedMigration` is deleted. `HarnessSpec` replaces the three migration cases with one group
+snapshot. resumeCompletedMigration is deleted. `HarnessSpec` replaces the three migration cases with one group
 asserting that refusal for an incomplete migration, an incomplete migration with a recorded effect, and a
 completed migration (54 of 54). The `migration-frozen` and `migration-committed`
 interruption successors in `HarnessSpec` now assert the same wrong-scope refusal after a real process death, until
@@ -3197,7 +3216,7 @@ passed 5,699 of 5,700 on linux-cpu (1,876 s); the one failure was the governed-d
 sprint number in a new `HarnessSpec` comment, which was reworded and then passed with `HarnessSpec` (76 of 76). The
 whole gate was not re-run after that comment edit.
 
-The unused `classifyAbandonedBoundRun` (which skipped the `leaseStillBoundTo` recheck) is deleted with its export and
+The unused classifyAbandonedBoundRun (which skipped the `leaseStillBoundTo` recheck) is deleted with its export and
 pin, and `retainBoundLeaseGeneration` carries one Haddock stating that it compares against the digests the sweep
 classified from the lease record; the completed-migration rationale is gone. The focused `AuthoritySpec`,
 `HarnessSpec`, `ProjectPlanSpec`, and `DocValidatorSpec` selection passed 467 of 467. The full `cabal test all` suite from
@@ -3210,7 +3229,7 @@ bound harness run whose lease plan digest is rewritten while its revision record
 refused with `ModeSnapshotMismatch` by `withAbandonedHarnessRun`.
 The full `cabal test all` suite from `core/` passed all 5,731 tests on linux-cpu (1,832 s).
 
-On 2026-12-01, `HostBootstrap.Lifecycle.Mode` stopped exporting `recordOpenRevisionMigration`; the internal keyed
+On 2026-12-01, `HostBootstrap.Lifecycle.Mode` stopped exporting recordOpenRevisionMigration; the internal keyed
 recorder the Mode brackets use stays private. `HarnessSpec` and the completed-migration `AuthoritySpec` case now
 write the run's revision record through one raw protected-write helper in `ResourceRecordSpec`
 (`writeRawOpenRevision`), and the sealed-export inventory no longer lists the removed name. The full
@@ -3282,7 +3301,7 @@ names.
   of being overwritten.
 - A harness Closing epoch is the epoch the project journal moved to through `Session.beginClosingProject`, carried
   as typed evidence into `authorizeHarnessClose`; no caller passes a raw `Word64`.
-- `authorizeHarnessClose` is the sole producer of a persisted Closing disposition: `recordHarnessClosingEpoch` is
+- `authorizeHarnessClose` is the sole producer of a persisted Closing disposition: recordHarnessClosingEpoch is
   not exported.
 
 #### Validation
@@ -3417,7 +3436,7 @@ suite from `core/` passed all 5,702 tests on linux-cpu (1,846 s).
 Also on 2026-11-26, `VerifiedSessionManifest` and `InterpretedRecovery` gained nominal scope and plan roles and
 `CurrentBrokerSessionAdmission` gained nominal scope, plan, and broker-generation roles. `CompileFailSpec`
 registers one newtype-alias `coerce` probe per axis for the admission and one plan probe each for the manifest
-and the interpretation; the 174 `Coerce` cases pass. The full `cabal test all` suite from `core/` passed all
+and the interpretation; the 174 "Coerce" cases pass. The full `cabal test all` suite from `core/` passed all
 5,707 tests on linux-cpu (1,843 s).
 
 A fence rotation now records the Observed epoch it supersedes in its `FenceIntentRecorded` and `FenceOutcomeUnknown`
@@ -3486,7 +3505,7 @@ On 2026-11-26, the ten forge fixtures (`ForgeCurrentBrokerSessionAdmission`, `Fo
 `ForgeInvocationCloseKey`, `ForgeRecoveredForestSettled`) were added and registered in `CompileFailSpec` with the
 "Illegal term-level use of the type constructor" phrase; each imports its type with `(..)` so an export edit changes
 its diagnostic. As the by-hand check, exporting `InvocationCloseKey (..)` from `Lifecycle.Mode` turned exactly
-`ForgeInvocationCloseKey` red (the other nine stayed green); the export was then reverted and all 153 `Forge`
+`ForgeInvocationCloseKey` red (the other nine stayed green); the export was then reverted and all 153 Forge
 cases passed. The full `cabal test all` suite from `core/` passed all 5,719 tests on linux-cpu (1,775 s), including
 governed documentation validation of the Phase 18 row counts.
 
@@ -3692,8 +3711,7 @@ None.
 
 ## Remaining Work
 
-- Sprint 18.21bc gives recovery wire interpretation its own module and proves the boundary.
-- Sprint 18.21c verifies the recovered root entry through its checked adapter.
+None.
 
 ## Documentation Requirements
 

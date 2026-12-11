@@ -201,12 +201,30 @@ recovers only from the exact object-store identity. The registry node declares i
 chart node declares one workload its admitted chart lists among its effects, in the chart's namespace. Before every child grant
 the root observes each cluster, object store, registry and chart workload the granted node depends on, through the route its own plan's share provider fixes: shipped to that provider's
 guest, or read in the root's own frame. The record must be current and unreleased on both sides of the query, and
-a recheck refuses a changed UID or resource version. An undeclared store behind a guest frame is refused; the
-Direct chain's store lies in the root's own frame, declares no object and is left to its node's readiness probe.
+a recheck refuses a changed UID or resource version. An undeclared store behind a guest frame is refused.
+A Direct host descends only into a container, whose paths the root cannot name, so on a plan with an admitted Direct
+provider the root reads objects of its own frame only. The Direct chain declares one object, its registry Deployment,
+at the cluster's state directory as its container sees it; the root does not read it, and the reverse that releases the
+registry record runs in that container. The chain's other cluster workloads declare none and are left to their nodes'
+readiness probes.
+A child reverse releases an owned registry record only after removing the Deployment that the retained plan declares
+for `project:deploy-registry`, holding the hosting cluster's lock: the delete succeeds, or the cluster has no node left.
+A VM chain's declaration names the state directory as the provider guest sees it, and the container running the reverse
+mounts it elsewhere. Where the declared directory is absent in the executing frame, the release uses that frame's own
+state directory for the same cluster name, resolved as the cluster's release resolves it from the retained plan.
+Otherwise the record stays owned; the live reverse reports the node retained and goes on, and a recovered batch stops.
+The root, on the release of `core:deploy-kind` in a frame, also releases the owned records of the operations that retain
+a cluster object in that frame, because the cluster's deletion removed them. A recovered batch releases the cluster before
+the registry, so the registry's proof of removal holds there. A preserved step's own resource, such as the Docker daemon's,
+is no member of a recovered record set; its record is only ever succeeded by a newer start. The set's verifier passes
+over exactly that record: the `core:ensure-docker` coordinate under the daemon adapter, owned by a step the snapshot
+preserves. Every other unexpected record refuses the set.
 A declared empty terminal frame has no grant to prepare. The root proves from its own catalog that the exact
 selected frame has no node and no descent and opens it already `settled`; the frame then closes, and the forward
 report kernel accepts completion only from that root-issued stage.
-Each grant is then prepared against the node's plan-derived prerequisites, its resource dependencies and itself,
+Each grant is then prepared against the node's plan-derived prerequisites, its resource dependencies and itself.
+The node's own released record is not one of them, because that is what a destroy leaves and only a strictly newer
+generation may replace it; a released dependency still refuses. The others are
 rechecked against the root's retained or current rows in the protected entry that publishes Unknown; a root
 refusal there closes the frame's operation session and answers with the signed refusal, so failed-Up cleanup
 still opens.
@@ -350,7 +368,8 @@ stable membership that recovery needs.
 `VerifiedResourceRecordBundle` verifies one canonical member's plan, frame, resource, generation, operation,
 record version, phase, adapter revision, and disposition. Owned and released members have disjoint folds.
 `VerifiedResourceRecordSet` independently reads the protected namespace and compares complete, duplicate-free
-membership against the bound snapshot. Missing, extra, malformed, or wrongly bound members refuse the set.
+membership against the bound snapshot. Missing, extra, malformed, or wrongly bound members refuse the set, apart from
+the preserved Docker daemon's own record, which is no member.
 
 `withPlannedReboundManagedResourceEvidence` takes the rebound resource kind and identity from its
 `PlannedResource` and preserves the observed generation and observation version. Its receipt passes through
@@ -1417,6 +1436,20 @@ package and nonce-bound fresh observation request, rechecks lifetime and generat
 observation data. Consumers open the package from their own execution descriptor and retain exact dependencies
 through preparation. A cached generation number is never substituted for a fresh backend probe.
 
+A package carries the plan digest and scope commitment of the execution that minted it, and `scope` and
+`planId` are nominal on both. A `PlanBinding scope planId` holds that pair, has one producer
+(`mintPlanBinding`, applied to a `StepExecution`), and is the only argument by which the three package
+producers learn their plan and scope. A package minted for one plan therefore cannot be registered in
+another plan's `StepRuntime` (`RegisterForeignPlanPackage.hs`), and the binding's constructor is named by
+no module outside the execution kernel (`ForgePlanBinding.hs` and a source guard).
+
+A package decoded from wire bytes has no plan witness, so both decoders return a
+`CarriedRuntimeDependencyPackage` with no indices and no opener (`OpenCarriedPackage.hs`). It becomes a
+`RuntimeDependencyPackage scope planId` only through `rebindCarriedRuntimeDependencyPackage`, which takes a
+`PlanBinding` and refuses a package whose plan digest or scope commitment differs. A package carried across
+an edge names its producer's plan, not the receiver's, so the receiving frame builds its binding from the
+edge's signed lineage entry for the package's frame (`mintCarriedPlanBinding`) rather than from its own plan.
+
 Rebinding a carried managed handle preserves its old phase; its continuation cannot choose a
 Running or Provisioned index. Carried evidence hides that old phase existentially. The provider
 recovery owner projects a new phase only after the fresh package probe returns the handle's exact
@@ -1520,6 +1553,19 @@ revision. It derives the observation version from the bound gate and still reche
 ready cluster before the backend call. Callers with an independently prepared gate can derive the
 same cluster digest from the bound configuration and the chart coordinates from the admitted workload
 and canonical values.
+The prepared chart workload keeps each of those coordinates under its role type (`ChartArtifactDigest`,
+`ChartRelease`, `ChartNamespace`, `ChartValuesDigest`, `ImageIdentity`, `WorkloadKey`, `ServiceRole`), the cluster
+under `ClusterKey` and the call under `ChartCallDigest`. Its eliminator yields one `PreparedChartParts` record, and
+the runtime-dependency chart request is one `ChartRequest` record of the same types, so a release passed where a
+namespace is expected does not compile (`SwapPreparedChartRoles.hs`) instead of agreeing with its own call digest. A
+role is unwrapped only where the Helm transaction turns it into an argument.
+The execution package and the carried resource follow the same rule. The package holds its specification, plan, and
+configuration digests as `ExecutionSpecDigest`, `ExecutionPlanDigest`, and `ExecutionConfigDigest`, and its node's chart
+workload is the `ChartWorkloadDeclaration` record with its `ClusterKey`, not a tuple of texts. A carried resource holds
+its generation as `ResourceGeneration`, its observation version as `ObservationVersion`, the settlement frame as
+`CarriedFrame`, and the ownership operation as `CarriedOperation`, so an observation version passed where the generation
+is expected does not compile (`SwapCarriedGenerationVersion.hs`). A role is unwrapped only where the reconciler rebuilds
+a managed handle or the chain writes the settlement member.
 Incus, Lima and WSL2 copy-source declare their share and guest-alias effects pending. The share
 binds its provider realization and exact host and guest paths. After the share settles, the
 taken alias projection binds its own call with that settled share generation. Both adapters use

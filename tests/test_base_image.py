@@ -451,33 +451,14 @@ def test_dockerignore_excludes_build_state_at_every_depth() -> None:
     assert {entry.removeprefix("**/") for entry in anchored}.isdisjoint(entries)
 
 
-_DEMO_ALLOWED_ASSIGNMENTS = frozenset({"_FORMATTER_ROOTS", "_LINTER_ROOTS"})
-_DEMO_ALLOWED_FUNCTIONS = frozenset({"_quality_gates"})
-
-
-def _demo_path_constants(source: str, *, allow_cli: bool) -> list[str]:
-    """String constants that spell a ``demo`` path segment, outside the cli allow-list."""
+def _demo_path_constants(source: str) -> list[str]:
+    """String constants that spell a ``demo`` path segment."""
     tree = ast.parse(source)
-    allowed: set[int] = set()
-    if allow_cli:
-        for node in ast.walk(tree):
-            targets: list[ast.expr] = []
-            if isinstance(node, ast.Assign):
-                targets = list(node.targets)
-            elif isinstance(node, ast.AnnAssign):
-                targets = [node.target]
-            names = {target.id for target in targets if isinstance(target, ast.Name)}
-            owned = bool(names & _DEMO_ALLOWED_ASSIGNMENTS) or (
-                isinstance(node, ast.FunctionDef) and node.name in _DEMO_ALLOWED_FUNCTIONS
-            )
-            if owned:
-                allowed.update(id(child) for child in ast.walk(node))
     return [
         node.value
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant)
         and isinstance(node.value, str)
-        and id(node) not in allowed
         and (
             node.value == "demo"
             or node.value.startswith(("demo/", "demo\\"))
@@ -494,18 +475,14 @@ def test_python_owns_no_demo_path() -> None:
     string constant under ``hostbootstrap/`` is the shape of the defect this
     replaced: the Python side reaching for a consumer whose build it cannot
     authorize. The check parses each module, so ``Path("demo") / "docker"`` and
-    ``("demo", "docker")`` spell the segment and fail it, while the ``cli.py``
-    quality-gate roots are the one named allow-list.
+    ``("demo", "docker")`` spell the segment and fail it. No module is exempt: the
+    publisher's source gates name the core package and nothing else.
     """
     package = Path(__file__).resolve().parent.parent / "hostbootstrap"
     offenders = {
         module.name: found
         for module in sorted(package.glob("*.py"))
-        if (
-            found := _demo_path_constants(
-                module.read_text(encoding="utf-8"), allow_cli=module.name == "cli.py"
-            )
-        )
+        if (found := _demo_path_constants(module.read_text(encoding="utf-8")))
     }
     assert offenders == {}
 
@@ -517,30 +494,24 @@ def test_demo_path_check_refuses_a_segment_spelling() -> None:
         'path = "demo/docker/Dockerfile"',
         'path = "build/demo/Dockerfile"',
     ):
-        assert _demo_path_constants(source, allow_cli=False) != []
-    allowed = '_FORMATTER_ROOTS = (("demo", "src"),)'
-    assert _demo_path_constants(allowed, allow_cli=True) == []
-    assert _demo_path_constants(allowed, allow_cli=False) == ["demo"]
+        assert _demo_path_constants(source) != []
+    roots = '_FORMATTER_ROOTS = (("demo", "src"),)'
+    assert _demo_path_constants(roots) == ["demo"]
 
 
-def test_one_ghc_version_governs_host_image_and_guest() -> None:
-    """The family pin has three spellings; two of them cannot import the first.
+def test_one_ghc_version_governs_host_and_image() -> None:
+    """The core family pin has two spellings that cannot import the bootstrapper constant.
 
     ``hostbootstrap.bootstrap.GHC_VERSION`` is the source: the host bootstrapper
     installs it, ``base_image`` passes it to the image build, and both are
-    Python. The core workspace names it in Cabal syntax and the VM guest
-    bootstrap names it in a Haskell literal, so neither can read the constant.
-    A silent disagreement between them is exactly what left the published base
-    on a compiler ``core/cabal.project`` could not select, so the agreement is
-    asserted rather than assumed.
+    Python. The core workspace names it in Cabal syntax, so it cannot read the
+    constant. A silent disagreement between them is exactly what left the
+    published base on a compiler ``core/cabal.project`` could not select, so the
+    agreement is asserted rather than assumed. A consumer asserts its own copy of
+    the pin in its own gate.
     """
     repo_root = Path(__file__).resolve().parent.parent
     version = bootstrap.GHC_VERSION
 
     core_project = (repo_root / "core" / "cabal.project").read_text(encoding="utf-8")
     assert f"with-compiler: ghc-{version}" in core_project
-
-    guest_pin = (repo_root / "demo" / "src" / "HostBootstrapDemo" / "Commands.hs").read_text(
-        encoding="utf-8"
-    )
-    assert f'PinnedToolchain "{version}"' in guest_pin

@@ -442,26 +442,22 @@ class _QualityGate:
     cwd: Path
 
 
-#: Haskell source roots the committed style contract covers, per Cabal project.
-#: The formatter reads every root; the linter reads the library and consumer
+#: Haskell source roots of the core Cabal project that the committed style contract covers.
+#: The formatter reads every root; the linter reads the library and application
 #: sources but not their suites, which is the split the style contract declares.
+#: The publisher checks its own inputs; a consumer checks its own sources in its own gate.
 _FORMATTER_ROOTS: Final[tuple[tuple[str, ...], ...]] = (
     ("core", "hostbootstrap-core", "src"),
     ("core", "hostbootstrap-core", "internal"),
     ("core", "hostbootstrap-core", "app"),
     ("core", "hostbootstrap-core", "test"),
     ("core", "hostbootstrap-core", "provider-live"),
-    ("demo", "src"),
-    ("demo", "app"),
-    ("demo", "test"),
 )
 
 _LINTER_ROOTS: Final[tuple[tuple[str, ...], ...]] = (
     ("core", "hostbootstrap-core", "src"),
     ("core", "hostbootstrap-core", "internal"),
     ("core", "hostbootstrap-core", "app"),
-    ("demo", "src"),
-    ("demo", "app"),
 )
 
 #: Modules the formatter cannot read at all. fourmolu parses Haskell, not CPP,
@@ -564,16 +560,6 @@ def _quality_gates(context: Path) -> tuple[_QualityGate, ...]:
             "core Haskell tests",
             ("cabal", "test", "all", "--ghc-options=-Werror"),
             context / "core",
-        ),
-        _QualityGate(
-            "demo Haskell build",
-            ("cabal", "build", "all", "--ghc-options=-Werror"),
-            context / "demo",
-        ),
-        _QualityGate(
-            "demo Haskell tests",
-            ("cabal", "test", "all", "--ghc-options=-Werror"),
-            context / "demo",
         ),
     )
 

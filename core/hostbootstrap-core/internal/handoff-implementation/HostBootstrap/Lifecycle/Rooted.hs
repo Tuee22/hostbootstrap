@@ -49,6 +49,7 @@ module HostBootstrap.Lifecycle.Rooted (
     settleRootedOperationJournalRetainingKernel,
     settleRootedReverseOperationJournalKernel,
     settleRootedReverseResourceJournalKernel,
+    releaseHostedResourceRecordsKernel,
     readRootedResourcePredecessorInEntryKernel,
     RootedResourceObservation,
     retainRootedResourceObservationsKernel,
@@ -60,6 +61,7 @@ module HostBootstrap.Lifecycle.Rooted (
     observeRootedShareGenerationInEntryKernel,
     validateRootedResourceObservationInEntryKernel,
     validateRootedProbePrerequisiteInEntryKernel,
+    rootedProbeRecordReleasedKernel,
     rootedEmptyFrameProofKernel,
     RootedClusterObjectObservation,
     rootedClusterObjectNativeKernel,
@@ -192,7 +194,7 @@ import HostBootstrap.Lifecycle.Recovery (
     verifyRecoveredForestReleaseKernel,
     withRecoveredFrameTarget,
  )
-import HostBootstrap.Lifecycle.ResourceRecord (AbandonedRootedRelease (..), checkResourceSettlementKernel, recoveredOwnedReleaseTransitionKernel, persistResourcePhasePredecessorKernel, persistResourceSettlementKernel, resourceRecordKeyKernel, verifyExactResourceRecordBundleKernel, verifyRecoveredResourceReleaseKernel, withVerifiedResourceRecordBundleKernel)
+import HostBootstrap.Lifecycle.ResourceRecord (AbandonedRootedRelease (..), checkResourceSettlementKernel, persistResourcePhasePredecessorKernel, persistResourceSettlementKernel, recoveredOwnedReleaseTransitionKernel, renderRecoveredResourceReleaseKernel, resourceRecordKeyKernel, verifyExactResourceRecordBundleKernel, verifyRecoveredResourceReleaseKernel, withVerifiedResourceRecordBundleKernel)
 import HostBootstrap.Lifecycle.RootedPlan (
     ChildFrameId (ChildFrameId),
     ParentFrameId (ParentFrameId),
@@ -211,6 +213,7 @@ import HostBootstrap.Lifecycle.Session (
     SessionError (SessionRecordCorrupt, SessionStoreFailure),
     SessionId,
     acknowledgeOutcome,
+    advanceMigrationFrameAttemptKernel,
     attachRootedFrameSessionRecordKernel,
     cancelOpenedRootedFrameSessionRecordKernel,
     closeOperationSession,
@@ -218,20 +221,19 @@ import HostBootstrap.Lifecycle.Session (
     fenceEpochWord,
     isOutcomeUnknownPhase,
     lifecycleCursorFrame,
-    openProjectJournal,
-    advanceMigrationFrameAttemptKernel,
     migrationFrameAttemptNumber,
-    readMigrationFrameAttemptKernel,
+    openProjectJournal,
     openRootedFrameSessionRecordKernel,
     operationSessionId,
     operationSessionMatchesPlan,
     projectPermitVersion,
     publishRootedSettlementRowKernel,
+    readLegacyRootedTerminalAttemptKernel,
+    readMigrationFrameAttemptKernel,
     registerOperationIntent,
     rootedDirectFrameSessionKeyKernel,
     rootedFrameSessionKeyKernel,
     rootedSettlementKeyKernel,
-    readLegacyRootedTerminalAttemptKernel,
     rootedSettlementKeysKernel,
     sessionErrorMessage,
     sessionIdText,
@@ -791,6 +793,61 @@ settleRootedReverseOperationJournalKernel journal operation outcome =
     phase (TeardownRefused _) = "StepObservedTerminal"
     phase (TeardownFailed _) = "StepObservedTerminal"
 
+{- | Release the owned records of objects hosted in a cluster, as part of the
+release of that cluster. The caller names the hosted operations from the retained
+plan and calls this only with the authenticated release of the cluster operation:
+deleting the cluster removed every object in it. A hosted operation with no
+record, or with a record already released, is left as it is.
+-}
+releaseHostedResourceRecordsKernel ::
+    RootedOperationJournal scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
+    RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
+    Text ->
+    [Text] ->
+    IO (Either Text ())
+releaseHostedResourceRecordsKernel _ _ _ [] = pure (Right ())
+releaseHostedResourceRecordsKernel journal frameSession cluster hosted =
+    withRootedFrameSessionKernel frameSession $ \attached _ _ _ frame _ _ _ _ _ ->
+        if not attached
+            then pure (Left "rooted operation journal: a hosted release requires an attached frame")
+            else withRootedOperationJournalKernel journal $ \store epoch session _fence permit pending ->
+                case lookup cluster pending of
+                    Nothing -> pure (Left "rooted operation journal: the cluster release has no prepared gate")
+                    Just gate -> do
+                        entered <- withProtectedEntry store $ \protected -> do
+                            live <- validateAllocatedBrokerEpochKernel protected epoch
+                            case live of
+                                Left failure -> pure (Right (Left (Text.pack (show failure))))
+                                Right () -> do
+                                    valid <- validatePreparedGateForSettlementKernel protected session gate permit
+                                    case valid of
+                                        Left failure -> pure (Right (Left (Text.pack (sessionErrorMessage failure))))
+                                        Right () -> Right <$> releaseAll protected (preparedGatePlan gate) frame hosted
+                        pure $ case entered of
+                            Left failure -> Left (Text.pack (show failure))
+                            Right (Left failure) -> Left failure
+                            Right (Right ()) -> Right (permit, pending, ())
+  where
+    releaseAll _ _ _ [] = pure (Right ())
+    releaseAll protected plan frame (resource : rest) = do
+        released <- releaseOne protected plan frame resource
+        either (pure . Left) (const (releaseAll protected plan frame rest)) released
+    releaseOne protected plan frame resource =
+        case resourceRecordKeyKernel plan frame resource >>= either (Left . protectedErrorMessage) Right . mkRecordKey of
+            Left failure -> pure (Left failure)
+            Right key -> do
+                observed <- readProtectedRecord protected key
+                case observed of
+                    Left failure -> pure (Left (protectedErrorMessage failure))
+                    Right Nothing -> pure (Right ())
+                    Right (Just current) -> do
+                        let previous = protectedRecordBytes current
+                        case renderRecoveredResourceReleaseKernel plan frame resource previous of
+                            -- An already released record has nothing left to carry.
+                            Left "release predecessor is not owned" -> pure (Right ())
+                            Left failure -> pure (Left failure)
+                            Right successor -> persistResourceSettlementKernel protected plan frame resource (Just previous) successor
+
 {- | Settle a recovered owned resource only after its exact release transition,
 predecessor, broker epoch, and prepared operation gate all agree.
 -}
@@ -860,8 +917,9 @@ settleRootedReverseResourceJournalKernel journal frameSession checkpoint operati
         scopedToken <- maybe (Left "the settlement checkpoint has no attached session") Right (rootedSettlementSessionTokenKernel frameSession)
         addresses <- traverse address [token, scopedToken]
         selected <- maybe (Left "the settlement checkpoint names another key") Right (lookup key addresses)
-        body <- maybe (Left "the settlement checkpoint has different coordinates") Right $
-            ByteString.stripPrefix (rootedSettlementHeaderKernel lineage catalog frame selected operation ordinal) row
+        body <-
+            maybe (Left "the settlement checkpoint has different coordinates") Right $
+                ByteString.stripPrefix (rootedSettlementHeaderKernel lineage catalog frame selected operation ordinal) row
         (_, recordedPrevious, recordedSuccessor) <- rootedReleaseTransition frame operation body
         require "the settlement checkpoint names a different resource transition" (recordedPrevious == previous && recordedSuccessor == successor)
       where
@@ -906,11 +964,15 @@ rootedSettlementFramePrefix lineage catalog frame token =
         , framedText token
         ]
 
-data LegacyRootedSettlement =
-    LegacyRootedSettlement RecordKey ByteString Text ByteString
+data LegacyRootedSettlement
+    = LegacyRootedSettlement RecordKey ByteString Text ByteString
 
 readLegacyRootedSettlements ::
-    ProtectedSession session -> Text -> Text -> Text -> Text ->
+    ProtectedSession session ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
     IO (Either Text [LegacyRootedSettlement])
 readLegacyRootedSettlements protected lineage catalog frame token = do
     listed <- rootedSettlementKeysKernel protected
@@ -944,7 +1006,13 @@ data LegacyRootedFailure = LegacyRootedFailure RecordKey ByteString
 
 proveLegacyRootedFailures ::
     ProtectedSession session ->
-    Bool -> Text -> Text -> Text -> Word64 -> ByteString -> [LegacyRootedSettlement] ->
+    Bool ->
+    Text ->
+    Text ->
+    Text ->
+    Word64 ->
+    ByteString ->
+    [LegacyRootedSettlement] ->
     IO (Either Text [LegacyRootedFailure])
 proveLegacyRootedFailures protected requireClosed physicalPlan frame token generation oldNonce settlements =
     fmap sequence (traverse prove settlements)
@@ -958,16 +1026,17 @@ proveLegacyRootedFailures protected requireClosed physicalPlan frame token gener
                     (sid, recordedGeneration, fence, stamp) <- sessionFailure retained
                     require "the legacy attempt belongs to another broker" (recordedGeneration == generation)
                     attributionKey <- legacyRootedAttemptKey key
-                    let attribution = ByteString.concat
-                            [ framedText "hostbootstrap/rooted-legacy-attempt/v1"
-                            , framedText physicalPlan
-                            , framedText (sessionIdText sid)
-                            , framedWord recordedGeneration
-                            , framedWord fence
-                            , framedWord stamp
-                            , frameWire oldNonce
-                            , framedText (childConfigDigest row)
-                            ]
+                    let attribution =
+                            ByteString.concat
+                                [ framedText "hostbootstrap/rooted-legacy-attempt/v1"
+                                , framedText physicalPlan
+                                , framedText (sessionIdText sid)
+                                , framedWord recordedGeneration
+                                , framedWord fence
+                                , framedWord stamp
+                                , frameWire oldNonce
+                                , framedText (childConfigDigest row)
+                                ]
                     Right (LegacyRootedFailure attributionKey attribution)
 
     failedReverse operation raw = do
@@ -985,7 +1054,10 @@ legacyRootedAttemptKey address =
 
 readRootedLegacyAttemptNonce ::
     ProtectedSession session ->
-    Text -> Maybe (Text, Word64) -> RecordKey -> ByteString ->
+    Text ->
+    Maybe (Text, Word64) ->
+    RecordKey ->
+    ByteString ->
     IO (Either Text (Maybe ByteString))
 readRootedLegacyAttemptNonce protected token expectedOrigin address legacyRow = case legacyRootedAttemptKey address of
     Left failure -> pure (Left failure)
@@ -1032,9 +1104,10 @@ retainLegacyRootedFailure protected (LegacyRootedFailure key bytes) = do
         (version, observed) <- sessionFailure written
         require "the rooted legacy attribution changed" (recordVersionWord version == 1 && observed == bytes)
 
--- | Refuse unattributable legacy evidence before any new reverse session or
--- recovery handoff can publish its records. Direct reverse launches use the
--- exact child selected by the admitted catalog, even for deeper frames.
+{- | Refuse unattributable legacy evidence before any new reverse session or
+recovery handoff can publish its records. Direct reverse launches use the
+exact child selected by the admitted catalog, even for deeper frames.
+-}
 preflightLegacyRootedRetryCatalogKernel ::
     ProtectedSession session ->
     RootInvocationAuthority scope brokerGeneration verb ->
@@ -1046,8 +1119,10 @@ preflightLegacyRootedRetryCatalogKernel protected root catalog =
     generation = brokerEpochWord (rootAuthorityEpoch root)
     verb = projectVerbName (rootAuthorityVerb root)
     identity = rootedPlanCatalogRecordIdentityKernel catalog
-    lineage = withRootedPlanCatalogRootKernel catalog
-        (\_ _ plan _ _ -> stablePlanSnapshotDigest (renderSnapshot plan))
+    lineage =
+        withRootedPlanCatalogRootKernel
+            catalog
+            (\_ _ plan _ _ -> stablePlanSnapshotDigest (renderSnapshot plan))
     children = withRootedPlanCatalogEntriesKernel catalog $
         \plan _ _ _ (ChildFrameId child) _ _ _ _ _ _ ->
             (child, stablePlanSnapshotDigest (renderSnapshot plan))
@@ -1062,8 +1137,17 @@ preflightLegacyRootedRetryCatalogKernel protected root catalog =
                 checkLegacyRootedAttempt protected False True lineage identity frame token (plan, generation) path key opened
 
 checkLegacyRootedAttempt ::
-    ProtectedSession session -> Bool -> Bool -> Text -> Text -> Text -> Text ->
-    (Text, Word64) -> [Text] -> RecordKey -> ByteString ->
+    ProtectedSession session ->
+    Bool ->
+    Bool ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    (Text, Word64) ->
+    [Text] ->
+    RecordKey ->
+    ByteString ->
     IO (Either Text [LegacyRootedFailure])
 checkLegacyRootedAttempt protected requireClosed direct lineage catalog frame token (plan, generation) path key opened = do
     observed <- readLegacyRootedSettlements protected lineage catalog frame token
@@ -1099,12 +1183,23 @@ checkLegacyRootedAttempt protected requireClosed direct lineage catalog frame to
    abandoned-run bracket can allocate a new broker or change its lease.
 -}
 preflightLegacyRootedReleaseCheckpointKernel ::
-    ProtectedSession session -> Text -> Text -> Text -> Text -> [Text] -> SessionId -> Text -> Word64 -> Word64 ->
+    ProtectedSession session ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    [Text] ->
+    SessionId ->
+    Text ->
+    Word64 ->
+    Word64 ->
     IO (Either SessionError ())
 preflightLegacyRootedReleaseCheckpointKernel protected lineage catalog journalPlan frame canonicalPath sid operation generation fence =
-    case [token | (direct, path) <- [(False, canonicalPath), (True, [frame])]
-                , let token = rootedFrameSessionToken direct lineage catalog frame "destroy" path
-                , sessionIdText sid == token <> "-f" <> Text.pack (show fence)] of
+    case [ token
+         | (direct, path) <- [(False, canonicalPath), (True, [frame])]
+         , let token = rootedFrameSessionToken direct lineage catalog frame "destroy" path
+         , sessionIdText sid == token <> "-f" <> Text.pack (show fence)
+         ] of
         [] -> pure (Right ())
         [token] -> do
             listed <- rootedSettlementKeysKernel protected
@@ -1128,15 +1223,34 @@ A legacy unscoped release also requires the exact independently
 retained resource successor at this physical plan's address.
 -}
 readAbandonedRootedReleaseCheckpointKernel ::
-    ProtectedSession session -> Text -> Text -> Text -> Text -> [Text] -> SessionId -> Text -> Word64 -> Word64 ->
+    ProtectedSession session ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    [Text] ->
+    SessionId ->
+    Text ->
+    Word64 ->
+    Word64 ->
     IO (Either SessionError (Maybe (AbandonedRootedRelease session)))
 readAbandonedRootedReleaseCheckpointKernel protected lineage catalog journalPlan frame canonicalPath =
     readRootedReleaseCheckpoint protected lineage catalog catalog journalPlan frame "destroy" [(False, canonicalPath), (True, [frame])]
 
--- | Production migration opens the exact retained child by its direct
--- attachment address. The protected reverse intent supplies the verb.
+{- | Production migration opens the exact retained child by its direct
+attachment address. The protected reverse intent supplies the verb.
+-}
 readMigrationChildReleaseCheckpointKernel ::
-    ProtectedSession session -> Text -> Text -> Text -> Text -> Text -> SessionId -> Text -> Word64 -> Word64 ->
+    ProtectedSession session ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    SessionId ->
+    Text ->
+    Word64 ->
+    Word64 ->
     IO (Either SessionError (Maybe (AbandonedRootedRelease session)))
 readMigrationChildReleaseCheckpointKernel protected lineage catalog journalPlan frame verb sid operation generation fence
     | verb `elem` ["down", "destroy"] = do
@@ -1145,13 +1259,35 @@ readMigrationChildReleaseCheckpointKernel protected lineage catalog journalPlan 
             Left failure -> pure (Left failure)
             Right retained ->
                 let address = maybe catalog (migrationFrameAttemptAddress catalog verb) (migrationFrameAttemptNumber retained)
-                 in readRootedReleaseCheckpoint protected lineage catalog address journalPlan frame verb
-                        [(True, [frame])] sid operation generation fence
+                 in readRootedReleaseCheckpoint
+                        protected
+                        lineage
+                        catalog
+                        address
+                        journalPlan
+                        frame
+                        verb
+                        [(True, [frame])]
+                        sid
+                        operation
+                        generation
+                        fence
     | otherwise = pure (Left (SessionRecordCorrupt "the migration checkpoint has an invalid reverse verb"))
 
 readRootedReleaseCheckpoint ::
-    ProtectedSession session -> Text -> Text -> Text -> Text -> Text -> Text -> [(Bool, [Text])] ->
-    SessionId -> Text -> Word64 -> Word64 -> IO (Either SessionError (Maybe (AbandonedRootedRelease session)))
+    ProtectedSession session ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    [(Bool, [Text])] ->
+    SessionId ->
+    Text ->
+    Word64 ->
+    Word64 ->
+    IO (Either SessionError (Maybe (AbandonedRootedRelease session)))
 readRootedReleaseCheckpoint protected lineage catalog addressCatalog journalPlan frame verb routes sid operation generation fence =
     case filter matches routes of
         [] -> pure (Right Nothing)
@@ -1247,12 +1383,16 @@ rootedReleaseTransition frame operation body = do
         [RootedReverseResource _ _ predecessor successor] -> Right (frame, predecessor, successor)
         _ -> Left (rootedFailure "the settlement checkpoint does not carry one exact resource transition")
 
--- | Attribute existing unscoped rows to their original attachment. A
--- separate attachment writes its own scoped successor.
+{- | Attribute existing unscoped rows to their original attachment. A
+separate attachment writes its own scoped successor.
+-}
 selectRootedSettlementAddressKernel ::
     ProtectedStore ->
     RootedFrameSession scope rootPlanId brokerGeneration catalogId frame sessionId verb ->
-    RecordKey -> ByteString -> RecordKey -> ByteString ->
+    RecordKey ->
+    ByteString ->
+    RecordKey ->
+    ByteString ->
     IO (Either Text (RecordKey, ByteString))
 selectRootedSettlementAddressKernel store frameSession legacyKey legacyRow scopedKey scopedRow = do
     entered <- withProtectedEntry store $ \entry -> do
@@ -1370,6 +1510,19 @@ validateRootedResourceObservationInEntryKernel protected (RootedResourceObservat
                 | protectedRecordVersion record /= version -> Left "rooted resource observation: physical version changed"
                 | protectedRecordBytes record /= bytes -> Left "rooted resource observation: resource bytes changed"
                 | otherwise -> Right ()
+
+{- | Whether the observed record of this identity is a canonical released one.
+A node's own released record is what a destroy leaves, so it is no evidence to
+recheck before that node acquires again. A record that does not verify is not
+reported released.
+-}
+rootedProbeRecordReleasedKernel :: RootProbeIdentity -> RootedResourceObservation -> Bool
+rootedProbeRecordReleasedKernel identity (RootedResourceObservation _ _ _ bytes) =
+    case verifyExactResourceRecordBundleKernel plan frame operation bytes of
+        Left _ -> False
+        Right bundle -> withVerifiedResourceRecordBundleKernel bundle (\_ _ _ -> False) (\_ _ _ _ _ _ _ -> True)
+  where
+    (plan, frame, operation, _) = rootProbeIdentityCoordinatesKernel identity
 
 {- | Require the exact plan-derived prerequisite to remain an owned protected
 record at the observed physical version. This is not backend readiness.
@@ -1653,7 +1806,8 @@ data RecoveredFrameJournalSelection scope rootPlanId brokerGeneration catalogId 
 
 withRecoveredFrameJournalSelectionKernel ::
     RecoveredFrameJournalSelection scope rootPlanId brokerGeneration catalogId frame sessionId ->
-    (Text -> Text -> Text -> Text -> Text -> result) -> result
+    (Text -> Text -> Text -> Text -> Text -> result) ->
+    result
 withRecoveredFrameJournalSelectionKernel (RecoveredFrameJournalSelection plan store catalog frame token) use =
     use plan store catalog frame token
 
@@ -1673,8 +1827,11 @@ withRecoveredDirectFrameSessionKernel ::
     ) ->
     IO (Either Text ())
 withRecoveredDirectFrameSessionKernel runtime recovery =
-    withRecoveredDirectSessionAtRoot runtime (recoveredRunDestroyRoot recovery)
-        ("harness:" <> recoveredRunId recovery) (recoveredRunSnapshot recovery)
+    withRecoveredDirectSessionAtRoot
+        runtime
+        (recoveredRunDestroyRoot recovery)
+        ("harness:" <> recoveredRunId recovery)
+        (recoveredRunSnapshot recovery)
 
 withRecoveredProductionDirectFrameSessionKernel ::
     RecursiveHandoffRuntime (Production projectId) brokerGeneration verb ->
@@ -1694,7 +1851,8 @@ withRecoveredProductionDirectFrameSessionKernel runtime root =
 withRecoveredDirectSessionAtRoot ::
     RecursiveHandoffRuntime scope brokerGeneration verb ->
     RootInvocationAuthority scope brokerGeneration verb ->
-    Text -> CanonicalPlanSnapshot ->
+    Text ->
+    CanonicalPlanSnapshot ->
     RecoveredFrameTarget scope rootPlanId brokerGeneration ->
     ProtectedStore ->
     ( forall catalogId frame sessionId.
@@ -1715,26 +1873,28 @@ withRecoveredDirectSessionAtRoot runtime root profile snapshot target store use 
                     case catalogAddress frame of
                         Left failure -> refuse failure
                         Right catalogKey -> do
-                            entered <- withProtectedEntry store $ \session -> Right <$> do
-                                verified <- validateAllocatedBrokerEpochKernel session epoch
-                                case verified of
-                                    Left failure -> pure (Left (Text.pack (show failure)))
-                                    Right () -> do
-                                        retained <- readProtectedRecord session catalogKey
-                                        case recordedFrame frame parentFrame retained of
-                                            Left failure -> pure (Left failure)
-                                            Right physicalPlan -> do
-                                                opened <- if profile == "production"
-                                                    then selectMigrationFrameAttempt session lineage catalog physicalPlan frame expectedVerb
-                                                    else pure (sessionFailure (recoveredDirectFrameOpening lineage catalog catalog frame expectedVerb))
-                                                case opened of
-                                                    Left failure -> pure (Left failure)
-                                                    Right (key, token, opening) -> do
-                                                        observed <- openRootedFrameSessionRecordKernel session key opening
-                                                        pure $ do
-                                                            (version, bytes) <- sessionFailure observed
-                                                            require "an unfinished attachment owns this recovered frame session" (bytes == opening)
-                                                            pure (physicalPlan, key, token, opening, version)
+                            entered <- withProtectedEntry store $ \session ->
+                                Right <$> do
+                                    verified <- validateAllocatedBrokerEpochKernel session epoch
+                                    case verified of
+                                        Left failure -> pure (Left (Text.pack (show failure)))
+                                        Right () -> do
+                                            retained <- readProtectedRecord session catalogKey
+                                            case recordedFrame frame parentFrame retained of
+                                                Left failure -> pure (Left failure)
+                                                Right physicalPlan -> do
+                                                    opened <-
+                                                        if profile == "production"
+                                                            then selectMigrationFrameAttempt session lineage catalog physicalPlan frame expectedVerb
+                                                            else pure (sessionFailure (recoveredDirectFrameOpening lineage catalog catalog frame expectedVerb))
+                                                    case opened of
+                                                        Left failure -> pure (Left failure)
+                                                        Right (key, token, opening) -> do
+                                                            observed <- openRootedFrameSessionRecordKernel session key opening
+                                                            pure $ do
+                                                                (version, bytes) <- sessionFailure observed
+                                                                require "an unfinished attachment owns this recovered frame session" (bytes == opening)
+                                                                pure (physicalPlan, key, token, opening, version)
                             case entered of
                                 Left failure -> refuse (protectedErrorMessage failure)
                                 Right (Left failure) -> refuse failure
@@ -1752,7 +1912,8 @@ withRecoveredDirectSessionAtRoot runtime root profile snapshot target store use 
     catalog = "catalog/" <> installedProject <> "/" <> profile <> "/" <> Text.pack (show expectedEpoch)
 
     admit atRoot project runtimeStore generation verb current = do
-        require "the recovery runtime is not its own reverse root"
+        require
+            "the recovery runtime is not its own reverse root"
             (atRoot && isNothing current && verb == expectedVerb && verb `elem` ["down", "destroy"])
         require "the recovery runtime names another project or generation" (project == installedProject && generation == expectedEpoch)
         require "the recovery runtime names another protected store" (runtimeStore == storeIdentity && protectedStoreIdentityText (protectedStoreIdentity store) == storeIdentity)
@@ -1776,8 +1937,9 @@ withRecoveredDirectSessionAtRoot runtime root profile snapshot target store use 
 
     refuse = pure . Left . rootedFailure
 
--- | The attempt address distinguishes attached exchanges under one migration
--- broker. Previously published attachment and settlement bytes stay readable.
+{- | The attempt address distinguishes attached exchanges under one migration
+broker. Previously published attachment and settlement bytes stay readable.
+-}
 recoveredDirectFrameOpening :: Text -> Text -> Text -> Text -> Text -> Either SessionError (RecordKey, Text, ByteString)
 recoveredDirectFrameOpening lineage catalog address frame verb = do
     key <- rootedDirectFrameSessionKeyKernel lineage address frame
@@ -1791,7 +1953,12 @@ migrationFrameAttemptAddress catalog verb attempt =
     catalog <> "/migration-reverse/" <> verb <> "/" <> Text.pack (show attempt)
 
 selectMigrationFrameAttempt ::
-    ProtectedSession session -> Text -> Text -> Text -> Text -> Text ->
+    ProtectedSession session ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
+    Text ->
     IO (Either Text (RecordKey, Text, ByteString))
 selectMigrationFrameAttempt protected lineage catalog physical frame verb = do
     retained <- readMigrationFrameAttemptKernel protected lineage catalog frame verb
@@ -1808,7 +1975,8 @@ selectMigrationFrameAttempt protected lineage catalog physical frame verb = do
                         Right Nothing -> pure (Right opening)
                         Right (Just receipt)
                             | recordVersionWord (protectedRecordVersion receipt) == 1
-                            , protectedRecordBytes receipt == bytes -> pure (Right opening)
+                            , protectedRecordBytes receipt == bytes ->
+                                pure (Right opening)
                             | recordVersionWord (protectedRecordVersion receipt) == 2
                             , Right _ <- attachedRootedFrameSessionNonce lineage catalog [frame] bytes (protectedRecordBytes receipt)
                             , value < maxBound -> do
@@ -1818,8 +1986,9 @@ selectMigrationFrameAttempt protected lineage catalog physical frame verb = do
                                     Right _ -> publish attempt (value + 1)
                             | otherwise -> pure (Left "the retained migration frame attempt has an invalid attachment")
   where
-    openingAt value = sessionFailure $
-        recoveredDirectFrameOpening lineage catalog (migrationFrameAttemptAddress catalog verb value) frame verb
+    openingAt value =
+        sessionFailure $
+            recoveredDirectFrameOpening lineage catalog (migrationFrameAttemptAddress catalog verb value) frame verb
 
     publish attempt value = case openingAt value of
         Left failure -> pure (Left failure)
@@ -1987,13 +2156,28 @@ withRootOpenedFrameSessionPathKernel direct runtime catalog store verb requested
             Right _ -> pure (Left "the durable rooted frame session row is not this opening")
 
     preflightLegacyAttempt ::
-        ProtectedSession session -> Word64 -> [Text] -> RecordKey -> ByteString ->
+        ProtectedSession session ->
+        Word64 ->
+        [Text] ->
+        RecordKey ->
+        ByteString ->
         IO (Either Text ())
     preflightLegacyAttempt protected generation path key opened =
         case [plan | (child, plan) <- physicalPlans, child == requestedFrame] of
             [plan] -> do
-                checked <- checkLegacyRootedAttempt protected True direct rootPlanDigest catalogIdentity requestedFrame
-                    (sessionTokenFor path) (plan, generation) path key opened
+                checked <-
+                    checkLegacyRootedAttempt
+                        protected
+                        True
+                        direct
+                        rootPlanDigest
+                        catalogIdentity
+                        requestedFrame
+                        (sessionTokenFor path)
+                        (plan, generation)
+                        path
+                        key
+                        opened
                 case checked of
                     Left failure -> pure (Left failure)
                     Right evidence -> fmap sequence_ (traverse (retainLegacyRootedFailure protected) evidence)
@@ -2476,7 +2660,8 @@ rootedFrameSessionToken direct lineage catalog frame verb path =
         , framedText frame
         , framedText verb
         , framedWord (fromIntegral (length path))
-        ] <> map framedText path
+        ]
+            <> map framedText path
 
 rootedOpenedFrameRow :: Text -> Text -> Text -> Text -> Text -> Text -> [Text] -> ByteString
 rootedOpenedFrameRow lineage catalog frame verb token stage path =
@@ -2492,7 +2677,8 @@ rootedOpenedFrameRow lineage catalog frame verb token stage path =
         , framedText stage
         , framedWord initialOrdinal
         , framedWord (fromIntegral (length path))
-        ] <> map framedText path
+        ]
+            <> map framedText path
 
 initialStage :: Text
 initialStage = "open"

@@ -67,10 +67,10 @@ pinnedExportLists =
     ,
         ( "HostBootstrap.Cluster.Backend"
         , "StrongClusterBackend, discoverStrongClusterBackend, runClusterReconcileCall, "
-            <> "releaseRetainedCluster, releaseRetainedClusterFenced, runRecoveredKindDelete, runClusterCordonCall, ClusterStatusObservation (..), runClusterStatusCall, runRetainedClusterStatusCall, "
+            <> "releaseRetainedCluster, releaseRetainedClusterFenced, runRecoveredKindDelete, releaseHostedRegistryDeployment, withPreparedReadyRegistryDeployment, runClusterCordonCall, ClusterStatusObservation (..), runClusterStatusCall, runRetainedClusterStatusCall, "
             <> "classifyClusterStatus, runClusterReadinessCall, registerClusterRuntimeDependencyPackage, "
             <> "withFreshClusterRuntimeDependency, PreparedChartWorkload, describeChartWorkloadEffect, withPreparedActivatedChartWorkload, "
-            <> "withPreparedChartWorkload, runChartWorkloadCall, runChartWorkloadCleanupCall, "
+            <> "runChartWorkloadCall, runChartWorkloadCleanupCall, "
             <> "runVerifiedChartWorkloadCleanupCall, ExposureIntent, mkExposureIntent, exposureIntentService, "
             <> "exposureIntentTargetHost, exposureIntentTargetPort, PreparedClusterExposure, "
             <> "withPreparedClusterExposure, ResolvedExposure, ResolvedExposureSet, withResolvedExposures, withResolvedExposure, resolvedExposureScope, resolvedExposureService, "
@@ -83,23 +83,30 @@ pinnedExportLists =
         )
     ,
         ( "HostBootstrap.Cluster.Budget"
-        , "ProviderBackend (..), ColimaProvider, LimaProvider, IncusProvider, Wsl2Provider, DockerNodeProvider, "
-            <> "BareLinuxProvider, ProviderKey (..), providerBackend, withProviderKeyForBackend, BudgetError (..), BudgetCfg (..), "
-            <> "ValidatedBudget, withValidatedBudget, validatedBudgetValue, ProviderBudgetCapability, "
-            <> "withProviderBudgetCapability, ProviderWallSpec, EffectiveBudget, admitProviderBudget, "
-            <> "effectiveBudgetValue, Workload, mkWorkload, workloadName, workloadFrame, PlannedWorkloadSet, "
-            <> "withPlannedWorkloadSet, plannedWorkloadSetDeclarationKey, plannedWorkloadSetDigest, "
+        , "ProviderBackend (..), ColimaProvider, LimaProvider, IncusProvider, Wsl2Provider, "
+            <> "DockerNodeProvider, BareLinuxProvider, ProviderKey (..), providerBackend, "
+            <> "withProviderKeyForBackend, BudgetError (..), BudgetCfg (..), ValidatedBudget, "
+            <> "withValidatedBudget, withExecutionValidatedBudget, validatedBudgetValue, "
+            <> "ProviderBudgetCapability, withProviderBudgetCapability, withExecutionProviderBudgetCapability, "
+            <> "ProviderWallSpec, EffectiveBudget, admitProviderBudget, effectiveBudgetValue, Workload, "
+            <> "mkWorkload, workloadName, workloadFrame, PlannedWorkloadSet, withPlannedWorkloadSet, "
+            <> "withExecutionPlannedWorkloadSet, plannedWorkloadSetDeclarationKey, plannedWorkloadSetDigest, "
             <> "VerifiedWorkloadFit, verifyPlannedWorkloadFit, SliceRequest, mkSliceRequest, BudgetPartition, "
             <> "budgetPartitionDigest, workloadPartitionDigest, ResourceSlice, SomeResourceSlice, "
-            <> "withBudgetPartition, forResourceSlices, withResourceSliceFor, withActionResourceSlice, "
+            <> "withBudgetPartition, forResourceSlices, withResourceSliceFor, "
+            <> "WorkloadShape (..), workloadShape, workloadSetIdentity, workloadShapesFit, "
+            <> "budgetPartitionIdentity, chartDeclarationIdentity, WorkloadQuantity (..), ProviderOverhead, "
+            <> "providerKeepsBack, providerKeepsNothing, ClusterBudgetShape "
+            <> "(..), ClusterBudgetPlan, clusterBudgetPlan, clusterBudgetPlanSlice, "
+            <> "clusterBudgetPlanWorkloadKey, clusterBudgetPlanWorkloadDigest, withExecutionClusterBudget, "
             <> "resourceSliceName, resourceSliceFrame, resourceSliceBudget, ProviderWallReservation, "
-            <> "withProviderWallReservation, PreparedProviderWallCall, prepareProviderWallCall, "
+            <> "withProviderWallReservation, withStepProviderWallReservation, PreparedProviderWallCall, prepareProviderWallCall, "
             <> "preparePlanOwnedProviderWallCall, providerWallCallArgs, providerWallCallFence, "
-            <> "WallAcquireObservation (..), ProviderWallSettlementPermit, ProviderWallAuthority, providerWallEpoch, "
-            <> "providerWallFence, WslGlobalWallLease, LiveProviderWall, settleProviderWallCall, "
-            <> "withLiveProviderWall, "
-            <> "PreparedStorageWallCall, prepareStorageWallCall, storageWallCallArgs, storageWallCallMechanism, "
-            <> "storageWallCeilingBytes, StorageWallSettlementPermit, AppliedStorageWall, appliedStorageWallChange, "
+            <> "WallAcquireObservation (..), ProviderWallSettlementPermit, ProviderWallAuthority, "
+            <> "providerWallEpoch, providerWallFence, WslGlobalWallLease, LiveProviderWall, "
+            <> "settleProviderWallCall, withLiveProviderWall, PreparedStorageWallCall, prepareStorageWallCall, "
+            <> "storageWallCallArgs, storageWallCallMechanism, storageWallCeilingBytes, "
+            <> "StorageWallSettlementPermit, AppliedStorageWall, appliedStorageWallChange, "
             <> "settleStorageWallCall,"
         )
     ,
@@ -179,7 +186,8 @@ pinnedExportLists =
     ,
         ( "HostBootstrap.Cluster.Shipped"
         , "encodeShippedClusterExposureRequest, decodeShippedClusterExposureRequest, "
-            <> "decodeShippedClusterExposureResponse, observeShippedClusterExposureAt, "
+            <> "encodeShippedClusterExposureResponse, decodeShippedClusterExposureResponse, "
+            <> "observeShippedClusterExposureAt, "
             <> "observeShippedClusterExposure, interpretShippedClusterExposure, "
             <> "ClusterObjectKind (..), ClusterObjectIdentity (..), encodeShippedClusterObjectRequest, "
             <> "decodeShippedClusterObjectRequest, decodeShippedClusterObjectResponse, observeClusterObject, "
@@ -187,7 +195,8 @@ pinnedExportLists =
         )
     ,
         ( "HostBootstrap.Cluster.Workload.Binding"
-        , "withMatchingChartWorkloadDeclaration,"
+        , "ChartWorkloadBinding, withMatchingChartWorkloadDeclaration, withChartWorkloadBindingDetails, "
+            <> "chartWorkloadBindingWorkloadKey, chartWorkloadBindingWorkloadDigest,"
         )
     ,
         ( "HostBootstrap.Command"
@@ -233,7 +242,7 @@ pinnedExportLists =
     ,
         ( "HostBootstrap.Config.Vocab"
         , "Resources (..), Budget (..), PodResources (..), KindNode (..), Mount (..), Weight (..), Production, "
-            <> "Harness, HarnessAuthority, HarnessConfigAuthority, harnessConfigAuthority, harnessRunName, "
+            <> "Harness, HarnessAuthority, HarnessConfigAuthority, harnessConfigAuthority, harnessConfigAuthorityNamesRun, harnessRunName, "
             <> "TestSecret (..), SecretRef, vaultSecret, transitKeySecret, promptSecret, testPlaintextSecret, "
             <> "SecretRefView (..), secretRefView, ProductionSecretRefWire (..), HarnessSecretRefWire (..), "
             <> "productionSecretRef, harnessSecretRef, productionSecretRefWire, harnessSecretRefWire, VaultRef (..),"
@@ -322,7 +331,7 @@ pinnedExportLists =
             <> "signAuthenticatedRootScopeKernel, withAuthenticatedRootScopeFromWire, HandoffPayloadKind (..), "
             <> "HandoffBindingInput (..), renderHandoffBindingInput, handoffBindingInputFromWire, HandoffBinding, "
             <> "mkHandoffBinding, handoffInstalledProject, handoffSpecDigest, handoffPayloadKind, handoffScope, "
-            <> "handoffStoreIdentity, handoffPlanRevision, handoffBrokerGeneration, handoffParentFrame, "
+            <> "handoffStoreIdentity, handoffPlanRevision, handoffParentLineage, handoffBrokerGeneration, handoffParentFrame, "
             <> "handoffChildFrame, handoffChildConfigDigest, handoffVerb, handoffPhase, handoffTokenCommitment, "
             <> "renderHandoffBinding, withHandoffBindingFromWire, childConfigDigest, RootedPayloadBinding, "
             <> "rootedPayloadDigest, rootedChildConfigDigest, renderRootedPayloadBinding, "
@@ -334,7 +343,7 @@ pinnedExportLists =
             <> "providerDependencyPackagesFromFields, providerDependencyProbeRequestFields, "
             <> "providerDependencyProbeRequestFromFields, providerDependencyProbeResponseFields, "
             <> "providerDependencyProbeRefusalFields, providerDependencyProbeResponseFromFields, "
-            <> "withAuthenticatedProviderDependencyProbeRequest, withProviderDependencyReprobeKernel, "
+            <> "withAuthenticatedProviderDependencyProbeRequest, withProviderDependencyReprobeKernel, providerProbeMicros, consumeProviderProbeNonce, "
             <> "RecoveryHandoff, RecoveryProjectionBindingInput, requestedRecoveryPlanDigest, "
             <> "requestedRecoveryParentFrame, requestedRecoveryChildFrame, withRecoveryProjectionBindingInput, "
             <> "RecoveryProjectionBinding, mkRecoveryProjectionBinding, mkRecoveryProjectionBindingFromRoute, "
@@ -407,13 +416,17 @@ pinnedExportLists =
             <> "harnessAuthorityStoreDirectory,"
         )
     ,
+        ( "HostBootstrap.Recovery.Provider"
+        , "runRecoveredProviderDelete, runRecoveredProviderStop,"
+        )
+    ,
         ( "HostBootstrap.HostTool"
         , "HostTool (..), allHostTools, toolCommandName, AbsExe, absExePath, mkAbsExe, "
             <> "hostToolProcessArguments, discover, ghcupBinCandidates, cudaCandidatePaths, newestToolkitVersions,"
         )
     ,
         ( "HostBootstrap.Identity.Install"
-        , "provisionInstalledIdentity, validateInstalledIdentity,"
+        , "provisionInstalledIdentity, validateInstalledIdentity, publishNoReplaceWith,"
         )
     ,
         ( "HostBootstrap.Lifecycle.Context"
@@ -674,8 +687,8 @@ pinnedExportLists =
             <> "dockerPoll, nodePoll, ProbeResult (..), ProbeConflict (..), ProbeFailure (..), PollError (..), "
             <> "renderPollError, Decision (..), pollStep, pollUntilReady, pollUntilReadyWith, ObservedReady, "
             <> "awaitObservedReady, awaitObservedReadyWith, BackendProbeKey (..), ProviderResponding, ProviderNetworkReady, DurableShareReady, DockerDaemonReady, ObjectStoreRolloutReady, RegistryReady, ClusterApiReady, GpuPluginReady, "
-            <> "BackendReady (..), ProbeVersionError (..), Probe, Ready, readyGeneration, readyPhaseVersion, "
-            <> "readyObservationVersion, planDependencyProbe, awaitPlanReady, awaitPlanReadyWith,"
+            <> "BackendReady (..), ProbeVersionError (..), Probe, withPlanProbe, Ready, readyGeneration, readyPhaseVersion, "
+            <> "readyObservationVersion, planDependencyProbe, awaitManagedPlanReady, awaitPlanReady, awaitPlanReadyWith,"
         )
     ,
         ( "HostBootstrap.Reconcile"
@@ -691,7 +704,7 @@ pinnedExportLists =
             <> "plannedResourceFrame, plannedResourcePlanDigest, PlannedEdge, withNodeResourceOfKind, "
             <> "withNodeGuestAliasProjection, withNodeObservedResource, withNodeChartWorkloadResource, "
             <> "plannedNodeOperation, plannedNodePhaseOperation, withObservedPlannedResource, "
-            <> "withObservedProjectResource, withPreparedChartWorkloadOperation, withPreparedStepChartWorkloadOperation, OwnershipReceipt, "
+            <> "withObservedProjectResource, withPreparedChartWorkloadOperation, withPreparedStepChartWorkloadOperation, withPreparedRegistryDeployment, withPreparedDockerDaemon, OwnershipReceipt, "
             <> "ownershipReceiptOperationKey, validateOwnershipReceipt, rebindOwnershipReceipt, "
             <> "withPlannedReboundManagedResourceEvidence, freshManagedResourcePhase, "
             <> "VerifiedResourceRecordBundle, resourceRecordKey, renderResourceRecordBundle, "
@@ -707,11 +720,20 @@ pinnedExportLists =
             <> "withPreparedProviderStart, withPreparedProviderStartParts, completePreparedProviderStart, "
             <> "ReconcileResult, completeReconcile, withReconcileResult, PersistedJournalPhase (..), "
             <> "PersistedJournalRecord (..), legalJournalTransition, advancePersistedJournalRecord, "
-            <> "VerifiedJournalRecord, verifyPersistedJournalRecord, PriorCommitProof, withPriorCommitProof, "
+            <> "VerifiedJournalRecord, verifyPersistedJournalRecord, verifyChartPersistedJournalRecord, PriorCommitProof, withPriorCommitProof, "
             <> "completePreparedUnchanged, PhaseTransition, planMarkReady, planStage, planBuild, planProviderBoot, "
             <> "planRun, planStop, planRestart, planDestroy, planProviderForceDestroy, withStepExecutionPhaseSuccessor, PreparedPhaseTransition, "
             <> "withPreparedPhaseTransition, withPreparedZeroDependencyPhaseTransition, preparedPhaseTransitionHandle, completePreparedPhaseTransition, "
             <> "VerifiedAtPhase, PhaseAdvance, withPhaseAdvance,"
+        )
+    ,
+        ( "HostBootstrap.Registry.Deployment"
+        , "RegistryDeploymentObservation (..), registryDeploymentStatusJsonPath, parseRegistryDeploymentObservation, "
+            <> "registryDeploymentNotFound, registryDeploymentGeneration, settleRegistryDeployment, registryServingReport,"
+        )
+    ,
+        ( "HostBootstrap.DockerDaemon"
+        , "DockerDaemonObservation (..), dockerDaemonResourceAdapter, dockerDaemonServiceArgs, parseDockerDaemonObservation, settleDockerDaemon, dockerDaemonReport,"
         )
     ,
         ( "HostBootstrap.RegistryPlan"
@@ -745,7 +767,7 @@ pinnedExportLists =
     ,
         ( "HostBootstrap.Service"
         , "ServiceId, serviceId, serviceIdText, ServiceDefinition, ProgramServiceHandler, "
-            <> "ServiceResourceBackend (..), serviceProgramDefinition, serviceDeclaredEffects, ServiceRegistry, "
+            <> "ServiceResourceBackend (..), serviceProgramDefinition, serviceProgramBuilderDefinition, serviceDeclaredEffects, ServiceRegistry, "
             <> "ServiceRegistryError (..), emptyServiceRegistry, singletonServiceRegistry, serviceRegistry, "
             <> "mergeServiceRegistries, serviceVariantNames, FinalizedServiceRegistry, withFinalizedServiceRegistry, "
             <> "finalizedServiceVariantNames, serviceRoleSchemaFamilies, withSelectedServiceProgram, "
@@ -802,7 +824,7 @@ pinnedExportLists =
             <> "runProviderProvisionCall, runProviderReadyCall, RunningProviderDependency, "
             <> "withRunningProviderDependency, runningProviderDependencyProbe, registerRunningProviderDependencyPackage, "
             <> "registerProviderShareDependencyPackage, withProviderShareDependency, providerShareDependencyProbe, runProviderStopCall, runProviderShareCall, "
-            <> "runProviderDeleteCall, runRetainedProviderStop, runRetainedProviderReady, runRetainedProviderDelete, runRecoveredProviderDelete, runRecoveredProviderStop, "
+            <> "runProviderDeleteCall, runRetainedProviderStop, runRetainedProviderReady, runRetainedProviderDelete, RetainedProviderGeneration (..), runRetainedGenerationProviderStop, runRetainedGenerationProviderDelete, rootedProviderBackendSpec, "
             <> "withProviderBoundExec,"
         )
     ,
@@ -816,7 +838,7 @@ pinnedExportLists =
             <> "ownedShareRecordKey, ProviderProvisionOutcome (..), ProviderReadyOutcome (..), ProviderStopOutcome "
             <> "(..), ProviderDeleteOutcome (..), ProviderShareOutcome (..), ProviderOwnershipFault (..), "
             <> "providerOwnershipFaultMessage, provisionOwnedInstance, readyOwnedInstance, probeRunningOwnedInstance, stopOwnedInstance, "
-            <> "deleteOwnedInstance, deleteRetainedOwnedInstance, deleteRecoveredOwnedInstance, attachOwnedShare, execInOwnedInstance, "
+            <> "deleteOwnedInstance, deleteRetainedOwnedInstance, deleteRecoveredOwnedInstance, stopRecoveredOwnedInstance, attachOwnedShare, execInOwnedInstance, "
             <> "observeOwnedInstanceOrigin, observeOwnedShare,"
         )
     ,
@@ -1039,6 +1061,12 @@ pinnedExportLists =
             <> "providerResourceAtCurrentFrame, providerResourceAtImmediateChild, declaresProviderResource, "
             <> "stepProviderResourceDeclarations, providerResourceDeclarationTargetsChild, "
             <> "ProviderProbeDescription (..), declaresProviderProbe, stepProviderProbeDescriptions, ShareProbeDescription (..), declaresShareProbe, stepShareProbeDescriptions, AliasProbeDescription (..), declaresAliasProbe, stepAliasProbeDescriptions, ClusterObjectProbeDescription (..), declaresClusterObjectProbe, stepClusterObjectProbeDescriptions, declaresEmptyChildFrame, stepEmptyChildFrames, DelayedEffectGuarantee (..), RecoveryObservation (..), RecoveryObserver, mkRecoveryObserver, recoveryObserverIdentity, recoveryObserverRevision, observesRecoveryWith, stepRecoveryObserver, BoundRecoveryObservation, boundRecoveryObservationResult, observeStepRecovery, admitRecoveryObservation, "
+            <> "ChartArtifactDigest (..), ChartRelease (..), ChartNamespace (..), ChartValuesDigest (..), ImageIdentity (..), "
+            <> "WorkloadKey (..), WorkloadDigest (..), ActivationFrame (..), ServiceRole (..), ChartWorkloadDeclaration, "
+            <> "mkChartWorkloadDeclaration, chartDeclarationArtifact, chartDeclarationRelease, chartDeclarationNamespace, "
+            <> "chartDeclarationValuesDigest, chartDeclarationImage, chartDeclarationWorkloadKey, "
+            <> "chartDeclarationWorkloadDigest, chartDeclarationActivationFrame, chartDeclarationServiceRole, "
+            <> "chartDeclarationEffects, "
             <> "declaresChartWorkloadResource, stepChartWorkloadResourceDeclarations, declaresServiceActivation, "
             <> "stepServiceActivationDeclarations, Step, StepAction, EffectPreflight, declaresEffectPreflight, stepEffectPreflight, StepObservation (..), observationSucceeded, "
             <> "observationDetail, conflictObservationMarker, unsupportedObservationMarker, "

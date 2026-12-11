@@ -1223,7 +1223,7 @@ Expose the plan's exact frame graph as `DerivedTopology scope planId`.
 order, parent/descent agreement, and label lookup. `ChainSpec` covers the Lift-side consumer that queries only
 a `DerivedTopology scope planId`: `nextFrameAfter (topology plan)` yields the exact child frame and
 `LiftContext` for each descending frame and `Nothing` for the innermost and an absent frame, and
-`handoffDispatch` renders the handoff from that context. The compile-fail fixtures `ForgeDerivedTopology`,
+handoffDispatch renders the handoff from that context. The compile-fail fixtures `ForgeDerivedTopology`,
 `CoerceDerivedTopologyPlan`, `CrossPlanColimaConsumer`, and `CrossPlanClusterConsumer` reject a forged
 topology and a topology from another plan.
 
@@ -3697,7 +3697,7 @@ private datatype through direct imports and re-exports. This adoption touches th
 
 `ProjectPlanSpec` case "object-store vocabulary has one private tag and rollout relation" holds the
 single private definition owner, direct plan-kernel import, probe relation, public facade exports and
-absence of `Minio` lexical tokens using the existing toolkit.
+absence of Minio lexical tokens using the existing toolkit.
 "the closed resource relation projects all six admitted families" still projects the exact generic step
 key. Closure requires all four host static commands.
 

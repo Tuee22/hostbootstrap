@@ -135,6 +135,9 @@ rootedCatalogCompileFailCases rejectsWith =
 representationCompileFailCases :: (FilePath -> NonEmpty String -> result) -> [result]
 representationCompileFailCases rejectsWith =
     [ rejectsWith
+        "SwapCarriedGenerationVersion.hs"
+        ("Couldn't match expected type 'ResourceGeneration' with actual type 'ObservationVersion'" :| [])
+    , rejectsWith
         "CoerceResourceCarrierCoreRoles.hs"
         ( "Couldn't match type 'CoreScopeA' with 'CoreScopeB' arising from a use of 'coerce'"
             :| [ "Couldn't match type 'CorePlanA' with 'CorePlanB' arising from a use of 'coerce'"
@@ -235,6 +238,12 @@ compileFailCases rejectsWith =
         ("Couldn't match type" :| [])
     , rejectsWith
         "ImportLifecycleDependencyInternal.hs"
+        ("Could not load module 'HostBootstrap.Lifecycle.Dependency.Internal'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:lifecycle-dependency-internal'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal'." :| [])
+    , rejectsWith
+        "SwapChartDeclarationRoles.hs"
+        ("Couldn't match expected type 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal:HostBootstrap.Lifecycle.Dependency.Internal.ChartRelease' with actual type 'ChartNamespace'" :| [])
+    , rejectsWith
+        "ForgePlanBinding.hs"
         ("Could not load module 'HostBootstrap.Lifecycle.Dependency.Internal'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:lifecycle-dependency-internal'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal'." :| [])
     , rejectsWith
         "ImportLifecycleSnapshotCore.hs"
@@ -606,6 +615,14 @@ compileFailCases rejectsWith =
                , "Couldn't match type 'ResourceIdentityA' with 'ResourceIdentityB' arising from a use of 'coerce'"
                , "Couldn't match type 'ResourceKindA' with 'ResourceKindB' arising from a use of 'coerce'"
                , "Couldn't match type 'ResourceFrameA' with 'ResourceFrameB' arising from a use of 'coerce'"
+               ]
+        )
+    , rejectsWith
+        "CoerceChartWorkloadResourceRoles.hs"
+        ( ("Couldn't match type 'ChartScopeA' with 'ChartScopeB' arising from a use of 'coerce'")
+            :| [ "Couldn't match type 'ChartPlanA' with 'ChartPlanB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ChartResourceA' with 'ChartResourceB' arising from a use of 'coerce'"
+               , "Couldn't match type 'ChartFrameA' with 'ChartFrameB' arising from a use of 'coerce'"
                ]
         )
     , rejectsWith
@@ -1132,9 +1149,6 @@ compileFailCases rejectsWith =
         "CallerFenceProviderWallReservation.hs"
         ("Couldn't match expected type: hostbootstrap-core-0.1.0.0:handoff-implementation-internal:HostBootstrap.Lifecycle.Plan.ProjectPlan scope0 specDigest0 planId0 configId0 cfg0 with actual type: ProviderWallSpec scope planId budgetId provider capabilityId wallSpecId" :| [])
     , rejectsWith
-        "CrossPartitionProviderWallReservation.hs"
-        (("Couldn't match type 'partitionA' with 'partitionB'") :| [])
-    , rejectsWith
         "ForgeProviderWallReservation.hs"
         ("Illegal term-level use of the type constructor 'ProviderWallReservation'" :| [])
     , rejectsWith
@@ -1242,8 +1256,6 @@ compileFailCases rejectsWith =
                , "Couldn't match type 'PreparedBudgetA' with 'PreparedBudgetB' arising from a use of 'coerce'"
                , "Couldn't match type 'PreparedCapabilityA' with 'PreparedCapabilityB' arising from a use of 'coerce'"
                , "Couldn't match type 'PreparedWallA' with 'PreparedWallB' arising from a use of 'coerce'"
-               , "Couldn't match type 'PreparedWorkloadsA' with 'PreparedWorkloadsB' arising from a use of 'coerce'"
-               , "Couldn't match type 'PreparedPartitionA' with 'PreparedPartitionB' arising from a use of 'coerce'"
                , "Couldn't match type 'PreparedReservationA' with 'PreparedReservationB' arising from a use of 'coerce'"
                , "Couldn't match type 'PreparedFenceA' with 'PreparedFenceB' arising from a use of 'coerce'"
                , "Couldn't match type 'LiveScopeA' with 'LiveScopeB' arising from a use of 'coerce'"
@@ -1434,8 +1446,9 @@ compileFailCases rejectsWith =
         (("Illegal term-level use of the type constructor 'RecoveredProjectFrame'") :| [])
     , rejectsWith
         "ForgeRecoveredReleaseAuthority.hs"
-        ("Illegal term-level use of the type constructor 'RecoveredResourceExecutor'" :|
-            ["Illegal term-level use of the type constructor 'RecoveredResourceRelease'"])
+        ( "Illegal term-level use of the type constructor 'RecoveredResourceExecutor'"
+            :| ["Illegal term-level use of the type constructor 'RecoveredResourceRelease'"]
+        )
     , rejectsWith
         "ResourceRecordTombstoneAsReceipt.hs"
         (("Couldn't match expected type 'OwnershipReceipt scope planId id resource' with actual type '()'") :| [])
@@ -1549,6 +1562,9 @@ compileFailCases rejectsWith =
     , rejectsWith
         "ImportProviderObservationInternal.hs"
         (("Could not load module 'HostBootstrap.Substrate.Provider.Observation.Internal'. it is a hidden module") :| [])
+    , rejectsWith
+        "PrepareChartWithoutBinding.hs"
+        (("Couldn't match expected type: HostBootstrap.Cluster.Workload.Binding.ChartWorkloadBinding scope0 planId0 chartId0 clusterId0 with actual type: ChartWorkloadResource scope planId chartId chartFrame") :| [])
     , rejectsWith
         "ForeignProviderStop.hs"
         (("Couldn't match expected type: ManagedProviderHandle scope planId backendId0 providerId Running with actual type: ResourceHandle scope planId providerId ProviderResource Unmanaged Observed") :| [])
@@ -3604,6 +3620,7 @@ shareDescriptorRuntimeControl getCompiler =
                         , "            (fmap (filter ((/= \"core:deploy-vm\") . fst)) (Internal.planExecutionPackageResourceDependencies package))"
                         , "            (fmap (filter (\\(key, _, _) -> key /= \"core:deploy-vm\")) (Internal.planExecutionPackageResourceMembers package))"
                         , "            (Internal.planExecutionPackageFrameContext package)"
+                        , "            (Internal.planExecutionPackageBudgetEnvelope package)"
                         , ""
                         , "main :: IO ()"
                         , "main = do"
@@ -3858,6 +3875,7 @@ compileProviderOriginProgram context directory executable = do
                 , "            (fmap (filter (hasDependency . fst)) (Execution.planExecutionPackageResourceDependencies package))"
                 , "            (fmap (filter (\\(key, _, _) -> hasMember key)) (Execution.planExecutionPackageResourceMembers package))"
                 , "            (Execution.planExecutionPackageFrameContext package)"
+                , "            (Execution.planExecutionPackageBudgetEnvelope package)"
                 , "    in Execution.mintStepExecution (Execution.stepExecutionHostConfig execution) changed"
                 , "        (Execution.stepExecutionRuntime execution)"
                 , ""
@@ -3910,6 +3928,10 @@ rejectsHandoffFixture getCompiler fixture expectedDiagnostics =
                 let path = packageRoot </> "test" </> "compile-fail" </> fixture
                     category = case fixture of
                         "DataDependencyAsProductionCarrier.hs" -> "GHC-83865"
+                        "RegisterForeignPlanPackage.hs" -> "GHC-25897"
+                        "OpenCarriedPackage.hs" -> "GHC-83865"
+                        "SwapPreparedChartRoles.hs" -> "GHC-83865"
+                        "PassPureAsEndpointContinuation.hs" -> "GHC-83865"
                         "RawTextAsRootedPayloadDigest.hs" -> "GHC-83865"
                         "CoerceRootedPayloadDigest.hs" -> "GHC-18872"
                         "ForgeRootedPayloadDigest.hs" -> "GHC-01928"
@@ -4240,10 +4262,22 @@ handoffNewCompileFailCases rejectsWith =
         ]
     ]
         <> [ rejectsWith
+                "SwapPreparedChartRoles.hs"
+                ("Couldn't match expected type 'ChartRelease' with actual type 'ChartNamespace'" :| [])
+           , rejectsWith
+                "OpenCarriedPackage.hs"
+                ("Couldn't match expected type 'HostBootstrap.Lifecycle.Dependency.Internal.RuntimeDependencyPackage scope0 planId0' with actual type 'CarriedRuntimeDependencyPackage'" :| [])
+           , rejectsWith
+                "RegisterForeignPlanPackage.hs"
+                ("Couldn't match type 'foreignPlanId' with 'planId'" :| [])
+           , rejectsWith
                 "DataDependencyAsProductionCarrier.hs"
                 ( "Note: 'RuntimeDependencyPackage' is defined in 'HostBootstrap.Lifecycle.Dependency.Internal' in package 'hostbootstrap-core-0.1.0.0:lifecycle-dependency-internal' 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal:HostBootstrap.Lifecycle.Dependency.Internal.RuntimeDependencyPackage' is defined in 'HostBootstrap.Lifecycle.Dependency.Internal' in package 'hostbootstrap-core-0.1.0.0:handoff-implementation-internal'."
                     :| []
                 )
+           , rejectsWith
+                "PassPureAsEndpointContinuation.hs"
+                ("Couldn't match type: BrokerLink scope generation with: Either Text ()" :| [])
            , rejectsWith
                 "RawTextAsRootedPayloadDigest.hs"
                 ("Couldn't match expected type 'PayloadDigest' with actual type 'Text'" :| [])

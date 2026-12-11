@@ -123,9 +123,11 @@ and verified by the cluster backend; spelling a client address as `localhost` al
 **Why.** With the default ephemeral filesystem driver a registry pod restart (crash,
 eviction, node reboot) loses every pushed blob — `GET /v2/<repo>/tags/list` 404s.
 S3-backed, the restarted pod can re-read the blobs from the store and the pushed tag
-survives. The `registry-persistence` harness case checks this: it reads the pushed image's tag list over
-the internal registry NodePort, deletes the registry pod, waits for the new rollout, and reads the tag list
-again. The S3 store PVC lives on the kind node's `local-path` volume, so durability spans **registry pod**
+survives. The `registry-persistence` harness case checks this: it resolves the pushed tag to its digest,
+requests the manifest by that digest and reads the tag list over the internal registry NodePort, deletes the
+registry pod, waits for the new rollout, and repeats the pull, which must serve the same digest with exactly
+one tag. `push-image` pushes the image twice, and the second push must report the same digest and upload no
+layer. The S3 store PVC lives on the kind node's `local-path` volume, so durability spans **registry pod**
 restarts only. Both `project down` and `project destroy` delete the kind cluster, and the store PVC with it,
 so the registry contents do not survive either (the in-VM cluster is ephemeral by design; the registry's
 durable state lives inside the cluster, and the demo mirrors none of it back to the
@@ -200,8 +202,8 @@ The registry topology is checked by:
    uploads a canary blob and issues a non-following blob `HEAD` from the pushing frame, and admits the route
    only for a `2xx` status with no `Location` (any redirect is refused) before it pushes the project image
    through the same exposure;
-3. the `registry-persistence` case, which reads the pushed image's tag list over the internal registry
-   NodePort, deletes the registry pod, and reads the tag list again after the new rollout.
+3. the `registry-persistence` case, which pulls the pushed image's manifest by digest and reads the tag list
+   over the internal registry NodePort, deletes the registry pod, and repeats both after the new rollout.
 
 A successful `GET /v2/` or Deployment Ready condition alone is not proof that the blob route works; the
 canary-blob check above is the route check. It does not identify the registry, store, plan, or revision

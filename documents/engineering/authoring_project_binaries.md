@@ -270,11 +270,8 @@ the lifecycle child, the frame child, and two more); they are absent from `--hel
 nothing to receive them. A project adds no pre-parser entry of its own
 ([development_plan_standards § P](../../DEVELOPMENT_PLAN/development_plan_standards.md#p-fixed-command-surface-and-the-extension-streams)):
 a lane that retains a cluster releases it through the authenticated reverse child's core-managed reverse
-in that cluster's frame. The demo departs from that contract today: its `main` intercepts
-`--hostbootstrap-direct-cluster-release-v1 PROFILE` before `runHostBootstrapCLI` and routes it to
-`runDirectClusterReleaseChild`, which releases the retained direct (nvkind) cluster from inside the project
-image. Moving the direct lane onto the core-managed reverse and deleting that entry is owed by
-[the worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md). The core list is canonical in
+in that cluster's frame. The demo follows that contract: its `main` passes every argument vector to
+`runHostBootstrapCLI`, and its Direct `deploy-kind` node declares no reverse. The core list is canonical in
 [hostbootstrap_core_library § Entries before the parser](../architecture/hostbootstrap_core_library.md#entries-before-the-parser).
 `ensure` is a reconciler library; core exposes `ensureStep`, but the demo does not use it. It ensures the VM
 provider in its own `ensure-vm-provider` project row and calls `runEnsure` for Docker, CUDA, Apple Metal,

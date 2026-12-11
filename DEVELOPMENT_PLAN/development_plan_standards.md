@@ -333,7 +333,9 @@ Additional sections (`Module Surface`, `Command Surface`, `Reconciler Contract`,
 encouraged when they clarify closure criteria.
 
 `#### Validation` names test cases that exist in the tree: each entry names the spec file and the case
-within it, so a reader can find and run exactly what the sprint claims. Coverage that runs only in a live
+within it, so a reader can find and run exactly what the sprint claims. The spec file is backticked and the case
+name is quoted text, never backticked: a backticked identifier anywhere in a plan document claims that the tree
+declares the name today, so history that names something since removed is written without backticks. Coverage that runs only in a live
 or opt-in lane — a live provider test, a realized-host run, an accelerator lane — names that lane, so it is
 never mistaken for coverage the host static gate (§ JJ) executes on every run.
 
@@ -648,7 +650,7 @@ table, so applicability and the wrong-host refusal cannot disagree (§ LL). Each
 module contributes exactly one `reconciler` value (`HostBootstrap.Ensure.Docker.reconciler` and its
 peers for Lima, Cuda, CudaWin, Wsl2, Homebrew, Ghc, Incus, and the accelerator build stack
 AppleMetal); `allReconcilers` collects them and `runEnsure` applies one. They reach a chain as `ensure-*`
-step kinds. There is no per-dependency `ensureX` entry point, because a nine-name surface is nine places
+step kinds. There is no per-dependency ensureX entry point, because a nine-name surface is nine places
 a new host dependency has to be registered instead of one. There is no
 top-level `ensure` command, and no reconciler is reachable as a verb. The command surface is exactly the
 tree § P fixes; the closed set of internal entries § P admits is not a command and cannot reach a reconciler.
@@ -821,10 +823,11 @@ descriptive calculation over the Haskell mirrors (`HostBootstrap.Config.Vocab`) 
 
 **What runs today.** The proof chain from `ValidatedBudget` through `ProviderWallAuthority` and
 `WslGlobalWallLease` is built as opaque kernels with their producers and consumers, exercised by the core
-suites. No production lifecycle path mints a `ValidatedBudget` or derives a `PlannedWorkloadSet`,
-`VerifiedWorkloadFit`, or `BudgetPartition`: the worked demo's cluster step mints its `ResourceSlice` with
-`withActionResourceSlice` from the planned cluster resource and the cluster resources of its config
-projection, and the direct-Colima consumer that requires
+suites. The one production path that mints a `ValidatedBudget` and derives a `PlannedWorkloadSet`,
+`VerifiedWorkloadFit`, and `BudgetPartition` is `withExecutionClusterBudget`, which reads the resource envelope that
+core projected from the exact admitted plan into the step execution (`cfgResourceEnvelope`); the worked demo's cluster
+and chart steps and the Bare cluster route take their `ResourceSlice` from it, and no public function mints a slice
+outside a partition. The direct-Colima consumer that requires
 the full chain (`prepareColimaWallCall`) has no production caller; nor do the storage-wall kernels
 `prepareStorageWallCall` and `settleStorageWallCall` in `HostBootstrap.Cluster.Budget`, which the
 [cluster-lifecycle, budgets, and cordoning phase](phase-16-cluster-lifecycle-and-cordoning.md) keeps as a
@@ -834,8 +837,7 @@ families that do not use budget admission need no resource projection. Productio
 the metal preflight (`preflightHostBudget`), the provider sizing
 renderers applied when a VM is created, the kind node cordon, and the WSL global wall through
 `HostBootstrap.Wsl2.GlobalWall` under the § EE clauses. The in-frame cluster-capacity preflight
-(`preflightBudget` over `verifyBudget`) runs only inside the compatibility `clusterCreate`, which only the
-bare binary's cluster-live gate reaches; the worked demo does not run it. Production adoption of the
+(`preflightBudget` over `verifyBudget`) has no production caller. Production adoption of the
 fit/partition chain is owed by the [worked-demo phase](phase-24-worked-demo.md). The canonical topic statement
 of which controls apply is
 [resource_budgeting.md § What runs today](../documents/engineering/resource_budgeting.md#what-runs-today).
@@ -899,8 +901,8 @@ The current state of each budget element:
   its `WslGlobalWallLease` inseparably with the live authority;
 - the demo interpreter receives a descriptive cluster slice rather than a `BudgetPartition` proof (see
   "What runs today" above);
-- `verifyBudget` is wired as the cluster-capacity preflight of the compatibility `clusterCreate`, which only
-  the bare cluster-live gate reaches. `fitsBudget` is a descriptive calculation used
+- `verifyBudget` is the check inside the cluster-capacity preflight `preflightBudget`, which has no production
+  caller. `fitsBudget` is a descriptive calculation used
   by the demo web API and tests; lifecycle does not derive or check the exact non-empty concurrent workload
   set;
 - a new Lima, Incus, or WSL resource is sized from the budget when it is created. Owned Incus and Lima
@@ -1309,7 +1311,7 @@ and optional terminal container. Checked reconstruction admits raw layer lists b
 The argv fold is pure and honors § K: only the outermost host dispatch names a tool the resolver maps to
 an absolute path; nested tools are interpreted in their own frame. `SubstrateProvider` plus the n-level
 `LiftContext` frame stack and generic Lift fold is the one provider/dispatch abstraction. No public
-`HostTarget = Local | InVM` or `runInTarget` path exists; source/API guards prevent a parallel dispatch
+`HostTarget = Local | InVM` or runInTarget path exists; source/API guards prevent a parallel dispatch
 representation. L0 supplies the reusable context, fold, and provider primitives; the specific chain is
 project logic.
 
@@ -1785,7 +1787,7 @@ construction is a pure function of validated root parameters.
 - `project destroy` — recursive `down`, then deletion of everything this run acquired,
   **including the provisioned frame
   and its disk** (`incus delete --force`, `limactl delete --force`, `wsl --unregister`, which removes the
-  vhdx). The host-root `.data` is **inside** the single plan with an explicit `Preserve` policy and a
+  vhdx). The host-root `.data` is **inside** the single plan with an explicit preserve policy and a
   verified receipt, but neither reverse projection places it in a destructive removal set. The demo now
   creates that host project-root, carries it through the provider share/alias and nested mounts, and
   retains it across frame teardown. The worked-demo phase records Production preservation and the Harness
@@ -1813,7 +1815,7 @@ forward/reverse entry. Live Production
 `project up`/`down`/`destroy` and the worked-demo Harness `10/10` confirmation belong to Sprint 24.30 of the
 [worked-demo phase](phase-24-worked-demo.md), not to the Phase 17 gate.
 
-The `Preserve` rule applies to both ordinary project verbs in every scope. Harness terminal cleanup is a
+The preserve rule applies to both ordinary project verbs in every scope. Harness terminal cleanup is a
 separate, plan-derived projection. A narrow `HarnessCloseRoot`, derived from either the live harness root
 or the exact abandoned-run recovery authority, names the project, run, close origin, and broker epoch.
 Harness close then takes two separate protected steps:
@@ -1851,7 +1853,7 @@ Unresolved partial ownership produces none of them.
 
 The close projection releases the exact owned generated config and `.test_data/<runId>` generations
 through the same durable intent/unknown/reprobe/fence protocol, specialized to the Closing epoch. Every
-terminal close observation returns `HarnessCloseAdvance` on success or typed failure; its eliminator
+terminal close observation returns HarnessCloseAdvance on success or typed failure; its eliminator
 yields the only successor close journal. A persisted Closing run resumes only its exact close
 authority/journal; it cannot remint Open, general Harness, or `ProjectUp` authority. After all close
 operations and sessions settle, one protected finalizer atomically records `ClosedProject`, closes the
@@ -2078,7 +2080,7 @@ revision that carries the narrowed role wire, never by the sibling config:
 - `service init` — writes one descriptive Production role wire from a selected service in the finalized
   registry, one legal `ClusterService` or `Daemon` placement, and role fields assembled/projected through
   that same spec. Callers cannot choose the hidden field row or arbitrary roles. Its
-  writer-specific request has no overwrite flag and uses `RefuseExisting`. It does not sign or install
+  writer-specific request has no overwrite flag and uses `RefuseExistingOutput`. It does not sign or install
   runtime authority: an authorized controller/OS-service launcher must atomically pair those bytes with
   the broker-signed manifest and measured identity before `service run`.
 - `service schema` — prints the full project schema with an explicit label and the
@@ -2239,7 +2241,7 @@ API boundaries: installed project identity must be generative before plan or run
   `ProjectSpec cfg tcfg`, parameterized over a project's config family
   `cfg :: Type -> Type` (its `<project>.dhall`) and test-config type `tcfg` (its
   `<project>.test.dhall`). `ProjectCfg cfg` exposes only read-only `cfgContext` and installs
-  identity-generative Production and authority-closed Harness `ProjectCodec`s; the raw `cfgWithContext`
+  identity-generative Production and authority-closed Harness `ProjectCodec`s; the raw cfgWithContext
   updater is removed. `ProjectSpec` cannot select `projectId`: `runHostBootstrapCLI` admits the actual
   executable identity once, and only its rank-2 continuation instantiates the codec, scope-polymorphic
   `ServiceRegistry cfg`, assembler, plan, commands, and Harness runs. Every plan fragment receives
@@ -2391,11 +2393,12 @@ a probe in a plan's dependency snapshot. Production prepares register backend re
 `withPreparedOperation` runs every required registered probe at prepare time. The durable-share mount must gate
 the alias step (§ DD).
 
-What runs today falls short of that rule at the worked demo's own steps. The demo sequences its in-VM
-project-image build, image push, and guest alias reconcile behind non-authorizing `ObservedReady` evidence
-(`ObservedReady DockerDaemon`, `ObservedReady RegistryServing`, `ObservedReady DurableShareMounted`) rather
-than plan-indexed `Ready`; core's managed provider and share operations do consume the prepared pair.
-Moving those demo steps onto plan-indexed readiness is owed by the
+What runs today falls short of that rule at the worked demo's own steps. The demo's image push consumes a
+plan-indexed `Ready` for the plan's registry resource, minted through `withPlanProbe` and `awaitPlanReady`;
+its in-VM project-image build and guest alias reconcile are still sequenced behind non-authorizing
+`ObservedReady` evidence (`ObservedReady DockerDaemon`, `ObservedReady DurableShareMounted`), and no demo probe
+is yet registered in a plan dependency snapshot; core's managed provider and share operations do consume the
+prepared pair. Moving the remaining demo steps onto plan-indexed readiness is owed by the
 [worked-demo phase](phase-24-worked-demo.md).
 
 The canonical-quantities-and-reconcile-results phase foundation now removes `HostBootstrap.Readiness.Internal`, keeps every readiness constructor
@@ -2463,10 +2466,9 @@ effect lists, § U). It has three parts, and the substrates differ only in which
   the row carries none;
 - a **guest-side alias reconcile** — where a provider guest is present, its stable Docker-visible path is
   a symlink to the share, built from a `GuestAliasSpec` (`mkGuestAliasSpec`) and settled by
-  `reconcileNodeGuestAlias` in `HostBootstrap.Substrate.Provider.Alias`. The pure `AliasState` classifier
-  (`classifyAlias`) and its create/remove planners in `HostBootstrap.Substrate.Provider` have no production
-  caller; they are a diagnostic view that the
-  [host-providers-and-self-reference-lift phase](phase-15-host-providers-and-the-lift.md) deletes (Sprint
+  `reconcileNodeGuestAlias` in `HostBootstrap.Substrate.Provider.Alias`. `HostBootstrap.Substrate.Provider` carries
+  no alias classifier or planner of its own; the
+  [host-providers-and-self-reference-lift phase](phase-15-host-providers-and-the-lift.md) owns that (Sprint
   15.2). Direct Linux has no guest boundary and supplies the canonical host projection directly, so it must
   not create or consume this alias;
 - a **mount-readiness** probe (§ CC) — the guest share is proven present and writable before the alias is
@@ -3059,7 +3061,7 @@ remains Open and jointly yields the new revision's `CurrentBrokerSessionAdmissio
 recovery must produce the same admission before opening a teardown session. A pre-CAS restart resumes
 the frozen old-active migration under a fresh local migration identity; `ProjectDown`/`ProjectDestroy` may instead cancel
 inactive staging while old remains active. A post-CAS restart selects completed recovery. Both paths
-first load and verify the exact prospective snapshot named by the durable `stableMigrationKey`, never a
+first load and verify the exact prospective snapshot named by the durable stableMigrationKey, never a
 digest inferred from current config. `withCompletedMigrationPlan` then requires the exact new-bound
 recovery profile and rebuilds configful forward state only when it matches those persisted bytes, while
 `withCompletedMigrationRecovery` uses the same non-secret protected snapshot data for configless teardown. Kill

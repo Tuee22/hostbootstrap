@@ -744,21 +744,27 @@ withRuntimeRolePlanForRequest ::
       IO result
     ) ->
     IO (Either RoleLifecycleError result)
-withRuntimeRolePlanForRequest session activation (VerifiedRolePlanDraft requests digest)
-    (ReservedRoleAdmission rawKey expectation) selectedService request use =
+withRuntimeRolePlanForRequest
+    session
+    activation
+    (VerifiedRolePlanDraft requests digest)
+    (ReservedRoleAdmission rawKey expectation)
+    selectedService
+    request
+    use =
         case roleAdmissionEffects session activation selectedService request of
             Left failure -> pure (Left failure)
             Right effects -> consume effects
-  where
-    consume effects =
-        case mkRecordKey rawKey of
-            Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-            Right key -> do
-                consumed <- compareAndSwapProtectedRecord session key expectation (TextEncoding.encodeUtf8 ("consumed " <> digest))
-                case consumed of
-                    Left ProtectedVersionMismatch{} -> pure (Left (RoleAdmissionAlreadyConsumed rawKey))
-                    Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-                    Right version -> Right <$> openConsumedRolePlan session activation requests effects (RoleFence rawKey version digest) use
+      where
+        consume effects =
+            case mkRecordKey rawKey of
+                Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
+                Right key -> do
+                    consumed <- compareAndSwapProtectedRecord session key expectation (TextEncoding.encodeUtf8 ("consumed " <> digest))
+                    case consumed of
+                        Left ProtectedVersionMismatch{} -> pure (Left (RoleAdmissionAlreadyConsumed rawKey))
+                        Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
+                        Right version -> Right <$> openConsumedRolePlan session activation requests effects (RoleFence rawKey version digest) use
 
 {- | Reopen only the exact Consumed row after lost cursor delivery. The plan
 still has to claim that row's version before executing Prereq.
@@ -777,25 +783,36 @@ resumeRuntimeRolePlanOpenForRequest ::
       IO result
     ) ->
     IO (Either RoleLifecycleError result)
-resumeRuntimeRolePlanOpenForRequest session activation (VerifiedRolePlanDraft requests digest)
-    selectedService request use =
+resumeRuntimeRolePlanOpenForRequest
+    session
+    activation
+    (VerifiedRolePlanDraft requests digest)
+    selectedService
+    request
+    use =
         case roleAdmissionEffects session activation selectedService request of
             Left failure -> pure (Left failure)
             Right effects -> reopen effects
-  where
-    rawKey = roleAdmissionKey activation
-    reopen effects =
-        case mkRecordKey rawKey of
-            Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-            Right key -> do
-                observed <- readProtectedRecord session key
-                case observed of
-                    Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
-                    Right (Just record)
-                        | protectedRecordBytes record == TextEncoding.encodeUtf8 ("consumed " <> digest) ->
-                            Right <$> openConsumedRolePlan session activation requests effects
-                                (RoleFence rawKey (protectedRecordVersion record) digest) use
-                    _ -> pure (Left (RoleAdmissionAlreadyConsumed rawKey))
+      where
+        rawKey = roleAdmissionKey activation
+        reopen effects =
+            case mkRecordKey rawKey of
+                Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
+                Right key -> do
+                    observed <- readProtectedRecord session key
+                    case observed of
+                        Left failure -> pure (Left (RoleAdmissionStoreFailure failure))
+                        Right (Just record)
+                            | protectedRecordBytes record == TextEncoding.encodeUtf8 ("consumed " <> digest) ->
+                                Right
+                                    <$> openConsumedRolePlan
+                                        session
+                                        activation
+                                        requests
+                                        effects
+                                        (RoleFence rawKey (protectedRecordVersion record) digest)
+                                        use
+                        _ -> pure (Left (RoleAdmissionAlreadyConsumed rawKey))
 
 roleAdmissionEffects ::
     ProtectedSession session ->

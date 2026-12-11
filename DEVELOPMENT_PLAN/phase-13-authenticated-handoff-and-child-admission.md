@@ -639,7 +639,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema/Internal.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Vocab.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs`,
-`core/hostbootstrap-core/hostbootstrap-core.cabal`, `hostbootstrap/cli.py`, `tests/test_cli.py`,
+`core/hostbootstrap-core/hostbootstrap-core.cabal`, `hostbootstrap/cli.py`, `tests/python_floor/test_cli.py`,
 affected source-ownership specs
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
@@ -689,7 +689,7 @@ Paths in the deliverables above name the measured pairs.
 
 This is three source-module relocations and zero changed Haskell content lines, totaling 63,744 bytes
 and 1,638 physical lines. The consumer footprint is 32 changed nonempty lines (32 physical): four in
-`SpecIndexSpec`, two in `hostbootstrap/cli.py`, and 26 in `tests/test_cli.py`. Only the two actual Schema
+`SpecIndexSpec`, two in `hostbootstrap/cli.py`, and 26 in `tests/python_floor/test_cli.py`. Only the two actual Schema
 owner paths change in SpecIndex; Authority's synthetic Config.Vocab graph paths remain unchanged. The
 Python formatter retains its exact named exclusions and roots, with Context's entry following its actual
 home. The existing `test_style_gates_enumerate_sources_and_skip_the_modules_fourmolu_cannot_read` case
@@ -1683,7 +1683,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`,
-`tests/test_packaging.py`
+`tests/test_haskell_source_guards.py`
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
@@ -2347,7 +2347,7 @@ use resolved actual unit IDs; build and runtime positives exit zero, negatives e
 This toy DATA experiment changes no repository source and establishes no hostbootstrap privacy or
 acceptance claim; the real component graph, identities and compiler diagnostics are validated separately below.
 
-The same external experiment additionally registers a separate DATA unit exposing the same `Toy.Helper`
+The same external experiment additionally registers a separate DATA unit exposing the same Toy.Helper
 name. Its actual test flags contain Main, that DATA unit, base, and only `Toy.Parser` from the implementation
 unit. The unqualified DATA helper and selected parser compile, and the ordinary datum still passes through
 Main with one identity. A compiler `-ddump-mod-map` probe in those same flags identifies the implementation
@@ -3974,7 +3974,7 @@ Reserve the only two protocol-v1 outer tags used by the rooted lifecycle exchang
 - That state retains the sole expected response tag and exchange request identity; a second request,
   unsolicited/wrong response, duplicate, out-of-order, or post-terminal traffic refuses.
 - Exact private-source guards pin every stable protocol-v1 tag byte (24 tags in the tree: this sprint's
-  rooted pair, Sprint 13.41's `FrameTransactionTag`/`FrameOutcomeTag`, and the three `ProviderDependency`
+  rooted pair, Sprint 13.41's `FrameTransactionTag`/`FrameOutcomeTag`, and the three ProviderDependency
   tags among them), both one-field rooted shapes, and the total
   encode/decode/field-count tables; the response-waiting transitions, including the request-identity
   comparison in `requireRequest`, are exercised by value through Sprint 13.23's test-only route, which no
@@ -4502,7 +4502,7 @@ Dated 2026-08-12 production/API evidence: `HostBootstrap.Handoff` is the sole pr
 `signAuthenticatedRootScopeKernel` producer, and the closed rank-2
 `withAuthenticatedRootScopeFromWire` verifier/fold. `HostBootstrap.Handoff.Protocol`,
 `HostBootstrap.Handoff.Relay`, and `HostBootstrap.Handoff.Receiver` have zero production delta for this
-sprint, and the existing four-field `Offer` is unchanged and has not adopted the capsule. An independent
+sprint, and the existing four-field Offer is unchanged and has not adopted the capsule. An independent
 security audit passed. The frozen `HostBootstrap.Handoff` SHA-256 is
 `89cd5a7a9e08c5742abdc0419cf169cff1bb2ac46b64d177b141583abcc15239`.
 

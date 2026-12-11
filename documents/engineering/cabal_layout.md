@@ -138,7 +138,9 @@ carries the identical stanza. `-Wpartial-fields` is there because a record selec
 multi-constructor type throws at the call site instead of failing to compile.
 
 `PortabilitySpec` checks the flags as whole tokens, every component's warning-stanza import, and the
-absence of component overrides and module options pragmas. Its source inventory includes both suites'
+absence of component overrides and module options pragmas, over the core package alone with no consumer
+checkout; `hostbootstrap-demo.cabal`'s identical stanza is built under the same policy by the demo's own
+Cabal gate. Its source inventory includes both suites'
 declared roots and excludes compile-fail fixtures. The shared `SourceGuard` stanza reader also checks
 declared module names against source files in both directions, including named libraries and executable
 entry files; a nested module cannot stand in for a missing parent module. See

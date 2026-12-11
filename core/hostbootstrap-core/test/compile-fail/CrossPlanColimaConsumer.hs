@@ -104,8 +104,6 @@ type Reservation plan =
         ColimaProvider
         CapabilityIdentity
         WallSpecificationIdentity
-        WorkloadSetIdentity
-        PartitionIdentity
         ReservationIdentity
         Fence
 

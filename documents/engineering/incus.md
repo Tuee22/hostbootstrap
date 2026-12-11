@@ -26,12 +26,15 @@
 ## Current Status
 
 The prepared delete checks each bound share against the current device and checks the VM's identity
-again immediately before and after deletion. The provider backend currently also interprets the
-recovery snapshot and predecessor wire. The
-[host-provider phase](../../DEVELOPMENT_PLAN/phase-15-host-providers-and-the-lift.md) owns the native
+again immediately before and after deletion. The provider backend exports the retained-generation
+transaction over its own checked `RetainedProviderGeneration` (plan digest, resource key, generation) and
+knows nothing of a recovery gate, snapshot, or predecessor wire. The recovery-owned
+`HostBootstrap.Recovery.Provider` module admits that wire (it verifies the protected gate, the exact plan,
+operation, and generation, and the owned predecessor) and calls the provider transaction through this checked
+value. The [host-provider phase](../../DEVELOPMENT_PLAN/phase-15-host-providers-and-the-lift.md) owns the native
 retained-generation transaction and its KVM/Incus gate. The
-[recovery and migration phase](../../DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md) owns the
-adapter that admits the recovery wire and calls that provider transaction.
+[recovery and migration phase](../../DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md) owns the recovery
+adapter.
 
 ## Provider route
 
@@ -350,6 +353,14 @@ state. Readiness starts a stopped instance and asks the guest whether it answers
 not-ready observations; a terminal guest failure returns after one probe. All three operations
 refuse a same-named replacement before mutation and preserve the retained records on refusal.
 Direct and Lima return their declared Unsupported results through this retained boundary.
+
+`runRetainedGenerationProviderStop` and `runRetainedGenerationProviderDelete` are the retained-generation
+peers that take the caller's checked `RetainedProviderGeneration` instead of re-reading the owner from the
+record. Each opens the existing protected store, checks the origin claim derived from the plan digest,
+resource key and generation under the held provider entry, and then stops the instance or releases it
+conditionally on its identity. A foreign generation, a foreign plan and a same-named replacement refuse
+before mutation with the instance and records untouched, and a matching claim finishes when the instance is
+already absent. Direct and Lima return Unsupported.
 
 The backend suite drives these paths through its compiled CLI stand-in and the real protected
 store. It checks exact stop/start counts, three probes across two not-ready replies, one probe for

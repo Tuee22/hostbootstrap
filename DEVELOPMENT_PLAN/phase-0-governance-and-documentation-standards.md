@@ -155,7 +155,7 @@ correct and orders wrong fails the build rather than passing it.
 - `checkRemainingWorkOrdering`: no `Remaining Work` section cites a higher-numbered phase. This is § A's
   rule where it is actually broken — "this closes when phase 15 lands" is the forbidden claim in prose,
   and the `Depends on` field never sees it. The scope is the precision: a forward link in
-  `## Phase Objective` or `#### Validation
+  `## Phase Objective` or `#### Validation`
 
 DocValidatorSpec's existing negative fixture proves the doctrine guards and their scoped absences.
 Its ledger rows with no deleting-phase link remain exact refusals.
@@ -247,8 +247,8 @@ Matching evidence passes; changing one source byte reports the recorded and newl
 The permission probe compares the real kernel's listing result with the digest result and restores
 permissions with `bracket`.
 
-`SHA-256 and wire framing match known-answer vectors` (`digestVectorCase`) pins the empty and `abc`
-SHA-256 digests and the eight-byte big-endian length prefix of `frameWire "ab"`.
+"SHA-256 and wire framing match known-answer vectors" (digestVectorCase) pins the empty and `abc"
+SHA-256 digests and the eight-byte big-endian length prefix of "frameWire "ab"`.
 
 On 2026-10-26, plain `cabal test all` from `core/` passed all 2,550 core cases on native x86_64
 Windows 11 (`DESKTOP-R6BTBVS`), GHC 9.12.4 and Cabal 3.16.1.0. Both new cases passed. This Windows

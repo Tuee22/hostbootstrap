@@ -593,6 +593,8 @@ library
       HostBootstrap.Network
       HostBootstrap.Registry
       HostBootstrap.RegistryPlan
+      HostBootstrap.Registry.Deployment
+      HostBootstrap.DockerDaemon
       HostBootstrap.Cluster.Lifecycle
       HostBootstrap.Cluster.Budget
       HostBootstrap.Cluster.Workload.Binding
@@ -604,6 +606,7 @@ library
       HostBootstrap.Ownership.Shipped
       HostBootstrap.Harness.Ownership
       HostBootstrap.DocValidator
+      HostBootstrap.Recovery.Provider
   other-modules:
       HostBootstrap.CLI.Bare
       HostBootstrap.Cluster.Backend.Internal
@@ -879,6 +882,7 @@ test-suite hostbootstrap-core-test
         , HostBootstrap.Handoff.Internal
         , HostBootstrap.Handoff.Rooted
         , HostBootstrap.Lifecycle.Plan as TestLifecyclePlan
+        , HostBootstrap.Lifecycle.ResourceRecord as TestResourceRecord
         , HostBootstrap.Lifecycle.Execution.Internal as TestExecutionInternal
         , HostBootstrap.Lifecycle.FrameExecutor as TestFrameExecutor
         , HostBootstrap.Lifecycle.Rooted as TestRootedSession

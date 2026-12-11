@@ -11,7 +11,6 @@ from pathlib import Path
 import httpx
 import pytest
 from click.testing import CliRunner
-
 from hostbootstrap import bootstrap, cli, docker_ops, process, self_update
 from hostbootstrap.substrate import Arch, Substrate, SubstrateName
 
@@ -786,7 +785,7 @@ def test_base_build_both_flavors_concurrent_no_push(monkeypatch: pytest.MonkeyPa
     assert "[cuda] built docker.io/tuee22/hostbootstrap:basecontainer-cuda-amd64" in result.output
 
 
-def test_quality_gates_run_all_python_core_and_demo_commands(
+def test_quality_gates_run_the_python_and_core_commands(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     captured: list[tuple[list[str], Path]] = []
@@ -812,12 +811,6 @@ def test_quality_gates_run_all_python_core_and_demo_commands(
             context / "core",
         ),
         ("core Haskell tests", ("cabal", "test", "all", "--ghc-options=-Werror"), context / "core"),
-        (
-            "demo Haskell build",
-            ("cabal", "build", "all", "--ghc-options=-Werror"),
-            context / "demo",
-        ),
-        ("demo Haskell tests", ("cabal", "test", "all", "--ghc-options=-Werror"), context / "demo"),
     ]
     assert [
         (gate.label, gate.command, gate.cwd) for gate in cli._quality_gates(context)
@@ -846,9 +839,9 @@ def test_style_gates_enumerate_sources_and_skip_the_modules_fourmolu_cannot_read
     internal.mkdir(parents=True)
     (internal / "Context.hs").write_text("module HostBootstrap.Context where\n", encoding="utf-8")
     (internal / "Nearby.hs").write_text("module HostBootstrap.Nearby where\n", encoding="utf-8")
-    demo = tmp_path / "demo" / "src"
-    demo.mkdir(parents=True)
-    (demo / "Main.hs").write_text("module Main where\n", encoding="utf-8")
+    consumer = tmp_path / "demo" / "src"
+    consumer.mkdir(parents=True)
+    (consumer / "Main.hs").write_text("module Main where\nx = =\n", encoding="utf-8")
 
     gates = {gate.label: list(gate.command) for gate in cli._style_gates(tmp_path)}
 
@@ -865,12 +858,6 @@ def test_style_gates_enumerate_sources_and_skip_the_modules_fourmolu_cannot_read
         "check",
         "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Nearby.hs",
     ]
-    assert gates["Haskell formatter over demo/src"] == [
-        "fourmolu",
-        "--mode",
-        "check",
-        "demo/src/Main.hs",
-    ]
     assert gates["Haskell linter over core/hostbootstrap-core/src"] == [
         "hlint",
         "core/hostbootstrap-core/src",
@@ -879,47 +866,67 @@ def test_style_gates_enumerate_sources_and_skip_the_modules_fourmolu_cannot_read
         "hlint",
         "core/hostbootstrap-core/internal",
     ]
-    assert gates["Haskell linter over demo/src"] == ["hlint", "demo/src"]
     # A root with no Haskell under it contributes no formatter gate, and a root
     # that does not exist contributes no linter gate.
-    assert "Haskell formatter over demo/app" not in gates
-    assert "Haskell linter over demo/app" not in gates
-
-
-def test_formatter_roots_cover_every_cabal_source_directory() -> None:
-    """Every ``hs-source-dirs`` entry of both Cabal files sits under a formatter root."""
-    repo = Path(__file__).resolve().parents[1]
-    cabal_files = (
-        (
-            repo / "core" / "hostbootstrap-core" / "hostbootstrap-core.cabal",
-            ("core", "hostbootstrap-core"),
-        ),
-        (repo / "demo" / "hostbootstrap-demo.cabal", ("demo",)),
-    )
-    covered = {tuple(root) for root in cli._FORMATTER_ROOTS}
-    missing: list[str] = []
-    for cabal, package in cabal_files:
-        for line in cabal.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if not stripped.startswith("hs-source-dirs:"):
-                continue
-            for entry in stripped.split(":", 1)[1].split(","):
-                for directory in entry.split():
-                    top = (*package, directory.split("/")[0])
-                    if top not in covered:
-                        missing.append("/".join(top))
-    assert missing == []
+    assert "Haskell formatter over core/hostbootstrap-core/app" not in gates
+    assert "Haskell linter over core/hostbootstrap-core/app" not in gates
+    # An unrelated consumer, even one with a source error, selects no style gate.
+    assert not [label for label in gates if "demo" in label]
+    assert not [gate for gate in cli._quality_gates(tmp_path) if "demo" in " ".join(gate.command)]
 
 
 def test_style_gates_run_before_the_cabal_legs(tmp_path: Path) -> None:
-    src = tmp_path / "demo" / "src"
+    src = tmp_path / "core" / "hostbootstrap-core" / "src"
     src.mkdir(parents=True)
     (src / "Main.hs").write_text("module Main where\n", encoding="utf-8")
 
     labels = [gate.label for gate in cli._quality_gates(tmp_path)]
 
-    assert labels.index("Haskell formatter over demo/src") < labels.index("core Haskell build")
-    assert labels.index("Haskell linter over demo/src") < labels.index("core Haskell build")
+    formatter = "Haskell formatter over core/hostbootstrap-core/src"
+    linter = "Haskell linter over core/hostbootstrap-core/src"
+    assert labels.index(formatter) < labels.index("core Haskell build")
+    assert labels.index(linter) < labels.index("core Haskell build")
+
+
+def test_the_publication_preflight_is_independent_of_an_unrelated_consumer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A later consumer, present, absent, or unformattable, changes no scheduled command."""
+    core = tmp_path / "core" / "hostbootstrap-core" / "src"
+    core.mkdir(parents=True)
+    (core / "Core.hs").write_text("module Core where\n", encoding="utf-8")
+    without_consumer = [
+        (gate.label, gate.command, gate.cwd) for gate in cli._quality_gates(tmp_path)
+    ]
+
+    consumer = tmp_path / "demo"
+    (consumer / "src").mkdir(parents=True)
+    (consumer / "src" / "Broken.hs").write_text("module Broken where\nx = =\n", encoding="utf-8")
+    (consumer / "demo.cabal").write_text("not even a cabal file\n", encoding="utf-8")
+    with_consumer = [(gate.label, gate.command, gate.cwd) for gate in cli._quality_gates(tmp_path)]
+    assert with_consumer == without_consumer
+
+    seen: list[tuple[str, ...]] = []
+    authority = cli.MaintainerCommandAuthority(tmp_path.resolve(), cli._MAINTAINER_TOKEN)
+
+    def _probe(cmd: tuple[str, ...], **_kw: object) -> process.CommandOutcome:
+        seen.append(tuple(cmd))
+        return process.CommandResult(tuple(cmd), 0, "", "")
+
+    monkeypatch.setattr(cli.process, "probe", _probe)
+    cli._run_quality_gates_or_abort(tmp_path, authority)
+    assert seen == [command for _label, command, _cwd in with_consumer]
+
+    # A core formatting failure still stops the workflow before any Docker build.
+    failing = tuple(command for _label, command, _cwd in with_consumer if command[0] == "fourmolu")
+    assert failing
+
+    def _fourmolu_fails(cmd: tuple[str, ...], **_kw: object) -> process.CommandOutcome:
+        return process.CommandResult(tuple(cmd), 1 if cmd[0] == "fourmolu" else 0, "", "")
+
+    monkeypatch.setattr(cli.process, "probe", _fourmolu_fails)
+    with pytest.raises(cli.click.ClickException, match="Haskell formatter over core"):
+        cli._run_quality_gates_or_abort(tmp_path, authority)
 
 
 def test_quality_gate_nonzero_raises_before_docker(

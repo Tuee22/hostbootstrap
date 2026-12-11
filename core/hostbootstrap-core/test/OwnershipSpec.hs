@@ -90,7 +90,7 @@ import HostBootstrap.Protected (
  )
 import qualified SourceGuard
 import System.Directory (createDirectory, doesDirectoryExist, doesPathExist, getCurrentDirectory)
-import System.FilePath (takeDirectory, (</>))
+import System.FilePath ((</>))
 import System.IO.Error (ioeGetErrorString)
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
@@ -1504,10 +1504,7 @@ storedReentryTests =
                 ]
     , testCase "all production re-entry requires the exact stored-evidence boundary" $
         SourceGuard.withPackageSourceIn [] $ \packageRoot _ -> do
-            let repoRoot = takeDirectory (takeDirectory packageRoot)
-                roots =
-                    map (packageRoot </>) ["src", "internal", "app", "provider-live"]
-                        <> [repoRoot </> "demo" </> "src"]
+            let roots = map (packageRoot </>) ["src", "internal", "app", "provider-live"]
             sources <- concat <$> traverse SourceGuard.readHaskellSources roots
             [ (path, names)
               | (path, source) <- sources

@@ -6,6 +6,11 @@ metadata:
     app: {{ .Release.Name }}-web
 spec:
   replicas: {{ .Values.haReplicas }}
+  # Recreate: a rollout never runs the old and new web pods together, each
+  # with its own process-local accelerator hub (haReplicas = 1 exists to
+  # prevent that).
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: {{ .Release.Name }}-web
@@ -23,24 +28,30 @@ spec:
             name: {{ .Release.Name }}-config
         - name: durable-data
           hostPath:
-            path: /var/lib/hostbootstrap-demo-data/web
+            path: {{ .Values.durable.nodePath }}/web
             type: DirectoryOrCreate
         - name: activation-revisions
           hostPath:
-            path: /var/lib/hostbootstrap-demo-data/activation/revisions
+            path: {{ .Values.durable.nodePath }}/activation/revisions
             type: Directory
         - name: service-authority
           hostPath:
-            path: /var/lib/hostbootstrap-demo-data/service-authority
+            path: {{ .Values.durable.nodePath }}/service-authority
             type: DirectoryOrCreate
       containers:
         - name: web
           image: {{ .Values.image.identity | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          # The project container's ENTRYPOINT is the demo binary; `service run`
+          # `command` replaces the image ENTRYPOINT, so tini is not PID 1 in
+          # the pod: the demo binary is, through the final `exec`. `service run`
           # runs the demo's `web` service variant — the warp/wai webservice — on
           # the service port (the leaf-frame service run-model, § AA). The pod's
           # cluster-service config arrives as the mounted ConfigMap below.
+          # The `kubectl get pod` wrapper reads this container's restart count
+          # into HOSTBOOTSTRAP_CONTAINER_RESTART_COUNT for the service's
+          # restart identity and exits 64 when the count is absent or
+          # non-numeric. It depends on the base-provided `kubectl` and on the
+          # Role in `runtime-rbac.yaml`.
           command: ["/bin/sh", "-c"]
           args:
             - >-
@@ -64,7 +75,7 @@ spec:
             - name: HOSTBOOTSTRAP_AUTHORITY_STORE
               value: /run/hostbootstrap/authority
             - name: HOSTBOOTSTRAP_SERVICE_DURABLE_ROOT
-              value: /var/lib/hostbootstrap-demo-data
+              value: {{ .Values.durable.nodePath }}
             - name: HOSTBOOTSTRAP_POD_UID
               valueFrom:
                 fieldRef:
@@ -75,7 +86,7 @@ spec:
               subPath: hostbootstrap-demo.dhall
               readOnly: true
             - name: durable-data
-              mountPath: /var/lib/hostbootstrap-demo-data/web
+              mountPath: {{ .Values.durable.nodePath }}/web
             - name: activation-revisions
               mountPath: /run/hostbootstrap/activation/revisions
               readOnly: true

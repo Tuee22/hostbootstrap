@@ -67,8 +67,8 @@ import HostBootstrap.Handoff (
     requestedChildFrame,
     requestedParentFrame,
     requestedPayloadKind,
-    requestedPlanRevision,
     requestedPhase,
+    requestedPlanRevision,
     withVerifiedRootedLifecycleResponse,
  )
 import HostBootstrap.Handoff.Recovery (withRecoveryChildPackageKernel)
@@ -271,30 +271,37 @@ withRecoveryLifecycleProcessRouteForKernel descent targetBinary use =
 -- | Launch only the retained root-relative route of a signed recovery batch.
 withRecoveredFrameLifecycleProcessRouteKernel ::
     RecoveredChildMaterial (Harness projectId runId) rootPlanId brokerGeneration ->
-    HandoffBindingInput -> Text ->
-    (forall catalogId parent child.
-        LifecycleProcessRoute (Harness projectId runId) rootPlanId brokerGeneration catalogId parent child VerbDestroy ->
-        IO (Either Text ())) ->
+    HandoffBindingInput ->
+    Text ->
+    ( forall catalogId parent child.
+      LifecycleProcessRoute (Harness projectId runId) rootPlanId brokerGeneration catalogId parent child VerbDestroy ->
+      IO (Either Text ())
+    ) ->
     IO (Either Text ())
 withRecoveredFrameLifecycleProcessRouteKernel = withRecoveredResourceBatchRoute RecoveredFrameAdapterWire ProjectDestroy
 
 withRecoveredProductionFrameLifecycleProcessRouteKernel ::
     ProjectVerb verb ->
     RecoveredChildMaterial (Production projectId) rootPlanId brokerGeneration ->
-    HandoffBindingInput -> Text ->
-    (forall catalogId parent child.
-        LifecycleProcessRoute (Production projectId) rootPlanId brokerGeneration catalogId parent child verb ->
-        IO (Either Text ())) ->
+    HandoffBindingInput ->
+    Text ->
+    ( forall catalogId parent child.
+      LifecycleProcessRoute (Production projectId) rootPlanId brokerGeneration catalogId parent child verb ->
+      IO (Either Text ())
+    ) ->
     IO (Either Text ())
 withRecoveredProductionFrameLifecycleProcessRouteKernel = withRecoveredResourceBatchRoute ProductionMigrationFrameWire
 
 withRecoveredResourceBatchRoute ::
-    HandoffPayloadKind -> ProjectVerb verb ->
+    HandoffPayloadKind ->
+    ProjectVerb verb ->
     RecoveredChildMaterial scope rootPlanId brokerGeneration ->
-    HandoffBindingInput -> Text ->
-    (forall catalogId parent child.
-        LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
-        IO (Either Text ())) ->
+    HandoffBindingInput ->
+    Text ->
+    ( forall catalogId parent child.
+      LifecycleProcessRoute scope rootPlanId brokerGeneration catalogId parent child verb ->
+      IO (Either Text ())
+    ) ->
     IO (Either Text ())
 withRecoveredResourceBatchRoute kind verb material input installedBinary use =
     recoveredChildMaterialParts material $ \parent child lineage _childPlan route ->
