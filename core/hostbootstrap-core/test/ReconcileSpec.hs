@@ -19,6 +19,7 @@ import qualified Fixture
 import HostBootstrap.Config.Vocab (Production)
 import qualified HostBootstrap.Config.Vocab as Vocab
 import HostBootstrap.DocValidator (findRepoRoot)
+import HostBootstrap.DockerDaemon
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.Incus (IncusVM (..))
 import qualified HostBootstrap.Lifecycle.Execution as Execution
@@ -75,7 +76,6 @@ import HostBootstrap.ProjectPlan (
 import qualified HostBootstrap.Readiness as Readiness
 import qualified HostBootstrap.Readiness.Kernel as ProbeKernel
 import HostBootstrap.Reconcile
-import HostBootstrap.DockerDaemon
 import HostBootstrap.Registry.Deployment
 import HostBootstrap.Step
 import HostBootstrap.Substrate (
@@ -1258,9 +1258,9 @@ assertRegistryStatusReading = do
         , "2024-03-01T00:00:00+01:00/1/1/1/1/1/1"
         ]
         $ \raw ->
-        case parseRegistryDeploymentObservation raw of
-            Left _ -> pure ()
-            Right observation -> assertFailure ("an unreadable status was accepted: " <> show observation)
+            case parseRegistryDeploymentObservation raw of
+                Left _ -> pure ()
+                Right observation -> assertFailure ("an unreadable status was accepted: " <> show observation)
     registryDeploymentNotFound "Error from server (NotFound): deployments.apps \"registry\" not found" @?= True
     registryDeploymentNotFound "kubectl: command not found" @?= False
 
@@ -1342,7 +1342,8 @@ chartPreparationPlan =
     either (error . show) id $
         mkStepPlan
             [ deployKindStep "cluster" (StepFrame "cluster" "Cluster") (const (pure StepChanged))
-            , declaresChartWorkloadResource (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "image@sha256:digest" "workload-set:key" "sha256:workload" "service" "api" ["deployment:demo"])
+            , declaresChartWorkloadResource
+                (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "image@sha256:digest" "workload-set:key" "sha256:workload" "service" "api" ["deployment:demo"])
                 (deployChartStep "chart" (StepFrame "cluster" "Cluster") (const (pure StepChanged)))
             ]
 

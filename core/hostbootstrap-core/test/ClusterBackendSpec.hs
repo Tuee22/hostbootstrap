@@ -33,6 +33,7 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import qualified FakeCluster
 import qualified Fixture
+import qualified HostBootstrap.Authority as Authority
 import HostBootstrap.CLI.Bare.Runtime (runtimeExposureAssertionWith)
 import HostBootstrap.Cluster.Backend
 import HostBootstrap.Cluster.Lifecycle (
@@ -52,7 +53,6 @@ import HostBootstrap.Cluster.Lifecycle (
 import qualified HostBootstrap.Cluster.Ownership as Owned
 import HostBootstrap.Cluster.Reconcile
 import qualified HostBootstrap.Cluster.Resume as Resume
-import qualified HostBootstrap.Authority as Authority
 import qualified HostBootstrap.Context as Context
 import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Effect.Run (CapturedRun (..), capturedTriple)
@@ -79,6 +79,7 @@ import HostBootstrap.Protected (
 import HostBootstrap.Reconcile
 import HostBootstrap.Step
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
+import PlatformPath (hostPathAsPosixDescriptor)
 import ResourceRecordSpec (replaceFrame, resourceRecords)
 import SealedExportInventory (pinnedPrivateExportLists)
 import qualified SourceGuard
@@ -91,7 +92,6 @@ import System.IO.Temp (withSystemTempDirectory)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
-import PlatformPath (hostPathAsPosixDescriptor)
 import qualified TestLifecyclePlan
 import qualified TestPreparedGate
 import qualified TestResourceRecord

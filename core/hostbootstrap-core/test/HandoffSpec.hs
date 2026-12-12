@@ -11540,11 +11540,11 @@ sealedFacadeTests =
                 , "askChildGroupToStop group = signalChildGroup group sigTERM"
                 , "killChildGroup group = signalChildGroup group sigKILL"
                 , "signalProcessGroup signal processGroup"
-                , "Left failure | isDoesNotExistError failure -> pure ()"
+                , "Left failure | groupAbsentFailure failure -> pure ()"
                 , "Left failure -> Exception.throwIO failure"
                 , "posixGroupPresent (ChildGroup _ processGroup) = do"
                 , "signalProcessGroup nullSignal processGroup"
-                , "Left failure | isDoesNotExistError failure -> pure False"
+                , "Left failure | groupAbsentFailure failure -> pure False"
                 , "Left failure -> Exception.throwIO failure"
                 , "pure (ended && not present)"
                 ]

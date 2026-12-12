@@ -3,7 +3,7 @@
 module WebServerSpec (tests) where
 
 import Control.Concurrent (MVar, ThreadId, forkFinally, forkIO, getNumCapabilities, killThread, newEmptyMVar, putMVar, rtsSupportsBoundThreads, takeMVar, threadDelay)
-import Control.Exception (SomeException, bracket, finally, fromException, try)
+import Control.Exception (SomeException, bracket, finally, fromException, onException, try)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as LBS
@@ -267,7 +267,7 @@ tests =
                 )
                 `finally` (killThread thread >> close sock)
         , testCase "a listener socket binds the given port and refuses one that is occupied" $ do
-            (port, held) <- openFreePort
+            (port, held) <- openWildcardHeldPort
             occupied <- try (bindListenerSocket (rolePort id port)) :: IO (Either SomeException Socket)
             case occupied of
                 Left failure -> assertBool ("the bind refused for a reason other than the port being in use: " ++ show failure) (maybe False isAlreadyInUseError (fromException failure))
@@ -404,3 +404,23 @@ httpGetOnce port path =
         NS.connect client (SockAddrInet (fromIntegral port) (NS.tupleToHostAddress (127, 0, 0, 1)))
         sendAll client ("GET " <> path <> " HTTP/1.0\r\n\r\n")
         recv client 4096
+
+{- | Hold a listening port on every IPv4 interface, the way the role engine binds it.
+
+Warp's 'openFreePort' holds a specific address, and BSD sockets (macOS) let a wildcard bind with
+@SO_REUSEADDR@ share a port with a specific-address holder, so an occupant of the production bind
+must itself hold the wildcard address for both hosts to refuse the second bind.
+-}
+openWildcardHeldPort :: IO (Int, Socket)
+openWildcardHeldPort = do
+    sock <- NS.socket NS.AF_INET NS.Stream NS.defaultProtocol
+    ( do
+            NS.setSocketOption sock NS.ReuseAddr 1
+            NS.bind sock (SockAddrInet 0 0)
+            NS.listen sock 16
+            name <- getSocketName sock
+            case name of
+                SockAddrInet number _ -> pure (fromIntegral number, sock)
+                other -> fail ("unexpected socket name " <> show other)
+        )
+        `onException` close sock

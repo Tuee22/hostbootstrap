@@ -174,8 +174,6 @@ import HostBootstrap.Cluster.Observation.Internal (
  )
 import qualified HostBootstrap.Cluster.Ownership as Owned
 import HostBootstrap.Cluster.Reconcile (
-    withClusterReadinessResourceHandle,
-    clusterReadinessProbe,
     AppliedClusterCordon,
     ClusterReadiness,
     ClusterReadinessResultView (..),
@@ -187,6 +185,7 @@ import HostBootstrap.Cluster.Reconcile (
     appliedClusterCordonNodeNames,
     appliedClusterCordonOwnershipIdentity,
     appliedClusterCordonStateDirectory,
+    clusterReadinessProbe,
     clusterReadinessResultView,
     managedClusterGeneration,
     managedClusterKey,
@@ -204,6 +203,7 @@ import HostBootstrap.Cluster.Reconcile (
     preparedClusterOwnershipIdentity,
     preparedClusterStateDirectory,
     reprobeClusterReadiness,
+    withClusterReadinessResourceHandle,
  )
 import HostBootstrap.Cluster.Report (
     ClusterPresence (ClusterAbsent, ClusterPresent),
@@ -308,28 +308,28 @@ import HostBootstrap.Protected (
     withProtectedEntry,
  )
 import HostBootstrap.Reconcile (
-    Observed,
-    Unclassified,
-    PreparedPreconditions,
-    PreparedOperation,
-    RegistryResource,
-    withPreparedRegistryDeployment,
     BackendReconcileObservation (..),
     ClusterResource,
     ConflictDetail (..),
     FailureDetail (..),
     Managed,
+    Observed,
     PlannedResource,
+    PreparedOperation,
+    PreparedPreconditions,
     PriorCommitProof,
     Provisioned,
     ReconcileError (..),
     ReconcileResult,
     RecoveryDisposition (DoNotRetry, ReprobeBeforeRetry),
+    RegistryResource,
     ResourceHandle,
+    Unclassified,
     UnsupportedDetail (..),
     VerifiedResourceRecordBundle,
     resourceHandleGeneration,
     withCarriedManagedResourceOfKind,
+    withPreparedRegistryDeployment,
     withVerifiedResourceRecordBundle,
  )
 import HostBootstrap.Step (ClusterObjectProbeDescription (ClusterObjectProbeDescription))
@@ -929,7 +929,7 @@ refuseSupersededCleanup session gate = case mkRecordKey "routed-cluster-cleanup-
             Right Nothing -> Right ()
             Right (Just record) ->
                 case readMaybe (Text.unpack (TextEncoding.decodeUtf8Lenient (protectedRecordBytes record))) ::
-                    Maybe (Word64, Word64, Text, Text, Text) of
+                        Maybe (Word64, Word64, Text, Text, Text) of
                     Just (recorded, _, _, _, _)
                         | maybe False (>= recorded) (preparedGateSupersessionGeneration gate) -> Right ()
                         | otherwise -> Left "the registry release has been superseded"

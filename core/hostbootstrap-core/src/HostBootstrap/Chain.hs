@@ -81,8 +81,8 @@ import HostBootstrap.Lifecycle.Prepared.Internal (
  )
 import HostBootstrap.Lifecycle.ResourceRecord (
     resourceRecordKeyKernel,
-    verifyRecordedResourcePhaseSuccessorKernel,
     verifyReacquiredResourceSuccessorKernel,
+    verifyRecordedResourcePhaseSuccessorKernel,
  )
 import HostBootstrap.Lifecycle.Session (
     FenceEpoch,

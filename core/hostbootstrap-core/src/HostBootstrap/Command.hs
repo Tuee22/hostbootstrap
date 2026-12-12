@@ -293,6 +293,7 @@ import HostBootstrap.Protected (
     withRunLiveness,
  )
 import HostBootstrap.Reconcile (resourceRecordKey, verifyProjectChartResourceRecordBundle)
+import HostBootstrap.Recovery.Provider (runRecoveredProviderDelete, runRecoveredProviderStop)
 import HostBootstrap.RoleLifecycle (
     renderRoleExitReport,
     roleExitReportOk,
@@ -312,7 +313,6 @@ import HostBootstrap.Step (
  )
 import qualified HostBootstrap.Step as Step
 import HostBootstrap.Substrate (detect)
-import HostBootstrap.Recovery.Provider (runRecoveredProviderDelete, runRecoveredProviderStop)
 import qualified HostBootstrap.Teardown as Teardown
 import Numeric.Natural (Natural)
 import Options.Applicative

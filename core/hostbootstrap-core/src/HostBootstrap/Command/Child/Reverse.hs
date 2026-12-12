@@ -60,8 +60,8 @@ import HostBootstrap.Lifecycle.ResourceRecord (renderRecoveredResourceReleaseKer
 import HostBootstrap.ProjectPlan (ProjectPlan, projectPlanProfileName, projectPlanProjectName, renderSnapshot, stablePlanSnapshotDigest, stablePlanSnapshotRoot)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot, canonicalProjectRootPath)
 import HostBootstrap.ProjectScope (Harness, Production)
-import HostBootstrap.Step (ReversePolicy (ProjectManagedReverse), TeardownOutcome (TeardownForeignRetained, TeardownRefused, TeardownReleased))
 import HostBootstrap.Recovery.Provider (runRecoveredProviderDelete)
+import HostBootstrap.Step (ReversePolicy (ProjectManagedReverse), TeardownOutcome (TeardownForeignRetained, TeardownRefused, TeardownReleased))
 import HostBootstrap.Teardown (LocalWork, localWorkAction, localWorkKey, localWorkPolicy, teardownErrorMessage, teardownObservationsFromWire)
 
 reverseDescentBody :: ByteString -> Either Text (Text, ByteString)

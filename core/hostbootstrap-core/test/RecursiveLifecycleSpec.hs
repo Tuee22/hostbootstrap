@@ -2485,9 +2485,10 @@ nativeProductionMigrationResourcesCase = conditionalCase
     (driveNativeProductionMigrationResources >> driveNativeProductionMigrationRootReverse)
     (assertBool "the migration interceptor requires the Linux POSIX row" (os /= "linux" || not posixOwnershipSupported))
 
-driveNativeProductionMigrationResources :: IO ()
+driveNativeProductionMigrationResources, driveNativeProductionMigrationRootReverse :: IO ()
 #if !defined(linux_HOST_OS)
 driveNativeProductionMigrationResources = assertFailure "the Linux migration interceptor is unavailable"
+driveNativeProductionMigrationRootReverse = assertFailure "the Linux migration interceptor is unavailable"
 #else
 driveNativeProductionMigrationResources =
     forM_ [False, True] $ \unresolved ->
@@ -2535,7 +2536,6 @@ driveNativeProductionMigrationResources =
                     any (\(key, value) -> "lease." `Text.isPrefixOf` key && maybe False (("frozen\t" `ByteStringChar8.isPrefixOf`) . snd) value) final
         recoveredFixtureResources root executable >>= (@?= owned)
 
-driveNativeProductionMigrationRootReverse :: IO ()
 driveNativeProductionMigrationRootReverse =
     forM_
         [ (False, False, "root-stop-intent", Just "rearm-lease")

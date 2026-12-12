@@ -7676,6 +7676,8 @@ that also backs the unrelated projects' Docker container and Incus guest on this
 storage, the pinned GHC selected (the demo `cabal.project` already carries `with-compiler: ghc-9.12.4`), and the
 DOCKER-USER accept rules for the guest bridge that the cluster lifecycle phase records.
 
+Finding 2026-12-11: `poetry run hostbootstrap run --project-root demo test run all` (run `run-1c6d9c0c2fe2`) was attempted inside an aarch64 Ubuntu 24.04 Lima guest on the Apple M1 Max Mac and refused with `ensure kvm: /dev/kvm not found`: from a Linux host the `linux-cpu` realization is an Incus VM, and that guest has no nested virtualization. This is a limit of that route, not of the machine. The live leg has not been attempted from the macOS host, which realizes `linux-cpu` through a native VZ Lima guest (the route of the 2026-10-20 gate evidence) and has the 80 GiB of storage.
+
 ### Sprint 24.81: Demo source checks use the demo project [Done]
 
 **Status**: Done

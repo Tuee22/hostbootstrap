@@ -1368,7 +1368,8 @@ chartWorkloadPlan =
         ( mkStepPlan
             [ descendsVia localContext (deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged)))
             , deployKindStep "cluster" (StepFrame "provider" "Provider") (const (pure StepChanged))
-            , declaresChartWorkloadResource (Fixture.chartWorkloadFixture "demo-chart@sha256:chart" "demo" "demo-system" "sha256:776ae142428e754b67d7d6e3dfdbe1b448f0bac355d8fa24ec9471e21d90b432" "demo@sha256:image" "workload-set:743653e5cbea58631accf95218253ec81fa73f5111d68e219c09791116d4b395" "7d14bc8fd996b0ab663fffd1d991ad3e5db5211f40b3d2644de1de62d9622692" "service" "api" ["deployment:demo"])
+            , declaresChartWorkloadResource
+                (Fixture.chartWorkloadFixture "demo-chart@sha256:chart" "demo" "demo-system" "sha256:776ae142428e754b67d7d6e3dfdbe1b448f0bac355d8fa24ec9471e21d90b432" "demo@sha256:image" "workload-set:743653e5cbea58631accf95218253ec81fa73f5111d68e219c09791116d4b395" "7d14bc8fd996b0ab663fffd1d991ad3e5db5211f40b3d2644de1de62d9622692" "service" "api" ["deployment:demo"])
                 (deployChartStep "chart" (StepFrame "provider" "Provider") (const (pure StepChanged)))
             ]
         )

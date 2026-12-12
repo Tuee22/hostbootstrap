@@ -175,6 +175,9 @@ runTestSuite args = do
     registryProbe <- lookupEnv RegistrySpec.registryDockerProbeVariable
     case args of
         _ | Just entry <- runRegistryDockerEntry args -> entry
+        -- The binary's own cwd-and-exec entry is dispatched before any fixture client,
+        -- as the production entry is, so a fixture sees only the vector it is exec'd with.
+        _ | take 1 args == workingDirectoryEntryArguments -> runWorkingDirectoryEntry (drop 1 args)
         _ | executableName == "docker", Just _ <- registryProbe -> RegistrySpec.runRegistryDockerProbe args
         ("--hostbootstrap-lift-probe" : mode) -> runLiftProbe mode
         ["--hostbootstrap-frame-io-failure-probe"] -> HandoffSpec.runFrameInterpreterFailureProbe
@@ -286,7 +289,6 @@ runTestSuite args = do
         ["--hostbootstrap-colima-resolver-fd-limit-probe", root, home] ->
             ColimaSpec.runResolverDescriptorLimitProbe root home
         ("--hostbootstrap-effect-probe" : mode) -> EffectSpec.runEffectProbe mode
-        _ | take 1 args == workingDirectoryEntryArguments -> runWorkingDirectoryEntry (drop 1 args)
         _ | args == shippedCommandEntryArguments -> runShippedCommandEntry
         (probe : _)
             | "--hostbootstrap-" `isPrefixOf` probe -> do

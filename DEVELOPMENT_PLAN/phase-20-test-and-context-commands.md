@@ -6,7 +6,7 @@
 **Gate**: `cabal test all` from `core/`, plus the focused `CLISpec` and `ContextSpec`
 groups inside a realized linux-cpu host
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-10 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, both with GHC 9.12.4 and Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6069 of 6069 cases in 2,329 s, the `provider-live` component passing with its live provider run not requested), then focused `CLISpec` (145 cases) and `ContextSpec` (129 cases) in the guest with `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec --hide-successes'` and the same command for `ContextSpec` ; pass ; covers fdd1b5f1c8a5eadbc6d4e9057308bd98eab51b98696c7a191831d60b6b80bfa3
+**Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested), then focused `CLISpec` (145 cases) and `ContextSpec` (129 cases) with `--test-options='--pattern <spec>'` ; pass ; covers aec99d0a110cca3eccd64be5e54b94252dd65aaefae77a4545ad8f12cf55d215
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs` `core/hostbootstrap-core/test/CLISpec.hs` `core/hostbootstrap-core/test/ContextSpec.hs`
 
 > **Purpose**: Fix the exact grammar and side-effect boundary of `test init`, `test run <case-id>|all`,
@@ -760,6 +760,30 @@ Re-run the declared gate against the covered sources that changed when the Harne
 Evidence expiry under § C, not a design-error reopening. On 2026-12-10 `DocValidatorSpec` reported this phase's `**Evidence covers**` digest changed.
 
 On 2026-12-10 the covered-source digest measured `fdd1b5f1c8a5eadbc6d4e9057308bd98eab51b98696c7a191831d60b6b80bfa3` on the desktop, and a hash over the covered files matched in the guest copy. The declared gate ran: `cabal test all --test-show-details=direct` from `core/` in the CPU guest (6069 of 6069 cases in 2,329 s, the `provider-live` component passing with its live provider run not requested), then focused `CLISpec` (145 cases) and `ContextSpec` (129 cases) in the guest with `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec --hide-successes'` and the same command for `ContextSpec`. On the desktop the demo suite (345 of 345), `check_code` and the Python suite (387) passed on the same sources.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.19: Refresh evidence after the formatter conformance pass [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/testing.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that changed when the core sources were brought back to the
+committed style contract of § R: `core/hostbootstrap-core/src/HostBootstrap/Command.hs` and `core/hostbootstrap-core/test/CLISpec.hs`.
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+On 2026-12-11 the core sources were brought back to the committed style contract with `fourmolu` 0.19.0.1 (layout and import order only, no behaviour change); `hlint` 3.10 is clean. The gate ran in the aarch64 Ubuntu 24.04 Lima guest on the Apple M1 Max host: `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested), then focused `CLISpec` (145 cases) and `ContextSpec` (129 cases) with `--test-options='--pattern <spec>'`. The covered files measured `aec99d0a110cca3eccd64be5e54b94252dd65aaefae77a4545ad8f12cf55d215`, identically on the host and in the guest. The same pass found and fixed macOS portability defects in uncovered test and effect sources, recorded under Sprint 23.12; the host's full `cabal test all` also passed.
 
 #### Remaining Work
 

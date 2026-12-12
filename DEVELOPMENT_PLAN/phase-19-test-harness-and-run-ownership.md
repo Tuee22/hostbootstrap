@@ -7,12 +7,7 @@
 `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'`
 from `core/`
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-07 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic
-and dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, both GHC 9.12.4 and Cabal 3.16.1.0 ;
-`cabal test all --test-show-details=direct` from desktop `core/`, then
-`cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption' --test-show-details=direct`
-from `core/` in the CPU guest (21 cases) ; pass ; covers
-d9282f356968e3b0ba70976425b0b4cf8411aff01e6c97b1c26b5c99dbd1326b
+**Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested), then the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'` (21 cases) ; pass ; covers a5deec816f85b7051665ca6dc15d68083fea505db2e816b7744e1219f5b4fac7
 **Evidence covers**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs` `core/hostbootstrap-core/src/HostBootstrap/Harness` `core/hostbootstrap-core/internal/harness-lifecycle` `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`
 
 > **Purpose**: Make a test run an exclusively owned transaction whose failures are isolated per variant and
@@ -918,6 +913,30 @@ Both process cases passed in the three-case desktop selection recorded in Sprint
 
 Both full workspace gates passed, including the two recursive cases on the native POSIX host.
 The realized linux-cpu interruption suite passed as recorded in Sprint 19.1.
+
+#### Remaining Work
+
+None.
+
+### Sprint 19.17: Refresh evidence after the formatter conformance pass [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/testing.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that changed when the core sources were brought back to the
+committed style contract of § R: `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`.
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+On 2026-12-11 the core sources were brought back to the committed style contract with `fourmolu` 0.19.0.1 (layout and import order only, no behaviour change); `hlint` 3.10 is clean. The gate ran in the aarch64 Ubuntu 24.04 Lima guest on the Apple M1 Max host: `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested), then the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'` (21 cases). The covered files measured `a5deec816f85b7051665ca6dc15d68083fea505db2e816b7744e1219f5b4fac7`, identically on the host and in the guest. The same pass found and fixed macOS portability defects in uncovered test and effect sources, recorded under Sprint 23.12; the host's full `cabal test all` also passed.
 
 #### Remaining Work
 

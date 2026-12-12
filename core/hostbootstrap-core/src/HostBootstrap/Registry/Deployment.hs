@@ -68,9 +68,10 @@ backend data: holding one authorizes nothing.
 -}
 data RegistryDeploymentObservation
     = RegistryDeploymentAbsent
-    | -- | The Deployment's resource generation, and whether its rollout is
-      -- complete: the controller has observed that generation and every desired
-      -- replica is updated and available.
+    | {- | The Deployment's resource generation, and whether its rollout is
+      complete: the controller has observed that generation and every desired
+      replica is updated and available.
+      -}
       RegistryDeploymentPresent Word64 Bool
     deriving (Eq, Show)
 

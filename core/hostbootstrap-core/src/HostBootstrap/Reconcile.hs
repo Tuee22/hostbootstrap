@@ -155,8 +155,8 @@ where
 
 import Data.ByteString (ByteString)
 import Data.List (find)
-import Data.Maybe (fromMaybe)
 import qualified Data.List.NonEmpty as NonEmpty
+import Data.Maybe (fromMaybe)
 import Data.Proxy (Proxy (Proxy))
 import Data.Text (Text)
 import qualified Data.Text as Text

@@ -37,7 +37,8 @@ import GHC.Windows (failIfFalse_)
 import System.Process (use_process_jobs)
 import System.Process.Internals (PHANDLE, ProcessHandle__ (OpenExtHandle, OpenHandle), closePHANDLE, modifyProcessHandle, terminateJobUnsafe)
 #else
-import System.IO.Error (isDoesNotExistError)
+import System.IO.Error (isDoesNotExistError, isPermissionError)
+import System.Info (os)
 import System.Posix.Signals (Signal, nullSignal, sigKILL, sigTERM, signalProcessGroup)
 import System.Posix.Types (ProcessGroupID)
 import System.Process (create_group, getPid)
@@ -162,7 +163,7 @@ signalChildGroup (ChildGroup _ processGroup) signal = do
     signalled <- Exception.try (signalProcessGroup signal processGroup) :: IO (Either Exception.IOException ())
     case signalled of
         Right () -> pure ()
-        Left failure | isDoesNotExistError failure -> pure ()
+        Left failure | groupAbsentFailure failure -> pure ()
         Left failure -> Exception.throwIO failure
 
 posixGroupPresent :: ChildGroup -> IO Bool
@@ -170,8 +171,18 @@ posixGroupPresent (ChildGroup _ processGroup) = do
     observed <- Exception.try (signalProcessGroup nullSignal processGroup) :: IO (Either Exception.IOException ())
     case observed of
         Right () -> pure True
-        Left failure | isDoesNotExistError failure -> pure False
+        Left failure | groupAbsentFailure failure -> pure False
         Left failure -> Exception.throwIO failure
+
+{- | The failure that answers a signal sent to a group with no live member.
+
+POSIX reports @ESRCH@. Darwin reports @EPERM@ for a group whose members have all
+exited and are not yet reaped, and the group here is one this process created and
+still owns, so on Darwin that answer means the group is gone.
+-}
+groupAbsentFailure :: Exception.IOException -> Bool
+groupAbsentFailure failure =
+    isDoesNotExistError failure || (os == "darwin" && isPermissionError failure)
 #endif
 
 -- | Poll both leader completion and native group absence within the budget.

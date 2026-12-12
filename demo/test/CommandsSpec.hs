@@ -5,7 +5,7 @@
 module CommandsSpec (hostCfg, tests) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (AsyncException (UserInterrupt), IOException, SomeException, bracket, finally, fromException, throwIO, try)
+import Control.Exception (AsyncException (UserInterrupt), IOException, SomeException, bracket, finally, fromException, onException, throwIO, try)
 import Control.Monad (forM, forM_)
 import qualified Crypto.Hash as Hash
 import qualified Data.ByteString as ByteString
@@ -105,7 +105,6 @@ import HostBootstrap.Substrate.Provider.Reconcile (providerProvisionCallDigest)
 import HostBootstrapDemo.Accelerator.Daemon (acceleratorBackendForSubstrate)
 import HostBootstrapDemo.ClusterConfig (DemoScopeProjection, demoAuthoredScopeProjection, demoClusterBudgetPlan, demoInNodeDurablePath, demoOwnedScopeProjection, demoScopeProjection, durableDockerHostPath, scopeClusterProfile, scopeGuestAliasTarget, scopeHostDurableRoot, scopeInNodePath)
 import HostBootstrapDemo.Commands (
-    preflightDemoLifecycleHost,
     AcceleratorLaunch (..),
     ChildDurableSource (..),
     DemoDurableBind (..),
@@ -195,6 +194,7 @@ import HostBootstrapDemo.Commands (
     networkDnsArgs,
     nvidiaAllocatableProbeResult,
     objectStoreClusterEndpoint,
+    preflightDemoLifecycleHost,
     projectImageArchiveProbeArgv,
     projectImageBuildArgv,
     providerExistenceDecision,
@@ -2587,7 +2587,7 @@ tests =
             released @?= [Released, Released]
             assertBool "release closed the public listener" (either (const True) (const False) refused)
         , testCase "an occupied port refuses at acquire and an unacquired listener name is refused at serve" $ do
-            (occupiedNumber, occupied) <- openFreePort
+            (occupiedNumber, occupied) <- openWildcardHeldPort
             publicRole <- either assertFailure (pure . PublicPort) (portFromNatural (fromIntegral occupiedNumber))
             ingressRole <- either assertFailure (pure . AcceleratorPort) (portFromNatural 9091)
             let request name = either (error . show) id (mkRoleResourceRequest name False)
@@ -3418,3 +3418,23 @@ checkedActivationTests =
                     activationManifest input{manifestInputRevision = ""}
                         @?= Left (ActivationManifestInvalid "the rollout revision is empty")
     ]
+
+{- | Hold a listening port on every IPv4 interface, the way the role engine binds it.
+
+Warp's 'openFreePort' holds a specific address, and BSD sockets (macOS) let a wildcard bind with
+@SO_REUSEADDR@ share a port with a specific-address holder, so an occupant of the production bind
+must itself hold the wildcard address for both hosts to refuse the second bind.
+-}
+openWildcardHeldPort :: IO (Int, Socket.Socket)
+openWildcardHeldPort = do
+    sock <- Socket.socket Socket.AF_INET Socket.Stream Socket.defaultProtocol
+    ( do
+            Socket.setSocketOption sock Socket.ReuseAddr 1
+            Socket.bind sock (Socket.SockAddrInet 0 0)
+            Socket.listen sock 16
+            name <- Socket.getSocketName sock
+            case name of
+                Socket.SockAddrInet number _ -> pure (fromIntegral number, sock)
+                other -> fail ("unexpected socket name " <> show other)
+        )
+        `onException` Socket.close sock

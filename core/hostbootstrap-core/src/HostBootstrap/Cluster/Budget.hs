@@ -145,8 +145,8 @@ import HostBootstrap.Cluster.Cordon.Foundation (
 import qualified HostBootstrap.Cluster.Cordon.Foundation as Cordon
 import HostBootstrap.Config.Schema (validatedConfigValue)
 import HostBootstrap.Context (ResourceEnvelope)
-import HostBootstrap.Lifecycle.Execution.Internal (StepExecution, stepExecutionBudgetEnvelope)
 import HostBootstrap.Lifecycle.Execution (stepExecutionOperationKey, stepExecutionPlanDigest)
+import HostBootstrap.Lifecycle.Execution.Internal (StepExecution, stepExecutionBudgetEnvelope)
 import HostBootstrap.Lifecycle.Plan (projectPlanValidatedConfigKernel)
 import HostBootstrap.Lifecycle.Prepared (
     PreparedGate,

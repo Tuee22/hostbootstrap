@@ -209,8 +209,8 @@ import HostBootstrap.Protected (
     withProtectedEntry,
     withRunLiveness,
  )
-import HostBootstrap.Substrate (detect)
 import HostBootstrap.Recovery.Provider (runRecoveredProviderDelete)
+import HostBootstrap.Substrate (detect)
 import System.Environment (getExecutablePath)
 import System.FilePath ((<.>), (</>))
 

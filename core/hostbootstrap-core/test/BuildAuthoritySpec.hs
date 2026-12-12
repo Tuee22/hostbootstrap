@@ -13,7 +13,7 @@ description and the locally measured reality must agree.
 -}
 module BuildAuthoritySpec (tests, buildPosixFilesSupported, buildUnpairedNameSupported) where
 
-import ConditionalCase (conditionalCase)
+import ConditionalCase (conditionalCase, rawByteNamesSupported)
 import Control.Exception (IOException, finally, try)
 import Control.Monad (forM_, unless)
 import Crypto.Error (CryptoFailable (CryptoFailed, CryptoPassed))
@@ -788,15 +788,19 @@ buildPosixFilesSupported = os /= "mingw32"
 posixFileTests :: [TestTree]
 posixFileTests =
     [ row "undecodable single-byte source names retain different exact bytes" $
-        withNativeSourceName ['\xfe'] $ \first firstUnits ->
-            withNativeSourceName ['\xff'] $ \second secondUnits -> do
-                firstUnits @?= [[254]]
-                secondUnits @?= [[255]]
-                one <- expectIO =<< measureSourceDigest first
-                two <- expectIO =<< measureSourceDigest second
-                one @?= "45b4bb32659a55371649a4ac518b564bd14f382c8823b7490dd0c0e099eafe65"
-                two @?= "2fbbe717df9b8115c78d82c8682f988cffec4f871c6033b128e1cbefe57b386f"
-                assertBool "the actual raw filename bytes are not conflated" (one /= two)
+        if not rawByteNamesSupported
+            then do
+                refused <- try @IOException (withNativeSourceName ['\xfe'] (\_ _ -> pure ()))
+                either (const (pure ())) (const (assertFailure "this host accepted a non-UTF-8 source name")) refused
+            else withNativeSourceName ['\xfe'] $ \first firstUnits ->
+                withNativeSourceName ['\xff'] $ \second secondUnits -> do
+                    firstUnits @?= [[254]]
+                    secondUnits @?= [[255]]
+                    one <- expectIO =<< measureSourceDigest first
+                    two <- expectIO =<< measureSourceDigest second
+                    one @?= "45b4bb32659a55371649a4ac518b564bd14f382c8823b7490dd0c0e099eafe65"
+                    two @?= "2fbbe717df9b8115c78d82c8682f988cffec4f871c6033b128e1cbefe57b386f"
+                    assertBool "the actual raw filename bytes are not conflated" (one /= two)
     , row "a source FIFO refuses before a blocking read" $
         withSystemTempDirectory "hostbootstrap-build-source-fifo" $ \root -> do
             createSourceFifo (root </> "pipe")

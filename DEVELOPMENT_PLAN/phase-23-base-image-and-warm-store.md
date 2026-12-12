@@ -1,12 +1,13 @@
 # Phase 23 — Base image publication and the opportunistic warm store
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 22 (service runtime)
 **Substrates**: linux-cpu
 **Gate**: `poetry run hostbootstrap base build-and-push` for the affected native rolling tags on
 `linux-cpu`. Complete the Python and core Haskell source preflight, current-compatible resolution,
 native build, local compatibility consumer smoke, push, pull, and smoke against the pulled digest.
 **Gate kind**: deferred
+**Gate evidence**: 2026-12-11 ; Apple M1 Max MacBook, native arm64 macOS 27.2 with a dedicated Colima profile (aarch64, 4 vCPUs, 14 GiB, 120 GiB) ; `DOCKER_CONTEXT=colima-hostbootstrap-publish poetry run hostbootstrap base build-and-push --flavor cpu --arch arm64` (source preflight, build, local compatibility smoke, push, pull, and smoke against the pulled digest `docker.io/tuee22/hostbootstrap@sha256:ca7afe64d03a86197db1b5bf9a391b647563a51361998c09793992658635a904`) ; pass ; covers c206ff55f86c8ae8f4b3551735b8b4c2fb4a231dc203061726fc043cd9349847
 **Evidence covers**: `fourmolu.yaml` `.hlint.yaml` `.dockerignore` `docker/basecontainer.Dockerfile` `docker/compatibility-smoke.Dockerfile`
 `core/warm-deps` `hostbootstrap/base_image.py` `hostbootstrap/cli.py`
 `hostbootstrap/docker_ops.py`
@@ -609,9 +610,9 @@ On 2026-12-03 `poetry run hostbootstrap base build-and-push --arch amd64 --seque
 
 None.
 
-### Sprint 23.12: The CPU/arm64 base tag is republished on a native Apple host [Active]
+### Sprint 23.12: The CPU/arm64 base tag is republished on a native Apple host [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: none (publication from the repository's base inputs)
 **Substrates**: linux-cpu
 **Docs to update**: `DEVELOPMENT_PLAN/README.md`
@@ -635,15 +636,17 @@ profile used 4 vCPUs, 14 GiB RAM, and a 120 GiB disk. Ruff, Black, and mypy pass
 tests passed with 100% coverage. Fourmolu 0.21.0.0 failed the first formatter leg, ending the publisher
 preflight before the Docker build and push.
 
+On 2026-12-11 the core sources were brought to the committed style contract with `fourmolu` 0.19.0.1 (the version the tree and the published image carry; 0.21.x drifts against the tree) and `hlint` 3.10, and the publisher then ran to completion on the Apple M1 Max host: the Python preflight (`check_code` clean, `test_all` 387 passed), `fourmolu` and `hlint` on every core root, and the core `cabal build all` and `cabal test all` with `-Werror` all passed; the cold build, the local compatibility smoke (toolchain, non-root uid, warm store, both style tools, consumer plan), the push, the pull, and the smoke against the pulled digest followed. The published `basecontainer-cpu-arm64` pulled as `docker.io/tuee22/hostbootstrap@sha256:ca7afe64d03a86197db1b5bf9a391b647563a51361998c09793992658635a904`; its smoke reported `fourmolu 0.19.0.1`. Phase 23's covered files measured `c206ff55f86c8ae8f4b3551735b8b4c2fb4a231dc203061726fc043cd9349847`.
+
+Running the core and demo suites natively on macOS for the first time found and fixed host-portability defects, none in a Phase 23 covered path: `RecursiveLifecycleSpec` did not compile off Linux (the `driveNativeProductionMigrationRootReverse` stub was Linux-only); APFS rejects non-UTF-8 names, so the raw-byte-name tests now assert the host's refusal (`rawByteNamesSupported`); `kill(-pgid)` on a fully exited group answers `EPERM` on Darwin, which `ChildGroup` now treats as absent (`groupAbsentFailure`) and `HandoffSpec`'s source guard pins; the Darwin working-directory-entry wrapper is dispatched before the fixture clients in `Spec.hs`; and the demo's occupied-port tests hold the wildcard address because BSD sockets share a port between a wildcard and a specific bind. The host's core suite then passed 6071 of 6071 and the demo suite 346 of 346.
+
 #### Remaining Work
 
-- Republish `basecontainer-cpu-arm64` on a native Apple Silicon host and record its digest.
+None.
 
 ## Remaining Work
 
-- Sprint 23.12 republishes `basecontainer-cpu-arm64` on a native Apple Silicon host and records the pulled
-  digest. The 2026-12-07 working tree changes no input of the amd64 publication (`docker/basecontainer.Dockerfile` and
-  `core/warm-deps` are unchanged), so no amd64 tag is owed.
+None.
 
 ## Documentation Requirements
 

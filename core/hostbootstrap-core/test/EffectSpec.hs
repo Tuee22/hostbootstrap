@@ -84,8 +84,9 @@ import System.Environment (getEnvironment, getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>))
 import System.IO (IOMode (ReadMode), hFlush, hPutStr, stderr, stdin, stdout, withBinaryFile)
-import System.IO.Error (ioeGetErrorString)
+import System.IO.Error (ioeGetErrorString, isPermissionError)
 import System.IO.Temp (withSystemTempDirectory)
+import System.Info (os)
 import System.Process (CreateProcess (close_fds, env, std_err, std_in, std_out), ProcessHandle, StdStream (NoStream), getPid, proc, waitForProcess)
 import qualified System.Process as Process
 import System.Timeout (timeout)
@@ -838,7 +839,7 @@ scopedProbeGroupAlive group = do
     outcome <- try (signalProcessGroup nullSignal (fromIntegral group)) :: IO (Either IOException ())
     case outcome of
         Right () -> pure True
-        Left failure | isDoesNotExistError failure -> pure False
+        Left failure | scopedGroupGone failure -> pure False
         Left failure -> ioError failure
 killScopedProbe processes group = do
     forM_ group $ \identity -> signalIfPresent (signalProcessGroup sigKILL (fromIntegral identity))
@@ -850,8 +851,14 @@ killScopedProbe processes group = do
         outcome <- try action :: IO (Either IOException ())
         case outcome of
             Right () -> pure ()
-            Left failure | isDoesNotExistError failure -> pure ()
+            Left failure | scopedGroupGone failure -> pure ()
             Left failure -> ioError failure
+#endif
+
+#if !defined(mingw32_HOST_OS)
+-- | Darwin answers @EPERM@ rather than @ESRCH@ for a group whose members have all exited.
+scopedGroupGone :: IOException -> Bool
+scopedGroupGone failure = isDoesNotExistError failure || (os == "darwin" && isPermissionError failure)
 #endif
 
 portableProcessCases :: [TestTree]

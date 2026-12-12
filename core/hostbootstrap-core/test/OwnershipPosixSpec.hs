@@ -19,10 +19,9 @@ size everywhere, which is what "CoverageManifest" checks.
 -}
 module OwnershipPosixSpec (tests, runOwnershipPosixLockProbe, runOwnershipManifestLocaleProbe, foreignManifestOwnerSupported) where
 
-import ConditionalCase (conditionalCase)
-import Control.Exception (bracket, try)
+import ConditionalCase (conditionalCase, rawByteNamesSupported)
+import Control.Exception (IOException, bracket, try)
 #ifndef mingw32_HOST_OS
-import Control.Exception (IOException)
 #endif
 import qualified Data.ByteString as ByteString
 import Data.Foldable (for_)
@@ -738,7 +737,9 @@ remainderCase name body =
 
 #ifndef mingw32_HOST_OS
 remainderRawNameCase :: FilePath -> IO ()
-remainderRawNameCase fixture =
+remainderRawNameCase fixture
+  | not rawByteNamesSupported = expectRawNameRefused fixture
+  | otherwise =
     withBoundManifestRoot fixture $ \tree bound -> do
         withRawRoot tree $ \rawRoot ->
             writeRawFile (rawRoot <> "/" <> ByteString.singleton 255) "raw bytes"
@@ -748,6 +749,16 @@ remainderRawNameCase fixture =
 #else
 remainderRawNameCase :: FilePath -> IO ()
 remainderRawNameCase _ = assertFailure "raw remainder release needs the declared POSIX row"
+#endif
+
+-- | A host that stores only valid UTF-8 names refuses the raw-byte fixture name at creation.
+expectRawNameRefused :: FilePath -> IO ()
+#ifndef mingw32_HOST_OS
+expectRawNameRefused root = withRawRoot root $ \rawRoot -> do
+    outcome <- try (writeRawFile (rawRoot <> "/" <> ByteString.singleton 255) "x") :: IO (Either IOException ())
+    either (const (pure ())) (const (assertFailure "this host accepted a non-UTF-8 file name")) outcome
+#else
+expectRawNameRefused _ = assertFailure "raw names need the declared POSIX row"
 #endif
 
 rawManifestTests :: [TestTree]
@@ -787,7 +798,7 @@ rawManifestCase name body =
         ["OwnershipPosixSpec", "raw manifest bytes"]
         posixOwnershipSupported
         name
-        (withSystemTempDirectory "hb-raw" body)
+        (withSystemTempDirectory "hb-raw" (\root -> if rawByteNamesSupported then body root else expectRawNameRefused root))
         (withSystemTempDirectory "hb-raw" expectManifestRefusal)
 
 runOwnershipManifestLocaleProbe :: FilePath -> IO ()

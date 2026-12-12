@@ -4143,7 +4143,8 @@ probeReadOnlyRecords =
 
 cliChartStep :: StepAction -> Step
 cliChartStep action =
-    declaresChartWorkloadResource (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "registry.example/demo@sha256:image" "workload/demo" "sha256:workload" "host-orchestrator-0" "api" ["namespace:demo-system", "deployment:demo"])
+    declaresChartWorkloadResource
+        (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "registry.example/demo@sha256:image" "workload/demo" "sha256:workload" "host-orchestrator-0" "api" ["namespace:demo-system", "deployment:demo"])
         (deployChartStep "observe chart" (StepFrame "host-orchestrator-0" "metal") action)
 
 productionUpMigrationCase :: IO ()

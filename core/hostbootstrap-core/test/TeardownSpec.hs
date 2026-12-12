@@ -4736,7 +4736,8 @@ executableContainerPlan observed =
 -- | A chart step carrying the workload declaration admission requires.
 declaredChart :: String -> StepFrame -> StepAction -> Step
 declaredChart label frame action =
-    declaresChartWorkloadResource (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "registry.example/demo@sha256:image" "workload/demo" "sha256:workload" "service" "api" ["namespace:demo-system", "deployment:demo"])
+    declaresChartWorkloadResource
+        (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "registry.example/demo@sha256:image" "workload/demo" "sha256:workload" "service" "api" ["namespace:demo-system", "deployment:demo"])
         (deployChartStep label frame action)
 
 mkPlan :: [Step] -> StepPlan
