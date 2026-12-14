@@ -126,7 +126,9 @@ writer publishes a flushed same-directory temporary by no-replace hard link or a
 and `--if-missing` can keep it while retrying provisioning.
 
 Defaults belong to the project. An omitted `--source-root` remains unfilled until assembly; a relative
-root resolves against the config's anchor directory. `project init` obtains its complete
+root resolves against the config's anchor directory. The one exception is the root `project init` writing the
+installed executable-sibling config: it records that config's project root
+([rationale](../../DEVELOPMENT_PLAN/rationale.md#the-installed-root-config-records-its-project-root)). `project init` obtains its complete
 Production value from `psAssemble (ProductionAssembly args)`; the harness obtains each exact-run-scoped
 config from `psAssemble (HarnessAssembly authority root tcfg draft)`, where `root` is the canonical
 project root of the run's ownership scope, and `test init` independently builds

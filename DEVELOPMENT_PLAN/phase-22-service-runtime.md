@@ -1,6 +1,6 @@
 # Phase 22 — Service runtime
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 20 (`test` and `context` command semantics), Phase 21 (composition and network algebra)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, plus a live `service run` on linux-cpu
@@ -1239,9 +1239,34 @@ On 2026-12-11 the core sources were brought back to the committed style contract
 
 None.
 
+### Sprint 22.25: Refresh evidence after the installed root config change [Active]
+
+**Status**: Active
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/dhall_generation.md`
+
+#### Objective
+
+Re-run the declared gate against the covered source that changed when the root `project init` began recording the
+installed config's project root ([rationale](rationale.md#the-installed-root-config-records-its-project-root)):
+`core/hostbootstrap-core/src/HostBootstrap/Command.hs`.
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Not yet run.
+
+#### Remaining Work
+
+Run the gate once the covered sources stop changing.
+
 ## Remaining Work
 
-None.
+Sprint 22.25: the declared gate re-run over the changed command source.
 
 ## Documentation Requirements
 

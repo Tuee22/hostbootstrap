@@ -155,6 +155,7 @@ module HostBootstrap.Lifecycle.Plan (
     canonicalPlanRecoveryProviderKernel,
     canonicalPlanRecoveryClusterObjectKernel,
     canonicalPlanClusterHostedKernel,
+    canonicalPlanNodeOperationsKernel,
     decodeCanonicalRecoveryLiftKernel,
     StepImplementationId,
     stepImplementationId,
@@ -890,6 +891,12 @@ canonicalPlanClusterHostedKernel snapshot frame released
     | otherwise = do
         (_, rows) <- decodeRecoveryRows snapshot
         Right [owner | RecoveryRow ownerFrame (owner : _) _ _ _ _ (Just _) <- rows, ownerFrame == frame, owner /= released]
+
+-- | A node's own operation and the operations it projects, which name its resources.
+canonicalPlanNodeOperationsKernel :: CanonicalPlanSnapshot -> Text -> Text -> Either Text [Text]
+canonicalPlanNodeOperationsKernel snapshot frame operation = do
+    (_, rows) <- decodeRecoveryRows snapshot
+    Right [member | RecoveryRow ownerFrame operations@(owner : _) _ _ _ _ _ <- rows, ownerFrame == frame, owner == operation, member <- operations]
 
 {- | Decode an exact retained lift without delivering a config payload. The
 caller supplies the placement from the admitted execution context, alongside
@@ -2289,8 +2296,8 @@ withRootProviderProbeDescriptionKernel plan (RootProbeIdentity digest frame key 
         else do
             let graph = projectPlanStepPlanKernel plan
             step <- maybe (Left (PlanResourceOperationMissing key)) Right (findStep graph key)
-            actualFrame <- resourceFrame graph ProviderResourceKind step
-            requireBinding "provider root probe frame" actualFrame frame
+            _ <- resourceFrame graph ProviderResourceKind step
+            requireBinding "provider root probe frame" (Text.pack (frameId (stepFrame step))) frame
             case stepProviderProbeDescriptions step of
                 [description] -> Right (consume description)
                 _ -> Left (PlanResourceBindingMismatch "provider root probe description" "one admitted description" "not one")
@@ -2483,14 +2490,19 @@ plannedRootProbeIdentitiesKernel plan planned requested = do
     graph = projectPlanStepPlanKernel plan
     digest = projectPlanDigestKernel plan
     ownKey = Text.pack (operationKeyText (plannedStepOperationKeyKernel planned))
+    -- The identity's frame is where the protected store files the resource:
+    -- the frame of the step that owns it, as the canonical member set records
+    -- it. A provider placed in its immediate child is filed there too, not at
+    -- its placed frame.
     identify (key, frame)
         | key == requested && key /= ownKey = Right (RootProbeIdentity digest frame key RootDurableAliasProbe)
         | otherwise = do
             step <- maybe (Left (PlanResourceOperationMissing key)) Right (findStep graph key)
+            let recorded = Text.pack (frameId (stepFrame step))
             if stepIdentity step == CoreStepIdentity DeployChartId
-                then Right (RootProbeIdentity digest frame key RootChartWorkloadProbe)
+                then Right (RootProbeIdentity digest recorded key RootChartWorkloadProbe)
                 else case resourceKindsForStep step of
-                    [SomePlannedResourceKind kind] -> Right (RootProbeIdentity digest frame key (plannedRootProbeFamily kind))
+                    [SomePlannedResourceKind kind] -> Right (RootProbeIdentity digest recorded key (plannedRootProbeFamily kind))
                     _ -> Left (PlanResourceBindingMismatch "root probe resource kind" "one admitted kind" "not one")
 
 {- | Resolve the synthetic guest-alias target and its one durable-share edge.

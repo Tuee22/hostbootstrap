@@ -594,6 +594,9 @@ serveFakeClusterClient root argv = case argv of
                         )
                     )
                 )
+    -- A frame without its own kubectl queries the control-plane node's.
+    ("exec" : node : "kubectl" : rest@("--kubeconfig" : "/etc/kubernetes/admin.conf" : "get" : _))
+        | "-control-plane" `isSuffixOf` node -> serveFakeClusterClient root rest
     ["--kubeconfig", _kubeconfig, "get", target, "--namespace", namespace, "-o", "jsonpath={.metadata.uid} {.metadata.resourceVersion}"] -> do
         let answer = root </> ("cluster-object-" <> namespace <> "-" <> map (\character -> if character == '/' then '-' else character) target)
         ifM (doesFileExist answer) (readFile' answer >>= writeUtf8 stdout) (refuse ("Error from server (NotFound): " <> target))

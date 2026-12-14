@@ -1167,9 +1167,23 @@ framingTests =
             response <- answer changedGeneration >>= expectRight
             outcome "nonce-4" response @?= Right (Left "provider dependency generation changed")
         timed <- expectRight (providerDependencyProbeRequestFields package "nonce-5")
-        kernel (threadDelay 2000000 >> pure (Right 7)) $ \answer -> do
-            response <- answer timed >>= expectRight
-            outcome "nonce-5" response @?= Right (Left "provider dependency probe timed out")
+        withProviderDependencyReprobeKernelWithin
+            100000
+            package
+            (TestDependency.MintedPlanBinding "plan" "scope")
+            "resource"
+            "frame"
+            "origin"
+            7
+            "journal"
+            "receipt"
+            "runtime://provider/reprobe"
+            99
+            (threadDelay 2000000 >> pure (Right 7))
+            ( \answer -> do
+                response <- answer timed >>= expectRight
+                outcome "nonce-5" response @?= Right (Left "provider dependency probe timed out")
+            )
     , testCase "the provider reprobe kernel stops at its request limit and the endpoints refuse foreign domains" $ do
         let package = ByteStringChar8.pack "35:hostbootstrap/runtime-dependency/v18:provider4:plan5:scope8:resource5:frame6:origin1:77:journal7:receipt26:runtime://provider/reprobe3:100"
             nonceOf index = Text.pack ("nonce-" ++ show (index :: Int))
@@ -1236,7 +1250,7 @@ framingTests =
         let verdict nonce fields = providerDependencyProbeResponseFromFields providerClientPackage nonce fields
             nonceOf index = Text.pack ("nonce-" ++ show (index :: Int))
             refusalFor nonce endpoint request = endpoint request >>= expectRight >>= \fields -> pure (verdict nonce fields)
-        slow <- Relay.providerDependencyCarrierEndpointKernel [(providerClientPackage, \_ -> threadDelay 2000000 >> pure (Left "late"))]
+        slow <- Relay.providerDependencyCarrierEndpointKernelWithin 100000 [(providerClientPackage, \_ -> threadDelay 2000000 >> pure (Left "late"))]
         slowRequest <- expectRight (providerDependencyProbeRequestFields providerClientPackage "nonce-slow")
         refusalFor "nonce-slow" slow slowRequest >>= (@?= Right (Left "provider dependency probe timed out"))
         refusing <- Relay.providerDependencyCarrierEndpointKernel [(providerClientPackage, \_ -> pure (Left "backend closed"))]
@@ -1313,6 +1327,23 @@ framingTests =
         map ExecutionInternal.carriedResourceOwnershipOperation carried @?= [ExecutionInternal.CarriedOperation "resource"]
         map ExecutionInternal.carriedResourceSettlement carried @?= [Nothing]
         readIORef calls >>= (@?= 0)
+    , testCase "an endpoint deadline never interrupts a relayed parent read part way" $ do
+        -- The seeded service stands for a relayed read of the parent channel.
+        finished <- newIORef False
+        let client _ = threadDelay 300000 >> writeIORef finished True >> pure (Right (Right 7))
+        carrier <- ExecutionInternal.newResourceCarrier
+        Receiver.seedProviderDependencyCarrierKernel carrier providerClientPackage [("frame", "plan")] "scope" client >>= (@?= Right ())
+        runtime <- ExecutionInternal.newStepRuntime carrier
+        packages <- ExecutionInternal.stepRuntimeDependencyPackages runtime
+        endpoint <-
+            Relay.providerDependencyCarrierEndpointKernelWithin
+                50000
+                [(TestDependency.runtimeDependencyPackageWire package, ExecutionInternal.invokeStepRuntimeDependencyService runtime package) | package <- packages]
+        relayed <- case packages of
+            [package] -> expectRight (providerDependencyProbeRequestFields (TestDependency.runtimeDependencyPackageWire package) "nonce-relayed")
+            _ -> assertFailure "one seeded package"
+        _ <- endpoint relayed
+        readIORef finished >>= assertBool "the relayed read was abandoned by the deadline"
     , testCase "provider reprobe uses the admitted duplex, keyless relay, and Process bracket only" $
         withHandoffPackageRoot $ \packageRoot -> do
             relay <- (readFile =<< handoffModulePath packageRoot "HostBootstrap.Handoff.Relay")
@@ -6598,7 +6629,7 @@ lifecycleAcknowledgementSubstrateTests =
                 , "RelayLifecycleCallbackBeforeAcknowledgement"
                 , "RelayLifecycleCallbackAfterAcknowledgement"
                 ]
-            significantHaskellLineCount relaySource @?= 2964
+            significantHaskellLineCount relaySource @?= 2970
     ]
 
 -- ---------------------------------------------------------------------------
@@ -11169,6 +11200,7 @@ sealedFacadeTests =
                     , "withRootedPostOpenResponseKernel"
                     , "withProviderDependencyReprobeEndpointKernel"
                     , "providerDependencyCarrierEndpointKernel"
+                    , "providerDependencyCarrierEndpointKernelWithin"
                     , "carryProviderDependencyThroughLink"
                     , "linkSignActivation"
                     , "EdgeAdmission"
@@ -12963,7 +12995,7 @@ sealedFacadeTests =
             SourceGuard.countHaskellIdentifier "runCoreManagedReverse" childSource @?= 2
             assertContains
                 "the child hands the core-managed action only to driveReverse"
-                "driveReverse key link host (runCoreManagedReverse root context plan host) forest sendReport"
+                "driveReverse key link host destroying (runCoreManagedReverse root context plan host destroying) forest sendReport"
                 childSource
             driveReverseSource <-
                 requiredSourceSection

@@ -55,11 +55,14 @@ _DPKG_QUERY: str = "dpkg-query"
 # failed to build the demo binary with
 # ``Missing (or bad) C library: z`` while the same bootstrap succeeded inside the
 # demo's provisioned VM, which installs this same set.
+#
+# Every name is a real package: the probe reads installed-package status, and a
+# virtual name such as ``libtinfo-dev`` (provided by ``libncurses-dev``) never
+# reads as installed however often apt is asked for it.
 _LINUX_BUILD_LIBRARY_PACKAGES: tuple[str, ...] = (
     "build-essential",
     "libgmp-dev",
     "libncurses-dev",
-    "libtinfo-dev",
     "pkg-config",
     "zlib1g-dev",
 )

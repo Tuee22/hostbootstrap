@@ -768,18 +768,21 @@ projectConfigFromContext
 {- | The configuration delivered to a service or daemon leaf: 'projectConfigFromContext'
 with the leaf's own sized @resources@ in place of the parent's envelope.
 
-A leaf keeps exactly what 'projectConfigFromContext' lists (@dockerfile@, @deploy@,
-@message@, @runProfile@, and the two service configs) and replaces two fields: the
-@context@, and @resources@ with the quantity the caller derived for that leaf from the
+A leaf keeps what 'projectConfigFromContext' lists except the run profile
+(@dockerfile@, @deploy@, @message@, and the two service configs) and replaces the
+@context@, @runProfile@ with 'ProductionRun', and @resources@ with the quantity the caller derived for that leaf from the
 cluster partition ('HostBootstrapDemo.ClusterConfig.demoWebReplicaResources' for the
 web service, 'HostBootstrapDemo.ClusterConfig.demoDaemonLeafResources' for the
 accelerator daemon).  The parent must be the frame's own configuration, never an
 already-sized leaf, so a quantity is never narrowed twice.  @service run@ authority comes
 only from the narrowed role wire, never from this file.
+
+A service plans no cluster and reads this file with the Production codec, so a
+Harness run's profile does not travel into it.
 -}
 projectLeafConfigFromContext :: Resources -> ProjectConfig parentScope -> Context.BinaryContext -> ProjectConfig scope
 projectLeafConfigFromContext leafResources parent leafContext =
-    (projectConfigFromContext parent leafContext){resources = leafResources}
+    (projectConfigFromContext parent leafContext){resources = leafResources, runProfile = ProductionRun}
 
 -- | Project a parent config into a narrower child config for a boundary crossing.
 deriveProjectConfigForKind ::

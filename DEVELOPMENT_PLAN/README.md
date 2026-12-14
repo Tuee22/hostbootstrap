@@ -59,11 +59,11 @@ its row here.
 | 17 | [Recursive lifecycle command](phase-17-recursive-lifecycle-command.md) | Done | linux-cpu | — |
 | 18 | [Recovery and migration](phase-18-recovery-and-migration.md) | Done | linux-cpu | — |
 | 19 | [Test harness and run ownership](phase-19-test-harness-and-run-ownership.md) | Done | linux-cpu | — |
-| 20 | [`test` and `context` commands](phase-20-test-and-context-commands.md) | Done | linux-cpu | — |
+| 20 | [`test` and `context` commands](phase-20-test-and-context-commands.md) | Active | linux-cpu | Sprint 20.20; 1 Active |
 | 21 | [Composition and network algebra](phase-21-composition-and-network-algebra.md) | Done | linux-cpu | — |
-| 22 | [Service runtime](phase-22-service-runtime.md) | Done | linux-cpu | — |
+| 22 | [Service runtime](phase-22-service-runtime.md) | Active | linux-cpu | Sprint 22.25; 1 Active |
 | 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Done | linux-cpu | — |
-| 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.46; 6 Active, 4 Planned |
+| 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.46; 5 Active, 4 Planned |
 | 25 | [Documentation reconciliation](phase-25-documentation-reconciliation.md) | Active | — | Sprint 25.25; 1 Active |
 | 26 | [Apple Silicon substrate](phase-26-apple-silicon-substrate.md) | Active | **apple-silicon** | Sprint 26.8; 1 Active |
 | 27 | [NVIDIA GPU substrate](phase-27-nvidia-gpu-substrate.md) | Active | **nvidia** | Sprint 27.11; 1 Active |

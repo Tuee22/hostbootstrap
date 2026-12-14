@@ -81,6 +81,7 @@ import HostBootstrap.Lifecycle.Prepared.Internal (
  )
 import HostBootstrap.Lifecycle.ResourceRecord (
     resourceRecordKeyKernel,
+    retireSupersededReleaseKernel,
     verifyReacquiredResourceSuccessorKernel,
     verifyRecordedResourcePhaseSuccessorKernel,
  )
@@ -589,13 +590,17 @@ runChainFromFrameWithDescentObserved cfg store plan authority cursor runDescent 
                             pure (either (Left . SessionStoreFailure) (const (Right ())) written)
                         | Nothing <- expected
                         , Right () <- verifyReacquiredResourceSuccessorKernel (protectedRecordBytes record) bytes -> do
-                            written <-
-                                compareAndSwapProtectedRecord
-                                    protected
-                                    key
-                                    (ExpectVersion (protectedRecordVersion record))
-                                    bytes
-                            pure (either (Left . SessionStoreFailure) (const (Right ())) written)
+                            retired <- retireSupersededReleaseKernel protected key
+                            case retired of
+                                Left failure -> pure (Left (SessionPreparedGateMismatch failure))
+                                Right () -> do
+                                    written <-
+                                        compareAndSwapProtectedRecord
+                                            protected
+                                            key
+                                            (ExpectVersion (protectedRecordVersion record))
+                                            bytes
+                                    pure (either (Left . SessionStoreFailure) (const (Right ())) written)
                         | otherwise -> pure (Left (SessionPreparedGateMismatch "conflicting resource settlement"))
 
     resourceRecordKey digest frame resource = do

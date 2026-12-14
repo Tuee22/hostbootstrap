@@ -316,7 +316,7 @@ import HostBootstrap.Substrate (detect)
 import qualified HostBootstrap.Teardown as Teardown
 import Numeric.Natural (Natural)
 import Options.Applicative
-import System.Directory (doesDirectoryExist, doesFileExist, getCurrentDirectory, makeAbsolute, withCurrentDirectory)
+import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, getCurrentDirectory, makeAbsolute, withCurrentDirectory)
 import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (die, exitSuccess)
 import System.FilePath (isAbsolute, normalise, takeDirectory, takeFileName, (</>))
@@ -1184,12 +1184,24 @@ initParserInfo codec progName commandLabel defaultRole installRootIdentity initB
         -- The project assembler interprets and validates these --also-role
         -- additions alongside the primary --role.
         extraRoles <- mapM (either die pure . parseConfigRole) alsoRolesRaw
+        outPath <- maybe defaultProjectConfigPath pure moutput
+        -- Only the root's installed config is the one the lifecycle verbs read.
+        installsRoot <-
+            if installRootIdentity && roleKind == defaultRole
+                then do
+                    installedConfig <- normalise <$> makeAbsolute outPath
+                    expectedConfig <- defaultProjectConfigPath >>= fmap normalise . makeAbsolute
+                    pure (installedConfig == expectedConfig)
+                else pure False
+        root <- case mroot of
+            Nothing | installsRoot -> Just <$> installedSourceRoot outPath
+            _ -> pure mroot
         let args =
                 InitArgs
                     { role = roleKind
                     , alsoRoles = extraRoles
                     , output = moutput
-                    , sourceRoot = mroot
+                    , sourceRoot = root
                     , mCpu = mcpu
                     , memory = T.pack <$> mMemory
                     , storage = T.pack <$> mStorage
@@ -1198,7 +1210,6 @@ initParserInfo codec progName commandLabel defaultRole installRootIdentity initB
                     , existingOutput = existingPolicy
                     }
         cfg <- initBuilder args
-        outPath <- maybe defaultProjectConfigPath pure moutput
         published <- publishScopedProjectConfigFile existingPolicy codec outPath cfg
         case published of
             ConfigPublished -> pure ()
@@ -1206,16 +1217,21 @@ initParserInfo codec progName commandLabel defaultRole installRootIdentity initB
                 putStrLn (commandLabel ++ ": " ++ outPath ++ " already present")
             ConfigRefusedExisting ->
                 die (commandLabel ++ ": " ++ outPath ++ " already exists (pass --force to overwrite)")
-        when (installRootIdentity && roleKind == defaultRole) $ do
+        when installsRoot $ do
             executable <- getExecutablePath
-            installedConfig <- normalise <$> makeAbsolute outPath
-            expectedConfig <- normalise <$> makeAbsolute (takeDirectory executable </> progName ++ ".dhall")
-            when (installedConfig == expectedConfig) $ do
-                provisioned <- provisionInstalledIdentity executable
-                either die pure provisioned
+            provisioned <- provisionInstalledIdentity executable
+            either die pure provisioned
     defaultProjectConfigPath = do
         exe <- getExecutablePath
         pure (takeDirectory exe </> progName ++ ".dhall")
+    {- Lifecycle admission compares the recorded source root with the canonical
+    project root, and the project's plan derives host paths from it, so the
+    installed config records that root itself. The assembler cannot read it,
+    and the invoking directory can be elsewhere. -}
+    installedSourceRoot outPath = do
+        directory <- takeDirectory <$> makeAbsolute outPath
+        canonicalizePath $
+            if takeFileName directory == ".build" then takeDirectory directory else directory
     outputOpt =
         strOption
             ( long "output"
@@ -1255,7 +1271,7 @@ initParserInfo codec progName commandLabel defaultRole installRootIdentity initB
         strOption
             ( long "source-root"
                 <> metavar "DIR"
-                <> help "source root recorded in the generated context; defaults to the current directory"
+                <> help "source root recorded in the generated context; the installed root config defaults to its project root"
             )
     initCpuOpt =
         option auto (long "cpu" <> metavar "N" <> help "CPU resource budget (project default when omitted)") :: Parser Natural

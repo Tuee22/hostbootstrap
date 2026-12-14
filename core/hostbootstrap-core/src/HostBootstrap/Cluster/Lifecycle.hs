@@ -117,12 +117,12 @@ import HostBootstrap.Ensure (reportedGpu)
 import qualified HostBootstrap.Ensure.Cuda as Cuda
 import HostBootstrap.Lifecycle.Execution.Internal (
     StepExecution,
-    executionNodeDependencies,
     executionNodeFrame,
     executionNodeOperationKey,
     planExecutionPackageNode,
     planExecutionPackageProfile,
     planExecutionPackageProject,
+    planExecutionPackageResourceMembers,
     planExecutionPackageRoot,
     stepExecutionPackage,
     stepExecutionPlanDigest,
@@ -430,7 +430,11 @@ withExecutionOwnedCluster ::
     Either ClusterPackageError (PlanOwnedCluster scope specDigest planId configId cfg clusterId clusterFrame providerId providerFrame budgetId provider capabilityId wallSpecId workloadSetId partitionId)
 withExecutionOwnedCluster execution cluster provider slice driver = do
     requirePackage "the executing node is not the exact cluster resource" (plannedResourceKey cluster == operation && plannedResourceFrame cluster == frame)
-    requirePackage "the provider is not an exact dependency of the executing cluster node" ((plannedResourceKey provider, plannedResourceFrame provider) `elem` dependencies)
+    -- The node's resource members carry each dependency at the frame the plan
+    -- placed it in. A provider declared at its immediate child is placed in the
+    -- guest while the step that launches it runs in the parent.
+    members <- first ClusterPackageMismatch (planExecutionPackageResourceMembers package)
+    requirePackage "the provider is not an exact dependency of the executing cluster node" ((plannedResourceKey provider, plannedResourceFrame provider, True) `elem` members)
     requirePackage "the supplied budget slice belongs to another cluster resource" (resourceSliceName slice == T.unpack (plannedResourceKey cluster) && resourceSliceFrame slice == T.unpack frame)
     profile <- profileFromPlanName (planExecutionPackageProfile package)
     let resolved = absolutizeClusterConfig (planExecutionPackageRoot package) (resolvePlanWithDriver (T.unpack (planExecutionPackageProject package)) (planExecutionPackageRoot package) profile driver)
@@ -441,7 +445,6 @@ withExecutionOwnedCluster execution cluster provider slice driver = do
     node = planExecutionPackageNode package
     operation = executionNodeOperationKey node
     frame = executionNodeFrame node
-    dependencies = executionNodeDependencies node
     requirePackage detail condition
         | condition = Right ()
         | otherwise = Left (ClusterPackageMismatch detail)

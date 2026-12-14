@@ -126,6 +126,7 @@ import HostBootstrap.Reconcile (
     Running,
     Unclassified,
     UnsupportedDetail (..),
+    carryManagedResourceSettlement,
     completePreparedUnchanged,
     completeReconcile,
     emptyDependencySnapshot,
@@ -780,6 +781,10 @@ runPreparedGuestAliasCall
                 (shippedAliasObservation spec result)
             )
 
+-- | The adapter name under which the store files an owned guest alias.
+guestAliasResourceAdapter :: Text
+guestAliasResourceAdapter = "provider-guest-alias-v1"
+
 -- | Bounded, collision-resistant filename under the durable target share.
 aliasRecordName :: FilePath -> FilePath -> Text
 aliasRecordName aliasPath target =
@@ -1101,15 +1106,19 @@ reconcileNodeGuestAlias
 
         runAndSettle strong call = do
             observed <- runPreparedGuestAliasCall strong call
-            pure $ case settlePreparedGuestAliasCall Nothing call observed of
-                Left err -> Left err
+            case settlePreparedGuestAliasCall Nothing call observed of
+                Left err -> pure (Left err)
                 Right settled ->
-                    Right
-                        ( withGuestAliasCallSettlement
-                            settled
-                            (\_ change -> GuestAliasReconciled change)
-                            (\_ _ _ foreignState -> GuestAliasForeignRetained foreignState)
+                    withGuestAliasCallSettlement
+                        settled
+                        -- The plan lists the alias among its resources, so an owned
+                        -- alias is carried into the store like any other. A
+                        -- foreign one is not owned and records nothing.
+                        ( \(ManagedGuestAliasHandle _ handle receipt) change ->
+                            fmap (GuestAliasReconciled change <$) $
+                                carryManagedResourceSettlement execution handle receipt guestAliasResourceAdapter
                         )
+                        (\_ _ _ foreignState -> pure (Right (GuestAliasForeignRetained foreignState)))
 
 joinAliasIO ::
     Either ReconcileError (IO (Either ReconcileError value)) ->

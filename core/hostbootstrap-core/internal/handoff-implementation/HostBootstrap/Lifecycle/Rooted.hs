@@ -194,7 +194,7 @@ import HostBootstrap.Lifecycle.Recovery (
     verifyRecoveredForestReleaseKernel,
     withRecoveredFrameTarget,
  )
-import HostBootstrap.Lifecycle.ResourceRecord (AbandonedRootedRelease (..), checkResourceSettlementKernel, persistResourcePhasePredecessorKernel, persistResourceSettlementKernel, recoveredOwnedReleaseTransitionKernel, renderRecoveredResourceReleaseKernel, resourceRecordKeyKernel, verifyExactResourceRecordBundleKernel, verifyRecoveredResourceReleaseKernel, withVerifiedResourceRecordBundleKernel)
+import HostBootstrap.Lifecycle.ResourceRecord (AbandonedRootedRelease (..), checkResourceSettlementKernel, persistResourcePhasePredecessorKernel, persistResourceSettlementKernel, recoveredOwnedReleaseTransitionKernel, releaseResourceMembersKernel, resourceRecordKeyKernel, verifyExactResourceRecordBundleKernel, verifyRecoveredResourceReleaseKernel, withVerifiedResourceRecordBundleKernel)
 import HostBootstrap.Lifecycle.RootedPlan (
     ChildFrameId (ChildFrameId),
     ParentFrameId (ParentFrameId),
@@ -708,7 +708,10 @@ settleRootedOperationJournalObservingKernel journal frame node projections raw =
                                         | fenceEpochWord currentEpoch /= fenceEpochWord fence || any ((/= fenceEpochWord fence) . preparedGateFence) gates ->
                                             pure (Right (Left "rooted operation journal: the operation fence is stale"))
                                         | otherwise -> do
-                                            checked <- traverse (\gate -> validatePreparedGateForSettlementKernel protected session gate permit) gates
+                                            -- A failed node may still hold its declared, never-called
+                                            -- effect. With no resource to write, only the acknowledgement's
+                                            -- own checks apply, and they record the failure.
+                                            checked <- traverse (\(RootedProjectedObservation _ _ resource, gate) -> if succeeded || isJust resource then validatePreparedGateForSettlementKernel protected session gate permit else pure (Right ())) (zip entries gates)
                                             case sequence checked of
                                                 Left failure -> pure (Right (Left (Text.pack (sessionErrorMessage failure))))
                                                 Right _ -> do
@@ -822,31 +825,11 @@ releaseHostedResourceRecordsKernel journal frameSession cluster hosted =
                                     valid <- validatePreparedGateForSettlementKernel protected session gate permit
                                     case valid of
                                         Left failure -> pure (Right (Left (Text.pack (sessionErrorMessage failure))))
-                                        Right () -> Right <$> releaseAll protected (preparedGatePlan gate) frame hosted
+                                        Right () -> Right <$> releaseResourceMembersKernel protected (preparedGatePlan gate) frame hosted
                         pure $ case entered of
                             Left failure -> Left (Text.pack (show failure))
                             Right (Left failure) -> Left failure
                             Right (Right ()) -> Right (permit, pending, ())
-  where
-    releaseAll _ _ _ [] = pure (Right ())
-    releaseAll protected plan frame (resource : rest) = do
-        released <- releaseOne protected plan frame resource
-        either (pure . Left) (const (releaseAll protected plan frame rest)) released
-    releaseOne protected plan frame resource =
-        case resourceRecordKeyKernel plan frame resource >>= either (Left . protectedErrorMessage) Right . mkRecordKey of
-            Left failure -> pure (Left failure)
-            Right key -> do
-                observed <- readProtectedRecord protected key
-                case observed of
-                    Left failure -> pure (Left (protectedErrorMessage failure))
-                    Right Nothing -> pure (Right ())
-                    Right (Just current) -> do
-                        let previous = protectedRecordBytes current
-                        case renderRecoveredResourceReleaseKernel plan frame resource previous of
-                            -- An already released record has nothing left to carry.
-                            Left "release predecessor is not owned" -> pure (Right ())
-                            Left failure -> pure (Left failure)
-                            Right successor -> persistResourceSettlementKernel protected plan frame resource (Just previous) successor
 
 {- | Settle a recovered owned resource only after its exact release transition,
 predecessor, broker epoch, and prepared operation gate all agree.

@@ -123,6 +123,7 @@ module HostBootstrap.Handoff (
     providerDependencyProbeResponseFromFields,
     withAuthenticatedProviderDependencyProbeRequest,
     withProviderDependencyReprobeKernel,
+    withProviderDependencyReprobeKernelWithin,
     providerProbeMicros,
     consumeProviderProbeNonce,
 
@@ -2342,7 +2343,25 @@ withProviderDependencyReprobeKernel ::
     IO (Either Text Word64) ->
     (([ByteString] -> IO (Either Text [ByteString])) -> IO result) ->
     IO result
-withProviderDependencyReprobeKernel packageWire binding resource frame origin generation journal receipt route now probe use = do
+withProviderDependencyReprobeKernel = withProviderDependencyReprobeKernelWithin providerProbeMicros
+
+-- | 'withProviderDependencyReprobeKernel' under a caller-chosen probe deadline.
+withProviderDependencyReprobeKernelWithin ::
+    Int ->
+    ByteString ->
+    Dependency.PlanBinding scope planId ->
+    Text ->
+    Text ->
+    Text ->
+    Word64 ->
+    Text ->
+    Text ->
+    Text ->
+    Word64 ->
+    IO (Either Text Word64) ->
+    (([ByteString] -> IO (Either Text [ByteString])) -> IO result) ->
+    IO result
+withProviderDependencyReprobeKernelWithin deadline packageWire binding resource frame origin generation journal receipt route now probe use = do
     consumed <- newMVar Set.empty
     use (answer consumed)
   where
@@ -2366,7 +2385,7 @@ withProviderDependencyReprobeKernel packageWire binding resource frame origin ge
                 case admitted of
                     Left reason -> pure (providerDependencyProbeRefusalFields packageWire nonce reason)
                     Right () -> do
-                        observed <- timeout providerProbeMicros probe
+                        observed <- timeout deadline probe
                         case observed of
                             Nothing -> pure (providerDependencyProbeRefusalFields packageWire nonce "provider dependency probe timed out")
                             Just (Left reason) -> pure (providerDependencyProbeRefusalFields packageWire nonce reason)
@@ -2390,9 +2409,12 @@ consumeProviderProbeNonce consumed nonce = modifyMVar consumed $ \nonces ->
 providerProbeRequestLimit :: Int
 providerProbeRequestLimit = 64
 
--- | The probe deadline held at the owning endpoint, in microseconds.
+{- | The probe deadline held at the owning endpoint, in microseconds. A live
+observation runs the provider's own command line across the handoff hops, so
+the bound is generous while staying under the control-frame deadline.
+-}
 providerProbeMicros :: Int
-providerProbeMicros = 100000
+providerProbeMicros = 60 * 1000000
 
 requireProviderPackage :: Dependency.CarriedRuntimeDependencyPackage -> Either Text ()
 requireProviderPackage package =

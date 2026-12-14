@@ -101,6 +101,10 @@ toolchain can be fetched or a project binary built.
 A closed enumeration rather than a string list, because the set is a fact about
 the bootstrap rather than a caller's choice: a frame missing one of these fails
 during the build with a linker error that names a library, not a package.
+
+Every member is a real package: the floor probe reads installed-package status,
+and a virtual name such as @libtinfo-dev@ (provided by @libncurses-dev@) never
+reads as installed.
 -}
 data GuestPackage
     = Pipx
@@ -111,7 +115,6 @@ data GuestPackage
     | PkgConfig
     | CaCertificates
     | LibGmpDev
-    | LibTinfoDev
     | LibNcursesDev
     | Zlib1gDev
     deriving (Eq, Ord, Show, Enum, Bounded)
@@ -130,7 +133,6 @@ guestPackageName Git = "git"
 guestPackageName PkgConfig = "pkg-config"
 guestPackageName CaCertificates = "ca-certificates"
 guestPackageName LibGmpDev = "libgmp-dev"
-guestPackageName LibTinfoDev = "libtinfo-dev"
 guestPackageName LibNcursesDev = "libncurses-dev"
 guestPackageName Zlib1gDev = "zlib1g-dev"
 

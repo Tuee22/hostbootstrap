@@ -731,6 +731,18 @@ resourceDependencyKind (key, isProvider)
     | isProvider = (key, Just ProbeKernel.ProviderRespondingKind)
     | otherwise = (key, resourceEdgeReadinessKind key)
 
+{- | The precondition edges an operation seals, read from its ordered resource
+prefix.
+
+The in-VM Docker daemon is in that prefix for resource identity but is not a
+precondition-set member. Its one consumer, the image build, holds it through a
+polled 'Ready'; a later node, including one running inside a container the daemon
+hosts, has no observation of the daemon's service to seal.
+-}
+preconditionEdges :: [(Text, Bool)] -> [(Text, Maybe ProbeKernel.BackendProbeKind)]
+preconditionEdges =
+    map resourceDependencyKind . filter ((/= plannedResourceKindKeyKernel DockerResourceKind) . fst)
+
 dependencyProjectionFailure :: Text -> Either ReconcileError value
 dependencyProjectionFailure detail = Left (Failure (FailureDetail "plan resource dependencies" detail DoNotRetry))
 
@@ -1007,7 +1019,7 @@ plannedNodeDescriptor effect execution planned handle callDigest
         Left (Failure (FailureDetail "plan operation" "call digest is empty" DoNotRetry))
     | otherwise = do
         dependencies <- either dependencyProjectionFailure Right (planExecutionPackageResourceDependencies (stepExecutionPackage execution))
-        Right (OperationDescriptor (plannedResourcePlanDigest planned) (plannedResourceKey planned) callDigest effect (map resourceDependencyKind dependencies))
+        Right (OperationDescriptor (plannedResourcePlanDigest planned) (plannedResourceKey planned) callDigest effect (preconditionEdges dependencies))
 
 {- | Every resource this node may name, in plan order: its dependency prefix
 followed by its own.
@@ -1752,7 +1764,7 @@ plannedOperationFromGraph effect plan planned handle callDigest
                 (Failure (FailureDetail "plan operation" "planned target disappeared" DoNotRetry))
         Just step -> do
             dependencies <- either (dependencyProjectionFailure . Text.pack . show) Right (plannedResourceDependencyKindsKernel plan step)
-            Right (OperationDescriptor (plannedResourcePlanDigest planned) (plannedResourceKey planned) callDigest effect (map resourceDependencyKind dependencies))
+            Right (OperationDescriptor (plannedResourcePlanDigest planned) (plannedResourceKey planned) callDigest effect (preconditionEdges dependencies))
   where
     targetStep =
         find

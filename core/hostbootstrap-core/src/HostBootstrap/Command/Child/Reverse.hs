@@ -56,7 +56,7 @@ import HostBootstrap.Lifecycle.FrameExecutor (FrameExecutor, FrameRequest (..), 
 import HostBootstrap.Lifecycle.Mode (withVerifiedRecoveredFrameWorkKernel)
 import HostBootstrap.Lifecycle.Plan (canonicalPlanRecoveryClusterObjectKernel, canonicalPlanRecoveryProviderKernel, canonicalPlanSnapshotDigest, projectPlanCanonicalSnapshotKernel)
 import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence, preparedGateOperation, preparedGatePlan)
-import HostBootstrap.Lifecycle.ResourceRecord (renderRecoveredResourceReleaseKernel)
+import HostBootstrap.Lifecycle.ResourceRecord (renderRecoveredResourceReleaseKernel, resourceRecordReleasedKernel)
 import HostBootstrap.ProjectPlan (ProjectPlan, projectPlanProfileName, projectPlanProjectName, renderSnapshot, stablePlanSnapshotDigest, stablePlanSnapshotRoot)
 import HostBootstrap.ProjectRoot (CanonicalProjectRoot, canonicalProjectRootPath)
 import HostBootstrap.ProjectScope (Harness, Production)
@@ -74,15 +74,22 @@ reverseDescentBody body = do
             Right child -> Right (child, observations)
         else Left "reverse child: Descend has trailing bytes"
 
-reverseObservation :: ExecutionNode -> PreparedGate -> Maybe ByteString -> ByteString -> Either Text ByteString
-reverseObservation node gate predecessor observation = do
+{- | Render one node's reverse observation. A @destroy@ that continues a @down@
+meets records that @down@ already released and reports no transition for them.
+Under any other verb a released predecessor was released by someone else, and
+rendering its release refuses.
+-}
+reverseObservation :: Bool -> ExecutionNode -> PreparedGate -> Maybe ByteString -> ByteString -> Either Text ByteString
+reverseObservation destroying node gate predecessor observation = do
     rows <- either (Left . Text.pack . teardownErrorMessage) Right (teardownObservationsFromWire observation)
     let operation = executionNodeOperationKey node
         frame = executionNodeFrame node
     resources <- case (rows, predecessor) of
-        ([(actual, TeardownReleased)], Just previous) | actual == operation -> do
-            successor <- renderRecoveredResourceReleaseKernel (preparedGatePlan gate) frame operation previous
-            Right [RootedReverseResource frame operation previous successor]
+        ([(actual, TeardownReleased)], Just previous)
+            | actual == operation
+            , not (destroying && resourceRecordReleasedKernel previous) -> do
+                successor <- renderRecoveredResourceReleaseKernel (preparedGatePlan gate) frame operation previous
+                Right [RootedReverseResource frame operation previous successor]
         ([(actual, _)], _) | actual == operation -> Right []
         _ -> Left "reverse child: observation does not name the prepared operation"
     renderRootedReverseObservationKernel (RootedReverseObservation operation observation resources)
@@ -101,17 +108,21 @@ runCoreManagedReverse ::
     Context.BinaryContext ->
     ProjectPlan scope specDigest planId configId cfg ->
     HostConfig ->
+    -- | Whether this reverse is a @destroy@.
+    Bool ->
     Maybe ByteString ->
     PreparedGate ->
     LocalWork scope planId frame verb ->
     IO TeardownOutcome
-runCoreManagedReverse root context plan host predecessor gate local
+runCoreManagedReverse root context plan host destroying predecessor gate local
     | preparedGatePlan gate /= stablePlanSnapshotDigest (renderSnapshot plan)
         || preparedGateOperation gate /= localWorkKey local
         || preparedGateFence gate == 0
         || Context.project context /= projectPlanProjectName plan
         || canonicalProjectRootPath root /= stablePlanSnapshotRoot (renderSnapshot plan) =
         pure (TeardownRefused "the reverse action has no matching prepared operation fence")
+    -- What an earlier @down@ released has nothing left to run.
+    | destroying, Just previous <- predecessor, resourceRecordReleasedKernel previous = pure TeardownReleased
     | Just previous <- ownedRegistry =
         either (TeardownForeignRetained . Text.unpack) (const TeardownReleased)
             <$> releaseHostedRegistryDeployment host (projectPlanProjectName plan) (projectPlanProfileName plan) snapshot frame gate previous

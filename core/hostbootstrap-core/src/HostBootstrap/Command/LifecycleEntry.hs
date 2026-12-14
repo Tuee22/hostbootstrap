@@ -1,4 +1,5 @@
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RoleAnnotations #-}
@@ -237,6 +238,7 @@ import HostBootstrap.Lifecycle.Plan (
     RootProbeIdentity,
     acquisitionJournalAdmissionKernel,
     canonicalPlanClusterHostedKernel,
+    canonicalPlanNodeOperationsKernel,
     canonicalPlanSnapshotDigest,
     existingBoundSnapshotAdmissionKernel,
     plannedRecoveryObserverKernel,
@@ -263,6 +265,7 @@ import HostBootstrap.Lifecycle.Prepared.Internal (
     PreparedNodeGrant,
     readEffectProposalsKernel,
  )
+import HostBootstrap.Lifecycle.ResourceRecord (releaseResourceMembersKernel, resourceRecordReleasedKernel)
 import HostBootstrap.Lifecycle.Rooted (
     RecoveredFrameJournalSelection,
     RootedFrameSession,
@@ -326,7 +329,7 @@ import HostBootstrap.Lifecycle.Session (
     IntentOrigin (NoHistory),
     ProjectPermit,
     RecoveryVerdict (RecoveryVerdictAbsent, RecoveryVerdictForeign, RecoveryVerdictInconclusive, RecoveryVerdictPresent),
-    SessionError,
+    SessionError (SessionPreparedGateMismatch),
     UnresolvedOperation,
     VerifiedAllSessionsClosed,
     acknowledgeOutcome,
@@ -424,6 +427,7 @@ import HostBootstrap.Step (
     RecoveryObservation (RecoveryEffectAbsent, RecoveryEffectForeign, RecoveryEffectPresent, RecoveryInconclusive),
     RecoveryObserver,
     Step,
+    TeardownAction (DeleteCluster, DeleteFrame, ReleaseResource),
     boundRecoveryObservationResult,
     observeStepRecovery,
     recoveryObserverIdentity,
@@ -453,6 +457,7 @@ import HostBootstrap.Teardown (
     eliminateTeardownProgress,
     eliminateTeardownWork,
     failedUpTeardownPlanKernel,
+    localWorkAction,
     localWorkKey,
     nestedPreDescentRefusal,
     nextTeardownWork,
@@ -466,6 +471,7 @@ import HostBootstrap.Teardown (
     teardownForestFailures,
     teardownPlan,
     teardownPlanFrameId,
+    teardownPlanVerbName,
     validateRootSubtreeSettled,
     verifyDestroySettled,
     verifySubtreeSettled,
@@ -1882,7 +1888,8 @@ runRootProjectReverseLifecycleEntry cfg self scope loadSigningKey entry runLocal
                                 plan
                                 (\protected -> withLifecycleTeardownPrepareEntry protected authority cursor (lifecycleCursorFrame cursor))
                                 (\protected sessionName -> recordRootReverseSessionKernel protected root plan authority cursor local sessionName)
-                                (localWorkKey local)
+                                (lifecycleCursorFrame cursor)
+                                local
                                 (\gate -> runLocal plan gate local)
 
         launch ::
@@ -1960,16 +1967,18 @@ targetBinaryFor self context = case reverse (liftLayers context) of
 
 -- | Prepare, run, and settle one root-local operation under the supplied live entry.
 runPreparedRootLocalJournal ::
-    forall scope planId brokerGeneration verb specDigest configId cfg.
+    forall scope planId brokerGeneration verb specDigest configId cfg frame.
     ProtectedStore ->
     RootInvocationAuthority scope brokerGeneration verb ->
     ProjectPlan scope specDigest planId configId cfg ->
     (forall protected result. ProtectedSession protected -> IO (Either SessionError result) -> IO (Either SessionError result)) ->
     (forall protected. ProtectedSession protected -> Text -> IO (Either SessionError ())) ->
+    -- | The root frame whose node this is.
     Text ->
+    LocalWork scope planId frame verb ->
     (PreparedGate -> IO TeardownOutcome) ->
     IO TeardownOutcome
-runPreparedRootLocalJournal store root plan validate recordSession operation perform = do
+runPreparedRootLocalJournal store root plan validate recordSession frame local perform = do
     nonce <- getRandomBytes 32
     let sessionName = "root-reverse-" <> childConfigDigest nonce
     opened <- withProtectedEntry store $ \protected ->
@@ -1996,7 +2005,11 @@ runPreparedRootLocalJournal store root plan validate recordSession operation per
                         protected
                         ( do
                             let (kind, detail) = rootOutcomeDetail outcome
-                            recorded <- recordRootOperationOutcome protected session gate permit kind detail
+                            -- Releases go first: a retry skips the ones already published.
+                            recorded <-
+                                releaseDeletedRecords protected outcome >>= \case
+                                    Left failure -> pure (Left (SessionPreparedGateMismatch failure))
+                                    Right () -> recordRootOperationOutcome protected session gate permit kind detail
                             case recorded of
                                 Left failure -> pure (Left failure)
                                 Right () -> do
@@ -2012,6 +2025,15 @@ runPreparedRootLocalJournal store root plan validate recordSession operation per
                 Right (Right ()) -> outcome
   where
     digest = stablePlanSnapshotDigest (renderSnapshot plan)
+    operation = localWorkKey local
+    -- A reverse that stops or retains its object leaves the record owned.
+    releaseDeletedRecords :: ProtectedSession session -> TeardownOutcome -> IO (Either Text ())
+    releaseDeletedRecords protected TeardownReleased
+        | localWorkAction local `elem` [DeleteFrame, DeleteCluster, ReleaseResource] =
+            case canonicalPlanNodeOperationsKernel (projectPlanCanonicalSnapshotKernel plan) frame operation of
+                Left failure -> pure (Left failure)
+                Right members -> releaseResourceMembersKernel protected digest frame members
+    releaseDeletedRecords _ _ = pure (Right ())
     rootOutcomePhase TeardownReleased = "Released"
     rootOutcomePhase (TeardownForeignRetained _) = "ObservedForeign"
     rootOutcomePhase (TeardownRefused _) = "StepObservedTerminal"
@@ -2336,7 +2358,8 @@ runRootForwardCoordinator cfg self scope loadSigningKey loadActivationSigningKey
                         plan
                         (\protected -> withLifecyclePrepareEntry protected authority cursor (lifecycleCursorFrame cursor))
                         (\_ _ -> pure (Right ()))
-                        (localWorkKey local)
+                        (lifecycleCursorFrame cursor)
+                        local
                         (\gate -> runFailedLocal gate local)
                 )
                 (\_ descent -> launchFailed broker runtime failedAuthority descent)
@@ -3281,7 +3304,7 @@ withPreparedRootReverseFrameServiceKernel store _generation runtime rootAuthorit
                         maybe (Left "the rooted settlement produced no successor") Right result
                 case decision of
                     Left failure -> refusedWire "rooted-settle" failure
-                    Right (node, outcome, resources, successor) -> case releaseEvidence (held >>= snd) outcome resources of
+                    Right (node, outcome, resources, successor) -> case releaseEvidence (teardownPlanVerbName projection == "destroy") (held >>= snd) outcome resources of
                         Left failure -> refusedWire "rooted-settle" failure
                         Right evidence ->
                             finish $ \releaseSigned ->
@@ -3449,10 +3472,12 @@ withPreparedRootReverseFrameServiceKernel store _generation runtime rootAuthorit
                     )
             )
 
-    releaseEvidence predecessor outcome resources =
+    releaseEvidence destroying predecessor outcome resources =
         case (outcome, predecessor, resources) of
             (TeardownReleased, Just expected, [RootedWire.RootedReverseResource _ _ previous successor])
                 | previous == expected -> Right (Just (previous, successor))
+            -- A record an earlier @down@ released has no transition left.
+            (TeardownReleased, Just expected, []) | destroying, resourceRecordReleasedKernel expected -> Right Nothing
             (TeardownReleased, Just _, _) -> Left "the released resource differs from its prepared predecessor"
             (_, _, []) -> Right Nothing
             _ -> Left "the resource transition does not match the prepared release"
@@ -3751,7 +3776,10 @@ rootReachesClusterFrame plan frame = not (any direct nodes) || frame == plannedS
 
 {- | Observe, at the root, each plan-owned cluster, object store, registry and
 chart workload the granted node depends on. The object is read through the plan-derived route only: shipped to the
-provider guest that holds the cluster, or read in the root's own frame. A
+provider guest that holds the cluster, or read in the root's own frame. The
+cluster and the registry have managed records, which must be current around the
+query; the object store and the chart workload have none, so the cluster's own
+answer for the declared object is the whole observation. A
 workload behind a guest frame must declare its object; an undeclared one in the
 root's own frame crosses no boundary and is left to the node's own readiness
 probe, as is a declared one in a frame the root cannot reach.
@@ -3768,6 +3796,8 @@ observeDependedClusterObjects ::
 observeDependedClusterObjects cfg self store route rootReaches childPlan dependencies =
     runExceptT (mapM_ observeOne targets)
   where
+    -- The nodes that acquire a managed record for their declared object.
+    recorded = ["core:deploy-kind", "project:deploy-registry"]
     targets =
         [ (node, key)
         | node <- NonEmpty.toList (forward childPlan)
@@ -3781,10 +3811,14 @@ observeDependedClusterObjects cfg self store route rootReaches childPlan depende
             (Left _, Nothing) -> pure ()
             (Left failure, Just _) ->
                 throwE ("rooted cluster object observation: the workload behind the guest frame declares no object: " <> Text.pack (show failure))
-            (Right _, _) | rootReaches (plannedStepFrameId node) -> do
-                observed <- lift (observeRootedClusterObjectKernel store childPlan identity (observeDeclaredClusterObject cfg self route))
-                either throwE (const (pure ())) observed
-            (Right _, _) -> pure ()
+            (Right description, _)
+                | not (rootReaches (plannedStepFrameId node)) -> pure ()
+                | key `elem` recorded -> do
+                    observed <- lift (observeRootedClusterObjectKernel store childPlan identity (observeDeclaredClusterObject cfg self route))
+                    either throwE (const (pure ())) observed
+                | otherwise -> do
+                    observed <- lift (observeDeclaredClusterObject cfg self route description)
+                    either (throwE . ("rooted cluster object observation: the cluster did not report the declared object: " <>)) (const (pure ())) observed
 
 -- | The one native query for a declared object, through the closed route.
 observeDeclaredClusterObject ::

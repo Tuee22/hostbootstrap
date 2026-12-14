@@ -1934,6 +1934,23 @@ Rejected alternatives:
 - Probing generation from the daemon's start time in this sprint. A generation the demo does not register against a managed handle
   is the first generation (as the registry's is); reporting a real one is the managed-acquisition work recorded where it is owed.
 
+## The in-VM daemon is not a precondition-set member
+
+A linear plan gives every node an edge to each resource declared before it, so declaring the daemon as a resource gave the
+durable share and the cluster an edge to it. Neither preparation holds a daemon handle or probe, and the first live run
+after the declaration refused at the share. The cluster prepares inside a container the daemon itself hosts, where the
+daemon's service cannot be read. The daemon stays a planned resource for its own record and for the image build's `Ready`;
+it contributes no precondition edge.
+
+Rejected alternatives:
+
+- Carrying a daemon dependency package across both frames. It is a new package family whose probe the receiving frame
+  cannot service from the daemon's service state.
+- Sealing the edge in the share only, by handing it the daemon handle. The cluster would still refuse, and the share does
+  not use the daemon.
+- Ordering the daemon node after the share. The cluster's edge remains, and the image build that needs the daemon precedes
+  the frame descent.
+
 ## A registry generation is the Deployment's own, and a managed record needs its end before a node carries it
 
 The registry Deployment's `metadata.generation` is the generation a probe reports, and the version it reports is the one on the
@@ -1968,6 +1985,52 @@ Rejected alternatives:
 - The Deployment's `metadata.uid` or the unit's invocation identifier. Both identify an incarnation and neither orders
   two, so the released-successor check would have to accept any difference.
 - Relaxing the successor check to any changed generation. It would let a stale record overwrite a newer one.
+
+## A recreated resource reacquires its released record at its stable generation
+
+A cluster's record generation is a projection of its plan-owned identity, fixed before the cluster exists, and a
+provider, its share and its guest alias report one generation for every incarnation. A resource destroyed and recreated
+under one plan therefore carries the generation its released record holds. The strictly-newer rule then refused every
+`project up` that followed a release, which a live Harness restart showed for the cluster and a live Production sequence
+showed for the provider. A released record is now replaced by an owned one with the same coordinate, generation,
+operation and adapter, for the cluster's adapter and for the provider, share and guest-alias operations that core's own
+descriptors name. Every other resource still requires a newer generation, and an owned record is never replaced this
+way. Because the new record can equal the earlier incarnation byte for byte, the
+reacquisition first deletes any recovered release kept for that member; otherwise recovery would read the old release as
+the new resource's.
+
+Rejected alternatives:
+
+- Ordering clusters by the creation instant of the control-plane container, as the registry and daemon are ordered. The
+  generation is prepared before the container exists.
+- A release count carried in the generation. The preparing frame does not read the root store.
+- Admitting an equal generation for every adapter. A registry's and an ordinary resource's generations order, and an
+  equal one there would be a stale record.
+- Selecting the provider and share by adapter name. Those names belong to the consumer.
+- Admitting the successor over an owned record whose object is gone. Absence observed at acquisition is not the durable
+  release the replacement rests on.
+
+## The root records the release of what its own reverse deletes
+
+A successful `destroy` deleted the provider and left its provider, share and alias records `owned`, so the next
+`project up` refused them. The root's local reverse now publishes the release of each record the node's operation and
+its projected operations name, before it records the outcome, when the action deletes: `DeleteFrame`, `DeleteCluster`
+or `ReleaseResource`. A stop or a retention leaves the record owned. A preserved step runs no reverse and keeps its
+record; a daemon that went with its provider is succeeded by its later start.
+
+## The installed root config records its project root
+
+`project init` without `--source-root` let the assembler write `.`, and the next `project up` refused it: lifecycle
+admission compares the recorded root with the canonical project root, and the demo derives its durable and provider
+share paths from the recorded value. So the root `project init`, writing the executable-sibling config, records that
+config's project root. Any other output, and an explicit `--source-root`, reach the assembler unchanged.
+
+Rejected alternatives:
+
+- Accepting a relative root at admission. The plan would derive host paths relative to the invoking directory.
+- Resolving the root inside the assembler. The assembly is restricted to declared inputs and cannot read it.
+- Requiring `--source-root` in the documented sequence. The default would still write a config no lifecycle verb
+  admits.
 
 ## What the registry record, the daemon record, and the WSL wall still need
 
@@ -2043,6 +2106,35 @@ Rejected alternatives:
   lift would not gain the mount from its retained snapshot.
 - Always deriving the directory from the plan. A declared cluster need not be the frame's own, and the Direct chain's
   nvkind cluster is not at the path the Kind derivation names.
+
+## A provider guest reads a cluster object through the cluster's own node
+
+The root reads a declared object by shipping the request to the provider guest that holds the cluster. The kube tools
+are baked into the project image and a fresh guest has only the container engine, so a query that needs the guest's
+`kubectl` can never answer. The guest therefore runs it in the cluster's control-plane node, which carries a `kubectl`
+of the cluster's own version and its administrator kubeconfig. The cluster's state directory is still required to
+hold that cluster's kubeconfig, the request is unchanged, and a frame that has `kubectl` uses it as before.
+
+Rejected alternatives:
+
+- Installing `kubectl` during the guest bootstrap. It adds a downloaded tool and a version pin that can drift from the
+  cluster, to read a few fields the cluster's own node already reports.
+- Running the query in the project container. The observation would need a second lift and a second state path to read
+  what the node answers directly.
+
+## A workload with no managed record is observed by its declared object alone
+
+The root reads each declared cluster object a granted node depends on. The cluster and the registry acquire managed
+records, so the root also requires each record to be current around the query. The object store and the chart workload
+acquire none: their steps apply the workload and carry no settlement. Requiring a record of them refused every grant
+that depends on one, on every VM chain. The root therefore asks the cluster for the declared object and refuses when it
+is not reported. A record requirement returns for a workload when its node acquires a record.
+
+Rejected alternatives:
+
+- Giving both workloads managed records now. Each needs an acquisition adapter, a release in both child reverse paths
+  and a Production migration admission, which is new ownership design and not a repair of the observation.
+- Dropping the observation for them. A missing store or chart behind a guest frame would then grant.
 
 ## The Direct registry's object is declared where its container sees it, and the root does not read it
 

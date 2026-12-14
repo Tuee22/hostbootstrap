@@ -33,6 +33,9 @@ module HostBootstrap.Lifecycle.ResourceRecord (
     checkResourceSettlementKernel,
     dockerDaemonResourceAdapter,
     verifyReacquiredResourceSuccessorKernel,
+    retireSupersededReleaseKernel,
+    resourceRecordReleasedKernel,
+    releaseResourceMembersKernel,
     persistResourceSettlementKernel,
     persistResourcePhasePredecessorKernel,
     verifyResourceRecordSetKernel,
@@ -76,6 +79,7 @@ import HostBootstrap.Protected (
     ProtectedRecord (protectedRecordBytes, protectedRecordVersion),
     ProtectedSession,
     RecordKey,
+    compareAndDeleteProtectedRecord,
     compareAndSwapProtectedRecord,
     mkRecordKey,
     mkRecordName,
@@ -359,8 +363,12 @@ persistResourceSettlement session plan frame resource expected bytes retains =
         case expectation of
             Nothing -> pure (Right ())
             Just compareExpectation -> do
-                written <- compareAndSwapProtectedRecord session key compareExpectation bytes
-                pure (either (Left . protectedErrorMessage) (const (Right ())) written)
+                retired <- retireSupersededReleaseKernel session key
+                case retired of
+                    Left failure -> pure (Left failure)
+                    Right () -> do
+                        written <- compareAndSwapProtectedRecord session key compareExpectation bytes
+                        pure (either (Left . protectedErrorMessage) (const (Right ())) written)
 
 withResourceSettlement ::
     ProtectedSession session ->
@@ -424,13 +432,95 @@ dockerDaemonResourceAdapter :: Text
 dockerDaemonResourceAdapter = "docker-daemon-v1"
 
 {- | A fresh invocation, which carries no predecessor bytes, replaces a stable
-member either after its durable release or after the Docker daemon restarted.
+member after its durable release, after a released resource was recreated, or
+after the Docker daemon restarted.
 -}
 verifyReacquiredResourceSuccessorKernel :: ByteString -> ByteString -> Either Text ()
 verifyReacquiredResourceSuccessorKernel predecessor successor =
     case verifyReleasedResourceSuccessorKernel predecessor successor of
-        Left refusal -> either (const (Left refusal)) Right (verifyRestartedDaemonSuccessorKernel predecessor successor)
+        Left refusal
+            | Right () <- verifyRecreatedResourceSuccessorKernel predecessor successor -> Right ()
+            | Right () <- verifyRestartedDaemonSuccessorKernel predecessor successor -> Right ()
+            | otherwise -> Left refusal
         Right () -> Right ()
+
+{- | A provider, its share and its guest alias report one generation for every
+incarnation, and a cluster's is derived from its plan-owned identity, so a
+recreated one carries the generation its released predecessor had. It is admitted
+only over a released record, with the coordinate, generation, operation and
+adapter unchanged. Every other resource's generation advances, and an equal one
+there is refused.
+-}
+verifyRecreatedResourceSuccessorKernel :: ByteString -> ByteString -> Either Text ()
+verifyRecreatedResourceSuccessorKernel predecessor successor = do
+    ResourceRecordMember oldPlan oldFrame oldResource oldGeneration oldOperation _ _ oldAdapter oldOwned _ <-
+        parseResourceRecord predecessor
+    ResourceRecordMember newPlan newFrame newResource newGeneration newOperation _ _ newAdapter newOwned _ <-
+        parseResourceRecord successor
+    require "recreated resource plan differs" (newPlan == oldPlan)
+    require "recreated resource frame differs" (newFrame == oldFrame)
+    require "recreated resource identity differs" (newResource == oldResource)
+    require "recreated resource adapter differs" (newAdapter == oldAdapter)
+    require "recreated resource predecessor is not released" (not oldOwned)
+    require "recreated resource successor is not owned" newOwned
+    require "recreated resource operation differs" (newOperation == oldOperation)
+    require "recreated resource generation differs" (newGeneration == oldGeneration)
+    require "recreated resource generation must advance" $
+        newAdapter == clusterReconcileResourceAdapter
+            || any (\verb -> (newResource <> verb) `Text.isPrefixOf` newOperation) [":provider:", ":guest-alias:"]
+
+-- | The adapter name of the plan-owned cluster's record.
+clusterReconcileResourceAdapter :: Text
+clusterReconcileResourceAdapter = "cluster-reconcile-v1"
+
+{- | Publish the release of each named member of a frame that is still owned. An
+absent or already released member has nothing left to carry, so a retry skips it.
+-}
+releaseResourceMembersKernel ::
+    ProtectedSession session ->
+    Text ->
+    Text ->
+    [Text] ->
+    IO (Either Text ())
+releaseResourceMembersKernel _ _ _ [] = pure (Right ())
+releaseResourceMembersKernel session plan frame (resource : rest) = do
+    released <- releaseOne
+    either (pure . Left) (const (releaseResourceMembersKernel session plan frame rest)) released
+  where
+    releaseOne = case resourceRecordKeyKernel plan frame resource >>= either (Left . protectedErrorMessage) Right . mkRecordKey of
+        Left failure -> pure (Left failure)
+        Right key -> do
+            observed <- readProtectedRecord session key
+            case observed of
+                Left failure -> pure (Left (protectedErrorMessage failure))
+                Right Nothing -> pure (Right ())
+                Right (Just current) -> do
+                    let previous = protectedRecordBytes current
+                    case renderRecoveredResourceReleaseKernel plan frame resource previous of
+                        -- An already released record has nothing left to carry.
+                        Left "release predecessor is not owned" -> pure (Right ())
+                        Left failure -> pure (Left failure)
+                        Right successor -> persistResourceSettlementKernel session plan frame resource (Just previous) successor
+
+{- | Drop the recorded release of a member that is about to be reacquired. A
+recreated cluster's owned record can repeat its predecessor byte for byte, and
+a release kept from the earlier incarnation would then read as this one's.
+-}
+retireSupersededReleaseKernel :: ProtectedSession session -> RecordKey -> IO (Either Text ())
+retireSupersededReleaseKernel session key =
+    case recoveredReleaseJournalKey key of
+        Left failure -> pure (Left failure)
+        Right journalKey -> do
+            member <- readProtectedRecord session key
+            journal <- readProtectedRecord session journalKey
+            case (member, journal) of
+                (Left failure, _) -> pure (Left (protectedErrorMessage failure))
+                (_, Left failure) -> pure (Left (protectedErrorMessage failure))
+                (Right (Just current), Right (Just release))
+                    | Right (ResourceRecordMember _ _ _ _ _ _ _ _ False _) <- parseResourceRecord (protectedRecordBytes current) ->
+                        fmap (either (Left . protectedErrorMessage) Right) $
+                            compareAndDeleteProtectedRecord session journalKey (ExpectVersion (protectedRecordVersion release))
+                _ -> pure (Right ())
 
 {- | A restarted daemon is a new generation of the record it already owns. Both
 records must name the daemon's own resource and adapter with an unchanged
@@ -460,6 +550,16 @@ verifyRecordedResourcePhaseSuccessorKernel (source, target) predecessor retained
     require "phase replay predecessor version is exhausted" (version < maxBound)
     exact <- renderResourceRecordBundleKernel plan frame resource generation operation (version + 1) target adapter True
     require "phase replay differs from the retained target" (exact == retained)
+
+{- | Whether these bytes are a canonical record that already records a release.
+A @destroy@ that continues a @down@ finds such records and has nothing left to
+release for them.
+-}
+resourceRecordReleasedKernel :: ByteString -> Bool
+resourceRecordReleasedKernel raw =
+    case parseResourceRecord raw of
+        Right (ResourceRecordMember _ _ _ _ _ _ _ _ owned _) -> not owned
+        Left _ -> False
 
 {- | A recovered release preserves every retained coordinate and changes only
 the owned disposition. The caller must still join it to a live gate and CAS.

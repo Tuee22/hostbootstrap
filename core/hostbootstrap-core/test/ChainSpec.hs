@@ -1067,6 +1067,25 @@ transactionCases =
             readOnlyResourceRecord store >>= (@?= expected)
             phases <- withProtectedEntry store readOperationPhases
             either (assertFailure . show) (@?= ["EffectOutcomeUnknown"]) phases
+    , testCase "a recreated cluster replaces its released record at its stable generation" $
+        withChainStore $ \store project -> do
+            outcome <-
+                runFrom
+                    store
+                    project
+                    [ deployKindStep
+                        "reacquire recreated cluster"
+                        executionFrame
+                        ( \execution -> do
+                            carryClusterHandleAs "cluster-reconcile-v1" 5 execution
+                            prewriteReleasedClusterRecordAs "cluster-reconcile-v1" 5 store execution
+                            pure StepChanged
+                        )
+                    ]
+            outcome @?= Right ()
+            fields <- readOnlyResourceFields store
+            fields !! 5 @?= "5"
+            fields !! 10 @?= "owned"
     , testCase "a project up after destroy keeps the daemon record and a restarted daemon replaces it" $
         withChainStore $ \store project -> do
             started <- newIORef 100
@@ -1646,7 +1665,10 @@ carryClusterHandle :: StepExecution scope planId -> IO ()
 carryClusterHandle = carryClusterHandleAt 5
 
 carryClusterHandleAt :: Word64 -> StepExecution scope planId -> IO ()
-carryClusterHandleAt generation execution = do
+carryClusterHandleAt = carryClusterHandleAs "cluster-adapter-1"
+
+carryClusterHandleAs :: T.Text -> Word64 -> StepExecution scope planId -> IO ()
+carryClusterHandleAs adapter generation execution = do
     gate <- stepExecutionPreparedGate execution
     case gate of
         Nothing -> assertFailure "the interpreter opened no gate for this node"
@@ -1675,7 +1697,7 @@ carryClusterHandleAt generation execution = do
                                                         execution
                                                         managed
                                                         receipt
-                                                        "cluster-adapter-1"
+                                                        adapter
                                                 either (assertFailure . show) pure carried
                                         )
                                         (\_ _ -> Left (unexpectedForeign))
@@ -1820,7 +1842,10 @@ prewriteOwnedClusterRecord store execution =
             "owned"
 
 prewriteReleasedClusterRecordAt :: Word64 -> ProtectedStore -> StepExecution scope planId -> IO ()
-prewriteReleasedClusterRecordAt generation store execution =
+prewriteReleasedClusterRecordAt = prewriteReleasedClusterRecordAs "cluster-adapter-1"
+
+prewriteReleasedClusterRecordAs :: T.Text -> Word64 -> ProtectedStore -> StepExecution scope planId -> IO ()
+prewriteReleasedClusterRecordAs adapter generation store execution =
     prewriteSettlementBytes store execution $
         resourceBundleBytes
             (stepExecutionPlanDigest execution)
@@ -1830,7 +1855,7 @@ prewriteReleasedClusterRecordAt generation store execution =
             "core:deploy-kind:cluster:create"
             8
             "released"
-            "cluster-adapter-1"
+            adapter
             "released"
 
 prewriteSettlementBytes :: ProtectedStore -> StepExecution scope planId -> ByteString -> IO ()

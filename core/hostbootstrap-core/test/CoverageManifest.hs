@@ -277,8 +277,8 @@ manifest =
         }
     , ConditionalFamily
         { familyPath = ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"]
-        , familyCases = 47
-        , familyRowCases = 44
+        , familyCases = 49
+        , familyRowCases = 46
         , familyRowHolds = posixOwnershipSupported
         , familyReason =
             "local guest execution needs the POSIX row and its canonical path grammar;"

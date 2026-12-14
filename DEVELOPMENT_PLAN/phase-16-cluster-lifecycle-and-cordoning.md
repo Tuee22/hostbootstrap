@@ -9,7 +9,7 @@ cross-family confirmation belongs to the
 [host-portability acceptance phase](phase-29-host-portability-acceptance.md)), composed with
 the bare core binary's `hostbootstrap test run cluster-live` on linux-cpu
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-2ad99dd2cbd`, 1/1 passed against Kubernetes 1.36.1, helm 3.22.2) ; pass ; covers d25673745541d8551950035435977ce26cb0d914d15497a88ef3709417931ac5
+**Gate evidence**: 2026-12-14 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` (6077 of 6077 cases in 4,687 s) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-6beb01422e13`, 1/1 passed) ; pass ; covers b52e8584fee96a05ca1f82119e5226cb2da100a52b60670f4633b8266943775f
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Cluster` `core/hostbootstrap-core/internal/cluster-ownership` `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs` `core/hostbootstrap-core/internal/colima-backend` `core/hostbootstrap-core/internal/cluster-backend` `core/hostbootstrap-core/internal/cluster-exposure` `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Dependency/Internal.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs` `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs` `core/hostbootstrap-core/internal/reconcile-error` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal/effect-command` `core/hostbootstrap-core/internal/colima-ownership` `core/hostbootstrap-core/internal/wall-observation` `core/hostbootstrap-core/internal/provider-start`
 
 > **Purpose**: Bring a cluster up inside a declared resource budget, cordon what the project may consume, and
@@ -11642,6 +11642,34 @@ committed style contract of § R: `Cluster/Backend.hs` and `Cluster/Budget.hs` u
 #### Validation
 
 On 2026-12-11 the core sources were brought back to the committed style contract with `fourmolu` 0.19.0.1 (layout and import order only, no behaviour change); `hlint` 3.10 is clean. The gate ran in the aarch64 Ubuntu 24.04 Lima guest on the Apple M1 Max host: `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-2ad99dd2cbd`, 1/1 passed against Kubernetes 1.36.1, helm 3.22.2). The covered files measured `d25673745541d8551950035435977ce26cb0d914d15497a88ef3709417931ac5`, identically on the host and in the guest. The same pass found and fixed macOS portability defects in uncovered test and effect sources, recorded under Sprint 23.12; the host's full `cabal test all` also passed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.120: Refresh cluster evidence after the provider frame repair [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+Re-run the declared gate against the covered source that
+[Sprint 15.69](phase-15-host-providers-and-the-lift.md) changed, `Substrate/Provider/Reconcile.hs`.
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+On 2026-12-14 the declared gate passed in the dedicated x86_64 Ubuntu 24.04.5 CPU guest: `cabal test all
+--test-show-details=direct` from `core/` ran 6077 of 6077 cases, and the bare `hostbootstrap test run cluster-live`
+passed 1/1 with Kubernetes 1.36.1 (run `run-6beb01422e13`). `docker inspect` of the one kind node during the run
+reported 2 CPU, 2 GiB memory and 4 GiB memory plus swap. Docker and Kind reported no containers or clusters before
+or after. The guest's copy of every changed source file matched the desktop's by SHA-256.
 
 #### Remaining Work
 

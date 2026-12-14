@@ -546,7 +546,6 @@ expectedFloorNames =
     , "pkg-config"
     , "ca-certificates"
     , "libgmp-dev"
-    , "libtinfo-dev"
     , "libncurses-dev"
     , "zlib1g-dev"
     ]

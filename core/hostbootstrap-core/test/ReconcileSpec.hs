@@ -2395,6 +2395,34 @@ copySourceDependencies =
                     operationDescriptorDependencies
                         <$> plannedOperation plan planned handle "share:mount"
 
+-- | A share after the daemon node seals the provider edge alone, on both routes.
+assertDockerIsNotAPreconditionMember :: IO ()
+assertDockerIsNotAPreconditionMember =
+    Fixture.withFixtureProjectPlan plan $ \admitted ->
+        case NonEmpty.toList (forward admitted) of
+            [_provider, _docker, shareNode] -> do
+                carrier <- ExecutionCore.newResourceCarrierCore
+                runtime <- ExecutionCore.newStepRuntimeCore carrier
+                let execution = stepExecutionFor admitted exactExecutionHostConfig runtime shareNode
+                case withPlannedResourceOfKind admitted DurableShareResourceKind (plannedStepOperationKey shareNode) $ \share -> do
+                    let planDescriptor = joinReconcile $
+                            withObservedPlannedResource admitted share 5 7 $ \observed ->
+                                operationDescriptorDependencies <$> plannedOperation admitted share observed "share:mount"
+                        nodeDescriptor = joinReconcile $
+                            withNodeObservedResource execution share 5 7 $ \observed ->
+                                operationDescriptorDependencies <$> plannedNodeOperation execution share observed "share:mount"
+                    (planDescriptor, nodeDescriptor) @?= (Right ["core:deploy-vm"], Right ["core:deploy-vm"]) of
+                    Left failure -> assertFailure (show failure)
+                    Right action -> action
+            nodes -> assertFailure ("expected provider, daemon and share nodes, got " <> show (length nodes))
+  where
+    plan =
+        planFrom
+            [ descendsVia localContext (deployVMStep "vm" (StepFrame "host" "Host") (const (pure StepChanged)))
+            , ensureStep "docker" "install docker" (StepFrame "host" "Host") (const (pure StepChanged))
+            , copySourceStep "durable share" (StepFrame "vm" "VM") (const (pure StepChanged))
+            ]
+
 {- | The resource-bearing edge set prepared through the canonical fresh boundary.
 The project-owned @ensure@ step has no resource, so the genuine snapshot needs
 only the managed provider rather than an invented handle for that step.
@@ -2633,6 +2661,7 @@ freshSnapshotPreparationCases =
     , testCase "the registry Deployment status reads rollout and absence" assertRegistryStatusReading
     , testCase "a recreated registry Deployment orders after the released one" assertRegistryRecreationOrdering
     , testCase "a restarted Docker daemon is refused against the managed start generation" assertDockerStartFreshness
+    , testCase "the in-VM daemon is not a precondition member of a later node" assertDockerIsNotAPreconditionMember
     , testCase "chart preparation runs its ready cluster probe exactly once" $ do
         (outcome, probes, callbacks) <- countedChartPreparation (Right 8) False
         outcome @?= Right ("core:deploy-chart", ["core:deploy-kind"])

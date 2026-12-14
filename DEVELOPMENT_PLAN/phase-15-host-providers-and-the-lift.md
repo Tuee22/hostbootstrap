@@ -14,7 +14,7 @@ and
 Incus — the suite is built by the ordinary gate on every host and decides at runtime whether its
 subject is present
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-08 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, both with GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest (6046 of 6046 cases in 2,249 s, and `provider-live: PASS`) ; pass ; covers 477531b8dfc7bce5ec4e4fdf9ea4878d28bdf6f30c0dcddc4db1baaf4efaa0af
+**Gate evidence**: 2026-12-14 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest (6077 of 6077 cases in 4,687 s, and `provider-live: PASS`) ; pass ; covers 88ca88468a8e5964c7f22c110ac5472f5926b5e965de8e1485a5fee9f6fd4c65
 **Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Incus.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider`
@@ -7229,6 +7229,68 @@ Evidence expiry under § C, not a design-error reopening. On 2026-12-08 `DocVali
 `**Gate**` re-runs once, after the last worked-demo core edit, so the digest is measured and recorded a single time.
 
 On 2026-12-08, after the last worked-demo core edit, the covered-source digest measured `477531b8dfc7bce5ec4e4fdf9ea4878d28bdf6f30c0dcddc4db1baaf4efaa0af` on the desktop and, over an exact copy of the tree, in the dedicated CPU guest. `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest (6046 of 6046 cases in 2,249 s, and `provider-live: PASS`) passed in the guest. The desktop's full core run (6,046 cases) had 11 failures, all stale test fixtures that still minted the execution package without its new resource-envelope argument; those fixtures were corrected and re-passed, and the desktop's demo suite, `DocValidatorSpec`, `check_code` and the Python suite also passed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 15.69: The provider-placed plan prepares its share and cluster [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
+`core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
+`core/hostbootstrap-core/test/ReconcileSpec.hs`,
+`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`
+**Substrates**: linux-cpu
+**Docs to update**: `documents/engineering/incus.md`
+
+#### Objective
+
+A provider declared at its immediate child is a resource of the guest, while the step that launches it and registers
+its runtime dependency package runs in the parent. Both running-provider openers compare the package's sealed frame
+with the frame of that declaring step, which the node's dependency prefix carries, not with the resource's own frame.
+The sealed frame stays the producer's because the handoff receiver admits the package by the producer's frame and plan.
+
+#### Deliverables
+
+- `withFreshRunningProviderHandle`, `withFreshRunningProviderDependency` and
+  `withFreshCarriedRunningProviderDependency` open a package sealed by a parent-frame producer for a child-placed
+  provider.
+- An operation's precondition edges omit the in-VM Docker daemon ([rationale](rationale.md)).
+- A root probe identity names the frame under which the protected store files the resource, which is the frame of
+  the step that owns it. The root reads a child-placed provider's record there, as configless recovery's canonical
+  member set already does.
+- An owned guest alias is carried into the protected store like the provider and the share, so the record the root
+  observes and recovery's member set expects exists.
+
+#### Validation
+
+On 2026-12-12 the demo's matrix in a dedicated x86_64 Ubuntu 24.04 linux-cpu guest refused every `hello-world` case
+with `recover provider runtime dependency: runtime dependency frame mismatch`. The `ProviderBackendSpec` case
+`a provider placed in its immediate child is recovered at its producer's frame` reproduces that refusal without the
+fix and passes with it.
+
+The next run refused `copy-source` with `no managed resource for plan dependency core:ensure-docker`. The
+`ReconcileSpec` case `the in-VM daemon is not a precondition member of a later node` holds the share's edges to the
+provider alone on the plan and node routes; the 166 focused `ReconcileSpec` and related cases passed.
+
+On 2026-12-13 a later run passed `copy-source` and then refused the container frame's first grant with
+`observe planned root share: rooted resource observation: resource record is absent`: the guest's store held the
+provider record under `host-orchestrator-0`, and the root looked under the provider's placed frame. The
+`ProjectPlanSpec` case `a provider placed in its immediate child is probed at its owning step's frame` holds the
+identity's frame; the 272 focused probe, rooted and `ProjectPlanSpec` cases passed.
+
+The run after that refused the same grant at the guest alias: the plan lists the alias among its resources, and no
+route ever filed a record for it. The four `node guest alias route` cases now also require the filed record for an
+owned alias and its absence for a foreign one, and passed.
+
+On 2026-12-14 the declared gate passed in the dedicated CPU guest over the changed source:
+`HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/`
+ran 6077 of 6077 core cases and reported `provider-live: PASS`. The guest's copy of every changed source file matched
+the desktop's by SHA-256. On the desktop the host static gate passed: the `core/` leg 6077 of 6077, the `demo/` leg
+with its 349 demo cases, `check_code`, and the Python suite 387 of 387.
 
 #### Remaining Work
 

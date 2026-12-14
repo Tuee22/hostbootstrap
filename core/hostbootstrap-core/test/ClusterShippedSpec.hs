@@ -23,7 +23,7 @@ import qualified FakeCluster
 import HostBootstrap.Cluster.Shipped
 import HostBootstrap.Handoff.Transaction (withFrameChildTransaction)
 import HostBootstrap.HostConfig (HostConfig (..))
-import HostBootstrap.HostTool (HostTool (Kubectl), mkAbsExe)
+import HostBootstrap.HostTool (HostTool (Docker, Kubectl), mkAbsExe)
 import HostBootstrap.Lift (InVMSelfPath (InVMSelfPath), LocalSelfPath (LocalSelfPath), localContext, mkSelfRef)
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (..), SubstrateName (LinuxCpu))
 import System.Directory (canonicalizePath, createDirectoryIfMissing)
@@ -236,6 +236,11 @@ objectCases =
                         refused "an absent namespace was observed" =<< observeNamespace
                         writeFile (root </> "cluster-object-kube-system-namespace-kube-system") "cluster-uid 4"
                         observeNamespace >>= (@?= Right (ClusterObjectIdentity "cluster-uid" "4"))
+                        -- A provider guest resolves only the container engine.
+                        docker <- either (assertFailure . show) pure (mkAbsExe (FakeCluster.fixtureToolPath self "docker"))
+                        let guestFrame = HostConfig (Substrate LinuxCpu Amd64) (Map.singleton Docker docker)
+                        observeClusterObject guestFrame state "demo" "kube-system" ClusterNamespace "kube-system"
+                            >>= (@?= Right (ClusterObjectIdentity "cluster-uid" "4"))
     ]
   where
     createStateWithKubeconfig state = do

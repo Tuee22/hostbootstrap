@@ -1,6 +1,6 @@
 # Phase 20 — `test` and `context` command semantics
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 19 (test harness and exclusive run ownership)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, plus the focused `CLISpec` and `ContextSpec`
@@ -789,9 +789,34 @@ On 2026-12-11 the core sources were brought back to the committed style contract
 
 None.
 
+### Sprint 20.20: Refresh evidence after the installed root config change [Active]
+
+**Status**: Active
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Docs to update**: `documents/architecture/dhall_generation.md`
+
+#### Objective
+
+Re-run the declared gate against the covered source that changed when the root `project init` began recording the
+installed config's project root ([rationale](rationale.md#the-installed-root-config-records-its-project-root)):
+`core/hostbootstrap-core/src/HostBootstrap/Command.hs` and `core/hostbootstrap-core/test/CLISpec.hs`.
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Not yet run.
+
+#### Remaining Work
+
+Run the gate once the covered sources stop changing.
+
 ## Remaining Work
 
-None.
+Sprint 20.20: the declared gate re-run over the changed command source.
 
 ## Documentation Requirements
 

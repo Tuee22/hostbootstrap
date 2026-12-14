@@ -742,6 +742,15 @@ tests =
                                 case TestRootedSession.selectRootedResourceObservationsKernel store [(plan, "vm-orchestrator-1", "failed-operation")] afterFailed of
                                     Left failure -> failure @?= "rooted resource observation: required resource was not observed"
                                     Right _ -> assertFailure "a failed node supplied retained readiness evidence"
+                                -- A node that fails before its declared effect is called
+                                -- settles as failed.
+                                _ <- expectRight =<< TestRootedSession.prepareRootedEffectJournalKernel journal [("uncalled-operation", TestPreparedGate.effectBindingPendingPhase, "declared-binding")]
+                                let uncalled =
+                                        expectRight
+                                            ( Rooted.renderRootedNodeObservationKernel
+                                                (Rooted.RootedNodeObservation "uncalled-operation" False "fixture failure" [Rooted.RootedProjectedObservation "uncalled-operation" True Nothing])
+                                            )
+                                uncalled >>= TestRootedSession.settleRootedOperationJournalKernel journal "vm-orchestrator-1" "uncalled-operation" [] >>= (@?= Right ())
                                 _ <- expectRight =<< TestRootedSession.prepareRootedOperationJournalKernel journal ["parallel-one", "parallel-two"]
                                 let parallelReport operation =
                                         let bytes = ByteString.concat (map frameWire ["hostbootstrap/resource-record-bundle", "1", TextEncoding.encodeUtf8 plan, "vm-orchestrator-1", TextEncoding.encodeUtf8 operation, "1", TextEncoding.encodeUtf8 operation, "1", "active", "fixture", "owned"])

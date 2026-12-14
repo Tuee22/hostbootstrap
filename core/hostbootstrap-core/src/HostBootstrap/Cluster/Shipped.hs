@@ -54,9 +54,9 @@ import HostBootstrap.Effect.Interpreter (interpretHostCommand)
 import HostBootstrap.Effect.Run (CapturedRun (capturedExit, capturedStderr, capturedStdout))
 import HostBootstrap.Effect.Vocabulary (hostCommand)
 import HostBootstrap.Handoff.Transaction (withFrameChildTransaction)
-import HostBootstrap.HostConfig (HostConfig, buildHostConfig)
-import HostBootstrap.HostTool (HostTool (Kubectl))
-import HostBootstrap.Lift (LiftContext, SelfRef)
+import HostBootstrap.HostConfig (HostConfig, buildHostConfig, resolveMaybe)
+import HostBootstrap.HostTool (HostTool (Docker, Kubectl))
+import HostBootstrap.Lift (LiftContext, SelfRef, containerExecArgs)
 import HostBootstrap.Network.Port (mkPort)
 import HostBootstrap.Substrate (detect)
 import HostBootstrap.Substrate.Provider (ProviderCapability, providerCapabilityLiftContext)
@@ -284,10 +284,15 @@ decodeShippedClusterObjectResponse raw = case ByteString.stripPrefix objectRespo
                 else Left "the cluster object identity is not bounded token text"
         _ -> Left "the cluster object response does not have exactly two fields"
 
-{- | Read one object's identity with the cluster's own kubeconfig, in this frame.
+{- | Read one object's identity with the cluster's own credentials, in this frame.
 
-Nothing is applied or patched; an absent kubeconfig, an absent object, a noisy
-or failed query, or an answer other than one bounded identity line refuses.
+The cluster is this frame's only when its own kubeconfig is here. A frame with
+@kubectl@ queries through that kubeconfig. A provider guest has only the
+container engine, because the kube tools are baked into the project image, so
+there the query runs in the cluster's own control-plane node with the node's
+administrator kubeconfig. Nothing is applied or patched; an absent kubeconfig,
+an absent object, a noisy or failed query, or an answer other than one bounded
+identity line refuses.
 -}
 observeClusterObject :: HostConfig -> FilePath -> String -> Text -> ClusterObjectKind -> Text -> IO (Either Text ClusterObjectIdentity)
 observeClusterObject cfg stateDirectory cluster namespace kind name =
@@ -299,21 +304,23 @@ observeClusterObject cfg stateDirectory cluster namespace kind name =
             if not present
                 then pure (Left "the cluster kubeconfig is absent")
                 else do
-                    answer <-
-                        interpretHostCommand
-                            cfg
-                            ( hostCommand
-                                Kubectl
-                                [ "--kubeconfig"
-                                , kubeconfig
-                                , "get"
-                                , Text.unpack (kindText kind <> "/" <> name)
-                                , "--namespace"
-                                , Text.unpack namespace
-                                , "-o"
-                                , "jsonpath={.metadata.uid} {.metadata.resourceVersion}"
-                                ]
-                            )
+                    let query config =
+                            [ "--kubeconfig"
+                            , config
+                            , "get"
+                            , Text.unpack (kindText kind <> "/" <> name)
+                            , "--namespace"
+                            , Text.unpack namespace
+                            , "-o"
+                            , "jsonpath={.metadata.uid} {.metadata.resourceVersion}"
+                            ]
+                        command
+                            | isJust (resolveMaybe cfg Kubectl) = hostCommand Kubectl (query kubeconfig)
+                            | otherwise =
+                                hostCommand
+                                    Docker
+                                    (containerExecArgs (cluster <> "-control-plane") ("kubectl" : query "/etc/kubernetes/admin.conf"))
+                    answer <- interpretHostCommand cfg command
                     pure $ case answer of
                         Left failure -> Left (Text.take 512 (Text.pack failure))
                         Right captured

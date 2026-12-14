@@ -6,7 +6,7 @@
 **Gate**: `poetry run python -m hostbootstrap.check_code --floor` and
 `poetry run python -m hostbootstrap.test_all tests/python_floor` from the repository root
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-07 ; native x86_64 Ubuntu 24.04 desktop (Linux 7.0.0-44-generic), Python 3.12.3 with the Poetry environment installed in a Python-only checkout (no `core/` and no `demo/`) ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` from the repository root ; pass ; covers d5b485244e75b599fad49223c4c5a3fcd14aebbc8f0aa3217967bf6d889503a5
+**Gate evidence**: 2026-12-12 ; native x86_64 Ubuntu 24.04 desktop (Linux 7.0.0-44-generic), Python 3.12.3 with the Poetry environment installed in a Python-only checkout (no `core/` and no `demo/`) ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` from the repository root ; pass ; covers 844ac11cdd5a0e1181bf2a81b79c80b63bdc7f311f9f85081128dfee59c53e7c
 **Evidence covers**: `hostbootstrap/__init__.py` `hostbootstrap/bootstrap.py` `hostbootstrap/check_code.py`
 `hostbootstrap/cli.py` `hostbootstrap/prereqs.py` `hostbootstrap/process.py` `hostbootstrap/resources.py`
 `hostbootstrap/self_update.py` `hostbootstrap/substrate.py` `hostbootstrap/test_all.py`
@@ -98,7 +98,8 @@ Build the project binary host-native and invoke it.
 - `bootstrap.py` prepares the pinned GHC/Cabal toolchain and builds the project binary for the host's own
   architecture — never cross-built, never fetched pre-built. The pinned GHCup download is HTTPS-only
   (`curl --proto =https --tlsv1.2 -fsSL`) and SHA-256 verified; on Windows the URL and output path reach
-  PowerShell as arguments, never spliced into script text.
+  PowerShell as arguments, never spliced into script text. On Linux the C build libraries are probed and
+  installed by real package names only, so a provisioned host is recognized and apt is not run again.
 - Project discovery requires the Cabal file stem, the package `name`, and the single `executable` stanza
   to agree; section keywords match case-insensitively, as Cabal reads them.
 - Repeated runs are incremental: Cabal's own build skips an up-to-date component, `cabal update` runs only
@@ -135,6 +136,7 @@ Build the project binary host-native and invoke it.
 - `test_native_build_command`, `test_native_build_command_offline`, `test_cabal_update_command`, and
   `test_native_listbin_command` pin both OS argv rows; `test_bootstrap_linux_gpu_builds_host_native`
   pins the full command sequence including its library probe.
+- `test_linux_build_library_probe_is_one_all_of_query` pins the probed set, which names no virtual package.
 - `test_posix_exec_project_binary_rehomes_to_project_root_then_execs` covers process replacement;
   `test_windows_exec_project_binary_exits_with_child_status` covers child status.
 

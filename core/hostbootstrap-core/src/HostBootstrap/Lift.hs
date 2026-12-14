@@ -76,6 +76,7 @@ module HostBootstrap.Lift (
     foldLift,
     containerRunArgs,
     containerCreateArgs,
+    containerExecArgs,
     configDeliveryTar,
     liftStdin,
     liftLeaf,
@@ -219,6 +220,12 @@ The fold selects create/copy/start instead when configuration delivery is presen
 -}
 containerRunArgs :: ContainerLift -> [String] -> [String]
 containerRunArgs = containerArgs "run"
+
+{- | The single @docker exec@ argv, running @command@ inside an already running
+container such as a cluster's own node.
+-}
+containerExecArgs :: String -> [String] -> [String]
+containerExecArgs container command = "exec" : container : command
 
 -- | Create a stopped container with its image entry point and folded command.
 containerCreateArgs :: ContainerLift -> [String] -> [String]

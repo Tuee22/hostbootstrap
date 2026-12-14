@@ -581,23 +581,28 @@ openReverseFrame key edge host root context verb plan forest sendReport =
                 nodes
                 request
                 signedOpened
-                (driveReverse key link host (runCoreManagedReverse root context plan host) forest sendReport)
+                (driveReverse key link host destroying (runCoreManagedReverse root context plan host destroying) forest sendReport)
   where
     binding = verifiedHandoffBinding (receivedEdgeHandoff edge)
     frameName = handoffChildFrame binding
     planDigest = stablePlanSnapshotDigest (renderSnapshot plan)
     nodes = [ExecutionNode operation frameName [] [] Nothing | operation <- teardownForestOutstanding forest]
+    destroying = case verb of
+        ProjectDestroy -> True
+        _ -> False
 
 driveReverse ::
     ProjectVerificationKey ->
     BrokerLink scope linkGeneration ->
     HostConfig ->
+    -- | Whether this reverse is a @destroy@.
+    Bool ->
     (Maybe ByteString -> PreparedGate -> LocalWork scope planId frame verb -> IO TeardownOutcome) ->
     TeardownForest scope planId frame verb ->
     (ByteString -> IO (Either ReceiverError ())) ->
     FrameExecutor scope rootPlanId executorGeneration catalogId executorFrame sessionId verb ->
     IO (Either Text ())
-driveReverse key link host runCoreManaged forest sendReport executor =
+driveReverse key link host destroying runCoreManaged forest sendReport executor =
     eliminateTeardownProgress (nextTeardownWork forest) (const requestClose) (const requestNext)
   where
     requestNext = sendExecutorRequest executor FrameNextNode $ \exactRequest signed ->
@@ -611,11 +616,11 @@ driveReverse key link host runCoreManaged forest sendReport executor =
                     exactRequest
                     signed
                     ( \node own _projected _carrier predecessor -> do
-                        advanced <- runStorelessReversePreparedKernel host (runCoreManaged predecessor) (reverseObservation node own predecessor) forest own (executionNodeOperationKey node)
+                        advanced <- runStorelessReversePreparedKernel host (runCoreManaged predecessor) (reverseObservation destroying node own predecessor) forest own (executionNodeOperationKey node)
                         case advanced of
                             Left failure -> pure (Left (Text.pack (teardownErrorMessage failure)))
                             Right (successor, observation) ->
-                                case reverseObservation node own predecessor observation of
+                                case reverseObservation destroying node own predecessor observation of
                                     Left failure -> pure (Left failure)
                                     Right encoded -> do
                                         writeIORef successorRef (Just successor)
@@ -631,7 +636,7 @@ driveReverse key link host runCoreManaged forest sendReport executor =
                                         case responseView key settleRequest settled of
                                             Right ("settled", _) ->
                                                 withAdvancedFrameExecutorKernel prepared key settleRequest settled $ \advanced ->
-                                                    driveReverse key link host runCoreManaged advancedForest sendReport advanced
+                                                    driveReverse key link host destroying runCoreManaged advancedForest sendReport advanced
                                             Right (family, _) -> unexpected "settle-node" family
                                             Left failure -> pure (Left failure)
                     )
@@ -646,7 +651,7 @@ driveReverse key link host runCoreManaged forest sendReport executor =
                                     case responseView key resultRequest settled of
                                         Right ("settled", _) ->
                                             withAdvancedFrameExecutorKernel descending key resultRequest settled $ \advanced ->
-                                                driveReverse key link host runCoreManaged advancedForest sendReport advanced
+                                                driveReverse key link host destroying runCoreManaged advancedForest sendReport advanced
                                         Right (family, _) -> unexpected "descend-result" family
                                         Left failure -> pure (Left failure)
             Right ("refused", detail) -> pure (Left ("reverse child: root refused NextNode: " <> decode detail))

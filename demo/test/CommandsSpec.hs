@@ -145,6 +145,7 @@ import HostBootstrapDemo.Commands (
     demoDockerResourceKey,
     demoForwardChildPlan,
     demoImageBuildBinding,
+    demoImageBuildConfig,
     demoImageBuildSpecDigest,
     demoProviderReachAdmission,
     demoProviderReachSteps,
@@ -225,6 +226,7 @@ import HostBootstrapDemo.Commands (
     sha256sumDigest,
     shareFilesystemArgs,
     shareFilesystemVerdict,
+    shareProbeRoutes,
     shareReadinessLeaves,
     tarExitIsFatal,
     trimGuestOutput,
@@ -1929,6 +1931,16 @@ tests =
                 all (\line -> ("    " ++ line) `isInfixOf` manifest) (filter (not . null) (lines (T.unpack directConfig)))
             assertBool "the delivered service config carries the replica request, not the parent's envelope" $
                 "1073741824" `isInfixOf` manifest && not ("10GiB" `isInfixOf` manifest)
+        , testCase "a Harness run's service leaf is readable by the Production codec" $ do
+            runKey <- either assertFailure pure (mkHarnessRunKey "run-42")
+            let harnessParent = projectConfigForRole "hostbootstrap-demo" "hostbootstrap-demo" "/srv" "docker/Dockerfile" demoDefaultResources demoDefaultDeployConfig demoDefaultMessage Context.HostOrchestrator
+                vmCtx = Context.deriveVMContextWithProvider Context.IncusVMProvider (context harnessParent) "/vm/demo"
+                containerCtx = Context.deriveContainerContext vmCtx "/workspace/demo"
+                (serviceWire, _) = renderServiceConfigForContext harnessParent{runProfile = HarnessRun runKey} containerCtx
+            withProductionProjectCodec @ProjectConfig @() $ \baseCodec ->
+                withFinalizedServiceRegistry baseCodec (demoServicesFor (Just testAcceleratorLaunch)) $ \codec _registry -> do
+                    decoded <- decodeProjectCodecWithSettings codec Dhall.defaultInputSettings serviceWire
+                    clusterProfileOf decoded @?= Production
         , testCase "activation rendering projects orchestration once and preserves service leaves" $ do
             let vmCtx = Context.deriveVMContextWithProvider Context.IncusVMProvider (context hostCfg) "/vm/demo"
                 containerCtx = Context.deriveContainerContext vmCtx "/workspace/demo"
@@ -2041,6 +2053,25 @@ tests =
                 ( "BASE_IMAGE=docker.io/tuee22/hostbootstrap:basecontainer-cpu-arm64"
                     `elem` argv
                 )
+        , testCase "the image build config of a Harness parent is one the runtime Production codec admits" $ do
+            runKey <- either assertFailure pure (mkHarnessRunKey "run-42")
+            let parent =
+                    ( projectConfigForRole
+                        "hostbootstrap-demo"
+                        "hostbootstrap-demo"
+                        "/srv"
+                        "docker/Dockerfile"
+                        demoDefaultResources
+                        demoDefaultDeployConfig
+                        demoDefaultMessage
+                        Context.HostOrchestrator
+                    )
+                        { runProfile = HarnessRun runKey
+                        }
+            admitted <-
+                withProductionProjectCodec @ProjectConfig @() $ \codec ->
+                    decodeProjectCodecWithSettings codec Dhall.defaultInputSettings (DemoConfig.renderProjectConfig (demoImageBuildConfig parent))
+            Context.contextKind (context admitted) @?= Context.ImageBuildContainer
         , testCase "the derived image receives the independently provisioned verification key" $ do
             let keyHex = replicate 64 'a'
                 activationKeyHex = replicate 64 'b'
@@ -2967,6 +2998,10 @@ tests =
             shareFilesystemVerdict ProviderIncus "" @?= False
             shareFilesystemVerdict ProviderLima "9p\n" @?= True
             shareFilesystemVerdict ProviderWsl2 "drvfs\n" @?= True
+        , testCase "every VM provider routes the whole share probe" $
+            forM_ [ProviderIncus, ProviderLima, ProviderWsl2] $ \kind ->
+                fmap length (shareProbeRoutes (selectProviderKind kind demoVMHandles) "/mnt/share" "/mnt/share/.host-probe" "/mnt/share/.guest-return")
+                    @?= Right 4
         , testCase "the guest probes and helpers hand the route one argument vector each" $ do
             networkCloudInitArgs @?= ["timeout", "90", "sudo", "cloud-init", "status", "--wait"]
             networkDnsArgs @?= ["getent", "hosts", "archive.ubuntu.com"]

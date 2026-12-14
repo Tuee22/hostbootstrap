@@ -194,14 +194,18 @@ Docker resource in a child frame is behind that frame's boundary and is refused 
 Across that boundary the frame holding a cluster answers one closed, read-only object request: the cluster's
 state directory and name and one workload's namespace, kind and name. It derives the kubeconfig from the
 cluster's own state, applies nothing, and reports only the object's UID and resource version.
+A frame with `kubectl` queries through that kubeconfig. A provider guest has only the container engine, so there the
+query runs in the cluster's own control-plane node, with the node's administrator kubeconfig.
 The object-store node declares that object in the admitted plan: the cluster's state directory as the provider
 guest sees it, the cluster's name, and the `object-store` Deployment's namespace, kind and name, which the root
 recovers only from the exact object-store identity. The registry node declares its `registry` Deployment the same way, and the cluster node declares its
 `kube-system` namespace, whose UID the cluster's own API server assigned at creation and so identifies the cluster. The
 chart node declares one workload its admitted chart lists among its effects, in the chart's namespace. Before every child grant
 the root observes each cluster, object store, registry and chart workload the granted node depends on, through the route its own plan's share provider fixes: shipped to that provider's
-guest, or read in the root's own frame. The record must be current and unreleased on both sides of the query, and
-a recheck refuses a changed UID or resource version. An undeclared store behind a guest frame is refused.
+guest, or read in the root's own frame. The cluster and the registry have managed records, which must be current and
+unreleased on both sides of the query, and a recheck refuses a changed UID or resource version. The object store and
+the chart workload have no managed record, so for them the cluster's answer for the declared object is the whole
+observation. An undeclared store behind a guest frame is refused.
 A Direct host descends only into a container, whose paths the root cannot name, so on a plan with an admitted Direct
 provider the root reads objects of its own frame only. The Direct chain declares one object, its registry Deployment,
 at the cluster's state directory as its container sees it; the root does not read it, and the reverse that releases the
@@ -223,8 +227,11 @@ A declared empty terminal frame has no grant to prepare. The root proves from it
 selected frame has no node and no descent and opens it already `settled`; the frame then closes, and the forward
 report kernel accepts completion only from that root-issued stage.
 Each grant is then prepared against the node's plan-derived prerequisites, its resource dependencies and itself.
-The node's own released record is not one of them, because that is what a destroy leaves and only a strictly newer
-generation may replace it; a released dependency still refuses. The others are
+The node's own released record is not one of them, because that is what a destroy leaves and the settlement
+decides its replacement: a strictly newer generation, or for a resource whose generation cannot advance (a cluster,
+provider, share or guest alias), the same generation and operation
+([rationale](../../DEVELOPMENT_PLAN/rationale.md#a-recreated-resource-reacquires-its-released-record-at-its-stable-generation)).
+A released dependency still refuses. The others are
 rechecked against the root's retained or current rows in the protected entry that publishes Unknown; a root
 refusal there closes the frame's operation session and answers with the signed refusal, so failed-Up cleanup
 still opens.
@@ -248,8 +255,9 @@ retained protected observations without accepting raw coordinates. Separately, t
 entry can recheck prerequisite ownership and physical record versions. Grant preparation has not yet
 adopted the plan-derived selection, and neither selection establishes that a backend is ready. Root-owned
 backend probes, backend conditional versions and their adoption at grant preparation remain outstanding.
-`withPreparedOperation` traverses the complete resource-bearing prefix and runs its registered probes
-inside preparation. The sealed set is an implementation detail, not an argument a caller can retain
+`withPreparedOperation` traverses the resource-bearing prefix and runs its registered probes
+inside preparation. The in-VM Docker daemon is the one member that carries no precondition edge: the image
+build holds it through a polled `Ready`, and no later node seals it. The sealed set is an implementation detail, not an argument a caller can retain
 and present later.
 
 `withPreparedZeroDependencyOperation` and `withPreparedZeroDependencyPhaseTransition` are pure entries
@@ -1204,6 +1212,14 @@ needs recovery to determine what its interrupted effect did. Recovered teardown 
 exact completed release in the journal before publishing the released member. The next fold
 can finish an interrupted publication from that exact predecessor. A later generation
 retains its own member.
+
+The root's local reverse publishes the release of the records its node names, projected operations included, when its
+action deletes the object and reports it released. A stop or a retention leaves them owned
+([rationale](../../DEVELOPMENT_PLAN/rationale.md#the-root-records-the-release-of-what-its-own-reverse-deletes)).
+
+A `destroy` that continues a `down` meets the records that `down` released with the objects. It reports no release
+transition for such a record, runs no release for it, and the root accepts no transition. Under any other verb a released record in that position was
+released by someone else, and the reverse refuses it.
 For a rooted child release, recovery can use the scoped reverse checkpoint the root wrote before resource
 publication. The checkpoint must match the earlier frame attachment and exact unresolved operation. The
 abandoned Harness sweep obtains the child plan and requester path from the catalog bound to the verified

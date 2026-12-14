@@ -16,8 +16,10 @@ import Data.Word (Word64)
 import qualified Fixture
 import qualified HostBootstrap.CLI.Bare as Bare
 import HostBootstrap.Cluster.Budget
+import HostBootstrap.Cluster.Command (ClusterDriver (..))
 import HostBootstrap.Cluster.Cordon
 import qualified HostBootstrap.Cluster.Cordon.Foundation as BudgetRenderer
+import HostBootstrap.Cluster.Lifecycle (withExecutionOwnedCluster)
 import HostBootstrap.Cluster.Workload.Binding (withChartWorkloadBindingDetails, withMatchingChartWorkloadDeclaration)
 import HostBootstrap.Config.Vocab (Production)
 import HostBootstrap.Context (ResourceEnvelope (..))
@@ -64,6 +66,7 @@ import HostBootstrap.Step (
     projectStep,
     projectStepId,
     providerResourceAtCurrentFrame,
+    providerResourceAtImmediateChild,
  )
 import HostBootstrap.Substrate (Arch (Arm64), Substrate (Substrate), SubstrateName (LinuxCpu), substrateArch, substrateName)
 import Numeric.Natural (Natural)
@@ -379,6 +382,22 @@ tests =
                     (key, digest) @?= (clusterBudgetPlanWorkloadKey planned, clusterBudgetPlanWorkloadDigest planned)
                     (budgetCpu (clusterBudgetPlanSlice planned), budgetMemoryBytes (clusterBudgetPlanSlice planned), budgetStorageBytes (clusterBudgetPlanSlice planned)) @?= slice
                     planBound @?= (8, 16 * gib, 100 * gib)
+        , testCase "a cluster node joins a provider placed in its own guest frame" $ do
+            joined <- withBudgetStepPlanFor childProviderBudgetPlan exactEnvelope $ \plan provider cluster -> do
+                plannedResourceFrame provider @?= "provider"
+                carrier <- ExecutionCore.newResourceCarrierCore
+                runtime <- ExecutionCore.newStepRuntimeCore carrier
+                clusterNode <- case drop 1 (NonEmpty.toList (forward plan)) of
+                    node : _ -> pure node
+                    [] -> assertFailure "the budget plan has no cluster node"
+                let execution = stepExecutionFor plan budgetExecutionHostConfig runtime clusterNode
+                pure $
+                    either (Left . show) id $
+                        withProviderKeyForBackend LimaBackend $ \providerKey ->
+                            either (Left . show) Right $
+                                withExecutionClusterBudget execution provider providerKey cluster clusterShape $ \_ _ slice ->
+                                    either (Left . show) (const (Right ())) (withExecutionOwnedCluster execution cluster provider slice KindDriver)
+            joined @?= Right ()
         , testCase "an execution-bound workload set that exceeds the budget refuses and names the exceeded resource" $ do
             outcome <- executionClusterBudgetSummary clusterShape{clusterWorkloads = [WorkloadQuantity 9 1 gib gib]}
             case outcome of
@@ -1196,6 +1215,22 @@ joinBudget = either Left id
 isLeft :: Either a b -> Bool
 isLeft = either (const True) (const False)
 
+{- | The worked demo's placement: the host's step launches the provider, the
+provider resource lives in the guest, and the cluster node runs there.
+-}
+childProviderBudgetPlan :: StepPlan
+childProviderBudgetPlan =
+    either
+        (error . show)
+        id
+        ( mkStepPlan
+            [ descendsVia localContext $
+                declaresProviderResource providerResourceAtImmediateChild $
+                    deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged))
+            , deployKindStep "cluster" (StepFrame "provider" "Provider") (const (pure StepChanged))
+            ]
+        )
+
 budgetPlan :: StepPlan
 budgetPlan =
     either
@@ -1364,8 +1399,21 @@ withBudgetProjectPlanFor ::
       IO result
     ) ->
     IO result
-withBudgetProjectPlanFor envelope consume =
-    Fixture.withFixtureProjectPlanConfig (declareEnvelope envelope) budgetPlan $ \plan _config ->
+withBudgetProjectPlanFor = withBudgetStepPlanFor budgetPlan
+
+-- | The same projection for another two-node provider and cluster plan.
+withBudgetStepPlanFor ::
+    StepPlan ->
+    ResourceEnvelope ->
+    ( forall projectId specDigest planId configId providerId providerFrame clusterId clusterFrame.
+      ProjectPlan (Production projectId) specDigest planId configId Fixture.ProjectConfig ->
+      PlannedResource (Production projectId) planId providerId ProviderResource providerFrame ->
+      PlannedResource (Production projectId) planId clusterId ClusterResource clusterFrame ->
+      IO result
+    ) ->
+    IO result
+withBudgetStepPlanFor stepPlan envelope consume =
+    Fixture.withFixtureProjectPlanConfig (declareEnvelope envelope) stepPlan $ \plan _config ->
         case NonEmpty.toList (forward plan) of
             [providerNode, clusterNode] ->
                 case withPlannedResourceOfKind

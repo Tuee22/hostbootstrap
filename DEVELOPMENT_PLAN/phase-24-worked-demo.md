@@ -4391,6 +4391,57 @@ UTC, last used 2026-12-08). The guest retains the built demo, its closed protect
   `project destroy` on the current tree and record `project destroy` starting the provider through its
   retained record and settling every retained child.
 
+2026-12-14, linux-cpu guest: the first Production `project up` after a plain `project init` refused "context source
+root mismatch (expected \".../demo\", got \".\")", so the documented gate sequence could not start. The root
+`project init` now records the installed config's project root
+([rationale](rationale.md#the-installed-root-config-records-its-project-root)); `CLISpec` "project init records the
+installed config's project root as its source root" and the `ContextSpec` assembler cases passed, 344 in that
+selection.
+With that repair, in the same guest on 2026-12-14, `project init --force` and `project up` exited 0 (06:27:29 to
+07:45:55 UTC) through the whole VM chain: provider, share, alias, daemon, image, cluster, registry, chart, port and
+accelerator daemon. The one kind node was limited to 5 CPU, 9 GiB memory and 18 GiB memory plus swap. The store held
+owned `docker-daemon-v1`, `demo-incus-provider-v1`, `provider-guest-alias-v1`, `demo-provider-share-v1`,
+`cluster-reconcile-v1` and `registry-deployment-v1` records. A second and a third `project up` exited 0 in about three
+seconds without running a step or writing a record: the recovered cursor is past the chain.
+`project down` then exited 0, releasing the cluster and registry records and stopping the guest. The `project destroy`
+after it started the guest through its retained record and then refused "release predecessor is not owned": the
+reverse grant handed the child the records `down` had released, and both the child and the root required a release
+transition for them. Under `destroy`, and no other verb, a released record now has nothing left to release, on both
+sides: failed-`Up` cleanup still refuses a record someone else released. The `RecursiveLifecycleSpec` case "a destroy
+after down finds its cluster and registry records already released" reproduced the refusal before the change and
+passed after it, and "a released prerequisite refuses the next grant and failed-Up cleanup refuses the foreign release"
+still passes. The next live sequence (`init`, `up` 13:32:04 to 15:11:07 UTC, `down`, `destroy`) got further and refused at
+the retained cluster: the child still ran its release, which found no ownership record because `down` had removed it.
+Under `destroy` a released predecessor now runs nothing. The down-then-destroy case now leaves its cluster to the
+core-managed reverse over a real ownership record, as the demo does.
+
+The sequence after that (`init` 15:32:55, `up` to 16:54:14, `down`, `destroy` exit 0 at 16:55:16 UTC) completed the
+`destroy` after `down` live. The `project up` after it refused "the prepared gate does not match the conflicting
+resource settlement": `destroy` had deleted the VM and left its provider, share and alias records `owned`, and a new VM
+reports the generation the old one had. The root's local reverse now publishes those releases
+([rationale](rationale.md#the-root-records-the-release-of-what-its-own-reverse-deletes)). The case "a root provider is
+recorded released by destroy and recorded again by the next up" failed with the record still `owned` before the change
+and passed after it, over two cycles.
+
+Open finding (2026-12-14): a `project up` directly after a successful `project down` refuses
+`ModeReverseRootInProgress`. `down` leaves the Production lease bound for the `destroy` that may continue it, and fresh
+`up` rebinds only a closed lease. No gate step or sprint deliverable runs that order. It also means no Production route
+observes the restarted-daemon successor of Sprint 24.101 without an intervening `destroy`.
+
+Open finding (2026-12-14): a reverse refused after its operation was prepared leaves that operation
+`EffectOutcomeUnknown`, and no verb recovers it. Retrying `project destroy` with the repaired binary over the store
+the refused run left answered "operation project:deploy-registry is at unrecognised phase EffectOutcomeUnknown". The
+guest's demo state was saved and reset before the next run.
+
+2026-12-14, the same sequence over the current tree: `init` exited 0 (17:30:17 to 17:33:56 UTC), `up` exited 0 (to
+19:14:52), `down` exited 0 (to 19:15:13) and `destroy` exited 0 (to 19:16:03). After `destroy` the instance was gone,
+the cluster, registry, provider, share and guest-alias records were `released`, and the Docker daemon record was
+`owned`. The next `project up` started at 19:16:04 and passed the provider readiness successor that had refused. The
+session ended and stopped it at about 21:04 UTC, before it exited. By then the VM was running, the one kind node had
+started (20:46:35, limited to 5 CPU, 9 GiB memory and 18 GiB memory plus swap), and the cluster, registry, provider,
+share and guest-alias records were `owned` again. That is not a completed run: run `project up` to exit 0 and the
+closing `project destroy`, from a guest whose demo state has been reset.
+
 ### Sprint 24.47: Revalidate the worked demo after shared guest setup changes [Done]
 
 **Status**: Done
@@ -7782,9 +7833,9 @@ The complete host static gate was not re-run for this sprint; the live demo gate
 
 None.
 
-### Sprint 24.83: Confirm the budget-partitioned cluster slice on live kind nodes [Active]
+### Sprint 24.83: Confirm the budget-partitioned cluster slice on live kind nodes [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`, `demo/`
 **Substrates**: linux-cpu
 **Docs to update**: `documents/engineering/resource_budgeting.md`, `documents/engineering/cluster_lifecycle.md`
@@ -7808,14 +7859,66 @@ No suite applies either slice to a real kind node, so the live behavior is uncon
 
 #### Validation
 
-Run the declared live linux-cpu gate and the host static gate on a host with the declared storage, using the real
-provider and cluster tools.
+2026-12-12 to 2026-12-13, linux-cpu in an Incus guest with the declared storage: `test run all` was run repeatedly and
+has not passed, so no result is claimed. Each run stopped bring-up on one defect, since repaired: a virtual package in
+the guest package list ([Phase 1](phase-1-python-pre-binary-floor.md)); the image-build config carrying the Harness run
+profile, which the runtime Production codec refused; demo sources that the image's `check-code` rejected as
+unformatted; the provider-placed plan's share and cluster preparation
+([Sprint 15.69](phase-15-host-providers-and-the-lift.md)); and the durable-share probe, which asked whether the
+provider had a guest route by routing an empty command, which every route refuses, so no VM lane could pass
+`core:copy-source`. `shareProbeRoutes` now asks it of the probe's real commands.
+Further runs then stopped at the root's observation of the child-placed provider and at the guest alias's absent
+record ([Sprint 15.69](phase-15-host-providers-and-the-lift.md)), and at `core:deploy-kind`, where Sprint 24.16's
+100-millisecond probe deadline expired on a live observation. The intermediate frame held the same deadline over a
+relayed read of its parent channel, abandoned the read, and took the late answer for the next request's. The owning
+deadline is now 60 seconds (`providerProbeMicros`), and a seeded relay reads uninterruptibly, so no deadline leaves a
+parent answer behind. The `HandoffSpec` case "an endpoint deadline never interrupts a relayed parent read part way"
+and the sealed-facade and deadline cases passed, 54 in that selection.
+The next run stopped at `core:deploy-kind` with a settlement refusal that hid the step's own error: the root's
+preflight refused any `EffectBindingPending` gate, so a step that failed before its declared backend call could not
+be settled as failed. A failed node with no resource to write now goes straight to the acknowledgement, which admits
+only `StepObservedTerminal` from that phase. The `TeardownSpec` journal case covers it; `TeardownSpec`,
+`SessionSpec` and `ProjectPlanSpec` passed, 441 cases.
+With that error visible, `core:deploy-kind` refused `ClusterPackageMismatch`: `withExecutionOwnedCluster` looked for
+the provider at its placed guest frame in the node's dependency prefix, which records the frame of the step that
+launches it. It now reads the node's resource members, which carry placed frames. The `BudgetSpec` case "a cluster
+node joins a provider placed in its own guest frame" passed.
+The next run created the cluster and stopped when the root observed it: the request is answered in the guest VM,
+which has no `kubectl`. The observation now runs in the cluster's own control-plane node when the frame has none
+([rationale](rationale.md#a-provider-guest-reads-a-cluster-object-through-the-clusters-own-node)). The
+`ClusterShippedSpec` "cluster object observation" group passed, 7 cases.
+The next run deployed the object store and refused the registry node: the gate required a record of the object store,
+whose node acquires none, and the chart node acquires none either. Both are now observed by their declared objects
+([rationale](rationale.md#a-workload-with-no-managed-record-is-observed-by-its-declared-object-alone)). The registry
+fixture carries an unrecorded object store; "a routed hosted registry record is acquired, released, and acquired
+again over one store" failed with the live refusal before the change and passed after it.
+The next run deployed the registry and pushed the image, then the chart node refused "the Production codec admits
+only ProductionRun": a service or daemon leaf config carried the Harness run's profile, and the pod, the host daemon
+and the activation read it with the Production codec. A service leaf now carries `ProductionRun`; nothing in a service
+reads the profile. `demo/test/CommandsSpec.hs` "a Harness run's service leaf is readable by the Production codec"
+passed, the demo suite 349 of 349.
+The next run (2026-12-13) passed `pristine-bootstrap`, `web-build`, `e2e-tabs` and `registry-persistence` live, then
+`durable-readback`'s same-run restart refused "resource settlement conflicts with its predecessor": the intermediate
+destroy had released the cluster record, whose generation is a projection of its identity and cannot advance. A released
+cluster record is now replaced at the same generation
+([rationale](rationale.md#a-recreated-resource-reacquires-its-released-record-at-its-stable-generation)). The
+`ChainSpec` case "a recreated cluster replaces its released record at its stable generation" passed.
+The next run passed `10/10`: all five cases of both variants, including each variant's same-run restart. It ran
+2026-12-13 21:46:56 to 2026-12-14 03:57:58 UTC as `poetry run hostbootstrap run --project-root demo test run all` in
+the dedicated x86_64 Ubuntu 24.04 CPU guest (nested KVM, Incus, 10 CPU, 24 GiB, 220 GiB disk). The 57 GiB finding
+above is the desktop's own `/`, which this run did not use.
+
+2026-12-14, same guest: the bare `hostbootstrap test run cluster-live` passed 1/1 (run `run-6beb01422e13`,
+[Sprint 16.120](phase-16-cluster-lifecycle-and-cordoning.md)), its workload ready, and `docker inspect` of its one
+control-plane node reported 2 CPU, 2 GiB memory and 4 GiB memory plus swap. The demo's control-plane node, inspected
+after a Production `project up`, reported 5 CPU, 9663676416 bytes of memory (9 GiB) and 19327352832 bytes of memory
+plus swap. Docker and Kind reported no containers or clusters before or after `cluster-live`. The host static gate
+passed on the desktop the same day, 04:00 to 06:12 UTC: `cabal test all` from `core/` (6077 of 6077) and from `demo/`
+(349 of 349), `check_code`, and `test_all` (387 passed, coverage 100%).
 
 #### Remaining Work
 
-The live runs need a host with at least the declared 80 GiB of free storage; found 2026-12-08, this host's `/` has 57 GiB free,
-below the budget, so `test run all` would refuse at bring-up with the resource-budget error. Nothing was
-run for this sprint, and no result is claimed.
+None.
 
 ### Sprint 24.84: The in-VM Docker daemon is a planned resource and the image build consumes its Ready [Done]
 
@@ -8500,8 +8603,10 @@ provider was used.
 
 #### Remaining Work
 
-- The second `project up`, the destroy, a migration with a registry record and the push against the carried handle have
-  no live observation on either chain.
+- On the Incus lane (2026-12-14, the runs Sprint 24.46 records) `project down` and `project destroy` left the registry
+  record `released`, a second `project up` in one VM ran no step, and the `project up` after `destroy` had the record
+  `owned` again when it was stopped. That `up` has no exit status. A migration with a registry record and the push
+  against the carried handle have no live observation, and no record here covers the other chain.
 - The VM chains' release from the container's view of the cluster state
   ([Sprint 24.104](#sprint-24104-a-registry-release-reads-the-executing-frames-cluster-state-done)) has no live
   observation.
@@ -8586,8 +8691,12 @@ were updated a focused rerun of them, the documentation validator and the cases 
 
 #### Remaining Work
 
-- The live observation: the install node's acquisition in a provider guest, a second `project up` and a restarted
-  daemon. A guest whose clock gives a later daemon an earlier start would refuse the successor; no run has observed one.
+- Observed on the Incus lane (2026-12-14, the runs Sprint 24.46 records): the install node acquired the daemon in the
+  provider guest, a second `project up` in the same VM wrote no record, and after `destroy` the next `up` republished
+  the still-`owned` record for the daemon of the new VM.
+- A daemon restarted inside one VM has no live observation: the second `up` there runs no step, and `up` after `down`
+  is refused (Sprint 24.46's open finding). A guest whose clock gives a later daemon an earlier start would refuse the
+  successor; no run has observed one.
 
 ### Sprint 24.102: A node's own released record is no grant prerequisite [Done]
 
@@ -8712,7 +8821,7 @@ None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopt
 
 ## Remaining Work
 
-- Sprint 24.46: the live Incus-lane run.
+- Sprint 24.46: the live Incus-lane run, to a completed `up` after `destroy` and a closing `destroy`.
 - Sprint 24.68: the demo's WSL global wall applied and released through the provider wall reservation and
   settlement, with Sprint 24.93. Held on a core decision: the `project destroy` descent re-applies the wall from a
   reverse effect that has no gate to reserve with.
@@ -8723,13 +8832,20 @@ None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopt
 - Sprint 24.79: the whole-module interpreter-argv guard over `Commands.hs`, scoped to argument vectors, and
   the core `powerShellQuoteArg` deleted.
 - Sprint 24.80: verify prepared root cluster and chart cleanup against real tools on an owned Linux cluster.
-- Sprint 24.83: the live `10/10` matrix and the Bare `cluster-live` gate on the budget-partitioned cluster slice, which
-  also observes what the acquired web listeners, the accelerator warm-up and ingress session and the split VM bootstrap
-  have not yet shown live (needs a host with the declared storage).
 - Sprint 24.93: the core WSL provider start and the lease recovery its release needs. It lands with Sprint 24.68; only
   its live observation needs Windows.
 - Sprint 24.99: the live observation of the registry record and of the VM chains' release of it.
 - Sprint 24.101: the live observation of the demo's managed Docker daemon.
+- Open finding, observed 2026-12-12 on linux-cpu and not yet assigned a sprint: a Harness bring-up that fails part
+  way leaves the run's store unrecoverable. The reverse descent enters a frame whose binary or image was never
+  built and reports unsettled work, mode close then refuses, and every later `test run` refuses with
+  `resource record set membership differs from the snapshot`, because recovery requires a record for every plan
+  member. Removing the guest VM and the demo's state was the only way to run again.
+- Open findings, observed 2026-12-14 on linux-cpu and not yet assigned a sprint (detail in Sprint 24.46): `project up`
+  directly after a successful `project down` refuses `ModeReverseRootInProgress`, and a reverse refused after its
+  operation was prepared leaves that operation `EffectOutcomeUnknown`, which no verb recovers.
+- Before the phase closes: the host static gate and the demo matrix `test run all` again, over source that has changed
+  since both last passed.
 
 ## Documentation Requirements
 

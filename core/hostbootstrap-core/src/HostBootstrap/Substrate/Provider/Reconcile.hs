@@ -1018,7 +1018,7 @@ withFreshCarriedRunningProviderDependency execution scopeCommitment dependencyKe
                         case withCarriedProviderRuntimeDependencyCoordinates
                             scopeCommitment
                             dependencyKey
-                            (plannedResourceFrame planned)
+                            (producerStepFrame execution dependencyKey)
                             (resourceHandleGeneration handle)
                             route
                             now
@@ -1167,7 +1167,7 @@ withFreshRunningProviderHandleRaw execution scopeCommitment backend dependencyKe
                                 (stepExecutionPlanDigest execution)
                                 scopeCommitment
                                 dependencyKey
-                                (plannedResourceFrame planned)
+                                (producerStepFrame execution dependencyKey)
                                 (providerOriginOwner origin)
                                 (resourceHandleGeneration handle)
                                 route
@@ -1204,6 +1204,21 @@ withFreshRunningProviderHandleRaw execution scopeCommitment backend dependencyKe
   where
     dependencyFailure reason =
         Left (Failure (FailureDetail "recover provider runtime dependency" reason ReprobeBeforeRetry))
+
+{- | The frame of the plan step that declared @dependencyKey@, which is the
+frame its runtime dependency package is sealed with.
+
+This is not the planned resource's own frame: a provider declared at its
+immediate child is placed in the guest, while the step that launches it, and
+registers its package, runs in the parent. A key outside this node's prefix has
+no producer and matches no sealed frame.
+-}
+producerStepFrame :: StepExecution scope planId -> Text -> Text
+producerStepFrame execution dependencyKey =
+    maybe "" id (lookup dependencyKey (ExecutionInternal.executionNodeDependencies node ++ [own]))
+  where
+    node = ExecutionInternal.stepExecutionNode execution
+    own = (ExecutionInternal.executionNodeOperationKey node, ExecutionInternal.executionNodeFrame node)
 
 invokePackageProbe ::
     StepExecution scope planId ->

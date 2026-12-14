@@ -104,10 +104,12 @@ module HostBootstrapDemo.Commands (
     validateAcceleratorReplicaCount,
     demoBaseImageFor,
     demoImageBuildBinding,
+    demoImageBuildConfig,
     pushDiagnosticProbes,
     shareReadinessLeaves,
     shareFilesystemArgs,
     shareFilesystemVerdict,
+    shareProbeRoutes,
     GuestStep,
     vmKeyInstallCommands,
     vmProviderWitnessSteps,
@@ -256,7 +258,6 @@ import HostBootstrap.Build (
  )
 import HostBootstrap.CLI (ChildFrameId (ChildFrameId), ParentFrameId (ParentFrameId))
 import HostBootstrap.Cluster.Backend (
-    withPreparedReadyRegistryDeployment,
     ResolvedExposure,
     discoverStrongClusterBackend,
     registerClusterRuntimeDependencyPackage,
@@ -267,6 +268,7 @@ import HostBootstrap.Cluster.Backend (
     withFreshClusterRuntimeDependency,
     withPreparedActivatedChartWorkload,
     withPreparedClusterExposure,
+    withPreparedReadyRegistryDeployment,
     withResolvedExposure,
  )
 import HostBootstrap.Cluster.Budget (clusterBudgetPlanWorkloadDigest, clusterBudgetPlanWorkloadKey, withExecutionClusterBudget, withProviderKeyForBackend)
@@ -346,6 +348,14 @@ import HostBootstrap.Detached (
     withDetachedChild,
  )
 import HostBootstrap.Dhall.Gen (CodecWitness, ConfigArtifact, artifactOf, autoCodecWitness, requireCodecWitness)
+import HostBootstrap.DockerDaemon (
+    DockerDaemonObservation (..),
+    dockerDaemonReport,
+    dockerDaemonResourceAdapter,
+    dockerDaemonServiceArgs,
+    parseDockerDaemonObservation,
+    settleDockerDaemon,
+ )
 import HostBootstrap.Effect (
     CapturedRun (capturedExit, capturedStderr, capturedStdout),
     EffectEnvironment (..),
@@ -451,9 +461,8 @@ import HostBootstrap.Protected (
     withProtectedEntry,
  )
 import HostBootstrap.Readiness (
-    BackendReady,
-    awaitManagedPlanReady,
     BackendProbeKey (DockerDaemonProbe, RegistryServingProbe),
+    BackendReady,
     DockerDaemonReady,
     ObservedReady,
     PollPolicy,
@@ -462,6 +471,7 @@ import HostBootstrap.Readiness (
     ProbeResult (..),
     Ready,
     RegistryReady,
+    awaitManagedPlanReady,
     awaitObservedReady,
     awaitObservedReadyWith,
     dockerPoll,
@@ -478,32 +488,30 @@ import HostBootstrap.Readiness (
     withPlanProbe,
  )
 import HostBootstrap.Reconcile (
-    carryManagedResourceSettlement,
-    withCarriedManagedResourceOfKind,
-    withReconcileResult,
-    ResourceHandle,
-    Managed,
     ConflictDetail (conflictExpected, conflictObserved, conflictRemedy),
     DockerResource,
     FailureDetail (FailureDetail),
+    Managed,
     Provisioned,
     ReconcileError (Conflict, Failure),
     RecoveryDisposition (DoNotRetry),
     RegistryResource,
+    ResourceHandle,
+    carryManagedResourceSettlement,
     pendingReconcileEffects,
     resourceHandleObservationVersion,
-    withPreparedDockerDaemon,
+    withCarriedManagedResourceOfKind,
     withNodeChartWorkloadResource,
     withNodeObservedResource,
     withNodeResourceOfKind,
+    withPreparedDockerDaemon,
+    withReconcileResult,
  )
-import HostBootstrap.DockerDaemon (
-    DockerDaemonObservation (..),
-    dockerDaemonReport,
-    dockerDaemonResourceAdapter,
-    dockerDaemonServiceArgs,
-    parseDockerDaemonObservation,
-    settleDockerDaemon,
+import HostBootstrap.Registry (
+    RegistryAuth,
+    RegistryDockerOperation (RegistryDockerBuild, RegistryDockerPull),
+    discoverHostRegistryAuth,
+    registryDockerInVM,
  )
 import HostBootstrap.Registry.Deployment (
     RegistryDeploymentObservation (..),
@@ -513,12 +521,6 @@ import HostBootstrap.Registry.Deployment (
     registryDeploymentStatusJsonPath,
     registryServingReport,
     settleRegistryDeployment,
- )
-import HostBootstrap.Registry (
-    RegistryAuth,
-    RegistryDockerOperation (RegistryDockerBuild, RegistryDockerPull),
-    discoverHostRegistryAuth,
-    registryDockerInVM,
  )
 import HostBootstrap.RegistryPlan (
     BlobProbe (BlobHeadProbe),
@@ -728,6 +730,7 @@ import HostBootstrapDemo.Config (
     ProjectConfig (..),
     PublicPort (..),
     Resources,
+    RunProfile (ProductionRun),
     WebServiceConfig (WebServiceConfig),
     acceleratorPlacementForContext,
     configuredServiceVariant,
@@ -5279,6 +5282,16 @@ shareReadinessLeaves guestPath guestProbe guestReturn =
     , ["cp", guestProbe, guestReturn]
     ]
 
+{- | The provider's guest route for every command the share probe runs, so an
+unroutable provider is refused before the poll starts. The route refuses an empty
+command, so support is asked of the real commands.
+-}
+shareProbeRoutes :: SubstrateProvider -> FilePath -> FilePath -> FilePath -> Either String [(HostTool, [String])]
+shareProbeRoutes provider guestPath guestProbe guestReturn =
+    traverse
+        (demoGuestArgv provider)
+        (shareReadinessLeaves guestPath guestProbe guestReturn ++ [shareFilesystemArgs guestPath])
+
 {- | Incus additionally requires the target itself to be an exact @virtiofs@
 mountpoint: the leaf reports the filesystem type, and 'shareFilesystemVerdict'
 compares it in Haskell.
@@ -5318,7 +5331,7 @@ awaitDurableShareMounted _net cfg provider share =
             guestReturn = hpsGuestPath share Posix.</> returnName
             cleanup = mapM_ removeIfExists [hostProbe, hostReturn]
         TIO.writeFile hostProbe nonce
-        ( case demoGuestArgv provider [] of
+        ( case shareProbeRoutes provider (hpsGuestPath share) guestProbe guestReturn of
                 Left refusal ->
                     throwIO
                         ( LifecycleFailure
@@ -6436,7 +6449,7 @@ requireDemoLifecycleResources actualResources = do
             Left $
                 "demo vm up: resource budget too small for full demo lifecycle: "
                     ++ intercalate ", " shortages
-                    ++ "; regenerate the host config with `hostbootstrap run --project-root demo -- project init --role host-orchestrator --output .build/hostbootstrap-demo.dhall --source-root demo --dockerfile docker/Dockerfile --cpu "
+                    ++ "; regenerate the host config with `hostbootstrap run --project-root demo -- project init --cpu "
                     ++ show reqCpu
                     ++ " --memory "
                     ++ T.unpack (quantityText reqMem)
@@ -6542,6 +6555,20 @@ demoImageBuildSpecDigest =
         withFinalizedServiceRegistry baseCodec demoServices $ \codec _registry ->
             projectCodecSpecDigest codec
 
+{- | The config the image build mounts and the image bakes, from the requesting frame's.
+
+A build input only: the in-image @check-code@ reads it with the runtime
+Production codec, so a Harness-scoped parent's run profile does not travel into
+it. Every runtime frame supplies its own config.
+-}
+demoImageBuildConfig :: ProjectConfig scope -> ProjectConfig scope
+demoImageBuildConfig parentCfg =
+    parentCfg
+        { context = Context.imageBuildContainerContext (T.pack demoProject) "hostbootstrap-demo" "/workspace/demo"
+        , dockerfile = "docker/Dockerfile"
+        , runProfile = ProductionRun
+        }
+
 {- | The binding the build grant names, built from the measured digests. Both build
 routes use it, so the specification digest the grant carries is the one runtime
 specification 'demoImageBuildSpecDigest' names, never a per-route spelling.
@@ -6604,12 +6631,7 @@ runAuthenticatedDirectImageBuild parentCfg cfg repoRoot repoRootCfg pinnedBase h
         coordinatorDigest <- measureBinaryDigest executable >>= either (die . buildErrorMessage) pure
         sourceDigest <- measureSourceDigest (staged </> "demo") >>= either (die . buildErrorMessage) pure
         nonce <- getRandomBytes 24
-        let imageCfg =
-                parentCfg
-                    { context = Context.imageBuildContainerContext (T.pack demoProject) "hostbootstrap-demo" "/workspace/demo"
-                    , dockerfile = "docker/Dockerfile"
-                    }
-            imageConfig = renderProjectConfig imageCfg
+        let imageConfig = renderProjectConfig (demoImageBuildConfig parentCfg)
             configDigest = childConfigDigest (TextEncoding.encodeUtf8 (imageConfig <> "\n"))
             buildId = sha256Bytes nonce
             binding = demoImageBuildBinding configDigest buildId sourceDigest coordinatorDigest coordinatorDigest
@@ -6671,12 +6693,7 @@ withAuthenticatedVmBuildSecrets parentCfg cfg provider repoRoot use =
         remoteDigestHex <- maybe (die "the VM builder digest probe returned no digest") pure (sha256sumDigest remoteDigestRaw)
         let remoteDigest = T.pack remoteDigestHex
         nonce <- getRandomBytes 24
-        let imageCfg =
-                parentCfg
-                    { context = Context.imageBuildContainerContext (T.pack demoProject) "hostbootstrap-demo" "/workspace/demo"
-                    , dockerfile = "docker/Dockerfile"
-                    }
-            imageConfig = renderProjectConfig imageCfg
+        let imageConfig = renderProjectConfig (demoImageBuildConfig parentCfg)
             binding =
                 demoImageBuildBinding
                     (childConfigDigest (TextEncoding.encodeUtf8 (imageConfig <> "\n")))
@@ -6979,9 +6996,13 @@ runVmDockerInstall execution = do
     guestUser <- captureInVMStdout cfg provider ["id", "-un"] >>= either die (pure . trimGuestOutput)
     -- A guest with no Docker unit yet reads as inactive, which is no prior start.
     prior <-
-        readDockerDaemon cfg provider >>= either die (pure . \case
-            DockerDaemonActive started -> Just started
-            DockerDaemonInactive -> Nothing)
+        readDockerDaemon cfg provider
+            >>= either
+                die
+                ( pure . \case
+                    DockerDaemonActive started -> Just started
+                    DockerDaemonInactive -> Nothing
+                )
     let callDigest = "demo-docker-" <> T.pack (show (preparedGateJournalVersion gate))
     prepared <-
         either (die . show) id $

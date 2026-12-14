@@ -1348,6 +1348,25 @@ tests =
                 case withProjectPlan profile root config drafts (const ()) of
                     Left (PlanResourceBindingMismatch "direct provider probe root" _ _) -> pure ()
                     other -> assertFailure ("expected a direct provider root mismatch, got " <> show other)
+        , testCase "a provider placed in its immediate child is probed at its owning step's frame" $
+            withFoundation $ \_codec profile root config -> do
+                let description = DirectProviderProbe (canonicalProjectRootPath root) "image"
+                    plan =
+                        expectStepPlan
+                            [ descendsVia localContext $
+                                declaresProviderResource providerResourceAtImmediateChild $
+                                    declaresProviderProbe description $
+                                        deployVMStep "provider" (StepFrame "host" "Host") (const (pure StepChanged))
+                            , ensureStep "guest" "guest" (StepFrame "guest" "Guest") (const (pure StepChanged))
+                            ]
+                withAdmittedProjectPlan profile root config plan $ \admitted -> do
+                    let provider = NonEmpty.head (forward admitted)
+                    withPlannedResourceOfKind admitted ProviderResourceKind (plannedStepOperationKey provider) plannedResourceFrame
+                        @?= Right "guest"
+                    (identity, _) <- expectRight (TestLifecyclePlan.plannedRootProbeIdentitiesKernel admitted provider "core:deploy-vm")
+                    let (_, frame, _, _) = TestLifecyclePlan.rootProbeIdentityCoordinatesKernel identity
+                    frame @?= "host"
+                    TestLifecyclePlan.withRootProviderProbeDescriptionKernel admitted identity id @?= Right description
         , testCase "provider probe declarations reject malformed and duplicate descriptions" $ do
             let frame = StepFrame "host" "Host"
                 provider = deployVMStep "provider" frame (const (pure StepChanged))
@@ -6027,7 +6046,7 @@ sourceBoundaryTests =
                     "AttachedRootedFrameSession :: OpenedFrameFields verb -> ByteString -> Text -> RecordVersion -> ByteString -> RootedFrameSession"
                     rooted
                 sha256Text rootedBytes
-                    @?= "0c00bab482ff3d8e7fe2ae96f3cbc49e0c122a23d32e516de2965a26cc359327"
+                    @?= "6ccd759b55291265ecd298d38b5739ac0057372192804925007c85b87aec5b40"
                 let rootedImports =
                         [ if name == "qualified" then qualifiedName else name
                         | line <- lines rootedSource

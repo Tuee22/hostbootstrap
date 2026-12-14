@@ -564,7 +564,10 @@ seedProviderDependencyCarrierKernel carrier packageWire lineage scope client =
                     Right () -> replaceStepRuntimeDependencyService runtime package $ \requestWire ->
                         case Dependency.withRuntimeDependencyProbeRequest package requestWire id of
                             Left failure -> pure (Left failure)
-                            Right nonce -> fmap (encodeOutcome package nonce) (client nonce)
+                            -- The client reads the parent channel. An endpoint
+                            -- deadline must not interrupt it part way, or the
+                            -- late answer is read by the next request.
+                            Right nonce -> Exception.uninterruptibleMask_ (fmap (encodeOutcome package nonce) (client nonce))
   where
     rebindAdmitted carried = do
         plan <-

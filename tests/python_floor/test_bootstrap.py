@@ -192,7 +192,6 @@ def test_linux_build_library_probe_is_one_all_of_query() -> None:
         "build-essential",
         "libgmp-dev",
         "libncurses-dev",
-        "libtinfo-dev",
         "pkg-config",
         "zlib1g-dev",
     )
@@ -212,7 +211,6 @@ def test_linux_build_library_install_refreshes_the_index_first() -> None:
             "build-essential",
             "libgmp-dev",
             "libncurses-dev",
-            "libtinfo-dev",
             "pkg-config",
             "zlib1g-dev",
         ),
@@ -1179,7 +1177,6 @@ async def test_driver_threads_offline_and_preserves_build_cwd(
                 "build-essential",
                 "libgmp-dev",
                 "libncurses-dev",
-                "libtinfo-dev",
                 "pkg-config",
                 "zlib1g-dev",
             ),

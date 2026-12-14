@@ -50,7 +50,7 @@ import HostBootstrap.Lifecycle.Execution (stepExecutionPlanDigest)
 import qualified HostBootstrap.Lifecycle.Execution.Core as ExecutionCore (ResourceCarrierCore, newResourceCarrierCore, newStepRuntimeCore, resourceCarrierCoreRefs)
 import HostBootstrap.Lifecycle.Prepared (PreparedGate, preparedGateFence, preparedGateJournalVersion)
 import qualified HostBootstrap.Lima as Lima
-import HostBootstrap.Lift (InVMSelfPath (InVMSelfPath), currentSelfRef)
+import HostBootstrap.Lift (InVMSelfPath (InVMSelfPath), currentSelfRef, localContext)
 import qualified HostBootstrap.ProjectPlan as ProjectPlan
 import qualified HostBootstrap.Ownership.Object as Ownership
 import HostBootstrap.Ownership.Primitive (rowObserveIdentity, withOwnershipRow)
@@ -841,6 +841,7 @@ portableCases =
     , testCase "the backend reaches every process through the one interpreter" backendHasNoExecutionSeamCase
     , testCase "settled Ready publishes one pending provider package and live reprobe" providerRuntimePackageCase
     , testCase "running-provider registration retains a consumed nonce" (providerRuntimePackageCaseWithRetry True)
+    , testCase "a provider placed in its immediate child is recovered at its producer's frame" (providerRuntimePackageCaseOn childProviderPlan False)
     , testCase "provider-share registration retains a consumed nonce" providerShareRegistrationReplayCase
     , testCase "carried provider refuses a fresh native observation mismatch before its continuation" carriedProviderGenerationMismatchCase
     , testCase "a fresh carrier with no registered share package refuses the carried share opener" $
@@ -1937,9 +1938,12 @@ providerRuntimePackageCase :: IO ()
 providerRuntimePackageCase = providerRuntimePackageCaseWithRetry False
 
 providerRuntimePackageCaseWithRetry :: Bool -> IO ()
-providerRuntimePackageCaseWithRetry retryAfterConsumption = withFakeHost $ \host ->
+providerRuntimePackageCaseWithRetry = providerRuntimePackageCaseOn providerPlan
+
+providerRuntimePackageCaseOn :: StepPlan -> Bool -> IO ()
+providerRuntimePackageCaseOn plan retryAfterConsumption = withFakeHost $ \host ->
     withBackend host $ \backend ->
-        withProvisionedProvider backend $ \execution planned _ provisioned -> do
+        withProvisionedProviderOn plan backend $ \execution planned _ provisioned -> do
             gate <- readyGateFor execution planned provisioned (providerStartableAfterProvision provisioned)
             result <-
                 resolveEitherIO $
@@ -2638,12 +2642,26 @@ nodeAliasRunCase mode =
                 then Fixture.withFixtureRootChainPasses 2 graph $ \store plan authority cursor -> do
                     outcome <- Chain.runChainFromFrameWithDescentFailure config self store plan authority cursor (\_ _ _ _ -> pure (Right ()))
                     outcome @?= Right ()
+                    assertAliasMember mode store plan
                 else Fixture.withFixtureRootChainEvidence graph $ \store plan authority cursor -> do
                     outcome <- Chain.runChainFromFrameWithDescentFailure config self store plan authority cursor (\_ _ _ _ -> pure (Right ()))
                     outcome @?= Right ()
+                    assertAliasMember mode store plan
             readIORef observations >>= (@?= nodeAliasExpected mode (hostRoot host </> "node-alias"))
             readIORef probes >>= (@?= if mode == NodeAliasRerun then 2 else 1)
             getSymbolicLinkTarget (hostRoot host </> "node-alias") >>= (@?= shareRoot host)
+
+-- | An owned alias is a member of the plan's resources, so the store files it;
+-- a foreign one is not owned and files nothing.
+assertAliasMember ::
+    NodeAliasMode -> ProtectedStore -> ProjectPlan.ProjectPlan scope specDigest planId configId cfg -> IO ()
+assertAliasMember mode store plan = do
+    let digest = ProjectPlan.stablePlanSnapshotDigest (ProjectPlan.renderSnapshot plan)
+        frame = ProjectPlan.plannedStepFrameId (NonEmpty.head (ProjectPlan.forward plan))
+    name <- expectRight (resourceRecordKey digest frame "core:deploy-vm/core:copy-source/guest-alias")
+    key <- expectRight (mkRecordKey name)
+    record <- withProtectedEntry store (\session -> readProtectedRecord session key) >>= expectRight
+    maybe False (const True) record @?= (mode /= NodeAliasForeign)
 
 nodeAliasProviderPreflight :: ProviderUnderTest backendId -> EffectPreflight
 nodeAliasProviderPreflight backend _ operations =
@@ -4033,10 +4051,25 @@ withPreparedProviderFixtureCarrier ::
       IO result
     ) ->
     IO result
-withPreparedProviderFixtureCarrier backend generation consume =
-    Fixture.withFixtureProjectPlan providerPlan $ \projectPlan ->
+withPreparedProviderFixtureCarrier = withPreparedProviderFixtureCarrierOn providerPlan
+
+withPreparedProviderFixtureCarrierOn ::
+    StepPlan ->
+    ProviderUnderTest backendId ->
+    Word64 ->
+    ( forall projectId planId providerId providerFrame operationKey callDigest attempt journalVersion dependencyPayload.
+      ExecutionCore.ResourceCarrierCore (Production projectId) planId dependencyPayload ->
+      Execution.StepExecution (Production projectId) planId ->
+      PlannedResource (Production projectId) planId providerId ProviderResource providerFrame ->
+      ResourceHandle (Production projectId) planId providerId ProviderResource Unclassified Observed ->
+      PreparedProviderProvision (Production projectId) planId backendId providerId operationKey callDigest attempt journalVersion ->
+      IO result
+    ) ->
+    IO result
+withPreparedProviderFixtureCarrierOn plan backend generation consume =
+    Fixture.withFixtureProjectPlan plan $ \projectPlan ->
         case NonEmpty.toList (ProjectPlan.forward projectPlan) of
-            [providerNode] -> do
+            providerNode : _ -> do
                 carrier <- ExecutionCore.newResourceCarrierCore
                 runtime <- ExecutionCore.newStepRuntimeCore carrier
                 let execution = stepExecutionFor projectPlan emptyHostConfig runtime providerNode
@@ -4047,7 +4080,7 @@ withPreparedProviderFixtureCarrier backend generation consume =
                         withNodeObservedResource execution planned generation 7 $ \observed ->
                             withPreparedProviderProvision execution (providerBackendBinding (underTestBackend backend)) planned observed gate $
                                 consume carrier execution planned observed
-            nodes -> assertFailure ("expected one provider node, got " <> show (length nodes))
+            [] -> assertFailure "expected a provider node"
 
 withProvisionedProvider ::
     ProviderUnderTest backendId ->
@@ -4059,8 +4092,21 @@ withProvisionedProvider ::
       IO result
     ) ->
     IO result
-withProvisionedProvider backend consume =
-    withPreparedProviderFixture backend 17 $ \execution planned _ prepared -> do
+withProvisionedProvider = withProvisionedProviderOn providerPlan
+
+withProvisionedProviderOn ::
+    StepPlan ->
+    ProviderUnderTest backendId ->
+    ( forall projectId planId providerId providerFrame operationKey callDigest attempt journalVersion.
+      Execution.StepExecution (Production projectId) planId ->
+      PlannedResource (Production projectId) planId providerId ProviderResource providerFrame ->
+      PreparedProviderProvision (Production projectId) planId backendId providerId operationKey callDigest attempt journalVersion ->
+      ManagedProviderHandle (Production projectId) planId backendId providerId Provisioned ->
+      IO result
+    ) ->
+    IO result
+withProvisionedProviderOn plan backend consume =
+    withPreparedProviderFixtureCarrierOn plan backend 17 $ \_ execution planned _ prepared -> do
         call <- provisionCall backend prepared
         settled <- either (assertFailure . show) pure (settleProviderProvision Nothing prepared call)
         withProviderProvisionSettlement
@@ -4651,6 +4697,22 @@ readyGateFor execution planned managed startable =
 
 providerPlan :: StepPlan
 providerPlan = either (error . show) id (mkStepPlan [deployVMStep "provider" testFrame (const (pure StepChanged))])
+
+{- | The worked demo's placement: the parent's step launches the provider and the
+planned resource lives in the guest it launches.
+-}
+childProviderPlan :: StepPlan
+childProviderPlan =
+    either
+        (error . show)
+        id
+        ( mkStepPlan
+            [ descendsVia localContext $
+                declaresProviderResource providerResourceAtImmediateChild $
+                    deployVMStep "provider" testFrame (const (pure StepChanged))
+            , ensureStep "guest" "guest" (StepFrame "guest" "Guest") (const (pure StepChanged))
+            ]
+        )
 
 providerSharePlan :: StepPlan
 providerSharePlan =

@@ -106,7 +106,7 @@ import HostBootstrap.Ownership.Object (OwnershipFault (OwnershipUnsupported))
 import HostBootstrap.Ownership.Posix (posixOwnershipRow, posixOwnershipSupported)
 import HostBootstrap.Ownership.Primitive (OwnershipPrimitive (rowObserveIdentity), withOwnershipRow)
 import HostBootstrap.Protected (Expectation (ExpectAbsent, ExpectVersion), ProtectedRecord, ProtectedStore, RecordKey, compareAndDeleteProtectedRecord, compareAndSwapProtectedRecord, listProtectedRecords, mkRecordKey, mkRecordName, mkRecordSegment, openProtectedStore, protectedRecordBytes, protectedRecordVersion, protectedStoreIdentity, protectedStoreIdentityText, readProtectedRecord, recordKeyText, recordNameIdentity, recordTupleSeparator, recordVersionWord, withProtectedEntry)
-import HostBootstrap.Reconcile (PlannedResourceKind (ClusterResourceKind, RegistryResourceKind))
+import HostBootstrap.Reconcile (PlannedResourceKind (ClusterResourceKind, ProviderResourceKind, RegistryResourceKind))
 import qualified HostBootstrap.Reconcile as Reconcile
 import HostBootstrap.Step (DelayedEffectGuarantee (NoDelayedEffect), RecoveryObservation (RecoveryEffectAbsent, RecoveryInconclusive), RecoveryObserver, mkRecoveryObserver, observesRecoveryWith)
 import HostBootstrap.Step (
@@ -721,6 +721,22 @@ tests =
             registryCycle "hostbootstrap-recursive-managed-registry-native-reverse" True
         , testCase "a Direct plan's hosted registry record cycles without a root read of its container" $
             registryCycle "hostbootstrap-recursive-managed-registry-direct-native-reverse" False
+        , testCase "a destroy after down finds its cluster and registry records already released" $
+            registryDownThenDestroy "hostbootstrap-recursive-managed-registry-down-native-reverse"
+        , testCase "a root provider is recorded released by destroy and recorded again by the next up" $
+            withFixtureEnvironmentNamed "hostbootstrap-recursive-root-provider" False False $ \root _ -> do
+                executable <- fixtureExecutable root
+                let assertProvider disposition = do
+                        records <- filter (frameWire "fixture-provider-v1" `ByteStringChar8.isInfixOf`) . map snd <$> recoveredFixtureResources root executable
+                        assertBool ("the provider record is not " <> ByteStringChar8.unpack disposition <> ": " <> show records) $
+                            case records of
+                                [bytes] -> frameWire disposition `ByteStringChar8.isSuffixOf` bytes
+                                _ -> False
+                forM_ [1 :: Int, 2] $ \_ -> do
+                    runPublicProcess root False "up" >>= (@?= ExitSuccess)
+                    assertProvider "owned"
+                    runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                    assertProvider "released"
         , testCase "a recorded cluster exposure is re-observed through a local frame child" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironmentNamed "hostbootstrap-recursive-managed-kind-native-reverse" False False $ \root _ -> do
@@ -1607,8 +1623,39 @@ registryCycle name rootReads =
             removals <- lines <$> readFile calls
             observed <- doesFileExist (root </> "kubectl-observations")
             assertEqual "whether the root read the declared object" rootReads observed
+            when rootReads $ do
+                queries <- readFile (root </> "kubectl-observations")
+                assertBool ("the root did not read the unrecorded object store: " <> queries) ("deployment/object-store" `isInfixOf` queries)
             length removals @?= 2
             assertBool ("the removal did not name the retained Deployment: " <> show removals) (all ("deployment/registry" `isInfixOf`) removals)
+
+{- | @down@ releases the container frame's records and the retained cluster; the
+@destroy@ that continues it has nothing left to release or delete there.
+-}
+registryDownThenDestroy :: String -> IO ()
+registryDownThenDestroy name =
+    withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
+        withFixtureEnvironmentNamed name False False $ \root _ -> do
+            executable <- fixtureExecutable root
+            let stateDirectory = fixtureRegistryStateDirectory (Text.unpack (normalizeExecutableIdentity executable)) root
+                assertReleased = do
+                    records <- filter (frameWire "project:deploy-registry" `ByteStringChar8.isInfixOf`) . map snd <$> recoveredFixtureResources root executable
+                    assertBool ("the registry record is not released: " <> show records) $
+                        case records of
+                            [bytes] -> frameWire "released" `ByteStringChar8.isSuffixOf` bytes
+                            _ -> False
+            createDirectoryIfMissing True stateDirectory
+            writeFile (stateDirectory </> "cluster.kubeconfig") "fixture\n"
+            writeFile (root </> "registry-generation") "1"
+            runPublicProcess root False "up" >>= (@?= ExitSuccess)
+            (nativeRoot, _, _) <- seedNativeClusterExposure root
+            runPublicProcess root False "down" >>= (@?= ExitSuccess)
+            assertReleased
+            released <- length <$> FakeCluster.recordedClusterMutations nativeRoot
+            runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+            assertReleased
+            mutations <- drop released <$> FakeCluster.recordedClusterMutations nativeRoot
+            assertBool ("destroy deleted the released cluster again: " <> show mutations) (not (any ("delete" `isPrefixOf`) mutations))
 
 -- | The fixture whose container frame holds a hosted registry record.
 registryFixture :: FilePath -> Bool
@@ -1640,6 +1687,30 @@ acquireFixtureCluster root execution = do
                                             settled
                                             (\managed receipt _ -> Right (Reconcile.carryManagedResourceSettlement execution managed receipt "cluster-reconcile-v1"))
                                             (\_ _ -> error "the fixture cluster became foreign")
+                        either (assertFailure . show) (>>= either (assertFailure . show) pure) bound
+    resolved
+    pure StepChanged
+
+{- | Record the root frame's provider as a real provider does: its generation is
+the same for every incarnation.
+-}
+acquireFixtureProvider :: StepExecution scope planId -> IO StepObservation
+acquireFixtureProvider execution = do
+    resolved <-
+        either (assertFailure . show) pure $
+            Reconcile.withNodeResourceOfKind execution ProviderResourceKind "core:deploy-vm" $ \provider ->
+                either (assertFailure . show) id $
+                    Reconcile.withNodeObservedResource execution provider 1 1 $ \observed -> do
+                        descriptor <- either (assertFailure . show) pure (Reconcile.plannedNodeOperation execution provider observed "provider:create")
+                        bound <- Reconcile.withStepExecutionOperationEffect execution descriptor $ \active ->
+                            pure $
+                                join $
+                                    Reconcile.withPreparedZeroDependencyOperation descriptor active $ \operation preconditions -> do
+                                        settled <- Reconcile.completeReconcile observed operation preconditions (Reconcile.BackendCreated 1)
+                                        Reconcile.withReconcileResult
+                                            settled
+                                            (\managed receipt _ -> Right (Reconcile.carryManagedResourceSettlement execution managed receipt "fixture-provider-v1"))
+                                            (\_ _ -> error "the fixture provider became foreign")
                         either (assertFailure . show) (>>= either (assertFailure . show) pure) bound
     resolved
     pure StepChanged
@@ -2261,9 +2332,19 @@ seedChildResource root suffix operation = do
     _ <- expectRight =<< withProtectedEntry store (\entry -> compareAndSwapProtectedRecord entry key ExpectAbsent previous)
     pure (store, key, previous)
 
+-- | A root frame whose one node records the provider it launches, as a VM chain's first node does.
+rootProviderFixtureSteps :: [Step]
+rootProviderFixtureSteps =
+    [ declaresEffectPreflight Reconcile.pendingReconcileEffects $
+        reversedBy (\_ _ -> pure TeardownReleased) $
+            declaresProviderResource providerResourceAtCurrentFrame $
+                deployVMStep "fixture provider" (StepFrame "host-orchestrator-0" "host-orchestrator-0") acquireFixtureProvider
+    ]
+
 fixtureSteps :: FilePath -> Bool -> Bool -> Fixture.ProjectConfig scope -> [Step]
 fixtureSteps fixtureRoot failContainer failCleanup config
     | "recursive-native-recovery" `isInfixOf` fixtureRoot = recoveredFixtureSteps fixtureRoot
+    | "recursive-root-provider" `isInfixOf` fixtureRoot = rootProviderFixtureSteps
     | "recursive-siblings" `isInfixOf` fixtureRoot = siblingFixtureSteps fixtureRoot
     | otherwise =
     [ reversible "root" $ rootActivation $ descendsVia (vmContext (inVM (IncusVM "fixture-vm" "fixture:image") emptyVMStack)) (node "root" "host-orchestrator-0" StepChanged)
@@ -2274,6 +2355,7 @@ fixtureSteps fixtureRoot failContainer failCleanup config
       ++ [staleClusterNode | "recursive-managed-kind-stale" `isInfixOf` fixtureRoot]
       ++ [reversedBy (\_ _ -> pure TeardownReleased) (deployKindStep "fixture cluster" (StepFrame "vm-project-container-2" "vm-project-container-2") (\_ -> pure StepChanged)) | "recursive-managed" `isInfixOf` fixtureRoot, not ("recursive-managed-kind" `isInfixOf` fixtureRoot), not (registryFixture fixtureRoot)]
       ++ [registryClusterNode | registryFixture fixtureRoot]
+      ++ [objectStoreNode | registryFixture fixtureRoot]
       ++ [registryNode | registryFixture fixtureRoot]
       ++ [declaresChartWorkloadResource (Fixture.chartWorkloadFixture "sha256:chart" "demo" "demo-system" "sha256:values" "registry.example/demo@sha256:image" "workload/demo" "sha256:workload" "service" "api" ["namespace:demo-system", "deployment:demo"]) (deployChartStep "fixture chart" (StepFrame "vm-project-container-2" "vm-project-container-2") (\_ -> pure StepChanged)) | "recursive-managed" `isInfixOf` fixtureRoot]
       ++ [directProviderNode | "registry-direct" `isInfixOf` fixtureRoot]
@@ -2291,10 +2373,20 @@ fixtureSteps fixtureRoot failContainer failCleanup config
             reversedBy (\_ _ -> pure TeardownReleased) $
                 declaresProviderResource providerResourceAtCurrentFrame $
                     postHandoffStep "direct-provider" "fixture direct provider" (StepFrame "host-orchestrator-0" "host-orchestrator-0") (\_ -> pure StepChanged)
+    -- The down fixture leaves the cluster to the core-managed reverse, as the demo does.
+    registryClusterReverse
+        | "registry-down" `isInfixOf` fixtureRoot = id
+        | otherwise = reversedBy (\_ _ -> pure TeardownReleased)
     registryClusterNode =
         declaresEffectPreflight Reconcile.pendingReconcileEffects $
-            reversedBy (\_ _ -> pure TeardownReleased) $
+            registryClusterReverse $
                 deployKindStep "fixture cluster" (StepFrame "vm-project-container-2" "vm-project-container-2") (acquireFixtureCluster fixtureRoot)
+    -- An object store has no managed record; the root reads only the declared object.
+    objectStoreNode =
+        declaresClusterObjectProbe
+            (ClusterObjectProbeDescription (hostPathAsPosixDescriptor (fixtureRegistryStateDirectory (Text.unpack (Context.project (cfgContext config))) fixtureRoot)) "demo" "default" "deployment" "object-store")
+            $ reversedBy (\_ _ -> pure TeardownReleased)
+            $ projectStep (either error id (projectStepId "deploy-object-store")) ProjectManagedReverse "object store" (StepFrame "vm-project-container-2" "vm-project-container-2") (\_ -> pure StepChanged)
     registryNode =
         declaresClusterObjectProbe
             (ClusterObjectProbeDescription (hostPathAsPosixDescriptor (fixtureRegistryStateDirectory (Text.unpack (Context.project (cfgContext config))) fixtureRoot)) "demo" "default" "deployment" "registry")

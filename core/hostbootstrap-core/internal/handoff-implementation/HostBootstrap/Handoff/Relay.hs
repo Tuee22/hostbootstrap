@@ -67,6 +67,7 @@ module HostBootstrap.Handoff.Relay (
     -- * Provider dependency reprobe service kernel
     withProviderDependencyReprobeEndpointKernel,
     providerDependencyCarrierEndpointKernel,
+    providerDependencyCarrierEndpointKernelWithin,
     carryProviderDependencyThroughLink,
 
     -- * Failures
@@ -815,7 +816,14 @@ service runs.
 providerDependencyCarrierEndpointKernel ::
     [(ByteString, ByteString -> IO (Either Text ByteString))] ->
     IO ([ByteString] -> IO (Either Text [ByteString]))
-providerDependencyCarrierEndpointKernel dependencies = do
+providerDependencyCarrierEndpointKernel = providerDependencyCarrierEndpointKernelWithin providerProbeMicros
+
+-- | 'providerDependencyCarrierEndpointKernel' under a caller-chosen probe deadline.
+providerDependencyCarrierEndpointKernelWithin ::
+    Int ->
+    [(ByteString, ByteString -> IO (Either Text ByteString))] ->
+    IO ([ByteString] -> IO (Either Text [ByteString]))
+providerDependencyCarrierEndpointKernelWithin deadline dependencies = do
     spent <- traverse (\dependency -> (,) dependency <$> newMVar Set.empty) dependencies
     pure (endpoint spent)
   where
@@ -836,7 +844,7 @@ providerDependencyCarrierEndpointKernel dependencies = do
         case admitted of
             Left reason -> refusal reason
             Right () -> do
-                observed <- timeout providerProbeMicros (service requestWire)
+                observed <- timeout deadline (service requestWire)
                 case observed of
                     Nothing -> refusal "provider dependency probe timed out"
                     Just (Left reason) -> refusal reason

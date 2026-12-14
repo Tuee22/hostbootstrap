@@ -36,7 +36,7 @@ Python owns only work that must happen before a project binary exists:
 3. require the selected filename stem, package name, and executable name to be identical;
 4. assert the pre-binary host floor;
 5. on Linux only, ensure the C build libraries GHC and the dependency closure link against
-   (`build-essential`, `libgmp-dev`, `libncurses-dev`, `libtinfo-dev`, `pkg-config`, `zlib1g-dev`): one
+   (`build-essential`, `libgmp-dev`, `libncurses-dev`, `pkg-config`, `zlib1g-dev`): one
    all-of `dpkg-query -s` probe, and when any is missing, `sudo -n apt-get update` followed by
    `sudo -n apt-get install -y` of the whole set;
 6. ensure GHCup, GHC 9.12.4, and Cabal (GHCup's recommended version, `ghcup install cabal --set`; only GHC

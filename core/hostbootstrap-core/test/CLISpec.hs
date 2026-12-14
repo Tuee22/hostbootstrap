@@ -184,7 +184,7 @@ import HostBootstrap.Step (DelayedEffectGuarantee (NoDelayedEffect), ProjectStep
 import PrivateFile (writePrivateFile)
 import SourceGuard (repoRelativePath)
 import qualified SourceGuard
-import System.Directory (Permissions (writable), createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, findExecutable, getCurrentDirectory, getFileSize, getPermissions, listDirectory, removeFile, removePathForcibly, setPermissions, withCurrentDirectory)
+import System.Directory (Permissions (writable), canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, findExecutable, getCurrentDirectory, getFileSize, getPermissions, listDirectory, removeFile, removePathForcibly, setPermissions, withCurrentDirectory)
 import System.Environment (getEnvironment, getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import qualified System.Environment.Blank as BlankEnvironment
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), die)
@@ -1484,6 +1484,17 @@ tests =
                         bytes <- ByteString.readFile output
                         resources <- Dhall.input Dhall.auto ("(" <> TextEncoding.decodeUtf8 bytes <> ").bareResources")
                         resources @?= Context.ResourceEnvelope 3 "3GiB" "10GiB"
+        , testCase "project init records the installed config's project root as its source root" $
+            withSystemTempDirectory "hostbootstrap-init-root" $ \directory ->
+                withCurrentDirectory directory $
+                    withPreservedInitSiblings $ \projectName _ -> do
+                        installed <- Schema.siblingProjectConfigPath projectName
+                        root <- canonicalizePath (takeDirectory installed)
+                        (result, _) <- captureCLIExitStderr $ withArgs ["project", "init", "--force"] $ CLI.runBareHostBootstrapCLI (T.unpack projectName)
+                        result @?= Right ()
+                        bytes <- ByteString.readFile installed
+                        recorded <- Dhall.input Dhall.strictText ("(" <> TextEncoding.decodeUtf8 bytes <> ").bareContext.sourceRoot")
+                        T.unpack recorded @?= root
         , testCase "bare context schema command output matches its exact snapshot" $ do
             output <- schemaFixtureOutput "bare"
             assertGolden "context_schema_core.txt" output
