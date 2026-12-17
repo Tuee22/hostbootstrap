@@ -36,7 +36,7 @@ The [development-plan index](../../DEVELOPMENT_PLAN/README.md) owns dated eviden
 A descriptive frame tag cannot widen a command's authority. Root entry joins executable-bound installed
 identity, protected-store origin, root liveness, exact scope/plan/frame, closed verb, and one-use admission.
 The command-reservation kernel in
-[Authority.Kernel](../../core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs) records each
+Authority.Kernel (`core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs`) records each
 invocation identity once: the first writer wins and a conflicting record refuses. A consumed record refuses a
 second delivery with one exception, `reverseRootReplayEligible`: a root `project down` or `project destroy`
 reservation in the Teardown phase whose stored record is byte-identical re-delivers authority under that
@@ -102,10 +102,10 @@ entry joins that package to the exact durable origin before it interprets effect
 
 ### Installed Identity and the Lower Authority Kernel
 
-[Identity.Install](../../core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs) provisions identity
+Identity.Install (`core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs`) provisions identity
 beside the installed executable: each seed is fsynced before and its directory after publication, is owner-only
 (mode 0600 on POSIX), and a retained seed with group or other access is refused; the installed halves of a handoff
-or activation pair that do not match are refused by the read-only validation. [Authority](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Authority.hs)
+or activation pair that do not match are refused by the read-only validation. Authority (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Authority.hs`)
 verifies that executable identity and the exact protected-store origin and introduces the live root scope.
 Private kernels own constructors; public consumers receive only the evidence and eliminators they require.
 
@@ -393,7 +393,7 @@ parsing, help, and unknown-role diagnostics. The explicit short aliases are `hos
 ignores case, and treats underscores as hyphens.
 
 Two routes provision the installed identity, and both call `provisionInstalledIdentity` in
-[Identity.Install](../../core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs) for the running
+Identity.Install (`core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs`) for the running
 executable:
 
 1. The Python builder invokes the binary's private `--hostbootstrap-install-identity` entry immediately

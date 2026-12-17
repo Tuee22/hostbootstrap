@@ -175,15 +175,15 @@ broader bounded shape-only contract.
 
 | Module | Holds | Visibility |
 |---|---|---|
-| [`HostBootstrap.Ownership.Object`](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Object.hs) | the vocabulary above | public re-export |
-| [`HostBootstrap.Ownership.Primitive`](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Primitive.hs) | the seam record, `OwnershipCapabilities`, `clauseRefusal`, and every clause producer | public re-export |
-| [`HostBootstrap.Ownership.Clause`](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Clause.hs) | the abstract clause tokens and their eliminators | public re-export |
-| [`HostBootstrap.Ownership.Internal`](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Internal.hs) | the token constructors | Cabal-private |
-| [`HostBootstrap.Ownership.Posix`](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Posix.hs), [`HostBootstrap.Ownership.Windows`](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Windows.hs) | the two platform rows | public re-export |
-| [`HostBootstrap.Ownership.Row`](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Row.hs) | `ownershipRowForHost`, the one production row selector | public re-export |
-| [`HostBootstrap.Ownership.Tape`](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Tape.hs) | the record tape and `OwnershipCarrier` | Cabal-private library |
-| [`HostBootstrap.Protected`](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs) | the protected store: clause 1's entry and clause 2's compare-and-swap | public re-export |
-| [`HostBootstrap.Ownership.Shipped`](../../core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs) | the shipped row and the symbolic-link acts | public |
+| `HostBootstrap.Ownership.Object` (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Object.hs`) | the vocabulary above | public re-export |
+| `HostBootstrap.Ownership.Primitive` (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Primitive.hs`) | the seam record, `OwnershipCapabilities`, `clauseRefusal`, and every clause producer | public re-export |
+| `HostBootstrap.Ownership.Clause` (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Clause.hs`) | the abstract clause tokens and their eliminators | public re-export |
+| `HostBootstrap.Ownership.Internal` (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Internal.hs`) | the token constructors | Cabal-private |
+| `HostBootstrap.Ownership.Posix` (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Posix.hs`), `HostBootstrap.Ownership.Windows` (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Windows.hs`) | the two platform rows | public re-export |
+| `HostBootstrap.Ownership.Row` (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Row.hs`) | `ownershipRowForHost`, the one production row selector | public re-export |
+| `HostBootstrap.Ownership.Tape` (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Tape.hs`) | the record tape and `OwnershipCarrier` | Cabal-private library |
+| `HostBootstrap.Protected` (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs`) | the protected store: clause 1's entry and clause 2's compare-and-swap | public re-export |
+| `HostBootstrap.Ownership.Shipped` (`core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs`) | the shipped row and the symbolic-link acts | public |
 
 The clause producers come in two faces ([the two faces](#the-two-faces)):
 
@@ -396,7 +396,7 @@ instance ([what each owner adds](#what-each-owner-adds)).
 ## The rows
 
 The clauses are uniform. Clauses 1 and 2 are the protected store's
-([`HostBootstrap.Protected`](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs)) and
+(`HostBootstrap.Protected` (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs`)) and
 are identical under every row; the store's root is the owner's choice — the store the harness bracket
 opens, a provider's or plan's state directory, the store opened beside the host-wall target, or the
 authority a shipped transaction names.
@@ -556,7 +556,7 @@ the two places where an owner's shape bears on the seam itself.
 - **The global host wall** composes the row's primitives under its own driver and keeps both names of a
   publication, for the reason above. Its fence is its protected store's never-reused record version
   rather than a counter file. Its location representation, raw opener and store/key access are in the
-  [private location module](../../core/hostbootstrap-core/internal/ownership/HostBootstrap/Wsl2/GlobalWall/Location.hs).
+  private location module (`core/hostbootstrap-core/internal/ownership/HostBootstrap/Wsl2/GlobalWall/Location.hs`).
   Windows derives the paths from the admitted profile; the driver and real-store fixtures share that
   private representation. The public facade keeps opaque target reporting and read-only presence.
   Its read-only `hostWallOwnershipPresent` projection reads the canonical
@@ -570,7 +570,7 @@ the two places where an owner's shape bears on the seam itself.
   Guard cases replace the object after actual payload read and before identity confirmation; they do
   not claim to exclude replacement inside the later namespace primitive.
 - **The provider-guest alias** owns a symbolic link, which no row primitive publishes. Its acts live in
-  [`HostBootstrap.Ownership.Shipped`](../../core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs),
+  `HostBootstrap.Ownership.Shipped` (`core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs`),
   outside the `OwnershipPrimitive` record: the far side observes, creates, publishes, and removes the link
   with direct POSIX calls and reaches the row only for `rowSyncParent`, so `clauseRefusal` does not gate
   those calls. Its clause tokens come from the reported-face producers (`enterReportedObject`,

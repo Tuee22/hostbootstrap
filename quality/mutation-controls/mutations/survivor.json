@@ -1,0 +1,11 @@
+{
+  "id": "survivor",
+  "owner": "the label of a count that no fixture case exercises",
+  "source": "quality/mutation-controls/fixture/src/Subject.hs",
+  "original_line": "    | count < 0 = \"negative\"",
+  "replacement_line": "    | count < 1 = \"negative\"",
+  "target": "test:mutation-fixture",
+  "case": "hostbootstrap-core.MutationFixture.the designated case",
+  "expected_refusal": "expected: \"negative\"",
+  "observed_mutation": "but got: \"none\""
+}

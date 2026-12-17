@@ -8,6 +8,7 @@ import qualified BudgetSpec
 import qualified BuildAuthoritySpec
 import qualified CLISpec
 import qualified ChainSpec
+import qualified CheckCodeSpec
 import qualified ClusterBackendSpec
 import qualified ClusterCommandSpec
 import qualified ClusterOwnershipSpec
@@ -54,6 +55,7 @@ import qualified LifecycleSpec
 import qualified LiftContextSpec
 import qualified LiftSpec
 import qualified LimaSpec
+import qualified MutationExecutionSpec
 import qualified OwnershipManifestSpec
 import qualified OwnershipObjectSpec
 import qualified OwnershipPosixSpec
@@ -78,7 +80,10 @@ import qualified RecursiveLifecycleSpec
 import qualified RegistryPlanSpec
 import qualified RegistrySpec
 import qualified ResourceRecordSpec
+import qualified ResumeSelectionSpec
 import qualified RoleLifecycleSpec
+import qualified RoutedServiceSpec
+import qualified RunEvidenceSpec
 import qualified SchemaSpec
 import qualified ServiceProgramSpec
 import qualified SessionSpec
@@ -94,7 +99,7 @@ import qualified TeardownSpec
 import System.Posix.Files (setFileCreationMask)
 #endif
 import qualified CoverageManifest
-import Test.Tasty (defaultMain, localOption, testGroup)
+import Test.Tasty (TestTree, defaultMain, localOption, testGroup)
 import Test.Tasty.Runners (NumThreads (..))
 import qualified Wsl2Spec
 import qualified WslDiskSpec
@@ -279,6 +284,9 @@ runTestSuite args = do
             HarnessSpec.runRecoveryInterruptionProbe stateRoot readyPath boundary
         ["--hostbootstrap-recovery-interruption-successor", stateRoot, resultPath, boundary] ->
             HarnessSpec.runRecoveryInterruptionSuccessor stateRoot resultPath boundary
+        -- A supervisor, and the program it supervises, run as real processes so the journal,
+        -- the claims and the liveness lock are observed across a real kill and a real race.
+        ("--hostbootstrap-evidence-probe" : mode) -> RunEvidenceSpec.runEvidenceProbe mode
         -- A real child launched through the sealed detached-launch boundary, so
         -- the invocation shape is observed by a process rather than asserted of
         -- a record field (§ HH).
@@ -367,6 +375,9 @@ runTestSuite args = do
                     , LifecycleSpec.tests
                     , LifecycleDependencySpec.tests
                     , HarnessSpec.tests
+                    , MutationExecutionSpec.tests
+                    , RunEvidenceSpec.tests
+                    , ResumeSelectionSpec.tests
                     , IncusSpec.tests
                     , IdentityInstallSpec.tests
                     , LimaSpec.tests
@@ -380,6 +391,7 @@ runTestSuite args = do
                     , LiftSpec.tests
                     , StepSpec.tests
                     , ChainSpec.tests
+                    , CheckCodeSpec.tests
                     , ReadinessSpec.tests
                     , ResourceRecordSpec.tests
                     , RecoverySpec.tests
@@ -390,12 +402,16 @@ runTestSuite args = do
                     , RegistryPlanSpec.tests
                     , RoleLifecycleSpec.tests
                     , ServiceProgramSpec.tests
+                    , RoutedServiceSpec.tests
                     , TeardownSpec.tests
                     , docTests
                     ]
-            defaultMain $
-                localOption (NumThreads 1) $
-                    testGroup "hostbootstrap-core" (CoverageManifest.tests suite : suite)
+            runRegisteredSuite suite
+
+runRegisteredSuite :: [TestTree] -> IO ()
+runRegisteredSuite suite = defaultMain (localOption (NumThreads 1) suiteWithCoverage)
+  where
+    suiteWithCoverage = testGroup "hostbootstrap-core" (CoverageManifest.tests suite : suite)
 
 {- | Which guest answers inside a fixture's instance, by declared role.
 

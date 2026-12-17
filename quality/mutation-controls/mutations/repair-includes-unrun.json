@@ -1,0 +1,11 @@
+{
+  "id": "repair-includes-unrun",
+  "owner": "a repair selection holds only the cases observed to fail, so a case that never ran is never repaired and never run twice",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Harness/Resume.hs",
+  "original_line": "        | Just failed <- named (== Failed) -> RepairFailed failed",
+  "replacement_line": "        | Just failed <- named (\\state -> state == Failed || state == Unrun) -> RepairFailed failed",
+  "target": "test:resume-oracle",
+  "case": "hostbootstrap-core.ResumeOracle.a repair selects only the cases observed to fail",
+  "expected_refusal": "expected: RepairFailed (CaseKey \"hostbootstrap-core.Suite.three\" :| [])",
+  "observed_mutation": "but got: RepairFailed (CaseKey \"hostbootstrap-core.Suite.three\" :| [CaseKey"
+}

@@ -1,0 +1,39 @@
+policy.profile	a consumer prefix ignores an unbuildable later component	an unknown release is refused
+policy.scope	the authored foundation and clean prefix agree	a missing root is refused with a useful diagnostic
+docs.metadata	metadata values and their order are checked in the opening block	metadata values and their order are checked in the opening block
+docs.root-metadata	root entry metadata uses the governed status	root entry metadata uses the governed status
+docs.doctrine-summary	a consumer prefix ignores an unbuildable later component	validator flags missing metadata, links, and sections
+plan.documentation-requirements	a consumer prefix ignores an unbuildable later component	validator flags missing metadata, links, and sections
+docs.relative-link	CommonMark references resolve inside GFM tables	CommonMark references resolve inside GFM tables
+docs.link-anchor	CommonMark references resolve inside GFM tables	CommonMark references resolve inside GFM tables
+docs.readme-references	a consumer prefix ignores an unbuildable later component	validator flags missing metadata, links, and sections
+docs.file-naming	the authored foundation and clean prefix agree	validator flags missing metadata, links, and sections
+docs.taxonomy	a consumer prefix ignores an unbuildable later component	validator flags missing metadata, links, and sections
+plan.phase-numbering	a consumer prefix ignores an unbuildable later component	validator flags missing metadata, links, and sections
+plan.phase-header	a consumer prefix ignores an unbuildable later component	validator flags missing metadata, links, and sections
+plan.phase-status	a consumer prefix ignores an unbuildable later component	validator flags missing metadata, links, and sections
+plan.dependency-order	a lower dependency is accepted and a forward dependency is refused	a lower dependency is accepted and a forward dependency is refused
+plan.remaining-work-order	a Remaining Work section cites no later phase, in prose or through a ./ link	a Remaining Work section cites no later phase, in prose or through a ./ link
+plan.constructive-headings	the authored foundation and clean prefix agree	validator flags missing metadata, links, and sections
+plan.sprint-structure	the authored foundation and clean prefix agree	an Active sprint without a Remaining Work section, and a sprint without a body status, are refused
+plan.active-phase-work	the authored foundation and clean prefix agree	an Active phase with a blank Remaining Work section is refused
+plan.active-sprint-owner	an active split is distinct from its done parent	an Active phase citing a sprint it does not define is refused
+plan.done-sprint-work	the authored foundation and clean prefix agree	validator flags missing metadata, links, and sections
+plan.done-phase-work	the authored foundation and clean prefix agree	a Done phase declaring remaining work is refused
+plan.substrate-budget	a substrate declaration is a list of vocabulary tokens with at most one beyond the baseline	a substrate declaration is a list of vocabulary tokens with at most one beyond the baseline
+plan.legacy-ledger	the authored foundation and clean prefix agree	validator flags missing metadata, links, and sections
+plan.contract-owner	a consumer prefix ignores an unbuildable later component	a plan standard with no contracts heading, or no lettered contract, is refused
+docs.numbered-citation	the numbered-citation policy reads documentation comments, not code or runtime literals	the numbered-citation policy reads documentation comments, not code or runtime literals
+plan.terminal-acceptance	dependencies cannot address an acceptance phase	dependencies cannot address an acceptance phase
+source.implementation-path	implementation citations and Done evidence are checked against the tree	implementation citations and Done evidence are checked against the tree
+docs.fenced-haskell	a fenced haskell block restating a declaration is refused, a usage block is not	a fenced haskell block restating a declaration is refused, a usage block is not
+plan.gate-evidence	closure records preserve candidate identity	malformed progress evidence is refused on an active phase
+source.validation-citation	a Done sprint's Validation cites suites and cases that exist	a Done sprint's Validation cites suites and cases that exist
+docs.utf8	every governed read decodes strict UTF-8 and reads CRLF as LF	every governed read decodes strict UTF-8 and reads CRLF as LF
+source.identifier-resolution	backticked identifiers resolve against the tree, with a reviewed allowlist	backticked identifiers resolve against the tree, with a reviewed allowlist
+source.identifier-allowlist	every allowlisted identifier is cited by some governed page	every allowlisted identifier is cited by some governed page
+docs.root-status	a root document may summarize the plan's status and may not contradict it	a root document may summarize the plan's status and may not contradict it
+docs.entry-agreement	the two entry documents differ only by the declared audience words	the two entry documents differ only by the declared audience words
+plan.header-fields	a phase header carries no field the standard does not declare	a phase header carries no field the standard does not declare
+plan.gate-legs	an evidence row records every leg its gate names	an evidence row records every leg its gate names
+local.require-validation-section	a consumer prefix ignores an unbuildable later component	a consumer may strengthen the mandatory scope

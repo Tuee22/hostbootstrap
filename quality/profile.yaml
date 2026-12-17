@@ -1,0 +1,78 @@
+release: "0.1.0.0"
+taxonomy: [architecture, engineering, operations, languages]
+broad_categories: [architecture]
+contract_heading: hostbootstrap-Specific Contracts
+source:
+  corpus:
+    - core/hostbootstrap-core/src
+    - core/hostbootstrap-core/internal
+    - core/hostbootstrap-core/app
+    - core/hostbootstrap-core/test
+    - core/hostbootstrap-core/provider-live
+    - core/hostbootstrap-core/dhall
+    - demo/src
+    - demo/app
+    - demo/test
+    - demo/web/src
+    - hostbootstrap
+    - tests
+    - quality/src
+    - quality/app
+    - quality/test
+  drift:
+    - core/hostbootstrap-core/src
+    - core/hostbootstrap-core/internal
+    - core/hostbootstrap-core/app
+    - core/hostbootstrap-core/test
+    - core/hostbootstrap-core/provider-live
+    - demo/src
+    - demo/app
+    - demo/test
+    - hostbootstrap
+    - tests
+  production: [core/hostbootstrap-core/src, core/hostbootstrap-core/internal]
+  haskell_tests: [quality/test-support, quality/test, core/hostbootstrap-core/test, demo/test]
+  python_tests: [tests, hostbootstrap]
+  cabal: [quality/hostbootstrap-quality.cabal, core/hostbootstrap-core/hostbootstrap-core.cabal, demo/hostbootstrap-demo.cabal]
+topics:
+  - id: architecture
+    contract: documents/architecture/hostbootstrap_core_library.md
+    owner: DEVELOPMENT_PLAN/phase-2-haskell-core-scaffolding.md
+    prerequisites: [development-plan]
+    acceptance: A compatibility consumer builds against the public library.
+  - id: public-behavior
+    contract: documents/architecture/build_and_run_model.md
+    owner: DEVELOPMENT_PLAN/phase-20-test-and-context-commands.md
+    prerequisites: [architecture]
+    acceptance: The project command tree reports and selects the declared contexts.
+  - id: recovery
+    contract: documents/architecture/durable_state.md
+    owner: DEVELOPMENT_PLAN/phase-18-recovery-and-migration.md
+    prerequisites: [architecture]
+    acceptance: The rooted coordinator recovers the recorded state after interruption.
+  - id: operations
+    contract: documents/operations/demo_runbook.md
+    owner: DEVELOPMENT_PLAN/phase-24-worked-demo.md
+    prerequisites: [public-behavior, testing]
+    acceptance: The live demo gate exercises the operator's init, test and project-up commands.
+  - id: platforms
+    contract: documents/engineering/testing.md
+    owner: DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md
+    prerequisites: [testing]
+    acceptance: The static gate passes natively on all declared gate-host families.
+  - id: source-policy
+    contract: documents/engineering/haskell_quality.md
+    owner: DEVELOPMENT_PLAN/phase-2-haskell-core-scaffolding.md
+    prerequisites: [development-plan]
+    acceptance: The parser reports the registered findings on the owned source controls.
+  - id: testing
+    contract: documents/engineering/gate_evidence.md
+    owner: DEVELOPMENT_PLAN/phase-19-test-harness-and-run-ownership.md
+    prerequisites: [architecture, source-policy]
+    acceptance: The run owner reconciles the independent case inventory with the observed results.
+  - id: development-plan
+    contract: DEVELOPMENT_PLAN/development_plan_standards.md
+    owner: DEVELOPMENT_PLAN/phase-0-governance-and-documentation-standards.md
+    prerequisites: []
+    acceptance: The standalone gate passes on a clean documentation prefix and refuses malformed plans.
+local_rules: []

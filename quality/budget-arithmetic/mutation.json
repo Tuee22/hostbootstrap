@@ -1,0 +1,9 @@
+{
+  "id": "admit-cpu-one-core-over-capacity",
+  "source": "core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon/Foundation.hs",
+  "original_line": "    | budgetCpu b > totalCpu cap =",
+  "replacement_line": "    | budgetCpu b > totalCpu cap + 1 =",
+  "case": "hostbootstrap-core.CordonSpec.verifyBudget.cpu over capacity fails naming cpu",
+  "expected_refusal": "expected: [Left \"resource budget exceeds host capacity: cpu wants 4 cores, host has 3 cores\",Right ()]",
+  "observed_mutation": "but got: [Right (),Right ()]"
+}

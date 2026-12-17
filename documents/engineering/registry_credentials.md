@@ -70,6 +70,9 @@ out of project configuration and constructed `argv`. Docker stores a forwarded e
 in the container configuration until removal. Abrupt termination can leave a temporary config
 directory.
 
+The anonymous consumer pull behavior is separate from maintainer development policy. A logged-out
+development session stops under the [publication authority](base_image.md#publication-authority).
+
 ## Where the inline token comes from (per-host login)
 
 Discovery reads an **inline** token only. For the ordinary Hub key,

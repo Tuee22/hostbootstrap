@@ -56,8 +56,10 @@ hostFixturePath named = hostFixtureRoot </> joinPath (posixSegments named)
 
 -- | Render one absolute host fixture location as the equivalent POSIX descriptor.
 hostPathAsPosixDescriptor :: FilePath -> FilePath
-hostPathAsPosixDescriptor native =
-    "/" <> Posix.joinPath (filter (not . all isPathSeparator) (splitDirectories (snd (splitDrive native))))
+hostPathAsPosixDescriptor native = "/" <> Posix.joinPath relativeSegments
+  where
+    (_, withoutDrive) = splitDrive native
+    relativeSegments = filter (not . all isPathSeparator) (splitDirectories withoutDrive)
 
 -- | Split on @\/@ alone, so the same argument yields the same segments on every host.
 posixSegments :: FilePath -> [String]

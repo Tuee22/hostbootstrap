@@ -57,7 +57,7 @@ The payload is CBOR, not JSON. Arithmetic values are Haskell `Float` and every g
 IEEE Float32. The tiny codec uses CBOR float64 as a carrier for those already-quantized Float32 values.
 Each message is one CBOR map whose keys are the field names below; the `type` key discriminates the three
 messages. The codec is
-[HostBootstrapDemo.Accelerator.Protocol](../../demo/src/HostBootstrapDemo/Accelerator/Protocol.hs):
+HostBootstrapDemo.Accelerator.Protocol (`demo/src/HostBootstrapDemo/Accelerator/Protocol.hs`):
 
 ```text
 AcceleratorAddRequest { type : "request", requestId : Text, left : Float, right : Float }
@@ -261,7 +261,7 @@ listener rejects browser `Origin` headers. Local-only binding is network placeme
 Because the hub is process-local, the demo rejects `haReplicas /= 1`; a production HA design would require
 authenticated ingress and shared routing state. The accelerator daemon is a `Deployment` with
 `Recreate`, so its old pod stops before its new pod starts. The web workload is a `Deployment` from
-[the demo chart](../../demo/chart/templates/deployment.yaml) that sets no strategy, so it takes the Kubernetes
+the demo chart (`demo/chart/templates/deployment.yaml`) that sets no strategy, so it takes the Kubernetes
 default `RollingUpdate`. With one replica that default admits one surge pod and no unavailable pod: each
 config-variant rollout starts the new web pod before it stops the old one, so two web pods, each with its
 own process-local hub, briefly run at once against the same durable data. During that window the daemon may

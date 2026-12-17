@@ -4,9 +4,11 @@
 **Depends on**: Phase 17 (the recursive lifecycle command)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/` ; pass ; covers in-gate
-**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
+and `cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/` to
+qualify the foreign-bytes recovery assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/` ; pass ; covers cec9ec27782fc9a011ef50db53893f503697312448eb1f959cf3fcca4f797b4d
+**Evidence covers**: `quality/scopes/18.yaml`
 
 > **Purpose**: Let the next invocation resolve whatever a killed predecessor left, without ever adopting state
 > it cannot attribute.
@@ -26,7 +28,7 @@ exactly what an operator must resolve rather than deleting on a guess.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`
 
 #### Objective
 
@@ -87,7 +89,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -151,7 +153,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -206,7 +208,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/test/ResourceRecordSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -254,7 +256,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -288,7 +290,7 @@ None.
 `core/hostbootstrap-core/internal/lifecycle-representation/HostBootstrap/Lifecycle/Execution/Core.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -322,7 +324,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -370,7 +372,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -405,7 +407,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -445,7 +447,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -476,7 +478,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -522,7 +524,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -567,7 +569,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -619,7 +621,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -709,7 +711,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Lifecycle/Session/Testing.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -757,7 +759,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -839,7 +841,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
 `core/hostbootstrap-core/test/RecoverySpec.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -914,7 +916,7 @@ None.
 `core/hostbootstrap-core/internal/lifecycle-representation/HostBootstrap/Lifecycle/Snapshot/Core.hs`,
 `core/hostbootstrap-core/test/RecoverySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -946,7 +948,7 @@ None. Sibling frames and a version-10 fixture case moved to Sprint 18.14b.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/RecoverySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -979,7 +981,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/StepSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1015,7 +1017,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan/Projection/Internal.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1051,7 +1053,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown/Internal.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/TeardownSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1084,7 +1086,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
 `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1118,7 +1120,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/OpenImmediateTargetProjection.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/testing.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/testing.md`,
 `documents/architecture/composition_methodology.md`, `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -1158,7 +1160,7 @@ None.
 `core/hostbootstrap-core/test/Fixture.hs`, `core/hostbootstrap-core/test/ResourceRecordSpec.hs`,
 `core/hostbootstrap-core/test/RecoverySpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/harness_workflow.md`
 
 #### Objective
@@ -1242,7 +1244,7 @@ None.
 `core/hostbootstrap-core/test/RecoverySpec.hs`, `core/hostbootstrap-core/test/ResourceRecordSpec.hs`,
 `core/hostbootstrap-core/test/TeardownSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`,
+**Contracts checked**: `documents/architecture/harness_workflow.md`,
 `documents/architecture/lifecycle_state_model.md`, `documents/architecture/durable_state.md`
 
 #### Objective
@@ -1352,7 +1354,7 @@ None.
 `core/hostbootstrap-core/test/TeardownSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1400,7 +1402,7 @@ None.
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/TeardownSpec.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1451,7 +1453,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/ResourceRecord.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1496,7 +1498,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/RecoverySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1534,7 +1536,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/test/ResourceRecordSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1570,7 +1572,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1608,7 +1610,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Internal.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1646,7 +1648,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1685,7 +1687,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Receiver.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1723,7 +1725,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Internal.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1757,7 +1759,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Internal.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -1798,7 +1800,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -1831,7 +1833,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan/Internal.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -1869,7 +1871,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Relay.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1905,7 +1907,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1943,7 +1945,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process/Route.hs`,
 `core/hostbootstrap-core/test/EffectSpec.hs`, `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1990,7 +1992,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Prepared/Internal.hs`,
 `core/hostbootstrap-core/test/HarnessSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2028,7 +2030,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
 
 #### Objective
 
@@ -2069,7 +2071,7 @@ None.
 `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Ownership.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`, `core/hostbootstrap-core/test/FakeCluster.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2114,7 +2116,7 @@ None.
 `core/hostbootstrap-core/test/PortabilitySpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2157,7 +2159,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/test/LifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/harness_workflow.md`
 
 #### Objective
@@ -2238,7 +2240,7 @@ None.
 `core/hostbootstrap-core/test/LifecycleSpec.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`,
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2350,7 +2352,7 @@ None.
 `core/hostbootstrap-core/test/HarnessSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`, `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -2429,7 +2431,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2466,7 +2468,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -2502,7 +2504,7 @@ None.
 `core/hostbootstrap-core/test/LifecycleSpec.hs`,
 `core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2551,7 +2553,7 @@ None.
 `core/hostbootstrap-core/test/CoverageManifest.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -2598,7 +2600,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2651,7 +2653,7 @@ None.
 `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2689,7 +2691,7 @@ None.
 `core/hostbootstrap-core/test/CLISpec.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2725,7 +2727,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -2761,7 +2763,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -2795,7 +2797,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
 
 #### Objective
 
@@ -2842,7 +2844,7 @@ None.
 `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
 
 #### Objective
 
@@ -2893,7 +2895,7 @@ None.
 `core/hostbootstrap-core/test/CLISpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2925,7 +2927,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -2956,7 +2958,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -2987,7 +2989,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -3015,7 +3017,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -3046,7 +3048,7 @@ None.
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -3077,7 +3079,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -3109,7 +3111,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -3140,7 +3142,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -3169,7 +3171,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
 `core/hostbootstrap-core/test/HarnessSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`,
+**Contracts checked**: `documents/architecture/harness_workflow.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -3251,7 +3253,7 @@ None.
 `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -3287,7 +3289,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/AuthorizeHarnessCloseWithoutClosure.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -3343,7 +3345,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -3381,7 +3383,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/CoerceSessionManifestPlan.hs`,
 `core/hostbootstrap-core/test/compile-fail/EscapeVerifiedSessionManifestEntry.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`
 
@@ -3468,7 +3470,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Recovery.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -3523,7 +3525,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -3560,7 +3562,7 @@ None.
 `core/hostbootstrap-core/test/TeardownSpec.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -3592,7 +3594,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -3626,7 +3628,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -3655,7 +3657,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
 `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -3686,7 +3688,7 @@ None.
 `core/hostbootstrap-core/test/CLISpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -3709,18 +3711,78 @@ The complete workspace results are recorded in this phase's gate evidence and Sp
 
 None.
 
+### Sprint 18.30: Recovery ownership mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/InterruptedConfigRecoverySpec.hs`, `core/hostbootstrap-core/test/GeneratedConfigSpec.hs`,
+`quality/recovery-ownership/mutation.json`, `quality/recovery-ownership/test/Main.hs`, `quality/scopes/18.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which an interrupted run is recovered as a different owner to one exact case in GeneratedConfigSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same interrupted-config recovery case. `RecoveryInterruptionSpec`
+interrupts real processes inside the production ownership bracket, so the proof binds the decision those cases
+rely on to its own module: `recoverGeneratedConfig` resolves an interrupted run's generated config from the run's
+durable origin record, and the registered case in `GeneratedConfigSpec` arranges the window between that record and
+its identity binding with bytes another owner wrote at the recorded path. The mutation catalog identifies the
+generated-config source line where recovery of an unbound record takes the verdict of the payload comparison, the
+exact replacement that runs the comparison and answers that nothing differs, so a foreign file passes as the
+interrupted run's own, the case path and the observed failure expected from the variant. The independent assertion
+lists the config's directory with plain file reads and compares it with the literal the foreign owner wrote, so the
+observation does not pass through the ownership row, the payload comparison or the protected store.
+
+#### Validation
+
+On the unmodified candidate prove that recovery refuses the foreign record and preserves its state. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline recovery-ownership-controls --test-show-details=direct` from `quality/recovery-ownership/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.GeneratedConfigSpec.recovery — the recorded origin is the authority.a kill in that window over foreign bytes is refused, not adopted”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: [("demo.dhall","-- a stranger's config\n")]” and the observed “but got: []”. The qualification passed in
+38.96 seconds and removed its temporary prefix.
+
+The original generated configuration recovery source had SHA-256
+f41d0cc49e8c503d453d2f4a8b6b53c9b87fa6e760ab9743504e43af556d193c.
+The scratch variant had SHA-256
+59ed0a54fcdf77f733f6bba9a26b3f6aa1b4e032f148b83792bf85392051d954.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, Phase 8, Phase 9, Phase 10, Phase 11, Phase 12, Phase 13, Phase 14 and Phase 17 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
+3865.84 seconds, run once in a build copy of the checkout that held every isolated-proof file landed for Phases 7 to 18 and 21 and the same covered-scope digest for this phase.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-12-06 ; native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/lifecycle_state_model.md` — recovery classification and the migration barrier.
 - `documents/architecture/harness_workflow.md` — the sweep's place before a new run.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the interruption and kill-point matrix.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § EE names this phase as the owner of recovery.

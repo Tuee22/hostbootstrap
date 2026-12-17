@@ -35,12 +35,15 @@ module Fixture (
     projectConfigSchemaText,
     projectConfigCodec,
     testConfigCodec,
+    fixtureCommonQuality,
     refusingForwardChildPlan,
     projectingForwardChildPlan,
     deriveProjectConfigForKind,
     projectConfigForRole,
     initArgsFor,
     projectInit,
+    withCheckCodeProject,
+    fixtureFullRunArgs,
     fixtureExecutableName,
     checkedRootedRequest,
     checkedRootedBodyRequest,
@@ -69,8 +72,10 @@ module Fixture (
 )
 where
 
+import Control.Exception (finally)
 import Control.Monad (foldM, forM_, unless, when)
 import Data.ByteString (ByteString)
+import qualified Data.ByteString as ByteString
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -91,11 +96,12 @@ import HostBootstrap.Config.Class (
     ProjectCodec,
     TestCfg (..),
     failConfigAssembly,
+    mkFullSelection,
     pureConfigAssembly,
     withMappedProjectCodec,
     withProjectCodec,
  )
-import HostBootstrap.Config.Schema (withValidatedConfig)
+import HostBootstrap.Config.Schema (siblingProjectConfigPath, withValidatedConfig, writeProjectConfigFile)
 import qualified HostBootstrap.Config.Vocab as V
 import HostBootstrap.Context (BinaryContext)
 import qualified HostBootstrap.Context as Context
@@ -110,7 +116,7 @@ import HostBootstrap.Dhall.Gen (
     requireCodecWitness,
  )
 import qualified HostBootstrap.Handoff.Rooted as Rooted
-import HostBootstrap.Harness (VariantId, mkTestMatrix, mkVariantId, runWithOwnedRun, variantDraft)
+import HostBootstrap.Harness (VariantId, caseIdText, mkTestMatrix, mkVariantId, runWithOwnedRun, variantDraft)
 import HostBootstrap.Harness.Ownership (
     DataParent (..),
     SiblingDirectory (..),
@@ -188,6 +194,7 @@ import HostBootstrap.Step (
     mkStepPlan,
  )
 import Numeric.Natural (Natural)
+import qualified System.Directory as Directory
 #if !defined(mingw32_HOST_OS)
 import System.Directory (getPermissions, setOwnerExecutable, setPermissions)
 #endif
@@ -989,6 +996,45 @@ instance TestCfg TestConfig where
       where
         defaultVariant = literalVariantId "default"
         alternateVariant = literalVariantId "alternate"
+    projectFullSelections caseIds _ =
+        sequence (declare "fixture-gate" names : declare "fixture-stale-gate" (names <> ["ghost"]) : narrow)
+      where
+        names = map caseIdText caseIds
+        declare gate roster = mkFullSelection gate roster ["a sibling test config"] "in-process fixture run"
+        -- One case fewer than the registry, offered only when a case remains.
+        narrow = case reverse names of
+            _ : rest@(_ : _) -> [declare "fixture-narrow-gate" (reverse rest)]
+            _ -> []
+
+{- | The argv of the aggregate run the fixture project authorizes: its own
+registered cases under the gate it declares for exactly them.
+-}
+fixtureFullRunArgs :: [String]
+fixtureFullRunArgs = ["test", "run", "--gate", "fixture-gate", "all"]
+
+{- | Point the executable's sibling project config at a fresh absolute project
+root that holds exactly the named subdirectories, run the action with that root,
+and then restore the sibling config that was there before (or remove it).
+
+The root is canonical, so a @check-code@ case reads the very directory the
+command admitted, never the working directory.
+-}
+withCheckCodeProject :: Context.ContextKind -> [FilePath] -> (FilePath -> IO a) -> IO a
+withCheckCodeProject kind directories use =
+    withSystemTempDirectory "hostbootstrap-check-code-project" $ \temporary -> do
+        root <- Directory.canonicalizePath temporary
+        mapM_ (Directory.createDirectoryIfMissing True . (root </>)) directories
+        name <- fixtureExecutableName
+        sibling <- siblingProjectConfigPath name
+        present <- Directory.doesFileExist sibling
+        previous <- if present then Just <$> ByteString.readFile sibling else pure Nothing
+        let restore = case previous of
+                Just bytes -> ByteString.writeFile sibling bytes
+                Nothing -> do
+                    remains <- Directory.doesFileExist sibling
+                    when remains (Directory.removeFile sibling)
+        (writeProjectConfigFile projectConfigCodec sibling (defaultProjectConfig name (T.pack root) kind) >> use root)
+            `finally` restore
 
 -- | Type-level identity for the core test fixture project.
 data FixtureProject
@@ -1089,6 +1135,18 @@ projectConfigCodec =
 testConfigCodec :: CodecWitness TestConfig
 testConfigCodec =
     requireCodecWitness "fixture TestConfig" (autoCodecWitness @TestConfig)
+
+{- | The common quality selection every core fixture project declares: the
+release this library implements and one source root. A fixture spec only
+finalizes; the @check-code@ cases run its check against a temporary project
+root that carries the required @src@ directory ('withCheckCodeProject').
+-}
+fixtureCommonQuality :: CLI.CommonQualitySelection
+fixtureCommonQuality =
+    CLI.CommonQualitySelection
+        { CLI.commonQualityRelease = CLI.currentCommonQualityRelease
+        , CLI.commonQualitySourceRoots = ["src"]
+        }
 
 {- | An explicitly installed projector for tests whose subject never reaches
 forward-child planning.  It preserves the production requirement that a

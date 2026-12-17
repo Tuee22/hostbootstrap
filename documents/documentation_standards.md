@@ -3,6 +3,7 @@
 **Status**: Authoritative source
 **Supersedes**: prior YAML-front-matter documentation convention for this repository
 **Referenced by**: [README.md](README.md), [../CLAUDE.md](../CLAUDE.md), [../AGENTS.md](../AGENTS.md)
+**Policy release**: 0.1.0.0
 
 > **Purpose**: Define how the governed `documents/` suite is structured, updated, and kept aligned
 > with `DEVELOPMENT_PLAN/`, `README.md`, and the `hostbootstrap` implementation.
@@ -15,10 +16,40 @@
 - Broad doctrine docs use stronger structure: summary first, an explicit `Current Status` note
   when current and target behavior mix, and a `Validation` section when a gate proves the
   contract.
-- This standard matches the governance shape used by the consuming projects
-  ([`daemon-substrate`](https://github.com/Tuee22/daemon-substrate),
-  [`infernix`](https://github.com/Tuee22/infernix),
-  [`jitML`](https://github.com/Tuee22/jitML)) so docs read the same across the family.
+- Hostbootstrap and every consumer adopt the same versioned rules. This file is the foundation's
+  adoption document. Each project owns a local standard at the same path, declares the release and
+  its own topic owners, and applies the common checker to its own root.
+
+## Documentation before implementation
+
+The governance phase delivers the entire authored suite for the project's declared scope: architecture,
+public behavior, failure and recovery, operations, platforms, source policy, testing and the complete
+ordered plan. Every target has one owner, prerequisites, observable acceptance and an existing linked
+contract. Empty pages, links to future files, placeholders and planned completion of the design in a
+later phase fail the gate. The same requirements apply to the foundation that distributes the policy.
+
+Pin the common text, schemas, stable rule IDs, checker and its accepting/refusing controls as one release.
+During development this repository's two local standards are the authored release inputs. Their working-tree
+bytes and the rule and fixture identities identify a candidate. Publication gives the same inputs an immutable
+release identity. Consumers resolve it through their declared dependency and compare it with both adoption files.
+Keep the local adoption files readable offline. A consumer declares its Cabal roots, taxonomy, technical
+contracts and additive checks. An unknown version, missing declared root, unknown key or overlay weakening
+a mandatory rule refuses validation. The baseline layout and adoption sequence are in the
+[migration guide](engineering/project_migration.md).
+
+The released checker reads the closed project profile at `quality/profile.yaml`. Its release
+matches the `**Policy release**` field in both local standards. The profile declares the taxonomy,
+broad categories, technical contract heading, source scope, topics and additive rules. Each required
+topic records its contract, owning phase, prerequisite topics and observable acceptance. Source scope
+lists authored corpus, drift, production, test and Cabal inputs for product checks. An adopting
+project can enable `local.require-validation-section` to require a validation section in every
+broad doctrine page. Diagnostics include the stable rule ID.
+
+Validate the full Markdown tree and all rules against the governance prefix before product code exists.
+A planned identifier is a target in its owning contract. A working link resolves now. A claim about the
+implemented product requires the owning phase's source or runtime observation. Source conformance of later
+components is a separate selection. Run the governance gate on a clean prefix and again with an incomplete
+later component. Both runs must select the same rules and reach the same verdict.
 
 ## Metadata Block
 
@@ -116,8 +147,7 @@ Rules:
 
 - `DEVELOPMENT_PLAN/` owns phase order, current implementation status, and closure criteria.
 - `documents/` owns architecture and engineering guidance once the relevant document exists.
-- This file is canonical for `hostbootstrap`'s own `documents/` tree. Consuming projects keep their
-  own documentation standards and link to this repository for the bootstrap layer.
+- Each project adopts this common standard in its own local document and supplies its own scope.
 - When current-state or closure claims in `documents/` conflict with `DEVELOPMENT_PLAN/`, reconcile
   the governed docs to `DEVELOPMENT_PLAN/`; do not use `documents/` as a parallel implementation
   status authority.
@@ -125,6 +155,15 @@ Rules:
   duplicating them.
 - `AGENTS.md` and `CLAUDE.md` are governed entry documents and must stay aligned with the
   repository-level rules they summarize.
+
+## Documentation links and source citations
+
+All internal Markdown links in the governance prefix resolve against documents, plan files or governance
+inputs already present. Cite a product module, Cabal file, Dockerfile or generated output as a repository-relative
+source path in code font. The owning phase checks that citation against actual code at implementation time.
+This convention keeps the whole suite navigable before any project binary or source tree exists. On a
+completed implementation, check the source citations as well as the documentation links. The source scope
+includes private components, generated-output producers and their tests.
 
 ## Naming And Linking
 
@@ -168,12 +207,12 @@ Rules:
   [who detects the host](architecture/python_haskell_boundary.md#who-detects-the-host)
 - when a rule is non-obvious, a tight WRONG/RIGHT example pair is encouraged, but a WRONG example
   must always be paired with the reason it is wrong
-- link the owning module as the signature reference and describe its contract; do not maintain a
+- cite the repository-relative source path of the owning module as the signature reference and describe its contract; do not maintain a
   second set of illustrative Haskell signatures beside it. A sketch is unchecked by the compiler, so
   it drifts silently, and a reader designing against a drifted sketch designs against nothing. Named
   types, constructors and functions in backticks, a table of the cases a closed kind admits, and a
-  link to the module are the supported way to describe an API; a fenced `haskell` block restating its
-  declarations is not. The validator does not yet enforce this rule (see [Current Status](#current-status))
+  source citation for the module are the supported way to describe an API; a fenced `haskell` block restating its
+  declarations is not. The fenced declaration rule is checked by `checkFencedHaskell`.
 
 ## Brevity
 
@@ -187,33 +226,28 @@ it. Ask the question; do not expect the validator to ask it for you.
 
 ## Update Rules
 
-- when a gate or test changes ownership, describe the supported input boundary in its canonical page
-  and update the owning phase in the same change. Put a later consumer's adoption proof in that
-  consumer's phase. Record any dependency still present in code in the legacy ledger and link the
-  owning sprint from the page's `## Current Status`. The plan standard defines the
-  [well-ordering rule](../DEVELOPMENT_PLAN/development_plan_standards.md#a-well-ordered-construction).
-- when the `hostbootstrap-core` library surface (host-tool resolution, `ensure` reconcilers,
-  substrate detection, cluster-lifecycle semantics, the command tree projects extend) changes,
-  update the relevant `documents/architecture/*.md` and `documents/engineering/*.md` files and the
-  affected phase document in the same change
-- when the project-local `<project>.dhall` schema changes, update `documents/engineering/schema.md` and
-  the affected phase document in the same change
-- when the base image contents or warm store change, update `documents/engineering/base_image.md`,
-  `documents/engineering/warm_store.md`, and the affected phase document in the same change
-- when the Python-bootstrapper / Haskell-core ownership boundary changes, update
-  `documents/architecture/python_haskell_boundary.md` and the affected phase document
-- when repository-level workflow rules change, review `README.md`, `AGENTS.md`, and `CLAUDE.md` in
-  the same change
+Ordinary implementation verifies the already authored contract and records validation in the sprint and
+phase that ran. Update the corresponding index row and rerun the fast documentation checks. These
+edits preserve the governance phase's completion. A broken evidence link still fails the current check.
+
+A changed public contract or a discovered design error goes to its original owner. Update its authoritative
+page and plan in the same change, identify dependent evidence, and reopen only the work actually owed.
+The scope and evidence rules are defined in [plan standards](../DEVELOPMENT_PLAN/development_plan_standards.md).
+Keep target statements explicitly identified and put changing statuses and dated results in the plan.
+Architecture pages can point to an implementation gap and its owner without maintaining a progress table.
 
 ## Validation
 
-The mechanical documentation validator is the `HostBootstrap.DocValidator` module in
-`hostbootstrap-core`. Its entry point `validateRepo` takes a repository root and returns every
-`Violation` it finds — a repository-relative file and a one-line message, which `renderViolation`
-prints — sorted by file. `findRepoRoot` locates that root by walking up from a directory to the first
-one that holds both `documents/` and `DEVELOPMENT_PLAN/`. Every check below is exported with the same
-root-first argument shape, so a project in the family reuses the floor by calling `validateRepo` on its
-own root or by composing the individual checks.
+The `hostbootstrap-quality` package supplies the documentation entry point. From `quality/`, run
+`cabal run hostbootstrap-quality -- docs --root <checkout-root>` and `cabal test governance-controls`.
+The first command checks the authored tree at the supplied path. The controls exercise the foundation
+and a consumer-shaped prefix, including a later package with invalid source. Both commands work with
+only the quality workspace, its prepared dependencies and the governance files.
+
+The core's `HostBootstrap.DocValidator` module provides the existing `validateRepo` interface for
+product conformance. It includes the checks over implementation paths, source identifiers and cited
+test cases. A `Violation` contains a repository-relative file and a diagnostic, which `renderViolation`
+prints. The inherited core test entry uses `findRepoRoot` to locate its fixture tree.
 
 `DocValidatorSpec`, in the `hostbootstrap-core-test` suite, runs `validateRepo` over this repository and
 fails on any violation. The validator therefore runs wherever `cabal test all` runs from `core/`: the
@@ -230,17 +264,17 @@ through each package's `common warnings` stanza.
 
 | Check | Rule | What it reads |
 |---|---|---|
-| `checkGovernedMeta` | The first non-empty line is a `# Title`; the `**Status**:`, `**Supersedes**:` and `**Referenced by**:` lines and the `> **Purpose**:` blockquote are present; there is no YAML front-matter. It checks presence only: the Status value and the Supersedes form are not read. | every Markdown file under `documents/` |
+| `checkGovernedMeta` | The first nonempty line is a title. The opening block contains one status, supersession and reference field in that order, with nonempty values and a purpose. Status uses the governed vocabulary. YAML front matter is refused. | every Markdown file under `documents/` |
 | `checkBroadDoctrine` | A `## TL;DR` or `## Executive Summary` heading is present. | `documents/architecture/` only |
 | `checkNaming` | The file name is lowercase `snake_case` with a `.md` suffix; `README.md` is exempt. | `documents/` |
 | `checkTaxonomy` | Every directory directly under `documents/` is one of `allowedTaxonomy`: `architecture`, `engineering`, `operations`, `languages`. | `documents/` |
 | `checkRootDoc` | The document exists; its first non-empty line is a `# Title`; its `**Status**:` line reads `Governed orientation document` (`README.md`) or `Governed entry document` (`AGENTS.md`, `CLAUDE.md`); the `**Supersedes**:` and `**Canonical homes**:` lines and the purpose blockquote are present. | the three root documents |
 | `checkReadmeRefs` | The root `README.md` mentions both `documents/` and `DEVELOPMENT_PLAN/`. | root `README.md` |
-| `checkLinks` | Every relative link target resolves to a file or a directory. Skipped: links inside fenced blocks; external targets (`http://`, `https://`, `mailto:`); pure `#fragment` links; root-absolute targets starting with `/`; and targets containing `...`, `<`, `>` or a space. | `documents/`, every Markdown file under `DEVELOPMENT_PLAN/`, and the root documents |
-| `checkLinkAnchors` | A cross-document link's `#fragment` names a heading of its `.md` target, under `headingSlug`. A same-page `#fragment` link is not checked, and a link to a missing or non-Markdown target is left to `checkLinks`. | the same files as `checkLinks` |
+| `checkLinks` | Each rendered relative link resolves to an exact-case file or directory. The CommonMark parser reads inline links and reference definitions in GitHub-flavored Markdown. Code examples produce no links. | `documents/`, every Markdown file under `DEVELOPMENT_PLAN/`, and the root documents |
+| `checkLinkAnchors` | A fragment resolves to the rendered heading ID of its Markdown target, including same-page links, references and duplicate-heading suffixes. `checkLinks` checks target paths. | the same files as `checkLinks` |
 | `checkIdentifierResolution` | The leading token of each inline code span, when it is shaped `CapWords`, `camelCase`, `snake_case`, dotted, or a long option such as `--project-root`, is a declaration in the source corpus, a module name or a trailing run of one, or is in `identifierAllowlist`. | inline code spans outside fenced blocks, in `documents/`, the governed root documents and every `DEVELOPMENT_PLAN/` document but `rationale.md`; of a phase document, only `Done` sprint bodies and the sections other than `## Remaining Work` |
 | `checkIdentifierAllowlistLive` | Every `identifierAllowlist` entry is the leading token of an inline code span in some page `checkIdentifierResolution` reads, so an entry that excuses nothing is deleted. | the same pages |
-| `checkFencedHaskell` | No fenced `haskell` or `hs` block, including one inside a `>` blockquote, holds a declaration line (`data`, `newtype`, `type`, `class` or `instance`, or `name ::`). The owning module, linked, is the signature reference; a usage block with no declaration passes. | every Markdown file under `documents/` |
+| `checkFencedHaskell` | No fenced `haskell` or `hs` block, including one inside a `>` blockquote, holds a declaration line (`data`, `newtype`, `type`, `class` or `instance`, or `name ::`). The owning source module is the signature reference; a usage block with no declaration passes. | every Markdown file under `documents/` |
 | `checkUtf8Encoding` | Every governed file is valid UTF-8; a file that is not is one violation naming it, and every other read decodes without consulting the locale and folds CRLF to LF. | every governed document |
 | `checkRootDocStatus` | A line that both references a phase by number (a `phase-NN-` link, or "Phase" followed by the number) and names `Done`, `Active` or `Planned` agrees with that phase's row in [the plan index](../DEVELOPMENT_PLAN/README.md). A status claim with no numbered reference is not seen. | the three root documents |
 | `checkEntryDocAgreement` | `AGENTS.md` and `CLAUDE.md` have the same number of lines, and each `CLAUDE.md` line equals its `AGENTS.md` line after the declared `audienceMapping` replacements. | `AGENTS.md`, `CLAUDE.md` |
@@ -289,8 +323,8 @@ otherwise.
 | `checkActivePhaseOwnsRemainingWork` | An `Active` phase's `## Remaining Work` names at least one sprint, every sprint it names is defined in the phase, and at least one of them is `Active` (§ C). |
 | `checkSubstrateBudget` | Every `**Substrates**` value is one of `none`, `none (static)`, `linux-cpu`, `apple-silicon`, `nvidia`, `windows`, and no phase declares more than one non-baseline substrate (§ II). |
 | `checkImplementationPaths` | Every path a sprint's `**Implementation**` field cites exists from the repository root; a globbed citation is a scope and is not resolved (§ D). |
-| `checkGateEvidence` | A `Done` phase records at least one `**Gate evidence**` row, and every row has the form date ; host ; backticked command ; `pass` ; covers value. A self-verifying phase covers `in-gate`; a deferred phase covers a SHA-256 digest, names `**Evidence covers**` paths, and the digest measured over those paths today equals the recorded one (§ II). A covers path that is missing, unlistable, or contributes no files is refused. |
-| `checkGateEvidenceLegs` | When a phase records evidence, every command leg its `**Gate**` names appears in some evidence row, compared on non-flag tokens as a subsequence. A leg is one `&&`-separated part of a backticked span whose first word is `cabal`, `poetry`, `hostbootstrap`, `python`, `python3` or `docker` (§ G). |
+| `checkGateEvidence` | Each header evidence row contains a date, a host, a backticked command, a pass result and a covers value. A `Done` phase records a row. Self-verifying evidence uses `in-gate`. Deferred evidence names its input manifest and SHA-256 coverage. Product conformance measures the manifest and its resolved, nonempty inputs after projecting typed progress fields out of governed plan text. |
+| `checkGateEvidenceLegs` | Every declared gate leg appears in the evidence, compared on non-flag tokens as a subsequence. A declared angle-bracket argument takes a concrete value in the recorded invocation. A leg is an executable command in a backticked span, with `&&` marking separate commands. |
 | `checkValidationCitations` | A backticked suite, case, binding, Python test or source path in a `Done` sprint's `#### Validation` resolves: a `...Spec` to a test file, `...Spec.binding` and a `...Case` to a top-level binding, a `test_...` name to a Python test or module, and a path ending `.hs` or `.py` from the repository root. An Active or Planned sprint's Validation is not read. | `phase-NN-*.md` |
 | `checkLegacyLedger` | Each row of [the legacy ledger](../DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md) names exactly one deleting phase in its `Deleted by` cell, and that phase document exists (§ I). Reads the ledger. |
 | `checkContractOwnership` | Every lettered section beneath `## hostbootstrap-Specific Contracts` carries an `**Owning phase**:` line linking one phase document. Reads the plan standard. |
@@ -327,7 +361,7 @@ These rules of this standard are not read by any check. A green validator says n
 
 | Rule | Why no check reads it |
 |---|---|
-| The `**Status**:` value is one of the metadata-block values, and `**Supersedes**:` takes one of its three forms | `checkGovernedMeta` reads presence only |
+| `**Supersedes**:` accurately describes the content it supersedes | The checker requires a value and resolves any Markdown links. Review confirms the relationship. |
 | A broad page outside `documents/architecture/` carries a summary section | convention there; `checkBroadDoctrine` reads only `documents/architecture/` |
 | A page mixing current and target behaviour carries `## Current Status`; a gated contract carries `## Validation` | needs a judgement about the page's content |
 | An earlier phase's gate is independent of later implementation and every gate input belongs to its completed prefix | inspect the actual commands, test subjects, and fixtures, including transitive inputs |
@@ -337,6 +371,11 @@ These rules of this standard are not read by any check. A green validator says n
 | A page past roughly 300 lines asks whether it should split | advisory ([Brevity](#brevity)) |
 
 ## Current Status
+
+The standalone entry, project profile and release controls run independently of product builds. The
+[governance phase](../DEVELOPMENT_PLAN/phase-0-governance-and-documentation-standards.md) owns these
+checks and their fixtures. Human review checks whether the text specifies a complete contract. Each
+subsequent phase owns the checks that require its product implementation.
 
 The checks in the tables above are implemented and run in every `cabal test all` from `core/`.
 

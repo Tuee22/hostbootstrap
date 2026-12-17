@@ -8,6 +8,16 @@
 > `hostbootstrap-core`, contribute and finalize its lift **plan** and step actions, inherit the base image, gate on
 > `check-code`, and materialize the binary at `./.build/`.
 
+The [migration guide](project_migration.md) covers existing applications and library workspaces.
+
+## Shared policy release
+
+Keep authored local documentation and plan standards, the source tree and a thin executable adapter.
+Use one immutable foundation revision for core and quality tooling. A multi-package workspace includes
+each component's actual source roots. The project owns its domain cases, service journeys, schema and
+additive checks. The [common quality action](code_check_doctrine.md#common-quality-component) enforces
+the baseline even if the extension succeeds without checking anything. Current runtime wiring is described below.
+
 ## TL;DR
 
 - A derived project contributes one project binary and one project-owned lifecycle plan definition.
@@ -67,9 +77,9 @@ verifies it is in the frame its `.dhall` describes, or fails fast.
 The binary extends `hostbootstrap-core`'s command tree rather than re-implementing core verbs. Its `main` builds a spec by
 applying `addForwardChildPlan`, `addSteps` and `addServices` to a `projectSpec`, finalizes it with `finalizeProjectSpec`,
 and hands the result and the program name to `runHostBootstrapCLI`; the worked consumer is
-[`demo/app/Main.hs`](../../demo/app/Main.hs).
+`demo/app/Main.hs`.
 
-`projectSpec` takes the project's test suite, code-check action, schema artifacts, test codec,
+`projectSpec` takes the project's test suite, required common quality selection, code-check extension, schema artifacts, test codec,
 `psTestInit`, and the single scope-aware restricted `psAssemble`. `addSteps`, `addArtifacts`,
 `addAssemblyInputs`, and `addServices` append; an `addSteps` fragment is rank-2 in the admitted
 `CanonicalProjectRoot`, so a step derives its project-relative paths from that one authority.
@@ -84,10 +94,11 @@ effect that releases it with `Step.reversedBy`; a second declaration on one step
 (`DuplicateStepReverse`), or any declaration on a `PreserveOnReverse` step, which never enters a reverse
 projection (`ReverseOnPreservedStep`), is a construction error. There is no teardown slot beside the
 plan. `runHostBootstrapCLI progName spec` composes
-the project's chain, test suite, code-check action, and
+the project's chain, test suite, code-check extension, and
 the artifact delta onto the inherited tree (`project init|up|down|destroy`, `context`, `test init|run`,
 `service init|schema|run`, `check-code`). The spec is generic: the chain consumes the project's `cfg`, the test suite must
-be non-empty, the `check-code` action is required, duplicate case/artifact names are rejected, and project
+be non-empty, a common quality selection and the `check-code` extension are required (an unknown policy release or an
+unsafe or duplicated required source root is refused), duplicate case/artifact names are rejected, and project
 artifacts feed the inherited `context` introspection registry.
 
 Validation happens at two points:
@@ -142,7 +153,7 @@ build pb + image in the VM, then carry the project-container child config on the
 path.
 Both continue through S3 store, registry, image push, chart, runtime-owned exposure, and accelerator placement as selected
 for that lane. `project up` interprets the chosen current-frame segment; `context` visualizes the
-composition. For each test config, `test run all` retains its exact Harness plan and directly wraps the
+composition. For each test config, `test run --gate <gate-id> all` retains its exact Harness plan and directly wraps the
 common current-frame forward/reverse boundaries around `demoTestSuite` assertions — reusing the plan
 algebra, not shelling `project up` or building a separate per-case cluster.
 
@@ -235,7 +246,7 @@ toolchain image without becoming a hostbootstrap project; that is not a second i
    [linking_and_optimization.md](linking_and_optimization.md#recommended-policy).
 5. **Treat the inherited store as an optimization.** `cabal build --dry-run` can diagnose reuse, but a
    third-party package in the plan is a permitted cache miss. Add broadly useful dependencies to the
-   descriptive manifest under [`core/warm-deps/`](../../core/warm-deps/) when useful; do not contort
+   descriptive manifest under `core/warm-deps` when useful; do not contort
    consumer constraints merely to force a hit. Publication uses a dedicated real consumer as an online compatibility
    smoke, not an offline completeness proof. See [warm_store.md](warm_store.md#cache-behavior).
 
@@ -320,12 +331,15 @@ development plan:
   marked, `show` decodes a selected project-local config, `path` prints its canonical filename, and
   `schema`/`render` expose the separate static `ConfigArtifact` registry. The validated-codec
   project-local `cfg` shape is emitted by `service schema`.
-- `test init` writes the sibling `<project>.test.dhall`; `test run <case-id>|all` runs a compiled case or
-  the whole matrix with `all`. The help calls this root-only, but a root context gate is not currently
+- `test init` writes the sibling `<project>.test.dhall`; `test run [--variant <variant-id>] <case-id>` runs one
+  compiled case (with `--variant`, one variant's row of it), and `test run --gate <gate-id> all` runs the whole matrix
+  under a phase gate the project declared. The help calls this root-only, but a root context gate is not currently
   enforced.
 - `service init|schema|run` runs long-running roles as leaf-frame service handlers.
-- `check-code` runs the project's fail-fast code-check gate. It resolves its formatter, linter and
-  Cabal by name on `PATH` rather than by absolute path, so the same verb runs inside the derived image —
+- `check-code` runs the mandatory common check at the project root it admitted, then the project's additive
+  fail-fast code-check gate (a common violation ends with status 2, an extension failure with status 3). The
+  project's gate resolves its formatter, linter and Cabal by name on `PATH` rather than by absolute path, so
+  the same verb runs inside the derived image —
   whose `PATH` the base image sets from the build argument that decides where the style tools are
   installed — and on a host that has the three tools. A derived project that spells those paths as
   literals re-states a constant the bootstrapper owns, in a second language, and can only ever run its
@@ -349,7 +363,7 @@ The target registry step is contributed from an opaque finalized plan that joint
 verified exposure, backing endpoint, and blob delivery. A consumer must not pass raw endpoints or
 choose `storage.redirect.disable` independently; see
 [network reachability](../architecture/network_reachability.md).
-`test run all` drives the corresponding Harness-scoped current-frame plan directly; each harness config
+`test run --gate <gate-id> all` drives the corresponding Harness-scoped current-frame plan directly; each harness config
 carries a `HarnessRun` run profile, which `clusterProfileOf` maps to a run-scoped `TestCase` cluster
 profile, so a run never touches the Production cluster or the durable `.data` root; see
 [harness workflow](../architecture/harness_workflow.md).

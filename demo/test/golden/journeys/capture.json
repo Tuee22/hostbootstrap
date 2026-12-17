@@ -1,0 +1,9 @@
+{
+  "playwright": "1.66.0",
+  "inputs": {
+    "playwright.config.ts": "593f5482e8b4c5b00b52ae009accc6ca5d5ab5b243f73aa187596af6d298cf26",
+    "routed.ts": "401233ddffc52099215f908248ef4354f8b61d3ff4d5bbf1a75c221bf54a4f36",
+    "tests/browser.spec.ts": "7bf5c508bf971bed66816826c364fd07a9803e4acc882f00efdc00f0f87c428d",
+    "tests/request.spec.ts": "cf8fef0a2c50600473d00373ae631b5ec22f4168859a6174f41fe9e731e7331c"
+  }
+}

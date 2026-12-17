@@ -14,6 +14,7 @@ import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Lifecycle.Dependency.Internal
 import HostBootstrap.Lifecycle.Execution.Core (newResourceCarrierCore, newStepRuntimeCore)
 import HostBootstrap.Network.Port (Port, mkPort)
+import ProviderFrameIdentitySpec (carriedOpenersCheckEveryCoordinate)
 import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
 import System.FilePath ((</>))
@@ -169,20 +170,7 @@ tests =
             refusedWith (chartRequestFields "hostbootstrap/runtime-dependency-chart/v1" (commitmentOf package)) "runtime dependency chart request domain mismatch" chartRequestOf
             refusedWith (chartRequestFields "hostbootstrap/runtime-dependency-chart/v2" (commitmentOf other)) "runtime dependency chart request commitment mismatch" chartRequestOf
             refusedWith (framed [replicate (256 * 1024 + 1) 'x']) "runtime dependency chart request exceeds its canonical bound" (\raw -> withRuntimeDependencyChartRequest package raw (const ()))
-        , testCase "carried openers check every coordinate and the exclusive expiry" $ do
-            provider <- expectRight providerPackage
-            providerShare <- expectRight providerSharePackage
-            let table opener package route =
-                    do
-                        opener "scope" "resource" "frame" 7 route 99 package (,) @?= Right ("origin", route)
-                        opener "other" "resource" "frame" 7 route 99 package (,) @?= Left "runtime dependency scope mismatch"
-                        opener "scope" "other" "frame" 7 route 99 package (,) @?= Left "runtime dependency resource mismatch"
-                        opener "scope" "resource" "other" 7 route 99 package (,) @?= Left "runtime dependency frame mismatch"
-                        opener "scope" "resource" "frame" 8 route 99 package (,) @?= Left "runtime dependency generation mismatch"
-                        opener "scope" "resource" "frame" 7 "runtime://other/route" 99 package (,) @?= Left "runtime dependency route mismatch"
-                        opener "scope" "resource" "frame" 7 route 100 package (,) @?= Left "runtime dependency package is expired"
-            table withCarriedProviderRuntimeDependencyCoordinates provider providerRoute
-            table withCarriedProviderShareRuntimeDependencyCoordinates providerShare providerShareRoute
+        , carriedOpenersCheckEveryCoordinate
         , testCase "every commitment and the exclusive expiry are checked before opening" $ do
             package <- expectRight providerPackage
             let opens plan scope resource frame origin generation journal receipt route now =

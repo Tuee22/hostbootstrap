@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import sys
 import tomllib
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
 import httpx
 import pytest
 from click.testing import CliRunner
-from hostbootstrap import bootstrap, cli, docker_ops, process, self_update
+from hostbootstrap import bootstrap, cli, docker_ops, process, self_update, source_census
 from hostbootstrap.substrate import Arch, Substrate, SubstrateName
 
 LINUX = Substrate(SubstrateName.LINUX_CPU, Arch.AMD64)
@@ -464,6 +466,45 @@ def _patch_build_spec(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli.base_image, "build_spec_for", _stub_build_spec)
 
 
+_SHA = "a" * 64
+
+
+def _core_census(*sources: str) -> source_census.Census:
+    """A census of the core package: its Cabal file, every named exclusion, then *sources*."""
+    audited = (
+        "core/hostbootstrap-core/hostbootstrap-core.cabal",
+        *sorted(cli._FORMATTER_UNREADABLE),
+        *sources,
+    )
+    return source_census.Census(
+        core={path: _SHA for path in audited},
+        quality={"quality/hostbootstrap-quality.cabal": _SHA},
+        release="0.1.0.0",
+    )
+
+
+#: A small audited census: one formatted source, every named exclusion, one shipped quality file.
+_CENSUS = _core_census("core/hostbootstrap-core/src/HostBootstrap/Network.hs")
+
+#: The release staging the commands use, kept before the stub below replaces it.
+_STAGED_RELEASE = cli._staged_release
+
+
+def _written_census(root: Path) -> source_census.Census:
+    """Write two shipped quality files under *root* and audit them as the shared tool would."""
+    files = {
+        "quality/hostbootstrap-quality.cabal": b"version: 0.1.0.0\n",
+        "quality/policy/readability.json": b"{}\n",
+    }
+    for relative, data in files.items():
+        target = root.joinpath(*relative.split("/"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    return replace(
+        _CENSUS, quality={path: hashlib.sha256(data).hexdigest() for path, data in files.items()}
+    )
+
+
 def _stub_self_check_passing(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     events: list[str] = []
     authority = cli.MaintainerCommandAuthority(Path.cwd().resolve(), cli._MAINTAINER_TOKEN)
@@ -472,11 +513,16 @@ def _stub_self_check_passing(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         events.append("authority")
         return authority
 
-    def _quality(_context: Path, _authority: cli.MaintainerCommandAuthority) -> None:
+    def _quality(
+        _context: Path, _authority: cli.MaintainerCommandAuthority
+    ) -> source_census.Census:
         events.append("quality-gates")
+        return _CENSUS
 
     monkeypatch.setattr(cli, "_require_maintainer_authority", _authority)
     monkeypatch.setattr(cli, "_run_quality_gates_or_abort", _quality)
+    # No test writes under the working directory: staging is the real contract's own cases.
+    monkeypatch.setattr(cli, "_staged_release", lambda context, _census: nullcontext(context))
     monkeypatch.setattr(cli, "_arch_default", lambda: Arch.AMD64)
 
     async def _native(_requested: Arch, _host: Arch) -> None:
@@ -799,12 +845,27 @@ def test_quality_gates_run_the_python_and_core_commands(
         return process.CommandResult(tuple(cmd), 0, "", "")
 
     monkeypatch.setattr(cli.process, "probe", _probe)
-    cli._run_quality_gates_or_abort(tmp_path, authority)
+    monkeypatch.setattr(cli.source_census, "audit", lambda _context: _CENSUS)
+    assert cli._run_quality_gates_or_abort(tmp_path, authority) is _CENSUS
 
     context = tmp_path.resolve()
+    core = "core/hostbootstrap-core"
     expected = [
         ("Python code check", (sys.executable, "-m", "hostbootstrap.check_code"), context),
         ("Python tests", (sys.executable, "-m", "hostbootstrap.test_all"), context),
+        (
+            "common quality tool build",
+            ("cabal", "build", "exe:hostbootstrap-source-quality"),
+            context / "quality",
+        ),
+        (
+            f"Haskell formatter over {core}/src",
+            ("fourmolu", "--mode", "check", f"{core}/src/HostBootstrap/Network.hs"),
+            context,
+        ),
+        # A root whose every source is a named exclusion has no formatter gate and keeps its linter.
+        (f"Haskell linter over {core}/internal", ("hlint", f"{core}/internal"), context),
+        (f"Haskell linter over {core}/src", ("hlint", f"{core}/src"), context),
         (
             "core Haskell build",
             ("cabal", "build", "all", "--ghc-options=-Werror"),
@@ -813,7 +874,7 @@ def test_quality_gates_run_the_python_and_core_commands(
         ("core Haskell tests", ("cabal", "test", "all", "--ghc-options=-Werror"), context / "core"),
     ]
     assert [
-        (gate.label, gate.command, gate.cwd) for gate in cli._quality_gates(context)
+        (gate.label, gate.command, gate.cwd) for gate in cli._quality_gates(context, _CENSUS)
     ] == expected
     assert captured == [(list(command), cwd) for _label, command, cwd in expected]
 
@@ -821,66 +882,54 @@ def test_quality_gates_run_the_python_and_core_commands(
 def test_style_gates_enumerate_sources_and_skip_the_modules_fourmolu_cannot_read(
     tmp_path: Path,
 ) -> None:
-    src = tmp_path / "core" / "hostbootstrap-core" / "src" / "HostBootstrap"
-    src.mkdir(parents=True)
-    (src / "Network.hs").write_text("module HostBootstrap.Network where\n", encoding="utf-8")
-    # A module named in the CPP exclusion set, at exactly that path.
-    (src / "Registry.hs").write_text("module HostBootstrap.Registry where\n", encoding="utf-8")
-    # The former Context path is no longer excluded after relocation.
-    (src / "Context.hs").write_text("module HostBootstrap.Context where\n", encoding="utf-8")
-    internal = (
-        tmp_path
-        / "core"
-        / "hostbootstrap-core"
-        / "internal"
-        / "handoff-implementation"
-        / "HostBootstrap"
+    core = "core/hostbootstrap-core"
+    # The census names the named exclusions too, so each is audited source the gates then skip.
+    census = _core_census(
+        f"{core}/src/HostBootstrap/Network.hs",
+        # The former Context path is no longer excluded after relocation.
+        f"{core}/src/HostBootstrap/Context.hs",
+        f"{core}/internal/handoff-implementation/HostBootstrap/Nearby.hs",
+        f"{core}/app/Main.hs",
+        f"{core}/test/ASpec.hs",
+        f"{core}/provider-live/Main.hs",
     )
-    internal.mkdir(parents=True)
-    (internal / "Context.hs").write_text("module HostBootstrap.Context where\n", encoding="utf-8")
-    (internal / "Nearby.hs").write_text("module HostBootstrap.Nearby where\n", encoding="utf-8")
+    assert f"{core}/src/HostBootstrap/Registry.hs" in cli._FORMATTER_UNREADABLE
+    # An unrelated consumer on disk, even one with a source error, is never read.
     consumer = tmp_path / "demo" / "src"
     consumer.mkdir(parents=True)
     (consumer / "Main.hs").write_text("module Main where\nx = =\n", encoding="utf-8")
 
-    gates = {gate.label: list(gate.command) for gate in cli._style_gates(tmp_path)}
+    gates = {gate.label: list(gate.command) for gate in cli._style_gates(tmp_path, census)}
 
-    assert gates["Haskell formatter over core/hostbootstrap-core/src"] == [
-        "fourmolu",
-        "--mode",
-        "check",
-        "core/hostbootstrap-core/src/HostBootstrap/Context.hs",
-        "core/hostbootstrap-core/src/HostBootstrap/Network.hs",
+    fourmolu = ["fourmolu", "--mode", "check"]
+    assert gates[f"Haskell formatter over {core}/src"] == [
+        *fourmolu,
+        f"{core}/src/HostBootstrap/Context.hs",
+        f"{core}/src/HostBootstrap/Network.hs",
     ]
-    assert gates["Haskell formatter over core/hostbootstrap-core/internal"] == [
-        "fourmolu",
-        "--mode",
-        "check",
-        "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Nearby.hs",
+    assert gates[f"Haskell formatter over {core}/internal"] == [
+        *fourmolu,
+        f"{core}/internal/handoff-implementation/HostBootstrap/Nearby.hs",
     ]
-    assert gates["Haskell linter over core/hostbootstrap-core/src"] == [
-        "hlint",
-        "core/hostbootstrap-core/src",
+    assert gates[f"Haskell formatter over {core}/app"] == [*fourmolu, f"{core}/app/Main.hs"]
+    assert gates[f"Haskell formatter over {core}/test"] == [*fourmolu, f"{core}/test/ASpec.hs"]
+    assert gates[f"Haskell formatter over {core}/provider-live"] == [
+        *fourmolu,
+        f"{core}/provider-live/Main.hs",
     ]
-    assert gates["Haskell linter over core/hostbootstrap-core/internal"] == [
-        "hlint",
-        "core/hostbootstrap-core/internal",
-    ]
-    # A root with no Haskell under it contributes no formatter gate, and a root
-    # that does not exist contributes no linter gate.
-    assert "Haskell formatter over core/hostbootstrap-core/app" not in gates
-    assert "Haskell linter over core/hostbootstrap-core/app" not in gates
-    # An unrelated consumer, even one with a source error, selects no style gate.
+    # The library and application roots are linted; the suites and the live provider are not.
+    linters = sorted(label for label in gates if label.startswith("Haskell linter over "))
+    assert linters == [f"Haskell linter over {core}/{root}" for root in ("app", "internal", "src")]
+    assert gates[f"Haskell linter over {core}/src"] == ["hlint", f"{core}/src"]
+    # A root absent from the census contributes neither gate, and a consumer selects none.
     assert not [label for label in gates if "demo" in label]
-    assert not [gate for gate in cli._quality_gates(tmp_path) if "demo" in " ".join(gate.command)]
+    assert not [
+        gate for gate in cli._quality_gates(tmp_path, census) if "demo" in " ".join(gate.command)
+    ]
 
 
 def test_style_gates_run_before_the_cabal_legs(tmp_path: Path) -> None:
-    src = tmp_path / "core" / "hostbootstrap-core" / "src"
-    src.mkdir(parents=True)
-    (src / "Main.hs").write_text("module Main where\n", encoding="utf-8")
-
-    labels = [gate.label for gate in cli._quality_gates(tmp_path)]
+    labels = [gate.label for gate in cli._quality_gates(tmp_path, _CENSUS)]
 
     formatter = "Haskell formatter over core/hostbootstrap-core/src"
     linter = "Haskell linter over core/hostbootstrap-core/src"
@@ -892,18 +941,18 @@ def test_the_publication_preflight_is_independent_of_an_unrelated_consumer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A later consumer, present, absent, or unformattable, changes no scheduled command."""
-    core = tmp_path / "core" / "hostbootstrap-core" / "src"
-    core.mkdir(parents=True)
-    (core / "Core.hs").write_text("module Core where\n", encoding="utf-8")
+    monkeypatch.setattr(cli.source_census, "audit", lambda _context: _CENSUS)
     without_consumer = [
-        (gate.label, gate.command, gate.cwd) for gate in cli._quality_gates(tmp_path)
+        (gate.label, gate.command, gate.cwd) for gate in cli._quality_gates(tmp_path, _CENSUS)
     ]
 
     consumer = tmp_path / "demo"
     (consumer / "src").mkdir(parents=True)
     (consumer / "src" / "Broken.hs").write_text("module Broken where\nx = =\n", encoding="utf-8")
     (consumer / "demo.cabal").write_text("not even a cabal file\n", encoding="utf-8")
-    with_consumer = [(gate.label, gate.command, gate.cwd) for gate in cli._quality_gates(tmp_path)]
+    with_consumer = [
+        (gate.label, gate.command, gate.cwd) for gate in cli._quality_gates(tmp_path, _CENSUS)
+    ]
     assert with_consumer == without_consumer
 
     seen: list[tuple[str, ...]] = []
@@ -972,6 +1021,157 @@ def test_quality_gates_reject_non_authorized_repo_root(
     monkeypatch.setattr(cli.process, "probe", _probe)
     with pytest.raises(cli.click.ClickException, match="not the canonical checkout"):
         cli._run_quality_gates_or_abort(tmp_path, authority)
+
+
+def test_the_census_runs_after_the_python_gates_and_before_any_style_or_cabal_gate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ran: list[object] = []
+    authority = cli.MaintainerCommandAuthority(tmp_path.resolve(), cli._MAINTAINER_TOKEN)
+
+    def _probe(cmd: tuple[str, ...], **_kw: object) -> process.CommandOutcome:
+        ran.append(tuple(cmd))
+        return process.CommandResult(tuple(cmd), 0, "", "")
+
+    def _audit(context: Path) -> source_census.Census:
+        ran.append(("audit", context))
+        return _CENSUS
+
+    monkeypatch.setattr(cli.process, "probe", _probe)
+    monkeypatch.setattr(cli.source_census, "audit", _audit)
+    cli._run_quality_gates_or_abort(tmp_path, authority)
+
+    core = "core/hostbootstrap-core"
+    assert ran == [
+        (sys.executable, "-m", "hostbootstrap.check_code"),
+        (sys.executable, "-m", "hostbootstrap.test_all"),
+        ("cabal", "build", "exe:hostbootstrap-source-quality"),
+        ("audit", tmp_path.resolve()),
+        ("fourmolu", "--mode", "check", f"{core}/src/HostBootstrap/Network.hs"),
+        ("hlint", f"{core}/internal"),
+        ("hlint", f"{core}/src"),
+        ("cabal", "build", "all", "--ghc-options=-Werror"),
+        ("cabal", "test", "all", "--ghc-options=-Werror"),
+    ]
+    assert capsys.readouterr().out == (
+        f"common quality release 0.1.0.0: 1 shipped and {len(_CENSUS.core)} core inputs audited\n"
+    )
+
+
+def _refused_audit(_context: Path) -> source_census.Census:
+    raise source_census.CensusRefused(source_census.Refusal.RELEASE_MISMATCH, "versions differ")
+
+
+@pytest.mark.parametrize(
+    ("audit", "unreadable", "refusal"),
+    [
+        pytest.param(_refused_audit, None, "release-mismatch: versions differ", id="audit"),
+        pytest.param(
+            lambda _context: _CENSUS,
+            frozenset({"core/hostbootstrap-core/src/Gone.hs"}),
+            "stale-exclusion: core/hostbootstrap-core/src/Gone.hs",
+            id="stale-exclusion",
+        ),
+        pytest.param(
+            lambda _context: replace(_CENSUS, core={}),
+            frozenset(),
+            "no-style-sources: the core census lists no Haskell source",
+            id="no-style-sources",
+        ),
+    ],
+)
+def test_a_census_refusal_stops_before_style_and_cabal_gates(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    audit: object,
+    unreadable: frozenset[str] | None,
+    refusal: str,
+) -> None:
+    ran: list[tuple[str, ...]] = []
+    authority = cli.MaintainerCommandAuthority(tmp_path.resolve(), cli._MAINTAINER_TOKEN)
+
+    def _probe(cmd: tuple[str, ...], **_kw: object) -> process.CommandOutcome:
+        ran.append(tuple(cmd))
+        return process.CommandResult(tuple(cmd), 0, "", "")
+
+    monkeypatch.setattr(cli.process, "probe", _probe)
+    monkeypatch.setattr(cli.source_census, "audit", audit)
+    if unreadable is not None:
+        monkeypatch.setattr(cli, "_FORMATTER_UNREADABLE", unreadable)
+
+    with pytest.raises(cli.click.ClickException) as raised:
+        cli._run_quality_gates_or_abort(tmp_path, authority)
+
+    assert raised.value.message == (
+        f"source census refused ({refusal}); no base image was built or pushed."
+    )
+    # The Python gates and the tool build ran; no style gate and no Cabal leg did.
+    assert ran == [
+        (sys.executable, "-m", "hostbootstrap.check_code"),
+        (sys.executable, "-m", "hostbootstrap.test_all"),
+        ("cabal", "build", "exe:hostbootstrap-source-quality"),
+    ]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("command", ["build", "build-and-push"])
+def test_base_commands_stage_the_audited_release_around_the_docker_work(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str, fail: bool
+) -> None:
+    census = _written_census(tmp_path)
+    _stub_self_check_passing(monkeypatch)
+    _patch_build_spec(monkeypatch)
+    monkeypatch.setattr(cli, "_run_quality_gates_or_abort", lambda _context, _authority: census)
+    monkeypatch.setattr(cli, "_staged_release", _STAGED_RELEASE)
+    target = tmp_path / "docker" / "build" / "quality-release"
+    during: list[bool] = []
+
+    async def _build(_spec: docker_ops.BuildSpec, *, prefix: str = "") -> process.CommandResult:
+        during.append((target / source_census.MANIFEST_NAME).is_file())
+        if fail:
+            raise _make_command_error("plain docker failure")
+        return process.CommandResult(("docker", "build"), 0, "", "")
+
+    monkeypatch.setattr(cli.docker_ops, "build", _build)
+    monkeypatch.setattr(cli.docker_ops, "push", _ok_build)
+    assert not target.exists()
+
+    result = CliRunner().invoke(
+        cli.main, ["base", command, "--flavor", "cpu", "--context", str(tmp_path)]
+    )
+
+    assert result.exit_code == (1 if fail else 0), result.output
+    assert during == [True] * (1 if fail or command == "build" else 3)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("command", ["build", "build-and-push"])
+def test_a_drifted_audit_refuses_before_any_docker_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str
+) -> None:
+    census = _written_census(tmp_path)
+    tmp_path.joinpath("quality", "policy", "readability.json").write_bytes(b"{} \n")
+    _stub_self_check_passing(monkeypatch)
+    _patch_build_spec(monkeypatch)
+    monkeypatch.setattr(cli, "_run_quality_gates_or_abort", lambda _context, _authority: census)
+    monkeypatch.setattr(cli, "_staged_release", _STAGED_RELEASE)
+
+    def _unexpected(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("Docker must not run after a drifted audit")
+
+    monkeypatch.setattr(cli.docker_ops, "build", _unexpected)
+    monkeypatch.setattr(cli.docker_ops, "push", _unexpected)
+
+    result = CliRunner().invoke(
+        cli.main, ["base", command, "--flavor", "cpu", "--context", str(tmp_path)]
+    )
+
+    assert result.exit_code == 1
+    assert (
+        "source census refused (manifest-drifted: quality/policy/readability.json); "
+        "no base image was built or pushed." in result.output
+    )
+    assert not (tmp_path / "docker" / "build" / "quality-release").exists()
 
 
 def test_native_architecture_requires_request_host_and_engine_match(
@@ -1322,16 +1522,12 @@ def test_formatter_argv_is_chunked_under_the_windows_budget(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    source = tmp_path / "core" / "hostbootstrap-core" / "src" / "Long Source Directory"
-    source.mkdir(parents=True)
-    paths = []
-    for index in range(8):
-        path = source / f"Source{index}.hs"
-        path.write_text("module Source where\n", encoding="utf-8")
-        paths.append(path.relative_to(tmp_path).as_posix())
+    source = "core/hostbootstrap-core/src/Long Source Directory"
+    paths = [f"{source}/Source{index}.hs" for index in range(8)]
+    census = _core_census(*paths)
     budget = 180
     monkeypatch.setattr(cli, "_FORMATTER_ARGV_BUDGET", budget)
-    gates = [gate for gate in cli._style_gates(tmp_path) if gate.command[0] == "fourmolu"]
+    gates = [gate for gate in cli._style_gates(tmp_path, census) if gate.command[0] == "fourmolu"]
     assert len(gates) > 1
     assert [path for gate in gates for path in gate.command[3:]] == sorted(paths)
     assert all(
@@ -1343,7 +1539,7 @@ def test_formatter_argv_is_chunked_under_the_windows_budget(
     ]
     monkeypatch.setattr(cli, "_FORMATTER_ARGV_BUDGET", 25)
     with pytest.raises(cli.click.ClickException, match="source exceeds the argument budget"):
-        cli._style_gates(tmp_path)
+        cli._style_gates(tmp_path, census)
 
 
 @pytest.mark.parametrize("sequential", [False, True])

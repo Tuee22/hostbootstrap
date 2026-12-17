@@ -1,0 +1,37 @@
+phase: 5
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/installed-identity
+    argv: [cabal, test, --offline, installed-identity-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.AuthoritySpec.root and command authority.installed identity refuses a different declared project
+  - installed-identity-controls:the foreign-declaration assertion detects the compiled installed-identity mutation
+mutations:
+  - accept-mismatched-installed-identity
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Authority.hs
+  - core/hostbootstrap-core/test/InstalledIdentityAdmissionSpec.hs
+  - quality/installed-identity/cabal.project
+  - quality/installed-identity/fixture
+  - quality/installed-identity/hostbootstrap-installed-identity-proof.cabal
+  - quality/installed-identity/test
+fragments:
+  - path: core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs
+    start: "type role InstalledProjectIdentity nominal"
+    end: "newtype VerifiedOsPrincipal = VerifiedOsPrincipal Text"
+  - path: core/hostbootstrap-core/test/AuthoritySpec.hs
+    start: '           , testCase "installed identity matches the normalized invoked executable" $ do'
+    end: '           , testCase "OS-principal evidence names the exact protected store" $'
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/CoerceInstalledProjectIdentity.hs
+  - core/hostbootstrap-core/test/compile-fail/EscapeInstalledProjectIdentity.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeInstalledProjectIdentity.hs
+  - quality/installed-identity/mutation.json

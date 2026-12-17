@@ -169,7 +169,7 @@ Every Haskell project binary exposes the fixed tree:
 | `project down` | Child-first reverse traversal plus stop-mode project hook, releasing only resources whose ownership is established |
 | `project destroy` | Child-first reverse traversal plus delete-mode project hook, closing only on settled destroy evidence or a verified pre-effect refusal |
 | `test init` | Write `<project>.test.dhall` without requiring a project config; an existing file refuses unless `--replace` |
-| `test run <case-id>\|all` | Generate each variant, directly drive its exact Harness current-frame forward/reverse around assertions, then close only after settled destroy |
+| `test run <case-id>`, `test run --gate <gate-id> all` | Generate each variant, directly drive its exact Harness current-frame forward/reverse around assertions, then close only after settled destroy; the whole matrix runs only under a phase gate the project declares |
 | `service init\|schema\|run` | Initialize/inspect service config or run one config-selected leaf service |
 | `context inspect\|path\|show\|schema\|render` | Read-only context/config introspection |
 | `check-code` | Run the inherited project quality gate |
@@ -208,7 +208,7 @@ pipx install --force /path/to/hostbootstrap
 
 ## Demo
 
-[`demo/`](demo/) is the worked `hostbootstrap-core` consumer. Its chain provisions the selected provider,
+`demo` is the worked `hostbootstrap-core` consumer. Its chain provisions the selected provider,
 builds the project image, creates kind/nvkind, deploys an S3 store and the anonymous HTTP in-cluster registry,
 pushes the image, deploys the web and accelerator services, and verifies exposure. Automatic host exposure is
 runtime-owned: host-port numbers are absent from Dhall and Kind/nvkind rendering, the container runtime
@@ -249,6 +249,10 @@ delivered through a ConfigMap.
 
 ## Tests
 
+Ordinary changes use focused checks. A full suite runs only under a phase gate that explicitly requires
+it. See [validation evidence and test costs](documents/engineering/gate_evidence.md) and the
+[project migration guide](documents/engineering/project_migration.md).
+
 The **host static gate** is the four commands spelled once in
 [development_plan_standards.md § JJ](DEVELOPMENT_PLAN/development_plan_standards.md#jj-host-portable-static-gate-and-test-harness),
 each run from the repository root:
@@ -279,8 +283,12 @@ The live demo harness is separate:
 ```bash
 cd demo
 hostbootstrap run -- test init
-hostbootstrap run -- test run all
+hostbootstrap run -- test run --gate worked-demo all
 ```
+
+The whole matrix runs only under a phase gate the demo declares: `worked-demo` here, and `apple-silicon`,
+`nvidia-gpu` and `windows-wsl2` for the acceptance lanes. `hostbootstrap run -- test run <case-id>` runs one
+case as a diagnostic and issues no full-run verdict.
 
 Current safety checks refuse an existing sibling project config or detected production cluster. Each
 variant assembles a Harness-scoped config, retains one exact Harness `ProjectPlan` through generated
@@ -311,7 +319,7 @@ constructors cannot represent contradictory states. Spawning a child that outliv
 closed boundary: its stdio disposition, descriptor inheritance and session are fixed by the type rather
 than filled in by a call site, its environment is always the complete one the caller supplies (never
 inherited), and its working directory and output sink are absolute by construction — see
-[`Detached`](core/hostbootstrap-core/src/HostBootstrap/Detached.hs). The method every one of those
+`Detached` (`core/hostbootstrap-core/src/HostBootstrap/Detached.hs`). The method every one of those
 boundaries applies is stated once in
 [documents/architecture/unrepresentable_state.md](documents/architecture/unrepresentable_state.md), and
 each claim of unrepresentability ships a registered compile-fail fixture.

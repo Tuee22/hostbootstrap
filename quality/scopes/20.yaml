@@ -1,0 +1,99 @@
+phase: 20
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: core
+    argv: [cabal, test, --offline, hostbootstrap-core-test, --test-show-details=direct, "--test-options=--pattern CLISpec"]
+  - directory: core
+    argv: [cabal, test, --offline, hostbootstrap-core-test, --test-show-details=direct, "--test-options=--pattern ContextSpec"]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.a diagnostic case dispatches only that case through the normal harness
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.an exact row dispatches one variant of one case
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.an aggregate without a gate is refused before any config is read or resource acquired
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.no ambient setting, wrapper or earlier run authorizes an aggregate
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.contradictory and undeclared requests are refused with nothing acquired
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.a stale or narrow roster is refused naming the missing and the unlisted cases
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.an admitted gate reports its roster before acquiring resources and runs every row
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.a repair sweep of exact selections never issues a full-run verdict
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.a failing row withholds the full-run verdict and an exact rerun isolates it
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.an exact selection of the only case runs the same rows but issues no full-run verdict
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.the resolver admits exactly what the refusal table says
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.the verdict never lets a diagnostic plan pass as a full run
+  - hostbootstrap-core.CLISpec.phase-scoped-dispatch.the test command routes through admission and the plan in order
+  - hostbootstrap-core.CLISpec.check-code-route.check-code runs the project extension after the common check passes
+  - hostbootstrap-core.CLISpec.check-code-route.a failing common rule fails check-code although the extension passes
+  - hostbootstrap-core.CLISpec.check-code-route.valid common checks reach a failing extension
+  - hostbootstrap-core.CLISpec.check-code-route.a violated common result is final and the extension never runs
+  - hostbootstrap-core.CLISpec.check-code-route.the bare binary keeps its no-project scope
+  - hostbootstrap-core.CLISpec.check-code-route.check-code dispatches only through the route interpreter
+  - hostbootstrap-core.CLISpec.check-code-route.check-code in an image-build container refuses before any check without the build secrets
+  - hostbootstrap-core.ContextSpec.check-code refuses before any check when the sibling config is absent
+mutations:
+  - test-run-authorizes-aggregate-unconditionally
+  - test-run-ignores-exact-selection
+  - roster-comparison-ignores-missing-cases
+  - selection-verdict-rendered-as-full-run
+  - test-run-reports-roster-after-allocation
+  - test-run-ignores-variant-selection
+  - roster-comparison-ignores-unlisted-cases
+  - gate-with-exact-case-accepted
+  - unknown-variant-selects-nothing
+  - roster-order-ignored
+  - verdict-ignores-row-set
+  - check-code-dispatches-extension-only
+  - check-code-checks-cwd-not-admitted-root
+  - check-code-runs-extension-before-common
+  - check-code-swallows-extension-failure
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs
+  - core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs
+  - core/hostbootstrap-core/src/HostBootstrap/Command.hs
+  - core/hostbootstrap-core/src/HostBootstrap/Command/Selection.hs
+  - core/hostbootstrap-core/test/CLISpec.hs
+  - core/hostbootstrap-core/test/ContextSpec.hs
+  - core/hostbootstrap-core/test/HostBootstrap/Command/Selection.hs
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/ForgeFullSelectionRecord.hs
+  - core/hostbootstrap-core/test/compile-fail/ImportRunPlanKernel.hs
+  - core/hostbootstrap-core/test/compile-fail/ImportCheckRouteProducer.hs
+fragments:
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Class.hs
+    start: "    ProjectCfg (..),"
+    end: "    ExistingOutputPolicy (..),"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Class.hs
+    start: "{- | A reviewed phase-gate identity: the case-id grammar, so a gate is typed on a command line and printed without quoting."
+    end: "instance TestCfg () where"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HostBootstrap.Command.LifecycleEntry"
+    end: "      HostBootstrap.Cluster.Budget.Internal"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      Expect"
+    end: "      CoverageCheck"
+  - path: core/hostbootstrap-core/test/Fixture.hs
+    start: "    projectInit,"
+    end: "    fixtureExecutableName,"
+  - path: core/hostbootstrap-core/test/Fixture.hs
+    start: "instance TestCfg TestConfig where"
+    end: "-- | Type-level identity for the core test fixture project."
+  - path: core/hostbootstrap-core/test/CompileFailSpec.hs
+    start: "        \"SwapForwardChildProjectorFrames.hs\""
+    end: "        \"SwapCheckExtensionForCommonQuality.hs\""
+  - path: core/hostbootstrap-core/src/HostBootstrap/CLI/CodeCheck.hs
+    start: "    CheckExtension,"
+    end: "    ExtensionFailure (..),"
+  - path: core/hostbootstrap-core/src/HostBootstrap/CLI/CodeCheck.hs
+    start: "{- | What the @check-code@ command dispatches: a project route that carries its admitted common selection and its extension, or the bare binary's own message."
+    end: "-- | How an extension failed."
+  - path: core/hostbootstrap-core/src/HostBootstrap/CLI.hs
+    start: "{- | The route the @check-code@ command takes for a finalized spec: the admitted common selection and the project's additive extension."
+    end: "{- | Run the host-bootstrap CLI for @progName@, extending the core command tree"
+  - path: core/hostbootstrap-core/src/HostBootstrap/CLI.hs
+    start: "    forall projectId cfg tcfg specDigest route."
+    end: "{- | Dispatch one frame transaction through the production owner interpreters."

@@ -30,15 +30,15 @@ by authority ownership:
 
 | Boundary | Source owner | Retained evidence |
 |---|---|---|
-| Plan admission and projections | [ProjectPlan](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs) | Exact scope, finalized specification, configuration, canonical root, and plan |
-| Installed identity and invocation | [Authority](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Authority.hs) | Installed executable, protected-store origin, live root, and closed verb |
-| Mode, lease, recovery, and migration | [Lifecycle.Mode](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs) | Project/store/epoch, snapshot and lease versions, exact recovery lineage |
-| Journals, sessions, fences, and receipts | [Lifecycle.Session](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs) | Exact operation, broker generation, journal version, and terminal state |
-| Root command entry | [Command.LifecycleEntry](../../core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs) | One root store, admitted plan and catalog, and verb-specific terminal continuation |
-| Recursive catalog | [Lifecycle.RootedPlan](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs) | Exact parent/child edges and independently reproducible child plans |
-| Rooted execution | [Lifecycle.Rooted](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs) | Catalog-selected sessions, signed grants, observations, and receipt order |
-| Reverse traversal | [Teardown](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown.hs) | Same-plan reverse forest and complete settlement evidence |
-| Durable multi-record publication | [Lifecycle.Transaction](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs) | Canonical target roles, exact predecessors, and idempotent successors |
+| Plan admission and projections | ProjectPlan (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs`) | Exact scope, finalized specification, configuration, canonical root, and plan |
+| Installed identity and invocation | Authority (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Authority.hs`) | Installed executable, protected-store origin, live root, and closed verb |
+| Mode, lease, recovery, and migration | Lifecycle.Mode (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`) | Project/store/epoch, snapshot and lease versions, exact recovery lineage |
+| Journals, sessions, fences, and receipts | Lifecycle.Session (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`) | Exact operation, broker generation, journal version, and terminal state |
+| Root command entry | Command.LifecycleEntry (`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`) | One root store, admitted plan and catalog, and verb-specific terminal continuation |
+| Recursive catalog | Lifecycle.RootedPlan (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/RootedPlan.hs`) | Exact parent/child edges and independently reproducible child plans |
+| Rooted execution | Lifecycle.Rooted (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted.hs`) | Catalog-selected sessions, signed grants, observations, and receipt order |
+| Reverse traversal | Teardown (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown.hs`) | Same-plan reverse forest and complete settlement evidence |
+| Durable multi-record publication | Lifecycle.Transaction (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs`) | Canonical target roles, exact predecessors, and idempotent successors |
 
 Catalog construction refuses a root authority whose broker epoch differs from the retained root plan.
 
@@ -107,10 +107,10 @@ admitted local plan identity. The bridge checks supplied evidence; the protected
 that evidence against the store before this pure join.
 
 The single `PlannedResource` representation and its seven resource-family tags live in
-[`Plan.Resource`](../../core/hostbootstrap-core/internal/plan-resource/HostBootstrap/Plan/Resource.hs),
+`Plan.Resource` (`core/hostbootstrap-core/internal/plan-resource/HostBootstrap/Plan/Resource.hs`),
 inside the Cabal-private `plan-resource-internal` library. That leaf depends only on `base` and `text`.
 It retains the plan digest, operation key, and frame, with all five identity indices nominal.
-[`Lifecycle.Plan`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs) owns validated-graph
+`Lifecycle.Plan` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`) owns validated-graph
 projection, resource minting, and the readers; public facades re-export the same opaque identity.
 
 The admitted `ProjectPlan` derives its non-empty forward order, topology, stable snapshot, and verb-indexed
@@ -296,6 +296,12 @@ and backend realization before entering the continuation. A mismatch returns the
 `ConflictDetail` without running a provider command. The bound route retains the resolved tools;
 Incus guest execution checks UUID and nonce around the guest command, and Direct has no guest route.
 
+A consumer reports one generation for its provider, the provider's durable share and the guest alias for every
+incarnation. The owner claim stamped on the instance and the share's binding are minted from that generation, so a
+retained provider that a later `up` observes at another generation is refused as under another claim. The prepared gate's
+fence is not that generation: it rotates whenever a later lifecycle command fences the permits of a session of the plan
+that is still open, which the next `down` does.
+
 A guest-alias declaration requires canonical absolute POSIX paths. The alias cannot equal or be a
 segment-wise ancestor of its target, or lie at or beneath the target's alias authority directory.
 Preparation joins the strong alias backend's provider generation, the provider-derived managed share,
@@ -398,7 +404,7 @@ phase-specific recovery and its negative-client and runtime validation.
 ## Sessions, fences, and terminal acknowledgement
 
 This page is the architectural home of the session, journal, fence, prepare, and terminal-acknowledgement
-protocol that every lifecycle invocation runs; [Lifecycle.Session](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs)
+protocol that every lifecycle invocation runs; Lifecycle.Session (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`)
 implements it, and [harness workflow](harness_workflow.md) summarizes what the Harness path relies on.
 
 | Term | Meaning |
@@ -633,9 +639,10 @@ manifest, exact continuation receipts, target generation, mode and lease, and op
 open target session. It rejects unknown operation outcomes and inconsistent or missing terminal details
 before fencing. After interpretation it rechecks provenance and session closure. The root driver reuses an
 authenticated released, foreign, or refused outcome instead of calling that operation again; an observed
-failure remains retryable. The owner attributes a missing legacy outcome detail from independent
-retained evidence before publishing the matching record. Ambiguous or missing evidence leaves the
-protected image intact and keeps the effect unresolved.
+failure remains retryable. A child that refuses before its effect runs reports the refusal as an observed
+failure; a child that stops without reporting leaves the operation unknown. The owner attributes a missing
+legacy outcome detail from independent retained evidence before publishing the matching record. Ambiguous
+or missing evidence leaves the protected image intact and keeps the effect unresolved.
 
 ## Typed lifecycle transitions
 
@@ -704,7 +711,8 @@ it cannot create a second plan beside the recorded one. The intent row moves thr
   broker generation without reopening a Down journal as Up.
 - **Exact terminal retry.** A retry verifies the retained evidence and returns without effects. A Destroy
   retry additionally requires the closed lease, closed project journal, and absent Production mode.
-- **Fresh Up.** After closure, a fresh Up rearms through the normal closed-lease path; it plays no part in
+- **Fresh Up.** After closure, a fresh Up rearms through the normal closed-lease path; after a settled Down it
+  rearms the bound lease that Down's terminal row recorded; it plays no part in
   Destroy retry. Its run-lease admission compare-and-deletes a version-3 or version-6 terminal row whose broker
   generation is strictly older than the new one, and refuses any other row as a reverse root in progress.
 - **Fresh reverse admission.** A new reverse intent is published only when the intent row is absent. A
@@ -770,7 +778,8 @@ On a settled store, Production root admission checks mode and lease eligibility 
 recovery and operator verification, under the same exclusive protected entry. An absent mode or retained
 Production mode is eligible; a live Harness mode is refused before lease classification. The lease may
 be absent or exactly decoded as unbound. A closed lease is eligible only for Production Up; Down and
-Destroy refuse it. Bound, frozen and migrated leases return their exact `ModeLeaseNotBindable` state,
+Destroy refuse it. A bound lease returns its exact `ModeLeaseNotBindable` state unless it is the lease a
+terminal Down row recorded, which only Production Up rearms; frozen and migrated leases return theirs,
 and malformed bytes return `ModeMalformedRecord` naming the actual lease key.
 
 These eligibility refusals precede fresh broker allocation, root/store binding and mode, lease or
@@ -924,7 +933,7 @@ The mode deletion is last. Every target accepts only its exact predecessor or ex
 so interruption after any prefix is recoverable.
 
 "One redo transaction" is logical, not physical, atomicity. The protected store publishes one record
-atomically. [Lifecycle.Transaction](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs)
+atomically. Lifecycle.Transaction (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs`)
 first publishes a `CoordinatorApplying` descriptor naming every target's expectation and successor, redoes
 each target deterministically, then returns the coordinator to idle. Every authority-producing Session API
 recovers an applying descriptor before it reads state, so a cooperating lifecycle caller never observes a
@@ -1620,7 +1629,7 @@ Run `cabal test all` from `core/`. The evidence is divided by the boundary exerc
 |---|---|
 | `ProjectPlanSpec`, `SpecIndexSpec` | Exact plan/specification joins, projection and snapshot origins, hidden constructors and import boundaries |
 | `AuthoritySpec`, `SessionSpec` | Root admission, durable Production mode retention, settled mode/lease refusal with whole-record-image preservation, journals and fences, closure proofs, exact retry, and every Production finalization prefix |
-| `LifecycleSpec` | Refused fresh Up preserves the existing Open bound run's exact snapshot and epoch, and its read-only admission still enters the Open continuation once |
+| `LifecycleSpec` | Refused fresh Up preserves the existing Open bound run's exact snapshot and epoch, and its read-only admission still enters the Open continuation once; a fresh Up rebinds only the bound lease a terminal Down recorded, and Down and Destroy never rebind it |
 | `HarnessSpec` | Four real process attempts yield one authoritative Harness acquisition and three stated refusals |
 | `HandoffSpec`, `RecursiveLifecycleSpec` | Canonical wire refusal, authenticated local process descent, root-owned settlement, and child-first reverse execution |
 | `RecoveryInterruptionSpec` | Interruption and restart under exact durable state and declared host capability |

@@ -21,7 +21,8 @@ import asyncio
 import importlib.util
 import sys
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -38,6 +39,7 @@ from . import (
     process,
     resources,
     self_update,
+    source_census,
     substrate,
     test_all,
 )
@@ -442,29 +444,20 @@ class _QualityGate:
     cwd: Path
 
 
-#: Haskell source roots of the core Cabal project that the committed style contract covers.
-#: The formatter reads every root; the linter reads the library and application
-#: sources but not their suites, which is the split the style contract declares.
+#: Core source roots the linter does not read: the test suites and the live-provider component.
+#: The formatter reads every root the audited core census lists; the linter reads the library and
+#: application sources but not their suites, which is the split the style contract declares. A
+#: guard holds this set equal to the source roots of the Cabal file's test suites.
 #: The publisher checks its own inputs; a consumer checks its own sources in its own gate.
-_FORMATTER_ROOTS: Final[tuple[tuple[str, ...], ...]] = (
-    ("core", "hostbootstrap-core", "src"),
-    ("core", "hostbootstrap-core", "internal"),
-    ("core", "hostbootstrap-core", "app"),
-    ("core", "hostbootstrap-core", "test"),
-    ("core", "hostbootstrap-core", "provider-live"),
-)
-
-_LINTER_ROOTS: Final[tuple[tuple[str, ...], ...]] = (
-    ("core", "hostbootstrap-core", "src"),
-    ("core", "hostbootstrap-core", "internal"),
-    ("core", "hostbootstrap-core", "app"),
-)
+_UNLINTED_ROOTS: Final[frozenset[str]] = frozenset({"test", "provider-live"})
 
 #: Modules the formatter cannot read at all. fourmolu parses Haskell, not CPP,
 #: and in each of these an ``#if``/``#else`` splits a declaration, so the file
 #: fails to parse rather than failing to match the style. They are named one by
 #: one rather than matched by pattern, so adding to the list is a decision
-#: somebody made rather than a file that quietly stopped being checked.
+#: somebody made rather than a file that quietly stopped being checked. Each name is
+#: validated against the audited core census: an exclusion that no longer names an
+#: audited source is refused as stale.
 _FORMATTER_UNREADABLE: Final[frozenset[str]] = frozenset(
     {
         "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs",
@@ -486,23 +479,18 @@ _FORMATTER_UNREADABLE: Final[frozenset[str]] = frozenset(
 _FORMATTER_ARGV_BUDGET: Final[int] = 16_384
 
 
-def _haskell_sources(context: Path, root: tuple[str, ...]) -> tuple[str, ...]:
-    """Every checkable Haskell file under one root, as a context-relative path."""
-    base = context.joinpath(*root)
-    found = sorted(path.relative_to(context).as_posix() for path in base.rglob("*.hs"))
-    return tuple(path for path in found if path not in _FORMATTER_UNREADABLE)
-
-
-def _style_gates(context: Path) -> tuple[_QualityGate, ...]:
-    """The committed formatter and linter, before anything expensive runs."""
+def _style_gates(context: Path, census: source_census.Census) -> tuple[_QualityGate, ...]:
+    """The committed formatter and linter over the audited core census, before anything expensive."""
+    groups = source_census.style_groups(
+        census, unreadable=_FORMATTER_UNREADABLE, unlinted=_UNLINTED_ROOTS
+    )
     formatter: list[_QualityGate] = []
     command = ("fourmolu", "--mode", "check")
-    for root in _FORMATTER_ROOTS:
-        sources = _haskell_sources(context, root)
-        if not sources:
+    for group in groups:
+        if not group.sources:
             continue
         chunks: list[list[str]] = [[]]
-        for source in sources:
+        for source in group.sources:
             if (
                 process.rendered_windows_commandline_length((*command, source))
                 > _FORMATTER_ARGV_BUDGET
@@ -521,24 +509,21 @@ def _style_gates(context: Path) -> tuple[_QualityGate, ...]:
             suffix = f" (part {index}/{len(chunks)})" if len(chunks) > 1 else ""
             formatter.append(
                 _QualityGate(
-                    f"Haskell formatter over {'/'.join(root)}{suffix}",
+                    f"Haskell formatter over {group.root}{suffix}",
                     (*command, *chunk),
                     context,
                 )
             )
     linter = tuple(
-        _QualityGate(
-            f"Haskell linter over {'/'.join(root)}",
-            ("hlint", "/".join(root)),
-            context,
-        )
-        for root in _LINTER_ROOTS
-        if context.joinpath(*root).is_dir()
+        _QualityGate(f"Haskell linter over {group.root}", ("hlint", group.root), context)
+        for group in groups
+        if group.linted
     )
     return (*formatter, *linter)
 
 
-def _quality_gates(context: Path) -> tuple[_QualityGate, ...]:
+def _pre_census_gates(context: Path) -> tuple[_QualityGate, ...]:
+    """The gates that run before the shared inventory can: the Python gates and its tool build."""
     return (
         _QualityGate(
             "Python code check",
@@ -550,7 +535,18 @@ def _quality_gates(context: Path) -> tuple[_QualityGate, ...]:
             (sys.executable, "-m", "hostbootstrap.test_all"),
             context,
         ),
-        *_style_gates(context),
+        _QualityGate(
+            "common quality tool build",
+            ("cabal", "build", "exe:hostbootstrap-source-quality"),
+            context / "quality",
+        ),
+    )
+
+
+def _post_census_gates(context: Path, census: source_census.Census) -> tuple[_QualityGate, ...]:
+    """The gates the audited census selects: style over its sources, then the core Cabal legs."""
+    return (
+        *_style_gates(context, census),
         _QualityGate(
             "core Haskell build",
             ("cabal", "build", "all", "--ghc-options=-Werror"),
@@ -564,21 +560,63 @@ def _quality_gates(context: Path) -> tuple[_QualityGate, ...]:
     )
 
 
-def _run_quality_gates_or_abort(context: Path, authority: MaintainerCommandAuthority) -> None:
-    """Complete every repository source gate before the first Docker build."""
+def _quality_gates(context: Path, census: source_census.Census) -> tuple[_QualityGate, ...]:
+    return (*_pre_census_gates(context), *_post_census_gates(context, census))
+
+
+def _run_gate(gate: _QualityGate) -> None:
+    try:
+        process.run_checked_sync(gate.command, cwd=gate.cwd, stdio=process.Stdio.INHERIT)
+    except process.CommandError as exc:
+        raise click.ClickException(
+            f"{gate.label} failed; no base image was built or pushed. {exc}"
+        ) from exc
+
+
+def _census_refusal(refusal: source_census.CensusRefused) -> click.ClickException:
+    return click.ClickException(
+        f"source census refused ({refusal}); no base image was built or pushed."
+    )
+
+
+def _run_quality_gates_or_abort(
+    context: Path, authority: MaintainerCommandAuthority
+) -> source_census.Census:
+    """Complete every repository source gate before the first Docker build; return the audit.
+
+    The shared inventory is admitted after the Python gates and before every style and Cabal gate,
+    because those gates are the ones the audited census selects.
+    """
     resolved = context.resolve()
     if resolved != authority.repository_root:
         raise click.ClickException(
             f"{resolved} is not the canonical checkout for this maintainer interpreter "
             f"({authority.repository_root})"
         )
-    for gate in _quality_gates(resolved):
-        try:
-            process.run_checked_sync(gate.command, cwd=gate.cwd, stdio=process.Stdio.INHERIT)
-        except process.CommandError as exc:
-            raise click.ClickException(
-                f"{gate.label} failed; no base image was built or pushed. {exc}"
-            ) from exc
+    for gate in _pre_census_gates(resolved):
+        _run_gate(gate)
+    try:
+        census = source_census.audit(resolved)
+        click.echo(
+            f"common quality release {census.release}: {len(census.quality)} shipped and "
+            f"{len(census.core)} core inputs audited"
+        )
+        census_gates = _post_census_gates(resolved, census)
+    except source_census.CensusRefused as refusal:
+        raise _census_refusal(refusal) from refusal
+    for gate in census_gates:
+        _run_gate(gate)
+    return census
+
+
+@contextmanager
+def _staged_release(context: Path, census: source_census.Census) -> Iterator[Path]:
+    """Hold the audited quality release in the build context for the Docker work alone."""
+    try:
+        with source_census.staged(context, census) as target:
+            yield target
+    except source_census.CensusRefused as refusal:
+        raise _census_refusal(refusal) from refusal
 
 
 async def _validate_native_architecture(requested_arch: Arch, host_arch: Arch) -> None:
@@ -758,18 +796,19 @@ def base_build(
     host_arch = _arch_default()
     target_arch = Arch(arch) if arch is not None else host_arch
     asyncio.run(_validate_native_architecture(target_arch, host_arch))
-    _run_quality_gates_or_abort(resolved_context, authority)
+    census = _run_quality_gates_or_abort(resolved_context, authority)
     budget = _resolve_build_budget(_base_targets(flavor), sequential=sequential)
     work = _base_work(flavor, target_arch, resolved_context, budget=budget)
-    asyncio.run(
-        _run_base_targets(
-            work,
-            publish=False,
-            sequential=sequential,
-            context=resolved_context,
-            arch=target_arch,
+    with _staged_release(resolved_context, census):
+        asyncio.run(
+            _run_base_targets(
+                work,
+                publish=False,
+                sequential=sequential,
+                context=resolved_context,
+                arch=target_arch,
+            )
         )
-    )
 
 
 @base.command("build-and-push")
@@ -793,18 +832,19 @@ def base_build_and_push(
     host_arch = _arch_default()
     target_arch = Arch(arch) if arch is not None else host_arch
     asyncio.run(_validate_native_architecture(target_arch, host_arch))
-    _run_quality_gates_or_abort(resolved_context, authority)
+    census = _run_quality_gates_or_abort(resolved_context, authority)
     budget = _resolve_build_budget(_base_targets(flavor), sequential=sequential)
     work = _base_work(flavor, target_arch, resolved_context, budget=budget)
-    asyncio.run(
-        _run_base_targets(
-            work,
-            publish=True,
-            sequential=sequential,
-            context=resolved_context,
-            arch=target_arch,
+    with _staged_release(resolved_context, census):
+        asyncio.run(
+            _run_base_targets(
+                work,
+                publish=True,
+                sequential=sequential,
+                context=resolved_context,
+                arch=target_arch,
+            )
         )
-    )
 
 
 # ---------------------------------------------------------------------------

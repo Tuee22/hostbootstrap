@@ -1,0 +1,8 @@
+packages:
+  hostbootstrap-idempotent-ensure-proof.cabal
+  ../hostbootstrap-quality.cabal
+
+with-compiler: ghc-9.12.4
+
+package hostbootstrap-quality
+  flags: +strict-warnings

@@ -51,7 +51,7 @@ failed prerequisite check. An installable prerequisite's refusal includes its re
 that exceeds its deadline reports a timeout.
 
 On Linux, maintainer base-image builds also measure CPU affinity and memory through
-[resources.py](../../hostbootstrap/resources.py). They require at least 8 CPUs, 14 GiB total memory,
+`hostbootstrap/resources.py`. They require at least 8 CPUs, 14 GiB total memory,
 and 8 GiB available memory. A value exactly at each floor is accepted; a lower value is refused with
 the `CPUs`, `total memory`, or `available memory` shortfall. The base builder derives its per-build limits
 from that capacity as described in [base images](base_image.md).

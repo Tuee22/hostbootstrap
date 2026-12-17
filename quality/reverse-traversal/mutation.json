@@ -1,0 +1,9 @@
+{
+  "id": "offer-parent-cleanup-before-child-subtree",
+  "source": "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown.hs",
+  "original_line": "                _ -> retainFrameOwner (attachDeeper children steps)",
+  "replacement_line": "                _ -> retainFrameOwner (attachDeeper [] steps) ++ children",
+  "case": "hostbootstrap-core.TeardownSpec.the forest.worked demo destroy waits for its child before all parent cleanup",
+  "expected_refusal": "expected: [OfferedPreDescent \"core:deploy-vm\" \"host-orchestrator-0\",OfferedDescent \"host-orchestrator-0\" \"vm-orchestrator-1\",OfferedLocal \"core:copy-source\" ReleaseResource,OfferedLocal \"core:build-pb\" ReleaseResource,OfferedLocal \"core:deploy-vm\" DeleteFrame]",
+  "observed_mutation": "but got: [OfferedPreDescent \"core:deploy-vm\" \"host-orchestrator-0\",OfferedLocal \"core:copy-source\" ReleaseResource,OfferedLocal \"core:build-pb\" ReleaseResource,OfferedLocal \"core:deploy-vm\" DeleteFrame,OfferedDescent \"host-orchestrator-0\" \"vm-orchestrator-1\""
+}

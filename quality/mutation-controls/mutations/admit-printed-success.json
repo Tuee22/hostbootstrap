@@ -1,0 +1,11 @@
+{
+  "id": "admit-printed-success",
+  "owner": "a case is a pass only when the supervisor saw a zero exit as well as the summary line, so printed text alone is never a pass",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Harness/Evidence.hs",
+  "original_line": "    | ranEnd ran == Exited 0 && ranSummary ran == AllPassed 1 = ResultPassed",
+  "replacement_line": "    | ranSummary ran == AllPassed 1 = ResultPassed",
+  "target": "test:evidence-oracle",
+  "case": "hostbootstrap-core.EvidenceOracle.a printed success with a failing exit is a failed case",
+  "expected_refusal": "expected: ResultFailed",
+  "observed_mutation": "but got: ResultPassed"
+}

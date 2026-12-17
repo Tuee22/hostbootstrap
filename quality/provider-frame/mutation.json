@@ -1,0 +1,9 @@
+{
+  "id": "accept-foreign-provider-frame",
+  "source": "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs",
+  "original_line": "withCarriedProviderRuntimeDependencyCoordinates = openCarriedCoordinates \"provider\"",
+  "replacement_line": "withCarriedProviderRuntimeDependencyCoordinates scope resource _ generation route now package = openCarriedCoordinates \"provider\" scope resource (frameOf package) generation route now package",
+  "case": "hostbootstrap-core.runtime dependency package.carried openers check every coordinate and the exclusive expiry",
+  "expected_refusal": "expected: Left \"runtime dependency frame mismatch\"",
+  "observed_mutation": "but got: Right (\"origin\",\"runtime://provider/reprobe\")"
+}

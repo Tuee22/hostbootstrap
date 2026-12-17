@@ -5,9 +5,11 @@
 **Substrates**: linux-cpu
 **Gate**: `cabal test all -j1` from `core/`, after focused `HandoffSpec`,
 public compile-fail boundary, indexed project-plan foundation, and `DocValidatorSpec` runs
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-11-03 ; linux x86_64 on retained Docker/WSL2, GHC 9.12.4, Cabal 3.16.1.0 / native Windows orchestration ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--pattern '--test-option=/HandoffSpec/ || /public compile-fail boundaries/ || /indexed project-plan foundation/ || /DocValidatorSpec/'` ; pass ; covers in-gate
-**Gate evidence**: 2026-11-03 ; linux x86_64 on retained Docker/WSL2, GHC 9.12.4, Cabal 3.16.1.0 / native Windows orchestration ; `cabal test all -j1 --test-show-details=direct --test-options=--hide-successes` ; pass ; covers in-gate
+and `cabal test --offline handoff-admission-controls --test-show-details=direct` from `quality/handoff-admission/` to
+qualify the swapped-payload admission assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-option=--pattern '--test-option=/HandoffSpec/ || /public compile-fail boundaries/ || /indexed project-plan foundation/ || /DocValidatorSpec/' --test-option=--hide-successes --test-option=--color=never` from `core/` and `cabal test --offline handoff-admission-controls --test-show-details=direct` from `quality/handoff-admission/` ; pass ; covers 928701141362e839aa41b7f9cad29bfe33b45a9e437392ce9dd28e97248bad0f
+**Evidence covers**: `quality/scopes/13.yaml`
 
 > **Purpose**: Define the bounded root-authenticated handoff and keyless rooted-transport contracts, and the
 > frame-child entry with its one-transaction process bracket. The phase constructs no recursive child and
@@ -50,7 +52,7 @@ This phase’s gate exercises the reusable contracts in core.
 `core/hostbootstrap-core/test/compile-fail/RelabelHandoffBindingGeneration.hs`
 **Production budget**: at most 200 changed nonempty lines in one production module
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -190,7 +192,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: no production Haskell changes
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -285,7 +287,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Production budget**: no production Haskell changes
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -386,7 +388,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -476,7 +478,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -559,7 +561,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -644,7 +646,7 @@ affected source-ownership specs
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -757,7 +759,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -849,7 +851,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -942,7 +944,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -1036,7 +1038,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -1132,7 +1134,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -1221,7 +1223,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -1315,7 +1317,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -1403,7 +1405,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -1499,7 +1501,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -1591,7 +1593,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -1687,7 +1689,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -1814,7 +1816,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -1906,7 +1908,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -2002,7 +2004,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -2093,7 +2095,7 @@ None.
 **Production budget**: three byte-identical source-file relocations, zero changed Haskell content lines;
 no declaration moves or body edits
 **Substrates**: linux-cpu
-**Docs to update**: current governed source-path references for the three named modules
+**Contracts checked**: current governed source-path references for the three named modules
 
 #### Objective
 
@@ -2185,7 +2187,7 @@ None.
 **Production budget**: no planned production Haskell edits or file relocations; any necessary source change
 is limited to 400 changed nonempty lines across three modules and is recut before implementation if it cannot fit
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/unrepresentable_state.md`, `documents/engineering/testing.md`,
 `documents/engineering/cabal_layout.md`, `documents/architecture/hostbootstrap_core_library.md`
 
@@ -2520,7 +2522,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 100 changed nonempty lines in one production module
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -2734,7 +2736,7 @@ None.
 **Production budget**: at most 40 changed nonempty lines in one production module; no new field, type,
 constructor, authority producer, or test-only admission route
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -2909,7 +2911,7 @@ None.
 **Production budget**: at most 400 changed nonempty lines across the existing Construct and Handoff
 modules; no authority representation change or public API expansion
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`, `DEVELOPMENT_PLAN/rationale.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`, `DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md`
 
@@ -3118,7 +3120,7 @@ None.
 **Production budget**: at most 400 changed nonempty lines in the existing Build module; declare any
 necessary direct byte-path dependency in the existing component
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`, `documents/engineering/cabal_layout.md`
+**Contracts checked**: `documents/engineering/build_release.md`, `documents/engineering/cabal_layout.md`
 
 #### Objective
 
@@ -3319,7 +3321,7 @@ None.
 `core/hostbootstrap-core/test/ActivationSpec.hs`
 **Production budget**: at most 400 changed nonempty lines in the existing Activation module
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -3517,7 +3519,7 @@ None.
 **Production budget**: Handoff and its existing private Internal owner only, within the three-module and
 400-changed-nonempty-line cap; no new authority representation or public helper
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`, `DEVELOPMENT_PLAN/rationale.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
 
@@ -3735,7 +3737,7 @@ None.
 **Production budget**: Handoff and Relay only, within the three-module and
 400-changed-nonempty-line cap; Protocol and Receiver retain their existing implementations
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -3956,7 +3958,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 160 lines in one production module
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -4094,7 +4096,7 @@ None.
 `core/hostbootstrap-core/hostbootstrap-core.cabal` (owner-comment alignment only)
 **Production budget**: at most 360 lines across three production modules
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -4262,7 +4264,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 320 lines across two production modules
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -4433,7 +4435,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 300 lines in one production module
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/harness_workflow.md`
 
 #### Objective
@@ -4590,7 +4592,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 400 lines across three production modules
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -4857,7 +4859,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 lines across three production modules
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`, `documents/engineering/testing.md`
 
 #### Objective
@@ -5155,7 +5157,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 340 lines in one production module
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -5330,7 +5332,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 280 lines in one production module
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -5416,7 +5418,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 180 lines across three production modules
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -5633,7 +5635,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 390 lines across two production modules
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
@@ -5871,7 +5873,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`, `core/hostbootstrap-core/test/Spec.hs`
 **Production budget**: at most 400 changed nonempty lines across the three production owners above
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`,
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`,
 `documents/architecture/build_and_run_model.md`, `documents/README.md`
 
 #### Objective
@@ -6079,7 +6081,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs` (one comment only)
 **Production budget**: no production Haskell edits, relocations or new types
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`, `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -6252,7 +6254,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty lines across Rooted and Handoff; exactly one new named type
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -6524,7 +6526,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty lines across Rooted and Handoff; exactly one new named type
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -6743,7 +6745,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty lines across Rooted and Relay; exactly one new named type
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -6950,7 +6952,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty lines across Rooted and Relay; exactly one new named type
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -7154,7 +7156,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty lines across Rooted and Relay; exactly one new named type
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -7363,7 +7365,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty lines across Rooted and Relay; exactly one new named type
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -7579,7 +7581,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty lines across Rooted and Relay; exactly one new named type
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -7769,7 +7771,7 @@ None.
 `core/hostbootstrap-core/test/EffectSpec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Production budget**: at most 400 changed nonempty lines across the three declared production modules; one opaque ChildGroup contract
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`,
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`
 
 #### Objective
@@ -7939,7 +7941,7 @@ None.
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Production budget**: at most 400 changed nonempty lines across the three declared production modules; refinement of the existing ChildGroup contract
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`,
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`
 
 #### Objective
@@ -8090,7 +8092,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -8224,7 +8226,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`,
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -8355,7 +8357,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`,
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -8490,7 +8492,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`,
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -8600,7 +8602,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`,
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -8719,7 +8721,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -8859,7 +8861,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -8990,7 +8992,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -9128,7 +9130,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -9271,7 +9273,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -9440,7 +9442,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -9629,7 +9631,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -9801,7 +9803,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -9986,7 +9988,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -10175,7 +10177,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Build.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/BuildAuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -10373,7 +10375,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`,
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -10516,7 +10518,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`,
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -10685,7 +10687,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`,
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -10841,7 +10843,7 @@ None.
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Production budget**: at most 400 changed nonempty lines across three modules; one sibling-install completion policy
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -11032,13 +11034,68 @@ The scoped plan/README diff check passes.
 None.
 
 
+### Sprint 13.72: Authenticated handoff admission mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/HandoffPayloadAdmissionSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`,
+`quality/handoff-admission/mutation.json`, `quality/handoff-admission/test/Main.hs`, `quality/scopes/13.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which a changed envelope is admitted as the original payload to one exact case in HandoffSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same swapped-payload case. The mutation catalog identifies the
+handoff source line that compares the digest of the received payload with the digest the signed binding carries,
+the exact replacement that stops comparing the received bytes, the case path and the observed failure expected
+from the variant. The independent assertion compares the payload an admitting receiver would hand on with the
+literal bytes the root authenticated, so the observation does not pass through the digest comparison under test.
+
+#### Validation
+
+On the unmodified candidate prove that the receiver refuses the altered input before the child action. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline handoff-admission-controls --test-show-details=direct` from `quality/handoff-admission/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.HandoffSpec.the signed handoff protocol.a payload swapped after signing fails its bound digest”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: "{ message = \"Hello, world!\" }"” and the observed “but got: "message = \"attacker\""”. The qualification passed in
+117.91 seconds and removed its temporary prefix.
+
+The original handoff source had SHA-256
+399f0e36d571682fff61cdcceb5bf2789a6bc022b54167848b62c2c22a6c064d.
+The scratch variant had SHA-256
+5cc6c374b30178bc6541bab2a81742422c0d65a869eddd4d8b353e80998ee5b8.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, Phase 8, Phase 9, Phase 10, Phase 11 and Phase 12 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
+3865.84 seconds, run once in a build copy of the checkout that held every isolated-proof file landed for Phases 7 to 18 and 21 and the same covered-scope digest for this phase. The focused run of the HandoffSpec, public compile-fail boundary, indexed project-plan foundation and DocValidatorSpec groups passed all 1,389 cases in 1041.68 seconds of test time.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-11-03 ; linux x86_64 on retained Docker/WSL2, GHC 9.12.4, Cabal 3.16.1.0 / native Windows orchestration ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--pattern '--test-option=/HandoffSpec/ || /public compile-fail boundaries/ || /indexed project-plan foundation/ || /DocValidatorSpec/'` ; pass ; covers in-gate
+**Gate evidence**: 2026-11-03 ; linux x86_64 on retained Docker/WSL2, GHC 9.12.4, Cabal 3.16.1.0 / native Windows orchestration ; `cabal test all -j1 --test-show-details=direct --test-options=--hide-successes` ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/hostbootstrap_core_library.md` — the surface this phase changes in it.
 - `documents/architecture/build_and_run_model.md` — the surface this phase changes in it.
 
@@ -11051,14 +11108,14 @@ None.
 - `documents/architecture/harness_workflow.md` — the Harness producer of exact run evidence for the generic
   authenticated-scope capsule.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 
 - `documents/engineering/build_release.md` — reusable Build authority and its concrete consumer boundary.
 - `documents/engineering/config_generation.md` — exact config projection inside config and recovery payloads.
 - `documents/engineering/secrets.md` — independently installed project/Build/Activation verification keys
   and the keyless child/intermediary rule.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `documents/README.md` — the surface this phase changes in it.
 
 - `development_plan_standards.md` §§ X, Y, EE, and HH name this phase as the owner of authenticated handoff,

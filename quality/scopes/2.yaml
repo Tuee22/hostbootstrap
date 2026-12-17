@@ -1,0 +1,154 @@
+phase: 2
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, build, all]
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality
+    argv: [cabal, build, --offline, -fsource-analysis, --enable-tests, all]
+  - directory: quality
+    argv: [cabal, test, --offline, -fsource-analysis, source-inventory-controls, source-parser-controls, --test-show-details=direct]
+  - directory: quality
+    argv: [cabal, test, --offline, core-prefix-controls, --test-show-details=direct]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, hostbootstrap-source-quality, --, inventory, --root, .., --package, quality/hostbootstrap-quality.cabal, --components, quality/scopes/quality-components.txt, --flag, +governance-controls, --flag, +strict-warnings, --flag, +source-analysis]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, hostbootstrap-source-quality, --, inventory, --root, .., --package, core/hostbootstrap-core/hostbootstrap-core.cabal, --components, quality/scopes/core-components.txt]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, hostbootstrap-source-quality, --, verify, --root, ..]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, -fsource-analysis, hostbootstrap-readability, --, --root, .., --package, quality/hostbootstrap-quality.cabal, --catalog, quality/policy/readability.json, --flag, +governance-controls, --flag, +strict-warnings, --flag, +source-analysis, --json]
+  - directory: quality
+    argv: [cabal, run, -v0, --offline, -fsource-analysis, hostbootstrap-readability, --, --root, .., --package, core/hostbootstrap-core/hostbootstrap-core.cabal, --sources, quality/scopes/core-readability.txt, --catalog, quality/policy/readability.json, --json]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - source-inventory-controls:all cases
+  - source-parser-controls:all cases
+  - core-prefix-controls:the core prefix builds and detects an omitted command
+  - hostbootstrap-core-test in isolated prefix:quality/core-prefix/cases.txt
+  - readability-calibration:corpus
+  - readability-calibration:holdout
+  - source-inventory:quality roster
+  - source-inventory:core roster
+  - readability:quality components
+  - readability:owned core sources
+mutations:
+  - changed-bytes-in-copied-artifact
+  - changed-source-review-digest
+  - broadened-and-ambiguous-review-scope
+  - unsupported-required-expression
+  - drop-one-registered-command
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+  - [ghc-lib-parser, "9.12.3.20251228"]
+  - [ghc-lib-parser-ex, "9.12.0.0"]
+  - [cpp, "13.3.0"]
+inputs:
+  - .gitattributes
+  - .gitignore
+  - .hlint.yaml
+  - fourmolu.yaml
+  - core/cabal.project
+  - core/hie.yaml
+  - core/hostbootstrap-core/app/Main.hs
+  - core/hostbootstrap-core/internal/ownership/HostBootstrap/Digest.hs
+  - core/hostbootstrap-core/src/HostBootstrap/CLI/CommandLine.hs
+  - core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs
+  - core/hostbootstrap-core/test/ConditionalCase.hs
+  - core/hostbootstrap-core/test/CoverageCheck.hs
+  - core/hostbootstrap-core/test/CoverageManifest.hs
+  - core/hostbootstrap-core/test/Expect.hs
+  - core/hostbootstrap-core/test/PlatformPath.hs
+  - core/hostbootstrap-core/test/PortabilitySpec.hs
+  - core/hostbootstrap-core/test/SourceGuard.hs
+  - documents/engineering/gitignore_guardrails.md
+  - documents/engineering/haskell_quality.md
+  - quality/cabal.project
+  - quality/core-prefix
+  - quality/hostbootstrap-quality.cabal
+  - quality/app
+  - quality/parser
+  - quality/parser-test
+  - quality/policy
+  - quality/readability-app
+  - quality/source
+  - quality/source-app
+  - quality/source-test
+  - quality/src
+  - quality/test
+  - quality/test-support
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "common warnings"
+    end: "library effect-internal"
+  - path: core/hostbootstrap-core/src/HostBootstrap/CLI.hs
+    start: "runHostBootstrapCLI ::"
+    end: "{- | Run the bare core binary. Its one compiled @cluster-live@ case is a normal"
+  - path: core/hostbootstrap-core/src/HostBootstrap/CLI.hs
+    start: "runBareHostBootstrapCLI :: String -> IO ()"
+    end: "-- | Exact private entry used only by the thin builder after stable installation."
+  - path: core/hostbootstrap-core/test/ClusterBackendSpec.hs
+    start: "verifyBackendCapabilityData :: IO ()"
+    end: "exposureIntentBoundaryCases :: [TestTree]"
+  - path: core/hostbootstrap-core/test/CompileFailSpec.hs
+    start: "hiddenProcessOwnerCase :: (FilePath -> NonEmpty String -> result) -> result"
+    end: "{- | Every registered fixture, each with the diagnostic it expects."
+  - path: core/hostbootstrap-core/test/CordonSpec.hs
+    start: "foundationSourceReaderCases :: [TestTree]"
+    end: "hostbootstrapImports :: Text.Text -> [Text.Text]"
+  - path: core/hostbootstrap-core/test/CordonSpec.hs
+    start: "hostbootstrapImports :: Text.Text -> [Text.Text]"
+    end: "{- | The modules the unnamed main library exposes, or why they could not be read."
+  - path: core/hostbootstrap-core/test/CordonSpec.hs
+    start: "mainLibraryExposedModules :: Text.Text -> Either String [Text.Text]"
+    end: "quantityCases :: [TestTree]"
+  - path: core/hostbootstrap-core/test/ProviderAliasSpec.hs
+    start: "kernelCase :: TestName -> (AliasFrame -> IO ()) -> TestTree"
+    end: "takeTransaction :: AliasFrame -> ShippedOwnership"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "fixFileCreationMask :: IO ()"
+    end: "main :: IO ()"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "main :: IO ()"
+    end: "runTestSuite :: [String] -> IO ()"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "runRegisteredSuite :: [TestTree] -> IO ()"
+    end: "{- | Which guest answers inside a fixture's instance, by declared role."
+  - path: core/hostbootstrap-core/test/SpecIndexSpec.hs
+    start: "verifySourceGuardSyntax :: IO ()"
+    end: "importersOf :: String -> [(String, FilePath, String)] -> [String]"
+  - path: core/hostbootstrap-core/test/SpecIndexSpec.hs
+    start: "withPackageSourceRoot :: (FilePath -> FilePath -> IO result) -> IO result"
+    end: "readProductionSources :: FilePath -> IO [(String, FilePath, String)]"
+  - path: core/hostbootstrap-core/test/SpecIndexSpec.hs
+    start: "readProductionSources :: FilePath -> IO [(String, FilePath, String)]"
+    end: "readPublicModuleExports :: FilePath -> IO [(String, [String])]"
+  - path: core/hostbootstrap-core/test/SpecIndexSpec.hs
+    start: "readPublicModuleExports :: FilePath -> IO [(String, [String])]"
+    end: "{- | The directories the main library's @hs-source-dirs@ names."
+  - path: core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs
+    start: "rowCase :: TestName -> TestName -> (FilePath -> HostWallLocation -> IO ()) -> TestTree"
+    end: "{- | The disposition a row that cannot hold its clauses owes every caller."
+  - path: core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs
+    start: "expectRowRefusal :: OwnershipRow -> HostWallLocation -> IO ()"
+    end: "tests :: TestTree"
+  - path: core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs
+    start: "rowCase :: TestName -> (FilePath -> IO ()) -> TestTree"
+    end: "{- | The disposition the Win32 row owes a caller on a host that is not Windows."
+  - path: core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs
+    start: "expectRowRefusal :: IO ()"
+    end: "verifyWindowsRowDeclaration :: IO ()"
+  - path: core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs
+    start: "verifyWindowsRowDeclaration :: IO ()"
+    end: "tests :: TestTree"
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/ImportHandoffProcess.hs
+  - quality/core-prefix/cases.txt
+  - quality/policy/readability.json
+  - quality/policy/readability-calibration.json
+  - quality/policy/readability-holdout.json
+  - quality/scopes/core-components.txt
+  - quality/scopes/core-readability.txt
+  - quality/scopes/quality-components.txt

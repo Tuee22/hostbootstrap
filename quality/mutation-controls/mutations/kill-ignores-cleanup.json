@@ -1,0 +1,11 @@
+{
+  "id": "kill-ignores-cleanup",
+  "owner": "a workspace that was not released dominates every other result, a kill included",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Harness/Mutation.hs",
+  "original_line": "    | cleanup /= Released = CleanupFailed cleanup",
+  "replacement_line": "    | cleanup /= cleanup = CleanupFailed cleanup",
+  "target": "test:mutation-oracle",
+  "case": "hostbootstrap-core.MutationOracle.an unreleased workspace dominates a kill",
+  "expected_refusal": "expected: CleanupFailed StillPresent",
+  "observed_mutation": "but got: Killed"
+}

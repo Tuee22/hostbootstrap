@@ -6,17 +6,33 @@ surfaces exactly the fixed core command tree (@project@ / @test@ / @service@ /
 through the extension streams threaded into its opaque project builder: its
 ordered steps ('addSteps', each carrying its own frame descent and its own
 reverse effect), typed service registry ('addServices'), test suite, schema
-artifacts, and @check-code@ action. See @documents/operations/demo_runbook.md@.
+artifacts, required common quality selection, and @check-code@ extension. See
+@documents/operations/demo_runbook.md@.
 -}
 module Main (main) where
 
-import HostBootstrap.CLI (addForwardChildPlan, addServices, addSteps, finalizeProjectSpec, projectSpec, runHostBootstrapCLI)
+import HostBootstrap.CLI (CommonQualitySelection (..), addForwardChildPlan, addServices, addSteps, finalizeProjectSpec, projectActionExtension, projectSpec, runHostBootstrapCLI)
 import HostBootstrap.Registry (withForwardedRegistryAuth)
 import HostBootstrap.Substrate (detect)
-import HostBootstrapDemo.Commands (demoArtifacts, demoChainFor, demoCheckCode, demoForwardChildPlan, demoServices, demoTestSuite)
+import HostBootstrapDemo.Commands (demoArtifacts, demoChainFor, demoForwardChildPlan, demoServices, demoTestSuite)
 import HostBootstrapDemo.Config (demoAssemble, demoTestInit, testConfigCodec)
+import HostBootstrapDemo.Quality (demoCheckCode)
 import System.Exit (die)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stderr, stdout)
+
+{- | The common quality release the demo was written against and the source
+roots that release must find in the demo project. The roots are the Haskell
+components' and the two web components' (the Halogen SPA's @web/src@ and the
+browser suite's @playwright/tests@), so a checkout that lacks one is refused by
+the common check before the extension runs. Adopting a newer release is an edit
+to this literal, never a silent default.
+-}
+demoCommonQuality :: CommonQualitySelection
+demoCommonQuality =
+    CommonQualitySelection
+        { commonQualityRelease = "0.1.0.0"
+        , commonQualitySourceRoots = ["app", "src", "test", "web/src", "playwright/tests"]
+        }
 
 main :: IO ()
 main = do
@@ -46,7 +62,7 @@ runOrdinaryCommand =
                         (\root cfg -> either (error . ("hostbootstrap-demo: " <>)) id (demoChainFor substrate root cfg))
                         ( addServices
                             demoServices
-                            (projectSpec demoTestSuite demoCheckCode demoArtifacts testConfigCodec demoTestInit demoAssemble)
+                            (projectSpec demoTestSuite demoCommonQuality (projectActionExtension demoCheckCode) demoArtifacts testConfigCodec demoTestInit demoAssemble)
                         )
                     )
         spec <- either (die . show) pure (finalizeProjectSpec builder)

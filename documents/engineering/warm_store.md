@@ -28,7 +28,7 @@ with a container-only variant.
 
 ## Population inputs
 
-[`core/warm-deps/cabal.project`](../../core/warm-deps/cabal.project) is the only warm-store Cabal project.
+`core/warm-deps/cabal.project` is the only warm-store Cabal project.
 It builds two organizational manifest packages into one store:
 
 - `core/basecontainer-core-deps.cabal` covers the `hostbootstrap-core` closure and shared web-build

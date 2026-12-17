@@ -1,0 +1,95 @@
+phase: 7
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: core
+    argv: [cabal, test, --offline, hostbootstrap-core-test, --test-show-details=direct, "--test-options=--pattern CheckCodeSpec"]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.CheckCodeSpec.a separately compiled consumer.a broken common input and a no-op extension cannot exit successfully
+  - hostbootstrap-core.CheckCodeSpec.a separately compiled consumer.a valid common input still fails on a failing extension
+  - hostbootstrap-core.CheckCodeSpec.a separately compiled consumer.an unknown policy release is refused at finalization before any check runs
+  - hostbootstrap-core.CheckCodeSpec.a separately compiled consumer.a required source root outside the project is refused at finalization
+  - hostbootstrap-core.CheckCodeSpec.the one verdict.a violated common result is final and the extension is never consulted
+  - hostbootstrap-core.CheckCodeSpec.the common check at a project root.a removed required source root fails the check although the extension passes
+  - hostbootstrap-core.CheckCodeSpec.admission at finalization.an unknown policy release
+mutations:
+  - extension-result-masks-common-failure
+  - accept-unknown-policy-release
+  - ignore-removed-required-source-root
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/src/HostBootstrap/CLI/CodeCheck.hs
+  - core/hostbootstrap-core/test/CheckCodeSpec.hs
+  - quality/src/HostBootstrap/Quality/Policy.hs
+fragments:
+  - path: core/hostbootstrap-core/src/HostBootstrap/CLI.hs
+    start: "module HostBootstrap.CLI ("
+    end: "import HostBootstrap.Cluster.Exposure.Internal (runExposureRelayEntry)"
+  - path: core/hostbootstrap-core/src/HostBootstrap/CLI.hs
+    start: "{- | A derived project's required extension points, generic over the project's"
+    end: "{- | Run the host-bootstrap CLI for @progName@, extending the core command tree"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HostBootstrap.CLI.CodeCheck"
+    end: "      HostBootstrap.CLI.CommandLine"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      CheckCodeSpec"
+    end: "      ColimaSpec"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "import qualified CheckCodeSpec"
+    end: "import qualified ClusterBackendSpec"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "                    , CheckCodeSpec.tests"
+    end: "                    , ReadinessSpec.tests"
+  - path: core/hostbootstrap-core/test/SchemaSpec.hs
+    start: "                        , \"psCommonQuality\""
+    end: "                        , \"psArtifacts\""
+  - path: core/hostbootstrap-core/test/SealedExportInventory.hs
+    start: "            <> \"projectServiceVariantNames, projectArtifactNames, projectStepPlan, CommonQualitySelection (..), \""
+    end: "            <> \"runBareHostBootstrapCLI, interpretFrameTransaction, interpretProjectFrameTransaction,\""
+  - path: core/hostbootstrap-core/test/Fixture.hs
+    start: "    fixtureCommonQuality,"
+    end: "    refusingForwardChildPlan,"
+  - path: core/hostbootstrap-core/test/Fixture.hs
+    start: "{- | The common quality selection every core fixture project declares: the"
+    end: "{- | An explicitly installed projector for tests whose subject never reaches"
+  - path: core/hostbootstrap-core/test/CompileFailSpec.hs
+    start: "module CompileFailSpec (tests, assertNativeLinkNoReplacePreservesDestination, withPrivateBudgetKernel, withPrivateRouteKernel, withPrivateEntryKernel, withPublicConsumer) where"
+    end: "import Control.Exception (onException)"
+  - path: core/hostbootstrap-core/test/CompileFailSpec.hs
+    start: "        \"SwapCheckExtensionForCommonQuality.hs\""
+    end: "        \"ImportProtectedPublication.hs\""
+  - path: core/hostbootstrap-core/test/CompileFailSpec.hs
+    start: "-- Compile and link one Main source against only the public surface of the main"
+    end: "withPrivateMainKernel :: String -> String -> (IO FilePath -> TestTree) -> TestTree"
+  - path: core/hostbootstrap-core/test/ChainSpec.hs
+    start: "                        Fixture.fixtureCommonQuality"
+    end: "                        (const (Fixture.defaultTestConfig (Fixture.Resources 1 \"1GiB\" \"1GiB\")))"
+  - path: core/hostbootstrap-core/test/ContextSpec.hs
+    start: "    projectActionExtension,"
+    end: "    projectSpec,"
+  - path: core/hostbootstrap-core/test/ContextSpec.hs
+    start: "                        Fixture.fixtureCommonQuality"
+    end: "                        Fixture.testConfigCodec"
+  - path: core/hostbootstrap-core/test/CLISpec.hs
+    start: "    projectActionExtension,"
+    end: "    projectArtifactNames,"
+  - path: core/hostbootstrap-core/test/CLISpec.hs
+    start: "        Fixture.fixtureCommonQuality"
+    end: "        Fixture.testConfigCodec"
+  - path: core/hostbootstrap-core/test/CLISpec.hs
+    start: "                                    Fixture.fixtureCommonQuality"
+    end: "                                    Fixture.testConfigCodec"
+  - path: core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs
+    start: "                    CLI.projectSpec suite Fixture.fixtureCommonQuality (CLI.projectActionExtension (pure ())) [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble fixtureRoot)"
+    end: "projectChild :: FilePath -> Bool -> Bool -> Fixture.ProjectConfig scope -> CLI.ParentFrameId -> CLI.ChildFrameId -> LiftContext -> Either String (FilePath, Fixture.ProjectConfig scope, StepPlan)"
+  - path: core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs
+    start: "                    CLI.projectSpec passingSuite Fixture.fixtureCommonQuality (CLI.projectActionExtension (pure ())) [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble root)"
+    end: "killLiveHarness :: FilePath -> IO ()"
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/SwapCheckExtensionForCommonQuality.hs

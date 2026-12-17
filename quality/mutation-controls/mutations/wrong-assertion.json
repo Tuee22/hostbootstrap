@@ -1,0 +1,11 @@
+{
+  "id": "wrong-assertion",
+  "owner": "the alarm level the fixture subject reports",
+  "source": "quality/mutation-controls/fixture/src/Subject.hs",
+  "original_line": "threshold reading = reading >= 10",
+  "replacement_line": "threshold reading = reading > 10",
+  "target": "test:mutation-fixture",
+  "case": "hostbootstrap-core.MutationFixture.the designated case",
+  "expected_refusal": "expected: 42",
+  "observed_mutation": "but got: 40"
+}

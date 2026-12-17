@@ -289,7 +289,7 @@ complete environment. A missing directory reports a runner failure rather than a
 are separately sealed: `HostBootstrap.Detached` owns a child that outlives its launcher, and the handoff
 process route owns a child holding an inherited descriptor pair.
 
-[The detached boundary](../../core/hostbootstrap-core/src/HostBootstrap/Detached.hs) fixes standard input
+The detached boundary (`core/hostbootstrap-core/src/HostBootstrap/Detached.hs`) fixes standard input
 to an open null-device handle and appends both output streams to one retained sink. Its launch also
 supplies the complete environment and absolute working directory and fixes descriptor, session, and
 console disposition. `DetachedSpec` observes the child's actual arguments, environment, working

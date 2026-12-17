@@ -311,6 +311,38 @@ type that a caller needs. A secondary cleanup failure retains both causes instea
 callback exception. Typed exception tests invoke the actual Chain below the root entry's intentional
 operator rendering boundary, with genuine root-gate evidence rather than a fabricated authority.
 
+### A reverse child reports a refusal made before its effect
+
+The root records each reverse node as an unknown effect before its child runs it, so a lost answer is never taken for
+work that did not happen. The child renders every outcome the node could report before it runs anything, because an
+outcome that cannot be rendered would otherwise surface only after the effect. A released row over a predecessor that
+nobody owns any longer is such an outcome, and the child learns of it with the effect not yet run. Raising that refusal
+ends the child without a report. The root cannot tell it from a crash, so the node stays unknown, no verb recovers it,
+and the next verb stops at it.
+
+The child therefore reports the refusal as a failed outcome and runs nothing. The root settles it by the route every
+failed effect takes: the node stays outstanding and its parent blocked, the verb exits non-zero, and the next verb offers
+the node again. The outcome is a failure rather than a refusal because a refusal settles its node and lets the run go
+on. It records a decision that the object is not the run's to touch, while here the record the root offered with the
+node already reads released, which only a destroy that continues a down may meet, and nothing was decided about the
+object. The child reports only when the failed row itself renders. A node that no row can describe has nothing the child
+can say to the root, so the executor still raises that refusal. A child that stops without reporting still leaves its
+operation unknown, because its effect may have run.
+
+*Absence guard:* `TeardownSpec` holds that a refused pre-flight with a renderable failed row runs no effect and reports a
+failure that keeps its node outstanding, that a refusal no row can carry is still raised, and that a reverse whose rows
+all render runs its effect once. `RecursiveLifecycleSpec` holds, over real processes, that a refused failed-Up cleanup
+leaves no operation unknown.
+
+Rejected alternatives:
+
+- Reporting a refused outcome. It settles the node and lets the run go on, as though the run had decided to leave an
+  object that is not its own, when no such decision was made.
+- Recovering the unknown row in a later verb. An unknown row names an effect that may have run, and the demo declares no
+  recovery observer. A refusal made before the effect never ran it.
+- Running the effect before rendering its outcomes. The render pre-flight exists so that no effect runs whose answer the
+  root cannot take.
+
 ### Budget admission reads the retained configuration
 
 An independent envelope argument lets one admitted plan produce differently sized budgets, so nominal
@@ -875,14 +907,14 @@ Incoming raw lists pass checked reconstruction before a context exists. Folding,
 delivery consume the retained components, so delivery needs no reparsing or fallback to recover its VM
 prefix. These are shape guarantees, not provider readiness or invocation authority.
 
-*Type and absence proofs:* [VMLayerAfterContainer.hs](../core/hostbootstrap-core/test/compile-fail/VMLayerAfterContainer.hs)
+*Type and absence proofs:* `core/hostbootstrap-core/test/compile-fail/VMLayerAfterContainer.hs`
 first builds a legitimate closed container, then attempts to append a VM.
-[RecordUpdateLiftLayers.hs](../core/hostbootstrap-core/test/compile-fail/RecordUpdateLiftLayers.hs)
+`core/hostbootstrap-core/test/compile-fail/RecordUpdateLiftLayers.hs`
 uses the in-scope ordinary getter as a record label;
 the actual earlier record module permits that same fixture, while the closed API refuses it.
-[ForgeVMStack.hs](../core/hostbootstrap-core/test/compile-fail/ForgeVMStack.hs) names the real private
+`core/hostbootstrap-core/test/compile-fail/ForgeVMStack.hs` names the real private
 constructor with a well-typed container layer.
-[ForgeLiftContext.hs](../core/hostbootstrap-core/test/compile-fail/ForgeLiftContext.hs) supplies a valid
+`core/hostbootstrap-core/test/compile-fail/ForgeLiftContext.hs` supplies a valid
 VM stack and optional container to the real private context constructor; exposing only that constructor
 makes the unchanged fixture compile, identifying privacy as its rejection. Public compiler
 checks, exact exports in both facades, and ordinary-reader controls hold these boundaries. Closed-value
@@ -1999,6 +2031,13 @@ way. Because the new record can equal the earlier incarnation byte for byte, the
 reacquisition first deletes any recovered release kept for that member; otherwise recovery would read the old release as
 the new resource's.
 
+The generation is the consumer's to name, and the prepared gate's fence is not it. The fence belongs to the plan and
+rotates whenever a later lifecycle command fences the permits of a session of that plan that is still open, which the
+next `project down` does. The demo observed its provider, share and guest alias at that fence, so the first `project up`
+after a `project down` expected the retained VM's owner claim at generation 2 while the VM carried generation 1, and
+refused it as under another claim; a live linux-cpu sequence showed it. The demo now names one generation for the
+provider family, the one its existing records hold, and reads the fence nowhere in the module that observes them.
+
 Rejected alternatives:
 
 - Ordering clusters by the creation instant of the control-plane container, as the registry and daemon are ordered. The
@@ -2009,6 +2048,12 @@ Rejected alternatives:
 - Selecting the provider and share by adapter name. Those names belong to the consumer.
 - Admitting the successor over an owned record whose object is gone. Absence observed at acquisition is not the durable
   release the replacement rests on.
+- Rewriting the instance's owner claim when the fence advances. The claim would follow the value it is checked
+  against, and could no longer refuse an instance that belongs to another incarnation.
+- Making a caller-chosen provider generation unrepresentable in core, by taking it from the descriptor. It changes the
+  observation entry that every consumer and every covered phase calls. The core still accepts the generation a consumer
+  passes, so a consumer that passes a rotating value reproduces the refusal; the demo's own source case holds its call
+  sites to the one named generation.
 
 ## The root records the release of what its own reverse deletes
 
@@ -2236,3 +2281,40 @@ Rejected alternatives:
 - Backticked case names. A case name is a sentence, not a declaration, so the identifier corpus cannot resolve it.
 - Exempting every Done sprint from identifier resolution. It is the part of the plan that goes stale.
 - An allowlist per retired name. It grows with every rename and records no decision.
+
+## A fresh Up rebinds the lease a terminal Down retained
+
+A settled `project down` keeps the Production mode and leaves the run lease bound, because the `project destroy` that may
+continue it verifies that exact mode and lease against the terminal row the Down wrote. A fresh `project up` is the other
+successor that row names, so run-lease admission accepts the retained bound lease for Production Up when the intent row is
+a version-three Down terminal that recorded that lease's exact version and bytes. The rearm is then the closed lease's: it
+deletes the terminal row under the new broker generation, rewrites the lease unbound at that generation and leaves the
+project journal open. Down then Up is as ordinary as Destroy then Up. The Up takes the place of the Destroy continuation
+and starts a new lineage, so a later `down` or `destroy` continues that one.
+
+The comparison is exact because the row is the only evidence that a bound lease is the Down's. A bound lease with no row,
+or with a row that recorded another lease, belongs to an invocation that still owns it, and a frozen or migrated lease
+belongs to a migration in progress. Rearming either would rewrite a lease its holder still uses. The bytes compared are the
+bytes the Destroy continuation verifies, so the lease an Up may rebind is the lease a Destroy may continue.
+
+The rearm deletes the terminal row before the Up's steps run, as it does for a closed lease. An Up refused after that point
+(a changed project configuration is the case the suite drives) leaves the lease unbound at the new generation and no row, so
+`project destroy` refuses until a `project up` over the recorded configuration succeeds. That `up` retries through the
+retained unbound lease, and the `destroy` after it settles the run.
+
+A crash after the row's deletion and before the lease's rewrite leaves the mode and the broker counter at the new
+generation beside the old bound lease and no row. `project up` then refuses on the epoch mismatch and `project destroy`
+on the generation mismatch, each leaving the store unchanged, so neither recovers it. The closed lease's rearm has the
+same window, and no case drives either crash.
+
+*Absence guard:* `LifecycleSpec` holds that a bound lease with no row, and a bound lease that is not the one a terminal Down
+row recorded (moved to another version, or holding other bytes at the recorded version), keep their refusal and leave the
+store unchanged, and that Down and Destroy keep that refusal over the lease a terminal Down retained.
+
+Rejected alternatives:
+
+- Admitting every bound lease for Up. An Open run's lease is bound too, and a fresh Up would take it from the invocation
+  that holds it.
+- Closing the lease at Down. The Destroy continuation verifies the lease the Down retained, and closure belongs to Destroy.
+- Refusing with advice to run Destroy first. It deletes the provider VM and its disk to reach a state a settled Down
+  already leaves rebindable.

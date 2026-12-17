@@ -1266,19 +1266,7 @@ sourceCases =
         entry <- Text.unpack . TextEncoding.decodeUtf8 <$> ByteString.readFile (root </> "core" </> "hostbootstrap-core" </> "src" </> "HostBootstrap" </> "Command" </> "LifecycleEntry.hs")
         assertBool "the unused exact cleanup producer is defined or named" (not ("runExactClusterCleanupKernel" `isInfixOf` reconcile))
         assertBool "the uncalled root cleanup caller is defined or named" (not ("runPreparedRootClusterCleanupKernel" `isInfixOf` entry))
-    , testCase "the hidden backend component retains capability data and no injected executor" $ do
-        root <- repositoryRoot
-        let internalPath = root </> "core" </> "hostbootstrap-core" </> "internal" </> "cluster-backend" </> "HostBootstrap" </> "Cluster" </> "Backend" </> "Internal.hs"
-        present <- doesFileExist internalPath
-        assertBool "the plan-owned hidden backend component is absent" present
-        internalSource <- readFile' internalPath
-        let declaration =
-                takeWhile
-                    (/= "mkStrongClusterBackend")
-                    (dropWhile (/= "data") (SourceGuard.haskellTokens internalSource))
-        declaration
-            @?= SourceGuard.haskellTokens
-                "data StrongClusterBackend = StrongClusterBackend HostConfig ClusterDriver ByteString Text Text FilePath (IORef Word64)"
+    , testCase "the hidden backend component retains capability data and no injected executor" verifyBackendCapabilityData
     , testCase "the backend still reaches the described commands and the clause-holding driver" $ do
         source <- backendSource
         forM_ ["HostBootstrap.Cluster.Command", "HostBootstrap.Cluster.Ownership"] $ \name ->
@@ -1324,6 +1312,20 @@ forbiddenNames :: [String]
 forbiddenNames = ["Python3", "Flock", "Lockf", "ClusterExec", "\"-c\""]
 
 -- Loopback exposure ------------------------------------------------------------
+
+verifyBackendCapabilityData :: IO ()
+verifyBackendCapabilityData = do
+    root <- repositoryRoot
+    let component = root </> "core" </> "hostbootstrap-core" </> "internal" </> "cluster-backend"
+        moduleRoot = component </> "HostBootstrap" </> "Cluster" </> "Backend"
+        internalPath = moduleRoot </> "Internal.hs"
+    present <- doesFileExist internalPath
+    assertBool "the plan-owned hidden backend component is absent" present
+    internalSource <- readFile' internalPath
+    let tokens = SourceGuard.haskellTokens internalSource
+        declaration = takeWhile (/= "mkStrongClusterBackend") (dropWhile (/= "data") tokens)
+        expected = "data StrongClusterBackend = StrongClusterBackend HostConfig ClusterDriver ByteString Text Text FilePath (IORef Word64)"
+    declaration @?= SourceGuard.haskellTokens expected
 
 exposureIntentBoundaryCases :: [TestTree]
 exposureIntentBoundaryCases =

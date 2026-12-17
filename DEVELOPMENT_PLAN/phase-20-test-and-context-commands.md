@@ -1,13 +1,14 @@
 # Phase 20 — `test` and `context` command semantics
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 19 (test harness and exclusive run ownership)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`, plus the focused `CLISpec` and `ContextSpec`
 groups inside a realized linux-cpu host
+Also check mandatory quality dispatch and phase-authorized full versus exact-case execution through the public entry.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested), then focused `CLISpec` (145 cases) and `ContextSpec` (129 cases) with `--test-options='--pattern <spec>'` ; pass ; covers aec99d0a110cca3eccd64be5e54b94252dd65aaefae77a4545ad8f12cf55d215
-**Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs` `core/hostbootstrap-core/test/CLISpec.hs` `core/hostbootstrap-core/test/ContextSpec.hs`
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s), then focused `CLISpec` (168 cases) and `ContextSpec` (130 cases) with `--test-options='--pattern <spec>'` ; pass ; covers 89f7f6fc5df39afe34e54756a09c90bd5897e0b484d8baeed15f1972e152910f
+**Evidence covers**: `quality/scopes/20.yaml`
 
 > **Purpose**: Fix the exact grammar and side-effect boundary of `test init`, `test run <case-id>|all`,
 > `context`, and `check-code`.
@@ -27,7 +28,7 @@ exactly what its name implies — `context` reads and never writes, `test init` 
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
 
@@ -112,7 +113,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -172,7 +173,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/test/ContextSpec.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -228,7 +229,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint changes no source
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -268,7 +269,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -309,7 +310,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -350,7 +351,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -408,7 +409,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -483,7 +484,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -518,7 +519,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -547,7 +548,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -577,7 +578,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -603,7 +604,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -629,7 +630,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -658,7 +659,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`, `documents/architecture/harness_workflow.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`, `documents/architecture/harness_workflow.md`
 
 #### Objective
 
@@ -693,7 +694,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -720,7 +721,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -745,7 +746,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -770,7 +771,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -789,12 +790,12 @@ On 2026-12-11 the core sources were brought back to the committed style contract
 
 None.
 
-### Sprint 20.20: Refresh evidence after the installed root config change [Active]
+### Sprint 20.20: Refresh evidence after the installed root config change [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/dhall_generation.md`
+**Contracts checked**: `documents/architecture/dhall_generation.md`
 
 #### Objective
 
@@ -808,26 +809,156 @@ installed config's project root ([rationale](rationale.md#the-installed-root-con
 
 #### Validation
 
-Not yet run.
+On 2026-12-16 the declared gate was re-run over the covered source the sprint names, `core/hostbootstrap-core/src/HostBootstrap/Command.hs` and `core/hostbootstrap-core/test/CLISpec.hs`, in the state they now hold: the root `project init` recording the installed config's project root, and, in the same two files, the admission change of Sprint 24.110 that lets a fresh `project up` start when a durable reverse-root refusal stands, so that Production root admission accepts only the lease a settled `down` retained, with the `CLISpec` cases that pin it. In the dedicated x86_64 Ubuntu 24.04.5 CPU guest the unfiltered `cabal test all` from `core/` passed all 6323 cases in 5,021.94 seconds of test time with the soft open-file limit at 1,048,576. The focused groups then ran with `--test-options='--pattern <spec>'` and the progress display and the colour switched off: `CLISpec` passed 168 cases in 100.98 seconds, among them the check-code route group (7 cases), which checks mandatory quality dispatch, and the phase-scoped dispatch group (13 cases), which checks phase-authorized full versus exact-case execution through the public entry, and `ContextSpec` passed 130 cases in 3.87 seconds. The documentation gate passed at both roots and the recorded covers digest of every Done phase was re-measured and matched.
 
 #### Remaining Work
 
-Run the gate once the covered sources stop changing.
+None.
+
+### Sprint 20.21: Phase-scoped test dispatch [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Class.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command/Selection.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
+`core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/HostBootstrap/Command/Selection.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/Fixture.hs`,
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/HarnessSpec.hs`,
+`core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/SpecIndexSpec.hs`, `core/hostbootstrap-core/test/compile-fail/ForgeFullSelectionRecord.hs`,
+`core/hostbootstrap-core/test/compile-fail/ImportRunPlanKernel.hs`, `quality/scopes/20.yaml`
+**Production modules**: `HostBootstrap.Config.Class`, `HostBootstrap.Command.Selection`, `HostBootstrap.Command` (3; cap 3)
+**Sprint budget**: one RunPlan contract (declaration and resolver vocabulary) and one command call-site adoption; at most 360 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [code checks](../documents/engineering/code_check_doctrine.md).
+
+#### Objective
+
+Route the inherited selector to exact registered cases. Resolve the phase, expected roster and allowed full selection before acquiring resources.
+
+The resolver imports no harness evidence type: the printed whole-run verdict is the command's own report check, and the supervised whole-attempt confirmation of the [harness phase](phase-19-test-harness-and-run-ownership.md) consumes the same reviewed roster. The demo declares no gate in this sprint, so its aggregate stays refused until the [worked-demo phase](phase-24-worked-demo.md) declares one; its exact case selectors run unchanged.
+
+#### Deliverables
+
+- `test run` gains `--gate GATE-ID` and `--variant VARIANT-ID`; a registered case id still selects exactly that case, so the admitted phase gate and the exact case selectors are both in the public test interpreter.
+- `TestCfg` gains the defaulted `projectFullSelections` declaration (`GateId`, `FullSelection`, `mkFullSelection`): per phase gate an independently written roster, prerequisites and cost, default none.
+- `HostBootstrap.Command.Selection` resolves a request into an immutable `RunPlan` or a named refusal before any resource is acquired, and prints the expected roster, prerequisites and cost first.
+- The whole matrix runs only under a declared gate whose roster equals the compiled registry; stale, narrow, reordered, undeclared and ambient authorizations are refused before a run is allocated.
+- A full-run verdict is issued only for a gate plan whose report rows equal the plan, exact selections print a diagnostic line instead, and one exhaustive predicate over the verdicts decides the exit status.
+- The fixture project declares gates, its 17 aggregate call sites use them, and thirteen `CLISpec` cases, two compile-fail oracles and the recorded mutants pin the above.
+
+#### Validation
+
+On 2026-12-16 on the linux-cpu development host (x86_64 Ubuntu 24.04, GHC 9.12.4, Cabal 3.16.1.0, `--offline`, `-Werror` with no warning), after the review repairs, from `core/hostbootstrap-core` with the built test executable. The `CLISpec` group "phase-scoped-dispatch" passed 13 of 13 and each case passed alone:
+
+- A diagnostic case dispatches only that case ("a diagnostic case dispatches only that case through the normal harness") and one row only one variant of it ("an exact row dispatches one variant of one case").
+- An unauthorized aggregate is denied before any config is read or resource acquired, also through an ambient setting or a wrapper ("an aggregate without a gate is refused before any config is read or resource acquired", "no ambient setting, wrapper or earlier run authorizes an aggregate", "contradictory and undeclared requests are refused with nothing acquired"), and a stale or narrow roster is refused by name ("a stale or narrow roster is refused naming the missing and the unlisted cases").
+- An admitted gate prints its roster before acquiring resources and runs every row ("an admitted gate reports its roster before acquiring resources and runs every row").
+- A repair sweep cannot issue a full-run verdict ("a repair sweep of exact selections never issues a full-run verdict", "a failing row withholds the full-run verdict and an exact rerun isolates it", "an exact selection of the only case runs the same rows but issues no full-run verdict"). "the verdict never lets a diagnostic plan pass as a full run" also pins the exit decision: the process fails for exactly the verdicts that withhold a pass, including a report whose rows differ from the plan, and "the test command routes through admission and the plan in order" pins that the verdict alone decides it.
+- "the resolver admits exactly what the refusal table says" pins the pure resolver, including the reordered roster that no fixture gate declares.
+
+The whole `CLISpec` group passed (164 of 164), as did `ContextSpec` (130 of 130), `CheckCodeSpec` (40 of 40) and, in one process, every case whose path contains `HarnessSpec`, `HandoffSpec`, `AuthoritySpec` (so the build authority group too), `SchemaSpec`, `LifecycleSpec` (so the role and recursive lifecycle groups too), `PortabilitySpec`, `ChainSpec` or `CordonSpec`, together with the specification index and the indexed project-plan foundation, passed 1786 of 1786 cases. The compile-fail group "public compile-fail boundaries" passed 930 of 930, including the oracles that forge a full selection record and import the run-plan kernel. The demo builds against the repaired core without change (`cd demo && cabal build --offline all`, exit 0, no warning).
+
+Recorded mutants, each one exact edit in a scratch copy, rebuilt, the group run and each case run alone, restored byte-identical and rebuilt healthy: test-run-authorizes-aggregate-unconditionally, test-run-ignores-exact-selection, roster-comparison-ignores-missing-cases, selection-verdict-rendered-as-full-run, test-run-reports-roster-after-allocation, test-run-ignores-variant-selection, roster-comparison-ignores-unlisted-cases, gate-with-exact-case-accepted, unknown-variant-selects-nothing, roster-order-ignored and verdict-ignores-row-set were each killed by at least one case, and so was an extra edit that ignores stray report rows. The review repair added two mutants and re-ran one, each in a scratch copy as above. A report whose rows differ exiting successfully (verdict-rows-differ-exits-success) was killed by "the verdict never lets a diagnostic plan pass as a full run" alone. The exit status ignoring the verdict was killed by "an admitted gate reports its roster before acquiring resources and runs every row", "a failing row withholds the full-run verdict and an exact rerun isolates it" and "the test command routes through admission and the plan in order". test-run-reports-roster-after-allocation, re-run because the repair edited the lines beside its guard, was killed by "an admitted gate reports its roster before acquiring resources and runs every row" and "the test command routes through admission and the plan in order".
+
+Not run here: the unfiltered `cabal test all`, whose whole-suite `CoverageManifest` case needs every test family selected, and the focused groups inside a realized host belong to the sprint that refreshes this phase's evidence. No Python source changed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.22: Inherited check-code action [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/CodeCheck.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/CLI.hs`, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
+`core/hostbootstrap-core/test/Fixture.hs`, `core/hostbootstrap-core/test/CLISpec.hs`,
+`core/hostbootstrap-core/test/ContextSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`,
+`core/hostbootstrap-core/test/compile-fail/ImportCheckRouteProducer.hs`, `quality/scopes/20.yaml`
+**Production modules**: `HostBootstrap.CLI.CodeCheck`, `HostBootstrap.CLI`, `HostBootstrap.Command` (3; cap 3)
+**Sprint budget**: one CheckRoute contract and one command call-site adoption; at most 90 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [code checks](../documents/engineering/code_check_doctrine.md).
+
+#### Objective
+
+After normal context and build-secret admission, run common checks before project extensions. Preserve the bare binary scope.
+
+#### Deliverables
+
+- `check-code` interprets a closed `CheckRoute` after context and build-secret admission: a project route runs the common check first at the admitted root, then the project's extension.
+- A common violation fails with status 2 and the extension is not run; an extension failure fails with status 3.
+- The bare binary keeps its own no-project route and message.
+- The route interpreter is the only place the project's checks are dispatched.
+- Seven `CLISpec` cases and one `ContextSpec` case, one compile-fail oracle and the recorded mutants pin the route.
+
+#### Validation
+
+On 2026-12-16 on the linux-cpu development host (x86_64 Ubuntu 24.04, GHC 9.12.4, Cabal 3.16.1.0, `--offline`, `-Werror` with no warning), from `core/hostbootstrap-core` with the built test executable. The `CLISpec` group "check-code-route" passed 7 of 7 and each case passed alone, on an owned project fixture whose extension is weakened to succeed and whose common rule is made to fail:
+
+- "check-code runs the project extension after the common check passes" shows the extension running once, after a passing common check, and "a failing common rule fails check-code although the extension passes" shows public check-code failing with status 2 for the failing rule although the extension returns success.
+- "valid common checks reach a failing extension" shows valid common checks reaching a failing extension, which fails check-code with status 3, and "a violated common result is final and the extension never runs" shows that when both would fail the status is 2 and the extension is not run.
+- "the bare binary keeps its no-project scope" and "check-code dispatches only through the route interpreter" pin the bare route and the single dispatch point.
+- "check-code in an image-build container refuses before any check without the build secrets" pins admission before the first check, and the `ContextSpec` case "check-code refuses before any check when the sibling config is absent" pins it for the sibling config.
+
+`CheckCodeSpec` (40 of 40) and `ContextSpec` (130 of 130) passed, as did the same union of related groups as for the previous sprint (1786 of 1786 cases) and the compile-fail group "public compile-fail boundaries" (930 of 930), which includes the oracle that imports the route producer.
+
+Recorded mutants, rebuilt, the group run and each case run alone, restored and rebuilt healthy: check-code-dispatches-extension-only, check-code-checks-cwd-not-admitted-root, check-code-runs-extension-before-common and check-code-swallows-extension-failure were each killed. Four extra edits were killed too: never running the extension, a silent bare route, skipping admission, and running the common check before the container admission.
+
+The in-image success path, the common check at the signed source root and then the extension, has no static case; only its pre-admission refusal does. The next live demo image build observes it. The unfiltered `cabal test all` and the focused groups inside a realized host belong to the sprint that refreshes this phase's evidence. No Python source changed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 20.23: One validated sibling admission seam [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`
+**Production modules**: `HostBootstrap.Config.Schema` (1; cap 3)
+**Sprint budget**: one deletion, no new type; at most 30 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: [code checks](../documents/engineering/code_check_doctrine.md), [core library](../documents/architecture/hostbootstrap_core_library.md).
+
+#### Objective
+
+The lifecycle verbs and `check-code` admit the sibling config through one root-bearing combinator, `withSiblingValidatedProjectConfigRoot`, which binds the command to one verified snapshot and to the canonical root it admitted. The context-only variant of that combinator lost its last consumer when `check-code` began running its common check at the admitted root. An authority-bearing export that nothing calls is a second admission seam that a later change could take without the root, so it leaves the facade and the sealed export pin follows.
+
+#### Deliverables
+
+- `HostBootstrap.Config.Schema` exports one validated sibling admission seam, the root-bearing combinator; the context-only variant is deleted, its definition and its export.
+- The sealed export pin for the facade lists the surviving exports, and the core library document and the configuration phase describe the one seam.
+
+#### Validation
+
+On 2026-12-16 on the linux-cpu development host (x86_64 Ubuntu 24.04, GHC 9.12.4, Cabal 3.16.1.0, `--offline`, `-Werror` with no warning), the core library and its test suite rebuilt with the deletion, and `AuthoritySpec` passed in the same process as the groups above, including "every exposed sealed importer and local sealed surface has one exact export pin" with the facade's export list and its pin both without the removed name, "withSiblingValidatedProjectConfigContext". A search of `core/`, `demo/`, `quality/` and `documents/` for that name finds nothing.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested), then focused `CLISpec` (145 cases) and `ContextSpec` (129 cases) with `--test-options='--pattern <spec>'` ; pass ; covers aec99d0a110cca3eccd64be5e54b94252dd65aaefae77a4545ad8f12cf55d215
 
 ## Remaining Work
 
-Sprint 20.20: the declared gate re-run over the changed command source.
+None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/hostbootstrap_core_library.md` — the surfaced `test` and `context` grammar.
 - `documents/architecture/binary_context_config.md` — read-only introspection, the Production codec it
   decodes with, and its role-wire refusal.
 - `documents/architecture/harness_workflow.md` — the `test` surface's root gate.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the operator-facing test surface.
+- `documents/engineering/code_check_doctrine.md` — the mandatory common check before the project extension.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § Z names this phase as the owner of the test/context grammar.

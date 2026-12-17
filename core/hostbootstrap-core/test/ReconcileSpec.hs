@@ -83,6 +83,7 @@ import HostBootstrap.Substrate (
     Substrate (..),
     SubstrateName (LinuxCpu),
  )
+import JournalCommitGraphSpec (observedSuccessCommitsOnly)
 import PrepareFixture (bindFixtureGate, gateFor, gateForEffect, gateForValues, managedPhaseGateFor, reservationGateFor)
 import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
@@ -306,15 +307,7 @@ tests =
         , testGroup "fresh snapshot preparation" freshSnapshotPreparationCases
         , testCase "canonical preparation has exactly the fresh and pure zero-edge entry families" $
             assertCanonicalPreparationSurface
-        , testCase "journal graphs admit only observed success into commit" $ do
-            legalJournalTransition ObservedManaged Committed @?= True
-            legalJournalTransition ReservationAbsent Committed @?= False
-            legalJournalTransition AdoptionObservedManaged AdoptionCommitted @?= True
-            legalJournalTransition AdoptionObservedForeign AdoptionCommitted @?= False
-            legalJournalTransition RepairObservedTarget RepairCommitted @?= True
-            legalJournalTransition RepairObservedOriginal RepairCommitted @?= False
-            legalJournalTransition PhaseObservedTo PhaseCommitted @?= True
-            legalJournalTransition PhaseObservedFrom PhaseCommitted @?= False
+        , observedSuccessCommitsOnly
         , testCase "journal advancement increments the durable version and refuses illegal edges" $ do
             let initial = journalRecord "spec" "metal" IntentRecorded
             fmap persistedRecordVersion (advancePersistedJournalRecord initial ReservationOutcomeUnknown)

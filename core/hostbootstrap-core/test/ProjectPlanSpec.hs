@@ -344,7 +344,7 @@ import qualified SourceGuard
 import System.Directory (createDirectory, createFileLink, doesDirectoryExist, doesPathExist, makeAbsolute, removeFile, renameDirectory, renameFile)
 import System.Environment (getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath (takeFileName, (</>))
+import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO.Error (ioeGetErrorType)
 import System.IO.Temp (withSystemTempDirectory)
 import System.IO.Unsafe (unsafePerformIO)
@@ -4252,17 +4252,26 @@ sourceBoundaryTests =
                 -- DEVELOPMENT_PLAN/rationale.md#plan-digests-share-one-byte-hash
                 description <- SourceGuard.readPackageDescription
                 planPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Lifecycle.Plan"
-                digestPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Digest"
+                facadePath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Digest"
+                let qualityRoot = takeDirectory (takeDirectory packageRoot) </> "quality"
+                    digestModule = "HostBootstrap.Quality.Digest"
+                qualityDescription <- readFile (qualityRoot </> "hostbootstrap-quality.cabal")
+                digestPath <- SourceGuard.libraryModulePath qualityRoot qualityDescription digestModule
                 plan <- Text.unpack . TextEncoding.decodeUtf8 <$> ByteString.readFile planPath
+                facade <- Text.unpack . TextEncoding.decodeUtf8 <$> ByteString.readFile facadePath
                 digest <- Text.unpack . TextEncoding.decodeUtf8 <$> ByteString.readFile digestPath
                 SourceGuard.moduleImportTokens "HostBootstrap.Digest" plan @?= Just ["sha256Hex"]
                 planDefinitions <- either assertFailure pure (SourceGuard.haskellDefinitionNames plan)
                 assertBool "the plan retains a local sha256Hex definition" ("sha256Hex" `notElem` planDefinitions)
                 assertBool "the plan imports Crypto.Hash" (not (SourceGuard.importsModule "Crypto.Hash" plan))
                 assertBool "the plan imports Data.ByteArray" (not (SourceGuard.importsModule "Data.ByteArray" plan))
+                SourceGuard.haskellImports facade @?= [digestModule]
+                either assertFailure pure (SourceGuard.haskellDefinitionNames facade) >>= (@?= [])
+                facadeExports <- requiredModuleExports "HostBootstrap.Digest" facade
+                assertBool "the digest facade exports sha256Hex" ("sha256Hex" `elem` facadeExports)
                 digestDefinitions <- either assertFailure pure (SourceGuard.haskellDefinitionNames digest)
                 length (filter (== "sha256Hex") digestDefinitions) @?= 1
-                digestExports <- requiredModuleExports "HostBootstrap.Digest" digest
+                digestExports <- requiredModuleExports digestModule digest
                 assertBool "the shared digest owner does not export sha256Hex" ("sha256Hex" `elem` digestExports)
         , testCase "object-store vocabulary has one private tag and rollout relation" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
@@ -5964,9 +5973,10 @@ sourceBoundaryTests =
                         , "withFailedRootedFrameSessionKernel"
                         , "cancelUnattachedRootedFrameSessionKernel"
                         ]
+                -- ResourceRecord also publishes the admitted abandoned-release transition.
                 sites "persistResourceSettlementKernel"
-                    @?= [ ("HostBootstrap.Lifecycle.ResourceRecord", 4)
-                        , ("HostBootstrap.Lifecycle.Rooted", 5)
+                    @?= [ ("HostBootstrap.Lifecycle.ResourceRecord", 5)
+                        , ("HostBootstrap.Lifecycle.Rooted", 4)
                         ]
                 assertBool
                     "the resource writer remains Cabal-private"
@@ -8288,11 +8298,11 @@ sourceBoundaryTests =
                     , ("ReverseRootDestroyPending", 3)
                     , ("ReverseRootDownCommitted", 5)
                     , ("ReverseRootDestroyCommitted", 4)
-                    , ("ReverseRootDownTerminal", 7)
+                    , ("ReverseRootDownTerminal", 8)
                     , ("ReverseRootDestroyTerminal", 4)
                     , ("encodeReverseRootIntent", 7)
-                    , ("decodeReverseRootIntent", 14)
-                    , ("reverseRootIntentKey", 12)
+                    , ("decodeReverseRootIntent", 15)
+                    , ("reverseRootIntentKey", 13)
                     , ("reverseRootIntentKeyForName", 6)
                     ]
                 mapM_

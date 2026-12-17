@@ -125,7 +125,7 @@ in that reason, not as fields a caller can match on. The detached daemon launche
 streams so a startup failure can quote its actual cause.
 
 `withBackendProbe` and `observeBackendProbe` live in
-[`Readiness.Kernel`](../../core/hostbootstrap-core/internal/readiness/HostBootstrap/Readiness/Kernel.hs),
+`Readiness.Kernel` (`core/hostbootstrap-core/internal/readiness/HostBootstrap/Readiness/Kernel.hs`),
 inside the Cabal-private `readiness-internal` library. The main library and its test component can reach
 that factory; downstream consumers cannot import the kernel or name the injector through the public
 facade. Holding a `PlannedResource` and a constant `ProbeReady` therefore provides no public route to a
@@ -163,7 +163,7 @@ The canonical target algebra and validation gates live in
 [lifecycle_state_model](lifecycle_state_model.md). For readiness specifically:
 
 The owning module is
-[`Readiness`](../../core/hostbootstrap-core/src/HostBootstrap/Readiness.hs). It is the signature
+`Readiness` (`core/hostbootstrap-core/src/HostBootstrap/Readiness.hs`). It is the signature
 reference; this document describes its contracts without maintaining a second set of illustrative
 signatures that can drift from the compiled API.
 
@@ -193,10 +193,10 @@ representational. It stores the observation function without defining another co
 representation or polling loop. The plan- and operation-indexed
 types readiness feeds — `ResourceHandle`, `DependencyProbe`, `DependencySnapshot`,
 `OperationDescriptor`, `OperationPreconditionSet`, `PreparedOperation`, and `PreparedPreconditions` — are
-defined in [`Reconcile`](../../core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs); `PreparedGate`
-comes from [`Lifecycle.Prepared`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Prepared.hs),
+defined in `Reconcile` (`core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`); `PreparedGate`
+comes from `Lifecycle.Prepared` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Prepared.hs`),
 and `OperationAdvance` from
-[`Lifecycle.Session`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs). Their opacity
+`Lifecycle.Session` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`). Their opacity
 contract is described in [lifecycle_state_model](lifecycle_state_model.md#opaque-capabilities).
 
 - The `Ready`, `PollPolicy`, `Micros`, and `ObservedReady` constructors are hidden by the export list of
@@ -293,7 +293,7 @@ route before any request is executed. The public `classifyProviderProbe` and
 
 Guest-alias classification lives only in the prepared alias route,
 `reconcileNodeGuestAlias` in
-[`HostBootstrap.Substrate.Provider.Alias`](../../core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs).
+`HostBootstrap.Substrate.Provider.Alias` (`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`).
 It prepares the exact planned alias and mounted share with a fresh readiness observation before entering
 the ownership transaction. The total `aliasCallResultView` projection describes its sealed answer as
 `AliasCallResultView`, including foreign, conflict, unsupported, and failed outcomes alongside managed

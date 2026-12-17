@@ -10,6 +10,9 @@
 
 ## TL;DR
 
+- Select exact cases during ordinary work. Start an aggregate suite only from its declared phase gate. The public
+  `test run` enforces this: it refuses the whole matrix unless `--gate` names a gate the project declared whose
+  roster equals the compiled registry, and it prints that roster before acquiring anything.
 - Run Python tests from the repository root with
   `poetry run python -m hostbootstrap.test_all`; do not invoke `pytest` directly.
 - Run Haskell suites from their Cabal project roots with `cabal test all`. The formatter and linter are
@@ -23,7 +26,8 @@
   realization, not a substrate.
 - A **`linux-cpu` substrate gate** is a different thing: its process and POSIX/container effects execute
   inside the realized Linux substrate. Neither gate substitutes for the other.
-- The demo command is `test init` followed by `test run <case-id>|all`. Cases are compiled Haskell with
+- The demo command is `test init` followed by `test run [--variant <variant-id>] <case-id>` or
+  `test run --gate <gate-id> all`. Cases are compiled Haskell with
   validated `CaseId`s; the current `<project>.test.dhall` contains resource overrides and declarative
   variants, not case bodies or lifecycle actions.
 - The test surface is described as root-only, but the parser applies no binary-context root gate; see
@@ -40,7 +44,8 @@ timeout schedulable; a nonthreaded RTS can block both. This test runtime require
 production interpreter or authority boundary.
 
 The Python floor suite is the directory `tests/python_floor`: the host floor, CLI and handoff fixtures,
-toolchain and process behavior, Python packaging metadata, self-update, and suite-runner checks. It needs
+toolchain and process behavior, Python packaging metadata, self-update, the publisher's source census, and
+suite-runner checks. It needs
 only the governed files, the Python package, and its own fixtures, so it collects and passes in a checkout
 with `core/` and `demo/` absent. Checks that read Haskell provider or consumer source live outside it, in
 `tests/test_haskell_source_guards.py`, and belong with the provider or consumer they exercise. The
@@ -52,17 +57,26 @@ poetry run python -m hostbootstrap.check_code --floor
 poetry run python -m hostbootstrap.test_all tests/python_floor
 ```
 
+A full-suite command belongs to the phase whose gate explicitly names it. During ordinary edits run the
+fast applicable checks and the affected cases. The [evidence standard](gate_evidence.md) governs full-suite
+authorization, failure-only repair, resumption, mutation kills and fresh confirmation. Use the
+[web service contract](web_service_testing.md) for every routed web surface.
+
 ## Gate Kinds
 
-Four gates exist, and confusing them is how coverage silently disappears. Each proves a different class
-of thing, and none substitutes for another.
+Governance owns a documentation-only gate. Its standalone entry and controls must pass against the
+authored tree without requiring any product source or browser. The foundation and each consumer select
+their own root. A product phase uses the following operational gates as its contract requires. Its
+mutation controls qualify the assertions that observe the behavior. The cost and repair rules apply to
+any selection that expands into a complete suite.
+[Documentation contract](../documentation_standards.md), [mutation and repair rules](gate_evidence.md)
 
 | Gate | Command | Where it runs | What it proves | What it cannot prove |
 |---|---|---|---|---|
 | Host static gate | all four commands in [the canonical host static gate](../../DEVELOPMENT_PLAN/development_plan_standards.md#jj-host-portable-static-gate-and-test-harness) | an ordinary process of the outer host — macOS, Linux, or Windows | type boundaries, compile-fail diagnostics, codecs, source guards, plans, argv, documentation, and exercised native kernel/process protocols | live provider, container, cluster, or accelerator acceptance |
 | `linux-cpu` substrate gate | the phase's own declared command | inside the realized Linux substrate — native Linux, a Lima/Colima VM, WSL2, or a container in which the selected lifecycle effects execute | that the gated process and its POSIX/container effects actually ran on the baseline substrate | that the same sources build and self-test on another outer host |
 | Derived-image `check-code` | `<project> check-code` in the derived image build | inside the image build | the project's formatter, linter, and warning-clean build checks over its own sources | behaviour; it is a build-time guardrail |
-| Live demo gate | the Python bootstrapper's `poetry run hostbootstrap run -- test init`, then `poetry run hostbootstrap run -- test run all` | a disposable host with real Docker, provider, and cluster state | end-to-end lifecycle over real infrastructure | anything on a host it did not run on |
+| Live demo gate | the Python bootstrapper's `poetry run hostbootstrap run -- test init`, then `poetry run hostbootstrap run -- test run --gate <gate-id> all`, naming the gate the owning phase declares | a disposable host with real Docker, provider, and cluster state | end-to-end lifecycle over real infrastructure | anything on a host it did not run on |
 
 Whether a container run is substrate evidence follows one rule from § JJ: what qualifies a run is where
 the *effects of the lifecycle under test* execute, not where the binary happens to sit.
@@ -477,7 +491,7 @@ POSIX adds FIFO, mode-bit and cross-mount cases. The owning phase records native
 complete static gate. A family whose row is unavailable asserts that row's refusal and remains
 registered.
 
-The [host-tool fixtures](../../core/hostbootstrap-core/test/Fixture.hs) write stand-in executables
+The host-tool fixtures (`core/hostbootstrap-core/test/Fixture.hs`) write stand-in executables
 whose output and exit status a spec chooses. Production resolves them through its normal tool
 configuration and command interpreter. Their process observations prove the code's reaction to
 those raw inputs; they establish no real Docker or Incus behaviour.
@@ -560,8 +574,9 @@ consume a nonce, register the exact package again, and require owner-side reject
 
 The [base-image-publication-and-opportunistic-warm-store
 phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md) records its separate publication
-gate. That pipeline passes a complete source preflight and an immutable local-ID consumer smoke before
-publishing, then pulls the published tag back and re-smokes it against the exact Docker Hub digest. The
+gate. That pipeline passes a complete source preflight, whose census admits the shared quality release, and an
+immutable local-ID consumer smoke before publishing, then pulls the published tag back and re-smokes it against
+the exact Docker Hub digest. Both smokes observe the shipped quality tools and release. The
 dated publication and that digest belong to that phase.
 
 The [test harness and run ownership phase](../../DEVELOPMENT_PLAN/phase-19-test-harness-and-run-ownership.md)
@@ -570,6 +585,43 @@ engine. The [test and context commands phase](../../DEVELOPMENT_PLAN/phase-20-te
 records the concrete parser and filesystem command checks. These exercise the generic command machinery;
 the [worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns the live provider, cluster,
 workload, recursive reverse, and same-run durable recreate gate. Dated totals belong in those phase records.
+
+The mutation executor (see [harness workflow](../architecture/harness_workflow.md#mutation-execution)) is
+proved by `MutationExecutionSpec` against real children. A standalone fixture project under
+`quality/mutation-controls/fixture` supplies the known kill, the compiled survivor, the invalid build, the
+wrong assertion, the timeout and the unhealthy baseline, each read from a reviewed definition under
+`quality/mutation-controls/mutations`. A replaced workspace supplies the cleanup failure, a directory that was found
+rather than created supplies the path that stays present, an interrupted build supplies the release on every path out,
+an edit site made unwritable supplies the failed variant write, and a canary variable that the fixture's designated
+case refuses supplies the closed child environment. The fixture program prints a diagnostic line on standard error
+beside its summary, and a real child that prints both supplies the same proof for one supervised step, so a summary is
+shown to be read from standard output alone. An oracle project under `quality/mutation-controls/cores/mutation`
+builds the staged production classifier, and three standing mutants of it must each be killed by a case that names the
+decision it guards. Every run also checks that no workspace and no checkout change remains.
+
+The run evidence (see [harness workflow](../architecture/harness_workflow.md#run-evidence)) is proved by
+`RunEvidenceSpec`. Admission is decided on values: an omitted, repeated, unplanned or unclaimed case, injected success
+text, a stale receipt and evidence from another lane or host each refuse. Two compile-fail fixtures hold the seal of an
+admitted attempt against the two ways to forge one, its constructor and a record update. The journal and the claims are
+checked in a real protected store: a second writer of one key, a stray temporary file, a truncated record and a record
+under another attempt's key. A supervisor then runs over a real probe program that the spec kills mid-attempt and races
+against a second attempt, a case cut off at its wall or output bound is a failed case, a line on standard error hides
+neither the program's listing nor a case's summary, and a workspace left behind is an error.
+An oracle project under `quality/mutation-controls/cores/evidence` builds the staged production decision, and three
+standing mutants of it must each be killed by a case that names the decision it guards.
+
+The resume selection (see [harness workflow](../architecture/harness_workflow.md#repair-and-resume)) is proved by
+`ResumeSelectionSpec`. Selection is decided on values: after A and B pass and C fails only C is selected, then D and E
+in inventory order, a failed D comes before the unrun E, and one whole confirmation is chosen only after a clean sweep.
+Every assignment of one of six behaviours to each of five cases is enumerated against a model of the same rules, and
+receipts of another lane, host, oracle or tools, results of several revisions, added cases and removed cases each
+have a case of their own. The scenario then runs against the real probe program and protected store: an attempt
+killed during discovery, a dead attempt's workspace released and its journal closed once by two reclaimers, the
+workspace of a dead attempt with a damaged journal released without writing to that journal, a live peer's case never
+selected twice, a damaged record and incompatible receipts set aside, a whole run that selects cases refused, and one
+whole confirmation admitted. An oracle project under
+`quality/mutation-controls/cores/resume` builds the staged production decision, and three standing mutants of it must
+each be killed by a case that names the decision it guards.
 
 The [Apple Silicon acceptance phase](../../DEVELOPMENT_PLAN/phase-26-apple-silicon-substrate.md) combines
 the pristine demo matrix through Lima and Metal with the native exact-plan direct-Colima lane. Its terminal
@@ -595,6 +647,17 @@ One gap separates the tree from this page's target contract:
   preconditions and the invocation location. No test pins an off-root refusal. The
   [`test` and `context` commands phase](../../DEVELOPMENT_PLAN/phase-20-test-and-context-commands.md)
   owns this gap; [harness workflow](../architecture/harness_workflow.md#current-status) states it in full.
+
+## Native quality evidence
+
+Run the common documentation and AST tools as native processes on macOS, Windows 11, Ubuntu x86_64 and
+Ubuntu arm64. Record OS, architecture, toolchain, policy, inspected source set and required CPP branches.
+Test Windows drive/UNC paths, separators, spaces, Unicode, long paths, file replacement and process cleanup.
+The compile-fail harness sets `TEMP` and its platform equivalents to its own compiler scratch directory.
+Use host-native paths outside guests, explicit POSIX paths within them, source bytes for hashing and UTF-8
+for governed text. A Linux guest proves its own behavior. Apple/Metal, Linux/NVIDIA and Windows/WSL2/CUDA
+each require the corresponding real hardware and browser verdicts. Missing hardware remains owed by its
+terminal owner. [Host portability](../../DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md)
 
 ## Supported Fast Test Entries
 
@@ -647,8 +710,8 @@ spells once, so they are expected to pass host-native on macOS, Linux, and Windo
 
 ```text
 <project> test init
-<project> test run <case-id>
-<project> test run all
+<project> test run [--variant <variant-id>] <case-id>
+<project> test run --gate <gate-id> all
 ```
 
 `test init` requires no production `<project>.dhall`; it writes the executable-sibling
@@ -727,7 +790,7 @@ tests.
 | 1 | an off-root command is refused before any lifecycle read or mutation | **owed**: no root gate exists (see [Current Status](#current-status)) |
 | 2 | the documented `<project>.test.dhall` schema and selector have one source of truth | held: the compiled case registry and the typed matrix projection, pinned by the schema and matrix tests |
 | 3 | demo bring-up records the exact Harness plan/profile, run-scoped name, and `.test_data/<runId>` path, and touches neither `.data` nor the production cluster | recording held by the demo gate; exclusion held by profile derivation and the runtime tripwire that fails a run whose variant changed `.data` or started a production cluster |
-| 4 | concurrent runs prove exclusive ownership, and an interrupted run releases only resources whose ownership receipts match | held without a production fault hook: cross-profile race and run-lease tests prove exclusion, and interruption is reached either by killing a real process (`RecoveryInterruptionSpec`) or by reconstructing an Applying descriptor from a real transition's records and original physical versions through [`HostBootstrap.Lifecycle.Session.Testing`](../../core/hostbootstrap-core/src/HostBootstrap/Lifecycle/Session/Testing.hs) and re-entering the ordinary entry point |
+| 4 | concurrent runs prove exclusive ownership, and an interrupted run releases only resources whose ownership receipts match | held without a production fault hook: cross-profile race and run-lease tests prove exclusion, and interruption is reached either by killing a real process (`RecoveryInterruptionSpec`) or by reconstructing an Applying descriptor from a real transition's records and original physical versions through `HostBootstrap.Lifecycle.Session.Testing` (`core/hostbootstrap-core/src/HostBootstrap/Lifecycle/Session/Testing.hs`) and re-entering the ordinary entry point |
 | 5 | `down` and `destroy` visit all child frames before stopping or deleting the parent | held: the local root/VM/container process cases, and the live recursive reverse of the worked demo gate |
 | 6 | the engine allocates a fresh same-run lifecycle invocation, a workload writes durable bytes, the full stack is destroyed and recreated, and both host and pod read the same bytes before the final settled destroy closes the run | held: `AssertAcrossRestart` in the engine, exercised live by the worked demo gate |
 
@@ -740,6 +803,12 @@ dependency DATA library. The two DATA routes retain independent compiled identit
 share a physical source file with production.
 The bounded reconstruction matrix below supplies its own redo observations, separately from this
 module-list boundary.
+
+The routed service proof's live lane is opt-in beside the provider and direct-Colima live lanes. Its suite,
+`routed-service-live` in `quality/routed-service/`, compiles on every host and is requested with
+`HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1`; it then needs a Linux host with a Docker daemon and deploys the fixture
+described by the [web service contract](web_service_testing.md). Like the direct-Colima lane it reports when it was
+not requested and rejects any other value, so the host static gate never starts a container.
 
 ## Validation
 

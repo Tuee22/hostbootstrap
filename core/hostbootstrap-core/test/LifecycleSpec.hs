@@ -236,6 +236,7 @@ tests =
         , testGroup "never-delete-.data" dataInvariantCases
         , testGroup "persisted project snapshots" snapshotPersistenceCases
         , testGroup "reverse-terminalization-evidence" reverseTerminalizationEvidenceCases
+        , testGroup "fresh Up after a terminal Down" terminalDownRebindCases
         , testGroup "existing bound Production snapshots" existingBoundSnapshotCases
         , testGroup "recovered Production lifecycle profile" recoveredProductionProfileCases
         , testCase "public Production Up activates an exactly retained compatible candidate" CLISpec.productionUpMigrationCase
@@ -1156,6 +1157,142 @@ completeReverseEvidenceForest forest =
                         (const (fail "unexpected child descent"))
                 )
         )
+
+{- | A fresh Production Up rebinds the bound lease a settled Down retained for
+the Destroy that may continue it, and rebinds only that lease: the intent row
+must be a terminal Down that recorded this exact lease.
+-}
+terminalDownRebindCases :: [TestTree]
+terminalDownRebindCases =
+    [ testCase "a fresh Up rebinds the bound lease a terminal Down retained" $
+        withTerminalDownStore $ \store project unbound snapshot target -> do
+            let digest = stablePlanSnapshotDigest snapshot
+            retained <- requireRecord store (leaseKey project unbound)
+            snapshotBefore <- requireRecord store (snapshotKey project unbound)
+            terminal <- requireRecord store (reverseRootRecordKey project)
+            recordVersionWord (protectedRecordVersion terminal) @?= 3
+            entries <- newIORef (0 :: Int)
+            rebound <- withProductionRoot store project ProjectUp $ \fresh -> do
+                modifyIORef' entries (+ 1)
+                pure (Right (brokerEpochWord (rootAuthorityEpoch (productionRootAuthority fresh))))
+            epoch <- either (assertFailure . show) pure rebound
+            assertBool "the fresh Up takes a broker generation above the Down's" (epoch > target)
+            readIORef entries >>= (@?= 1)
+            lease <- requireRecord store (leaseKey project unbound)
+            protectedRecordBytes lease @?= encodeExactFields ["unbound", Text.pack (show epoch)]
+            assertBool
+                "the lease record advanced past the retained one"
+                (recordVersionWord (protectedRecordVersion lease) > recordVersionWord (protectedRecordVersion retained))
+            readRecord store (reverseRootRecordKey project) >>= (@?= Nothing)
+            mode <- requireRecord store (productionModeKey project)
+            protectedRecordBytes mode @?= encodeExactFields ["production", Text.pack (show epoch)]
+            requireRecord store (snapshotKey project unbound) >>= (@?= snapshotBefore)
+            journal <- withProtectedEntry store (\session -> Right <$> Session.readProjectJournalState session digest)
+            journal @?= Right (Right Session.OpenProject)
+    , -- DEVELOPMENT_PLAN/rationale.md#a-fresh-up-rebinds-the-lease-a-terminal-down-retained
+      testGroup
+        "a fresh Up refuses a bound lease that is not the lease the terminal Down recorded, leaving the store unchanged"
+        [ movedLeaseCase "the retained lease moved to another version" $ \store key _ _ retained -> do
+            advanceRecordVersion store key
+            moved <- requireRecord store key
+            protectedRecordBytes moved @?= protectedRecordBytes retained
+            recordVersionWord (protectedRecordVersion moved) @?= recordVersionWord (protectedRecordVersion retained) + 1
+        , movedLeaseCase "the lease at the recorded version holds other bytes" $ \store key snapshot target retained -> do
+            deleteRecord store key
+            writeRawRecord store key $
+                encodeExactFields
+                    [ "bound"
+                    , Text.pack (show (target + 1))
+                    , stablePlanSnapshotSpecDigest snapshot
+                    , stablePlanSnapshotDigest snapshot
+                    ]
+            mapM_
+                (const (advanceRecordVersion store key))
+                [2 .. recordVersionWord (protectedRecordVersion retained)]
+            moved <- requireRecord store key
+            recordVersionWord (protectedRecordVersion moved) @?= recordVersionWord (protectedRecordVersion retained)
+            assertBool "the lease holds other bytes" (protectedRecordBytes moved /= protectedRecordBytes retained)
+        ]
+    , -- DEVELOPMENT_PLAN/rationale.md#a-fresh-up-rebinds-the-lease-a-terminal-down-retained
+      testGroup
+        "only a fresh Up rebinds the bound lease a terminal Down retained, and Down and Destroy keep their refusal"
+        [ onlyUpCase "Down refuses the retained lease without changing any record" ProjectDown
+        , onlyUpCase "Destroy refuses the retained lease without changing any record" ProjectDestroy
+        ]
+    ]
+  where
+    onlyUpCase label verb =
+        testCase label $
+            withTerminalDownStore $ \store project _ _ _ -> do
+                before <- protectedRecordImage store
+                entries <- newIORef (0 :: Int)
+                refused <- withProductionRoot store project verb $ \_ -> do
+                    modifyIORef' entries (+ 1)
+                    pure (Right ())
+                refused @?= Left (ModeLeaseNotBindable "production" "bound")
+                readIORef entries >>= (@?= 0)
+                protectedRecordImage store >>= (@?= before)
+    movedLeaseCase label move =
+        testCase label $
+            withTerminalDownStore $ \store project unbound snapshot target -> do
+                let key = leaseKey project unbound
+                retained <- requireRecord store key
+                () <- move store key snapshot target retained
+                before <- protectedRecordImage store
+                entries <- newIORef (0 :: Int)
+                refused <- withProductionRoot store project ProjectUp $ \_ -> do
+                    modifyIORef' entries (+ 1)
+                    pure (Right ())
+                refused @?= Left (ModeLeaseNotBindable "production" "bound")
+                readIORef entries >>= (@?= 0)
+                protectedRecordImage store >>= (@?= before)
+
+{- | A store a settled Down left behind: the Production mode and the bound
+lease retained for a Destroy, with the version-three terminal row the real
+terminalization kernel writes over a committed Down intent and every session
+closed. The callback receives the Down's broker generation.
+-}
+withTerminalDownStore ::
+    ( forall projectId brokerGeneration.
+      ProtectedStore ->
+      InstalledProjectIdentity projectId ->
+      UnboundRunLease (Production projectId) brokerGeneration ->
+      StablePlanSnapshot ->
+      Word64 ->
+      IO result
+    ) ->
+    IO result
+withTerminalDownStore use =
+    withPersistedSnapshotPlanUsing (Just 2) (const reverseEvidenceStepPlan) $ \store project root unbound plan -> do
+        let snapshot = renderSnapshot plan
+            digest = stablePlanSnapshotDigest snapshot
+            target = brokerEpochWord (rootAuthorityEpoch root)
+            config =
+                Fixture.defaultProjectConfig
+                    (installedProjectName project)
+                    (Text.pack (stablePlanSnapshotRoot snapshot))
+                    Context.HostOrchestrator
+        frameAction <- either (fail . show) pure $
+            withCurrentFrame plan (Fixture.context config) $ \current _ _ -> do
+                let projection = Teardown.teardownPlan plan current ProjectDown
+                forest <- either (fail . show) pure (Teardown.openTeardownForest projection)
+                completed <- completeReverseEvidenceForest forest
+                settled <- either (fail . show) pure (Teardown.verifySubtreeSettled projection completed)
+                closedResult <- withProtectedEntry store (\session -> Right <$> Session.verifyAllSessionsClosed session digest)
+                closed <- either (fail . show) (either (fail . show) pure) closedResult
+                outcome <- withPersistedPlanSnapshot root unbound plan $ \_ _ _ bound _ -> do
+                    seedCommittedReverseIntent False store project unbound snapshot target
+                    -- The Up that precedes a Down opened this plan's project journal.
+                    opened <- withProtectedEntry store (\session -> Right . void <$> Session.openProjectJournal session digest)
+                    either (fail . show) (either (fail . show) pure) opened
+                    terminalizeExistingBoundReverseRootKernel store project ProjectDown bound closed settled Nothing
+                outcome @?= Right (Right ())
+        frameAction
+        use store project unbound snapshot target
+
+reverseRootRecordKey :: InstalledProjectIdentity projectId -> RecordKey
+reverseRootRecordKey project =
+    exactRecordKey ("reverse-root." <> fixtureRecordName (installedProjectName project) <> ".production")
 
 snapshotPersistenceCases :: [TestTree]
 snapshotPersistenceCases =

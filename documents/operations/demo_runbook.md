@@ -7,6 +7,29 @@
 > **Purpose**: Give operators an honest guide to the demo's current command surface, lift chain,
 > durable path, harness behavior, and validation limitations.
 
+
+## Consumer quality contract
+
+The demo is the reference adopter. Its own source-only governance prefix carries an authored README,
+agent entry, documents index and standards, engineering and operations contracts, and an ordered
+development plan with its local standard and sole status index. Its Cabal workspace selects the
+sibling foundation revision. The standalone checker uses the supplied project root. Foundation tests
+that inspect the outer checkout must select that outer root explicitly even when launched inside the demo.
+
+## Consumer acceptance
+
+| Subject | Evidence on the selected candidate |
+|---|---|
+| Isolated governance | A clean consumer prefix validates with an incomplete application. A broken local link or weaker overlay fails the demo gate alone. |
+| Sources and artifacts | The normal check-code route covers native, test and web components. The demo's extension runs the shared source audit and structural check, and a structural violation fails the route. A clean source build regenerates its bridge, bundle and host binary without tracked output. |
+| Public service | Observe the contents of Overview, Budget and Status, both configured messages, daemon-backed accelerator success on capable hardware and real refusal on CPU. Assert marker absent, write, read, method refusal and unknown-route behavior at the public service. Keep the private daemon route private. Each case closes only with a receipt per journey, variant and engine. |
+| Verdict | Reconcile each selected service, engine, variant and journey against independent terminal observations. Kill a route or budget mutant at the prescribed public assertion. Exercise failed-only repair, resume and final authorized confirmation. |
+
+The [worked demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns the independent suite,
+consumer check-code adoption and case-level browser receipts. Existing Playwright cases and deployment
+commands are described below. The [browser contract](../engineering/web_service_testing.md) defines coverage,
+and the [migration guide](../engineering/project_migration.md) applies the same procedure to other projects.
+
 ## TL;DR
 
 - `hostbootstrap-demo` is a project binary that depends on `hostbootstrap-core` and contributes one
@@ -58,7 +81,8 @@
   into kind and the pod; the Direct Linux GPU lane binds the canonical absolute host `.data` path into
   nvkind and creates no alias (see [Durable Data](#durable-data)). The durable-readback case writes before and reads after an engine-owned fresh
   same-run lifecycle generation.
-- `test run <case-id>|all` selects compiled cases. Each variant is admitted under an exact Harness plan and
+- `test run <case-id>` selects one compiled case, and `test run --gate <gate-id> all` runs the whole matrix
+  under a phase gate the demo declares. Each variant is admitted under an exact Harness plan and
   owns `.test_data/<runId>`. The long gate
   still creates real provider, Docker, and cluster state, so use a disposable host with no production demo
   state.
@@ -419,13 +443,22 @@ Initialize and run:
 ```text
 hostbootstrap-demo test init
 hostbootstrap-demo test run <case-id>
-hostbootstrap-demo test run all
+hostbootstrap-demo test run --gate worked-demo all
 ```
+
+The whole matrix runs only under a phase gate the demo declares, and the command line names it: `worked-demo` is
+the baseline gate, and `apple-silicon`, `nvidia-gpu` and `windows-wsl2` are the acceptance gates the lane
+sections below name. Every gate carries the roster `pristine-bootstrap`, `web-build`, `e2e-tabs`,
+`registry-persistence` and `durable-readback`, written out beside the declaration in `HostBootstrapDemo.Config`
+and never read from the case registry, so a registry that gains, loses or reorders a case is refused before
+anything is acquired until the roster is edited. The command prints the gate's roster, variants, prerequisites
+and cost first. `test run <case-id>` and `test run --variant <variant-id> <case-id>` stay available for repair;
+each prints a diagnostic line and never a full-run verdict.
 
 The compiled case ids are `pristine-bootstrap`, `web-build`, `e2e-tabs`,
 `registry-persistence`, and `durable-readback`. They are Haskell code, not dynamically defined by
 `<project>.test.dhall`. The demo test file decodes into `TestConfig`
-([`HostBootstrapDemo.Config`](../../demo/src/HostBootstrapDemo/Config.hs)), whose two fields are
+(`HostBootstrapDemo.Config` (`demo/src/HostBootstrapDemo/Config.hs`)), whose two fields are
 `testResources`, the resource budget of the test stack, and `testVariants`, the declared message variants.
 
 Case selection uses opaque compiled `CaseId`s and a validated total `TestMatrix`; `all` is only a parser
@@ -444,7 +477,7 @@ The run's size follows from the selection and the declared variants:
   engine-owned rotation, which runs only after its `BeforeRestart` phase passes), else variants × 1;
 - terminal destroys = bring-ups.
 
-`test run all` under the generated two-variant test config therefore produces exactly ten rows, four
+`test run --gate <gate-id> all` under the generated two-variant test config therefore produces exactly ten rows, four
 bring-ups, and four destroys. The pristine acceptances below run that unedited generated config, and their
 counts assume it.
 
@@ -459,7 +492,7 @@ The case intentions are:
 |---|---|
 | `pristine-bootstrap` | provider/bootstrap/build path |
 | `web-build` | image check-code and web artifact path |
-| `e2e-tabs` | SPA/API/accelerator behavior |
+| `e2e-tabs` | SPA/API/accelerator behavior; one receipt line per journey, variant and engine, 24 per variant on `linux-cpu` |
 | `registry-persistence` | registry data across registry-pod recreation |
 | `durable-readback` | web POST → GET of the exact marker through the plan-owned `.test_data/<runId>` durable root across engine-owned same-run destroy/recreate |
 
@@ -486,7 +519,7 @@ poetry run hostbootstrap run --project-root demo project down
 poetry run hostbootstrap run --project-root demo project destroy
 rm demo/.build/hostbootstrap-demo.dhall
 poetry run hostbootstrap run --project-root demo test init
-poetry run hostbootstrap run --project-root demo test run all
+poetry run hostbootstrap run --project-root demo test run --gate worked-demo all
 ```
 
 Two refusals in that sequence are the design working rather than faults to route around. `project up`
@@ -519,7 +552,7 @@ Colima profile. From the repository root:
 
 ```text
 poetry run hostbootstrap run --project-root demo test init
-poetry run hostbootstrap run --project-root demo test run all
+poetry run hostbootstrap run --project-root demo test run --gate apple-silicon all
 ```
 
 For a combined worked-demo and Apple visit, begin the whole visit pristine and use the Production-to-Harness
@@ -574,7 +607,7 @@ From the repository root:
 
 ```text
 poetry run hostbootstrap run --project-root demo test init
-poetry run hostbootstrap run --project-root demo test run all
+poetry run hostbootstrap run --project-root demo test run --gate nvidia-gpu all
 ```
 
 This lane takes the Direct host-provider path, so the four bring-ups of the generated two-variant test
@@ -612,7 +645,7 @@ itself a valid origin to restore. From the repository root:
 
 ```text
 poetry run hostbootstrap run --project-root demo test init
-poetry run hostbootstrap run --project-root demo test run all
+poetry run hostbootstrap run --project-root demo test run --gate windows-wsl2 all
 ```
 
 Launch the second command through [durable Windows runs](../engineering/durable_windows_runs.md) rather

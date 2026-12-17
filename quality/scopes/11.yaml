@@ -1,0 +1,36 @@
+phase: 11
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/prepared-preconditions
+    argv: [cabal, test, --offline, prepared-preconditions-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.ReconcileSpec.journal graphs admit only observed success into commit
+  - prepared-preconditions-controls:the journal-graph assertion detects the compiled prepared-operation mutation
+mutations:
+  - accept-unexpected-repair-observation
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/JournalCommitGraphSpec.hs
+  - quality/prepared-preconditions/cabal.project
+  - quality/prepared-preconditions/fixture
+  - quality/prepared-preconditions/hostbootstrap-prepared-preconditions-proof.cabal
+  - quality/prepared-preconditions/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      JournalCommitGraphSpec"
+    end: "      CLISpec"
+  - path: core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs
+    start: "data PersistedJournalPhase"
+    end: "newtype VerifiedJournalRecord scope planId id resource"
+  - path: core/hostbootstrap-core/test/ReconcileSpec.hs
+    start: "        , observedSuccessCommitsOnly"
+    end: "        , testCase \"journal advancement increments the durable version and refuses illegal edges\" $ do"
+oracles:
+  - quality/prepared-preconditions/mutation.json

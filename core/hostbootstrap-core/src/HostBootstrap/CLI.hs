@@ -34,17 +34,19 @@ including the @ensure@ reconciler primitives a project runs as @ensure-*@ chain
 steps, not a CLI topology, so a project never adds a command. A project extends
 the core only through the checked builder streams finalized into 'ProjectSpec':
 ordered steps, schema artifacts, its test suite, a typed service registry, its
-@check-code@ action, and the project-owned restricted config assembler plus its
-distinct test-config initializer.
+required common quality selection and additive @check-code@ extension, and the
+project-owned restricted config assembler plus its distinct test-config
+initializer.
 
 A project binary calls 'runHostBootstrapCLI' with an already finalized opaque
 'ProjectSpec'. Finalization checks a non-empty test suite; unique test cases,
-artifacts, assembly inputs, and services; at least one step fragment; and exactly
-one forward-child projector. Concrete projection under a canonical root and
-validated config calls 'mkStepPlan' to validate a non-empty step list, step
-identities, frames, descent, and reverse rules. The finalized spec extends
-the core command tree ('HostBootstrap.Command.coreCommands'). The
-bare @hostbootstrap@ binary (built like any project binary, not baked into the
+artifacts, assembly inputs, and services; at least one step fragment; exactly
+one forward-child projector; and an admitted common quality selection (a known
+policy release and safe, distinct required source roots). Concrete projection
+under a canonical root and validated config calls 'mkStepPlan' to validate a
+non-empty step list, step identities, frames, descent, and reverse rules. The
+finalized spec extends the core command tree ('HostBootstrap.Command.coreCommands').
+The bare @hostbootstrap@ binary (built like any project binary, not baked into the
 base image) uses the separate 'runBareHostBootstrapCLI'. See
 @documents/architecture/hostbootstrap_core_library.md@.
 -}
@@ -64,6 +66,22 @@ module HostBootstrap.CLI (
     projectServiceVariantNames,
     projectArtifactNames,
     projectStepPlan,
+    CommonQualitySelection (..),
+    CommonQualityError (..),
+    currentCommonQualityRelease,
+    CheckExtension,
+    projectActionExtension,
+    ExtensionFailure (..),
+    ExtensionResult (..),
+    runCheckExtension,
+    CommonFinding (..),
+    CommonResult (..),
+    CheckVerdict (..),
+    combineChecks,
+    checkVerdictExitCode,
+    renderCheckVerdict,
+    projectCheckVerdict,
+    runProjectChecks,
     runHostBootstrapCLI,
     runBareHostBootstrapCLI,
     interpretFrameTransaction,
@@ -71,7 +89,8 @@ module HostBootstrap.CLI (
 )
 where
 
-import Control.Monad (join)
+import Control.Applicative ((<|>))
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.List (group, sort)
 import Data.Text (Text)
@@ -90,6 +109,29 @@ import HostBootstrap.CLI.Bare (
     bareTestCodec,
     bareTestInit,
  )
+import HostBootstrap.CLI.CodeCheck (
+    AdmittedCommonQuality,
+    CheckExtension,
+    CheckRoute (..),
+    CheckVerdict (..),
+    CommonFinding (..),
+    CommonQualityError (..),
+    CommonQualitySelection (..),
+    CommonResult (..),
+    ExtensionFailure (..),
+    ExtensionResult (..),
+    ToCheckRoute (..),
+    admitCommonQuality,
+    checkVerdictAt,
+    checkVerdictExitCode,
+    combineChecks,
+    currentCommonQualityRelease,
+    projectActionExtension,
+    renderCheckVerdict,
+    runCheckExtension,
+    runCheckRoute,
+ )
+import HostBootstrap.CLI.CommandLine (configureUtf8Output, runCommandLine)
 import HostBootstrap.Cluster.Exposure.Internal (runExposureRelayEntry)
 import HostBootstrap.Cluster.Shipped (interpretShippedClusterExposure, interpretShippedClusterObject)
 import HostBootstrap.Command (coreCommands)
@@ -149,23 +191,25 @@ import HostBootstrap.Step (
     StepPlanError (..),
     mkStepPlan,
  )
-import Options.Applicative
 import System.Directory (getCurrentDirectory)
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (die)
-import System.IO (hSetEncoding, stderr, stdout, utf8)
 
 {- | A derived project's required extension points, generic over the project's
 config type @cfg@ and the project's test-config type @tcfg@. There are no
 per-project commands: the surface is fixed (§ P). A project supplies its runtime
-test suite, code-check action, schema artifact delta, lift chain (whose steps
-carry their own descent and their own reverse effect, § W), service-handler
-registry, one scope-aware restricted project-config assembler, and its
-test-config initializer. The bare core binary uses 'runBareHostBootstrapCLI' instead.
+test suite, its common quality selection and additive code-check extension,
+schema artifact delta, lift chain (whose steps carry their own descent and their
+own reverse effect, § W), service-handler registry, one scope-aware restricted
+project-config assembler, and its test-config initializer. The bare core binary
+uses 'runBareHostBootstrapCLI' instead.
 -}
 data ProjectSpec cfg tcfg = ProjectSpec
     { psTestSuite :: TestSuite
-    , psCheckCode :: IO ()
+    , psCommonQuality :: AdmittedCommonQuality
+    -- ^ the admitted selection: the mandatory check a project cannot replace
+    , psCheckExtension :: CheckExtension
+    -- ^ the project's own checks, added after the common ones
     , psArtifacts :: [ConfigArtifact]
     , psTestCodec :: CodecWitness tcfg
     , psAssemblyInputs :: [ConfigInput]
@@ -215,7 +259,8 @@ reverse effect, so there is no lifecycle slot beside the plan.
 -}
 data ProjectSpecBuilder cfg tcfg = ProjectSpecBuilder
     { pbTestSuite :: TestSuite
-    , pbCheckCode :: IO ()
+    , pbCommonQuality :: CommonQualitySelection
+    , pbCheckExtension :: CheckExtension
     , pbArtifacts :: [ConfigArtifact]
     , pbTestCodec :: CodecWitness tcfg
     , pbAssemblyInputs :: [ConfigInput]
@@ -246,14 +291,20 @@ data ProjectSpecError
     | MissingForwardChildPlan
     | DuplicateForwardChildPlan
     | InvalidServiceRegistry ServiceRegistryError
+    | InvalidCommonQuality CommonQualityError
     deriving (Eq, Show)
 
 {- | Start an unfinished project spec from the streams that are intrinsically
 single values. It still needs steps before finalization.
+
+The common quality selection is a required argument, so no spec exists without
+one, and the check extension only adds to what that selection requires. A
+project's existing @IO ()@ check action enters through 'projectActionExtension'.
 -}
 projectSpec ::
     TestSuite ->
-    IO () ->
+    CommonQualitySelection ->
+    CheckExtension ->
     [ConfigArtifact] ->
     CodecWitness tcfg ->
     (InitArgs -> tcfg) ->
@@ -262,10 +313,11 @@ projectSpec ::
       ConfigAssembly scope (cfg scope)
     ) ->
     ProjectSpecBuilder cfg tcfg
-projectSpec suite check arts testCodec testInit assemble =
+projectSpec suite quality extension arts testCodec testInit assemble =
     ProjectSpecBuilder
         { pbTestSuite = suite
-        , pbCheckCode = check
+        , pbCommonQuality = quality
+        , pbCheckExtension = extension
         , pbArtifacts = arts
         , pbTestCodec = testCodec
         , pbAssemblyInputs = []
@@ -353,11 +405,13 @@ finalizeProjectSpec ::
     Either ProjectSpecError (ProjectSpec cfg tcfg)
 finalizeProjectSpec builder = do
     validateBase
+    quality <- first InvalidCommonQuality (admitCommonQuality (pbCommonQuality builder))
     services <- foldServices
     pure
         ProjectSpec
             { psTestSuite = pbTestSuite builder
-            , psCheckCode = pbCheckCode builder
+            , psCommonQuality = quality
+            , psCheckExtension = pbCheckExtension builder
             , psArtifacts = pbArtifacts builder
             , psTestCodec = pbTestCodec builder
             , psAssemblyInputs = pbAssemblyInputs builder
@@ -413,6 +467,26 @@ projectStepPlan ::
     Either StepPlanError StepPlan
 projectStepPlan = psStepPlan
 
+{- | The route the @check-code@ command takes for a finalized spec: the admitted common selection and the project's additive extension.
+
+The command interprets it after admission, at the project root it admitted.
+-}
+psCheckCode :: ProjectSpec cfg tcfg -> CheckRoute
+psCheckCode spec = ProjectChecks (psCommonQuality spec) (psCheckExtension spec)
+
+{- | The one verdict for a finalized spec at a declared project root: the
+mandatory common check first, then the project's extension only if that passed.
+-}
+projectCheckVerdict :: ProjectSpec cfg tcfg -> FilePath -> IO CheckVerdict
+projectCheckVerdict spec = checkVerdictAt (psCommonQuality spec) (psCheckExtension spec)
+
+{- | Run both checks and return only if the verdict passed. Otherwise the
+verdict is rendered on standard error and the process ends with its status, so a
+caller cannot continue to a success of its own.
+-}
+runProjectChecks :: ProjectSpec cfg tcfg -> FilePath -> IO ()
+runProjectChecks = runCheckRoute . psCheckCode
+
 {- | Run the host-bootstrap CLI for @progName@, extending the core command tree
 with a validated project spec.
 -}
@@ -424,37 +498,36 @@ runHostBootstrapCLI ::
     IO ()
 runHostBootstrapCLI progName spec = do
     configureUtf8Output
-    admitted <-
-        withInstalledProjectIdentity (T.pack progName) $
-            \(project :: InstalledProjectIdentity projectId) -> do
-                let testCodec = psTestCodec spec
-                    initBuilder args = do
-                        assembled <-
-                            runConfigAssembly
-                                (psAssemblyInputs spec)
-                                (psAssemble spec (ProductionAssembly args))
-                        either die pure assembled
-                withProductionProjectCodec @cfg @projectId $ \baseCodec ->
-                    withFinalizedProjectSpec
-                        baseCodec
-                        (psServices spec)
-                        (psStepPlan spec)
-                        (psForwardChildPlan spec)
-                        ( \finalizedSpec ->
-                            runCLI
-                                project
-                                finalizedSpec
-                                testCodec
-                                progName
-                                (psArtifacts spec)
-                                (psTestSuite spec)
-                                (psCheckCode spec)
-                                (psAssemblyInputs spec)
-                                (psAssemble spec)
-                                initBuilder
-                                (psTestInit spec)
-                        )
+    admitted <- withInstalledProjectIdentity (T.pack progName) runInstalled
     either (die . T.unpack . authorityErrorMessage) pure admitted
+  where
+    runInstalled :: forall projectId. InstalledProjectIdentity projectId -> IO ()
+    runInstalled project =
+        withProductionProjectCodec @cfg @projectId $ \baseCodec ->
+            withFinalizedProjectSpec
+                baseCodec
+                (psServices spec)
+                (psStepPlan spec)
+                (psForwardChildPlan spec)
+                (runFinalized project)
+    runFinalized :: InstalledProjectIdentity projectId -> FinalizedProjectSpec (Production projectId) specDigest cfg -> IO ()
+    runFinalized project finalizedSpec =
+        runCLI
+            project
+            finalizedSpec
+            (psTestCodec spec)
+            progName
+            (psArtifacts spec)
+            (psTestSuite spec)
+            (psCheckCode spec)
+            (psAssemblyInputs spec)
+            (psAssemble spec)
+            initBuilder
+            (psTestInit spec)
+    initBuilder :: InitArgs -> IO (cfg (Production projectId))
+    initBuilder args = do
+        assembled <- runConfigAssembly (psAssemblyInputs spec) (psAssemble spec (ProductionAssembly args))
+        either die pure assembled
 
 {- | Run the bare core binary. Its one compiled @cluster-live@ case is a normal
 harness variant: the exact Harness plan owns cluster creation and reverse, while
@@ -466,30 +539,32 @@ runBareHostBootstrapCLI :: String -> IO ()
 runBareHostBootstrapCLI progName = do
     invocationRoot <- getCurrentDirectory
     configureUtf8Output
-    admitted <-
-        withInstalledProjectIdentity (T.pack progName) $
-            \(project :: InstalledProjectIdentity projectId) ->
-                withProductionProjectCodec @BareConfig @projectId $ \baseCodec ->
-                    withFinalizedProjectSpec
-                        baseCodec
-                        emptyServiceRegistry
-                        (bareStepPlan progName)
-                        refuseForwardChildPlan
-                        ( \finalizedSpec ->
-                            runCLI
-                                project
-                                finalizedSpec
-                                bareTestCodec
-                                progName
-                                []
-                                (bareClusterLiveSuite progName)
-                                (putStrLn "check-code: bare core binary has no project checks")
-                                []
-                                (bareAssemble progName invocationRoot)
-                                (either die pure . bareInit progName invocationRoot)
-                                bareTestInit
-                        )
+    admitted <- withInstalledProjectIdentity (T.pack progName) (runInstalled invocationRoot)
     either (die . T.unpack . authorityErrorMessage) pure admitted
+  where
+    runInstalled :: forall projectId. FilePath -> InstalledProjectIdentity projectId -> IO ()
+    runInstalled invocationRoot project =
+        withProductionProjectCodec @BareConfig @projectId $ \baseCodec ->
+            withFinalizedProjectSpec
+                baseCodec
+                emptyServiceRegistry
+                (bareStepPlan progName)
+                refuseForwardChildPlan
+                (runFinalized invocationRoot project)
+    runFinalized :: FilePath -> InstalledProjectIdentity projectId -> FinalizedProjectSpec (Production projectId) specDigest BareConfig -> IO ()
+    runFinalized invocationRoot project finalizedSpec =
+        runCLI
+            project
+            finalizedSpec
+            bareTestCodec
+            progName
+            []
+            (bareClusterLiveSuite progName)
+            (putStrLn "check-code: bare core binary has no project checks")
+            []
+            (bareAssemble progName invocationRoot)
+            (either die pure . bareInit progName invocationRoot)
+            bareTestInit
 
 -- | Exact private entry used only by the thin builder after stable installation.
 installedIdentityEntryArguments :: [String]
@@ -500,21 +575,16 @@ installIdentityForInvokedExecutable = do
     executable <- getExecutablePath
     provisionInstalledIdentity executable >>= either die pure
 
-configureUtf8Output :: IO ()
-configureUtf8Output = do
-    hSetEncoding stdout utf8
-    hSetEncoding stderr utf8
-
 runCLI ::
-    forall projectId cfg tcfg specDigest.
-    (ProjectCfg cfg, TestCfg tcfg) =>
+    forall projectId cfg tcfg specDigest route.
+    (ProjectCfg cfg, TestCfg tcfg, ToCheckRoute route) =>
     InstalledProjectIdentity projectId ->
     FinalizedProjectSpec (Production projectId) specDigest cfg ->
     CodecWitness tcfg ->
     String ->
     [ConfigArtifact] ->
     TestSuite ->
-    IO () ->
+    route ->
     [ConfigInput] ->
     ( forall scope.
       AssemblyRequest projectId tcfg (TestVariant tcfg) scope ->
@@ -544,7 +614,7 @@ runCLI project finalizedSpec testCodec progName projectArtifacts testSuite check
                                                 runForwardLifecycleChild (Just credential) project finalizedSpec
                                             else case classifyFrameChild argv of
                                                 Just entry -> runFrameChildEntry (frameInterpreter (interpretProjectFrameTransaction finalizedSpec)) entry
-                                                Nothing -> join (customExecParser (prefs showHelpOnEmpty) opts)
+                                                Nothing -> runCommandLine progName allCommands
   where
     allCommands =
         coreCommands
@@ -554,24 +624,11 @@ runCLI project finalizedSpec testCodec progName projectArtifacts testSuite check
             progName
             projectArtifacts
             testSuite
-            checkCode
+            (toCheckRoute checkCode)
             assemblyInputs
             assemble
             initBuilder
             testInit
-    opts =
-        info
-            (parser <**> helper)
-            ( fullDesc
-                <> header (progName ++ " - host bootstrap")
-                <> progDesc
-                    ( "Host-management commands for "
-                        ++ progName
-                        ++ ". The command surface is fixed; projects extend it through the extension streams, not new verbs."
-                    )
-            )
-    parser :: Parser (IO ())
-    parser = hsubparser (mconcat allCommands)
 
 {- | Dispatch one frame transaction through the production owner interpreters.
 

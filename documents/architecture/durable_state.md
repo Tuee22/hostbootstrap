@@ -511,11 +511,11 @@ evidence leaves the retained records unchanged.
 | 1, 2, 3 (Pending, Committed, Terminal) | the first reverse verb (Down or Destroy) from the source lineage | Destroy continuation (after a Down terminal) or fresh Up |
 | 4, 5, 6 (Destroy Pending, Committed, Terminal) | a Destroy continuing a settled Down: it verifies the version-3 Down terminal against the current mode, lease, snapshot, source rows, and closed sessions, allocates one fresh Destroy broker generation, and advances the same row | fresh Up |
 
-Fresh Up deletes a terminal row when it rebinds a closed Production lease:
+Fresh Up deletes a terminal row when it rebinds a closed Production lease or the lease a terminal Down retained:
 
 | Path | When it runs | Accepts | Readback |
 |---|---|---|---|
-| Fresh Up, in run-lease admission | an Up rebinds the closed Production lease; this is the ordinary path after any Down or Destroy | a terminal at version 3 (Down or Destroy) or version 6 (Destroy), whose broker generation is strictly older than the new one; anything else refuses as a reverse root in progress | compare-and-delete at the observed version, with no separate absence readback |
+| Fresh Up, in run-lease admission | an Up rebinds the closed Production lease, or the bound lease a terminal Down retained exactly as that Down recorded it; this is the ordinary path after any Down or Destroy | a terminal at version 3 (Down or Destroy) or version 6 (Destroy), whose broker generation is strictly older than the new one; anything else refuses as a reverse root in progress | compare-and-delete at the observed version, with no separate absence readback |
 Fresh reverse admission runs only when the intent row is absent; a retained row is handled by the existing
 intent transition. A crash after terminal consumption is safe because the independently durable new Up source
 can recreate the absent Pending row.
@@ -548,10 +548,10 @@ so a sibling such as `project-evil` cannot satisfy confinement under `project`. 
 canonical root, so a link that redirects a relative root outside the anchor is refused. An absolute configured root is exempt
 from relative confinement.
 
-[`withCanonicalProjectRoot`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectRoot.hs) mints only
+`withCanonicalProjectRoot` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectRoot.hs`) mints only
 the fresh rank-2 `rootId` in `CanonicalProjectRoot scope rootId` and takes no scope witness. The caller's
 consumer fixes `scope` by unification.
-[`withSiblingValidatedProjectConfigRoot`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs)
+`withSiblingValidatedProjectConfigRoot` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs`)
 is the admission that binds that scope to its config codec. The root is the source of direct-host durable
 paths, and its identity cannot escape the continuation that admitted it. Missing roots, wrong-kind
 paths, escapes, and resolution failures, including an embedded NUL, return a typed refusal before the
@@ -570,7 +570,7 @@ Alias reconciliation remains necessary only for provider guests. It is a typed p
 not root discovery or authority.
 
 Guest-alias classification belongs to the prepared route in
-[`HostBootstrap.Substrate.Provider.Alias`](../../core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs).
+`HostBootstrap.Substrate.Provider.Alias` (`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`).
 Its sealed `AliasCallResult` is described by the total `aliasCallResultView` projection to
 `AliasCallResultView`: created, repaired, already exact, foreign, conflict, unsupported, or failed.
 This read-only view grants no ownership or cleanup authority. A foreign link remains unmanaged even
@@ -583,7 +583,7 @@ untouched on conflict. Successful release forgets the record after unlinking the
 durable target and its `.hostbootstrap-alias-authority-v1` directory remain.
 
 The production entry is `reconcileNodeGuestAlias` in
-[`HostBootstrap.Substrate.Provider.Alias`](../../core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs).
+`HostBootstrap.Substrate.Provider.Alias` (`core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`).
 It takes the step execution, the strong alias backend, the planned provider with its managed `Running`
 handle, and the planned `DurableShareResource` with its managed `Provisioned` share handle, and refuses with
 a `Conflict` when either handle's key differs from its planned resource. Through the plan, it traverses the
@@ -629,7 +629,7 @@ Establishing the binary in the guest is the precondition, and the
 [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns it.
 
 The transaction (`ShipTakeSymbolicLink` to take, `ShipGiveBackSymbolicLink` to give back, in
-[`HostBootstrap.Ownership.Shipped`](../../core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs))
+`HostBootstrap.Ownership.Shipped` (`core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs`))
 opens the protected store at `<target>/.hostbootstrap-alias-authority-v1` inside the host-backed share and
 runs wholly inside that store's exclusive entry, which the project binary in the guest takes itself; that
 entry is the alias's clause 1, and no guest `flock` or other lock front end participates. It addresses one record, keyed by a digest of the alias path
@@ -741,7 +741,7 @@ not here.
    durable root outside the cluster state leaf and re-reads it byte-identical after deletion.
 6. Every supported native substrate writes a unique value through the pod-mounted `/web` path, destroys
    the stack, recreates it, and reads the value from both host and pod.
-7. `test run all` proves its cluster name is test-scoped and that neither `.data` nor the production
+7. `test run --gate <gate-id> all` proves its cluster name is test-scoped and that neither `.data` nor the production
    cluster is observed or mutated.
 8. Recursive teardown visits the child cluster/container before stopping or deleting its provider frame.
 

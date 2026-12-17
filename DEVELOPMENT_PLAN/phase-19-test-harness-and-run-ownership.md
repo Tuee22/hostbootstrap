@@ -6,9 +6,10 @@
 **Gate**: `cabal test all` from `core/`, plus on a realized linux-cpu host
 `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'`
 from `core/`
+Also run the isolated mutation, journal recovery, receipt and exact repair-selection controls on owned candidates.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested), then the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'` (21 cases) ; pass ; covers a5deec816f85b7051665ca6dc15d68083fea505db2e816b7744e1219f5b4fac7
-**Evidence covers**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs` `core/hostbootstrap-core/src/HostBootstrap/Harness` `core/hostbootstrap-core/internal/harness-lifecycle` `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s, the mutation, run-evidence and resume groups among them with 43, 38 and 31 cases), then the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'` (21 cases in 132.26 s) ; pass ; covers 6d73a08eb2cd3a7a24ef7d0cfccc7d0adb320d3a33253cd39005bcef29f9321d
+**Evidence covers**: `quality/scopes/19.yaml` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs` `core/hostbootstrap-core/src/HostBootstrap/Harness` `core/hostbootstrap-core/internal/harness-lifecycle` `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`
 
 > **Purpose**: Make a test run an exclusively owned transaction whose failures are isolated per variant and
 > whose cleanup cannot delete foreign or concurrently replaced state.
@@ -42,7 +43,7 @@ This phase’s gate exercises the reusable contracts in core.
 `core/hostbootstrap-core/test/AuthoritySpec.hs`,
 `core/hostbootstrap-core/test/HarnessSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`
 
 #### Objective
 
@@ -138,7 +139,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/test/HarnessSpec.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -213,7 +214,7 @@ continues"). The full gate then passed: core and demo each 5798 of 5798, `check_
 `core/hostbootstrap-core/test/HarnessSpec.hs`, `core/hostbootstrap-core/test/CLISpec.hs`,
 `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/run_models.md`,
+**Contracts checked**: `documents/architecture/run_models.md`,
 `documents/architecture/harness_workflow.md`
 
 #### Objective
@@ -272,7 +273,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
 `core/hostbootstrap-core/test/HarnessSpec.hs`, `core/hostbootstrap-core/test/StepSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -329,7 +330,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`,
+**Contracts checked**: `documents/architecture/harness_workflow.md`,
 `documents/architecture/binary_context_config.md`
 
 #### Objective
@@ -378,7 +379,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint changes no source
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -420,7 +421,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -456,7 +457,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -497,7 +498,7 @@ realized leg therefore mounted the pinned toolchain into the container instead o
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/HarnessSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -573,7 +574,7 @@ None.
 `core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/ContextSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`,
+**Contracts checked**: `documents/engineering/testing.md`,
 `documents/architecture/harness_workflow.md`
 
 #### Objective
@@ -637,7 +638,7 @@ None.
 **Sprint budget**: one pure capsule-parse function moved behind an exposed name and no new behaviour; at most
 80 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`,
+**Contracts checked**: `documents/engineering/testing.md`,
 `documents/architecture/harness_workflow.md`
 
 #### Objective
@@ -683,7 +684,7 @@ None.
 **Sprint budget**: no new named type, one export narrowed, and one call-site probe adoption; at most 60
 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`
 
 #### Objective
 
@@ -741,7 +742,7 @@ None.
 **Production modules**: `HostBootstrap.Lifecycle.Mode` (1; cap 3)
 **Sprint budget**: no new named type and one sweep branch; at most 80 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`
 
 #### Objective
 
@@ -784,7 +785,7 @@ None.
 **Sprint budget**: one new named type and one engine mapping, with every assertion call site retyped; at most
 120 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -842,7 +843,7 @@ None.
 **Production modules**: `HostBootstrap.Harness`, `HostBootstrap.Command` (2; cap 3)
 **Sprint budget**: one new named type and one engine argument; at most 150 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -886,7 +887,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`, `documents/architecture/harness_workflow.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/architecture/harness_workflow.md`
 
 #### Objective
 
@@ -923,7 +924,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -942,21 +943,244 @@ On 2026-12-11 the core sources were brought back to the committed style contract
 
 None.
 
+### Sprint 19.18: Reviewed mutation execution [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/Mutation.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Harness/Supervised.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Harness/Mutation/Run.hs`,
+`core/hostbootstrap-core/test/MutationExecutionSpec.hs`, `core/hostbootstrap-core/hostbootstrap-core.cabal`,
+`core/hostbootstrap-core/test/Spec.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`, `quality/mutation-controls/fixture`,
+`quality/mutation-controls/cores/mutation`, `quality/mutation-controls/mutations`, `quality/scopes/19.yaml`
+**Production modules**: `HostBootstrap.Harness.Mutation`, `HostBootstrap.Harness.Supervised`, `HostBootstrap.Harness.Mutation.Run` (3; cap 3)
+**Sprint budget**: one supervised mutation-executor contract, `MutationOutcome`, with the types that make up its
+vocabulary; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [harness workflow](../documents/architecture/harness_workflow.md), [testing](../documents/engineering/testing.md).
+
+#### Objective
+
+Bind a source mutation, baseline build, scoped test and failing assertion to one run-owned candidate. Bound processes, files, time and cleanup.
+
+#### Deliverables
+
+- `HostBootstrap.Harness.Mutation` is pure. It carries one reviewed exact-line mutation definition with the
+  refusals of its edit (an absent, repeated, multi-line or unchanged preimage) and a total
+  `classifyMutation` from the observed run and the cleanup observation to one terminal outcome: killed,
+  survived, reviewed equivalent, compile-invalid, wrong assertion, timed out, an infrastructure error naming
+  its cause, or a cleanup failure.
+- A kill requires the variant to build, a rebuilt executable that differs from the baseline's and is unchanged
+  through the run, an unchanged checkout, a failing designated case whose standard output carries both declared
+  fragments, and a released workspace. A cleanup failure dominates every other result.
+- `HostBootstrap.Harness.Supervised` runs one child as one bounded step (wall time, output bytes, a closed
+  environment), returning its standard output beside everything it printed, because a test program prints its
+  summary on standard output and a line on standard error must not hide it. It opens and releases one run-owned
+  workspace through the protected store, observing the path absent independently of the release.
+- `HostBootstrap.Harness.Mutation.Run` stages the candidate's files into that workspace, builds and runs the
+  baseline case, applies the edit to the staged copy only, rebuilds, runs the same case, and measures the
+  checkout and the executable again.
+
+#### Validation
+
+On 2026-12-16, in the dedicated x86_64 Ubuntu 24.04.5 CPU guest (Linux 6.8.0-151, GHC 9.12.4, Cabal 3.16.1.0), `MutationExecutionSpec` passed 43 of 43 cases inside the unfiltered `cabal test all` from `core/`: eight classification cases on values (a kill needs a rebuilt artifact that is unchanged through the run, every inconclusive observation gives no kill credit, a step that stops is told apart by how it stopped, a kill needs each declared fragment and a blank fragment proves nothing, a workspace that was not released dominates every result, reviewed equivalence needs the same mutation and both lines, the last line of a run decides its summary, and the persisted vocabulary round-trips), three line-edit, three staging, five owned-workspace and six supervised-step cases, fifteen compiled-fixture cases against real `cabal build`s of `quality/mutation-controls/fixture` (a known kill, a survivor and its review, an invalid build, a wrong assertion, a timeout, an unhealthy baseline, a baseline that does not build, a selector that matches no case, a checkout edited after staging, an edit that cannot be written, a replaced workspace, a closed environment, an interrupted build and the parse of every shipped definition) and the three standing mutants of `quality/mutation-controls/cores/mutation`, each killed through the executor. The fixture program prints a diagnostic line on standard error, so every compiled-fixture case reads its summary past one, and “the summary of a step is read from its standard output, which a line on standard error cannot hide” holds the same for one supervised step. During implementation, one-change mutants of the executor and of the summary parser (the step's standard output, the three reads of it, and five digit guards) were each killed by the case written for them, and the one survivor, a baseline diagnostic that `classifyMutation` discards, is equivalent; those runs were made in the implementation sessions and were not repeated in the gate. The sprint's production Haskell is 399 significant lines in 3 modules (comments and blanks excluded, as the source guard counts them). On 2026-12-16 the publisher's formatter and linter gates, replayed over the audited census of the final tree with `fourmolu` 0.19.0.1 and `hlint` 3.10, passed all eleven groups with none failed.
+
+The compiled-fixture cases need the fixture project's own dependency set in the gate host's offline package store, because the executor builds the fixture offline: the fixture resolves tasty 1.5.5, tasty-hunit 0.10.2 and tagged 0.9, versions the core suite's own plan does not use. The first unfiltered run after these modules landed, made earlier on 2026-12-16 in the same guest, failed 12 of 6311 cases, every one a compiled-fixture case ending in “InfrastructureError (BaselineUnhealthy BuildBaseline)” about three seconds in, because the guest's store lacked those packages. One online `cabal build` of a scratch copy of the fixture project filled the store, the group then passed 15 of 15 in 123.23 seconds, and the unfiltered run over the final tree passed all 6323 cases in 5,021.94 seconds. The failure was a missing prerequisite of the host, not a defect of the executor, and a gate host's offline store must hold the fixture's dependency set at the fixture's unoptimized configuration before its run.
+
+#### Remaining Work
+
+None.
+
+### Sprint 19.19: Independent run inventory and receipts [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/Evidence.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Harness/Evidence/Store.hs`,
+`core/hostbootstrap-core/test/RunEvidenceSpec.hs`, `core/hostbootstrap-core/test/MutationExecutionSpec.hs`,
+`core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/Spec.hs`,
+`core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/CompileFailSpec.hs`,
+`core/hostbootstrap-core/test/compile-fail/ForgeAdmittedAttempt.hs`,
+`core/hostbootstrap-core/test/compile-fail/ForgeAdmittedAttemptByUpdate.hs`, `quality/mutation-controls/cases`,
+`quality/mutation-controls/cores/evidence`, `quality/mutation-controls/mutations`, `quality/scopes/19.yaml`
+**Production modules**: `HostBootstrap.Harness.Evidence`, `HostBootstrap.Harness.Evidence.Store` (2; cap 3)
+**Sprint budget**: one run-evidence contract, `AdmittedAttempt`, with the types that make up its vocabulary and the
+store that keeps its journals; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [harness workflow](../documents/architecture/harness_workflow.md), [testing](../documents/engineering/testing.md).
+
+#### Objective
+
+Have the supervisor observe the expected, collected, started and terminal case IDs plus tool, build, host, source, oracle and finalizer identities. This sprint owns the journal that records them and the admission that reads it; Sprint 19.19a owns the supervisor that writes it.
+
+#### Deliverables
+
+- `HostBootstrap.Harness.Evidence` is pure. It carries the reviewed inventory (every case in run order with the
+  earlier cases it needs, never empty or repeated), the identity an attempt is bound to (lane, host, build, source,
+  oracle and tools), the journal events (opened, collected, finished, declined, closed), a total `foldAttempt` that
+  accepts only an ordered prefix of opened, collected, case records and closed, and one total `admitAttempt` that
+  reports every refusal rather than the first.
+- A journal is admitted only when it was opened, collected and closed, its identity equals the one measured now in every
+  field (the build digest at the close included), its recorded and collected inventory equal the reviewed one, every
+  planned case has one result or one recorded refusal to run and each result has the claim that granted it, and its
+  workspace was released. An omitted, duplicate, unplanned or unclaimed case, another lane or host, and a finalizer
+  residue each refuse. A case passes only on a zero exit together with a one-test summary, so printed text can refuse
+  a run and never admit one.
+- `AdmittedAttempt` has no exported constructor and no exported field, its parts being read through plain accessor
+  functions that a record update cannot reach, so only `admitAttempt` makes one.
+- `HostBootstrap.Harness.Evidence.Store` publishes every journal entry and every case claim as one immutable record
+  through the protected store, against an absent key only, in a root that overlaps no directory a child can write. A
+  record that does not decode, sits under a key its own fields do not name, or breaks the journal order refuses its
+  attempt and is never skipped.
+- A claim is per sweep and case and ordered by generation. A live peer that holds a case it has not finished keeps it;
+  any other case is granted at the next generation. An attempt holds a run-liveness lock for its whole life, which the
+  kernel releases with its process.
+- The five-case inventory, an `evidence` oracle project and three standing mutation definitions (an omitted case, a
+  printed success, another lane) are reviewed fixtures that the mutation executor kills.
+- `RunEvidenceSpec` states the admission rules on values and checks the journal and the claims in a real protected
+  store; the compile-fail fixtures `ForgeAdmittedAttempt.hs` and `ForgeAdmittedAttemptByUpdate.hs` and the exact export
+  pin of `Evidence.Store` hold the boundary.
+
+#### Validation
+
+On 2026-12-16, in the dedicated x86_64 Ubuntu 24.04.5 CPU guest (Linux 6.8.0-151, GHC 9.12.4, Cabal 3.16.1.0), `RunEvidenceSpec` passed, inside the unfiltered `cabal test all` from `core/`, its 14 admission cases on values (an omitted planned case, a case claimed, finished or declined twice, success without an observed zero exit and the summary, an unclosed attempt or a residual finalizer, a closing digest that differs from the program now, a whole attempt that is not one unfiltered run over the whole reviewed inventory, an inventory that differs from the reviewed one, an unplanned case and a result with no claim, evidence from another lane or host, an empty, duplicate or forward-dependent expected inventory, a case name that cannot be quoted into a selector, the round trip of every journal event, entry and claim, and the order of a journal and of a whole attempt), its 7 journal and claim cases in a real protected store (a second writer of one key loses and nothing is rewritten, a stray temporary file and a truncated record are never a pass, a record under another attempt's key, a claim granted at the next generation unless a live peer holds the case unfinished, an identifier that could name another attempt's records, an attempt or sweep whose name begins another's, and a store root that overlaps a directory the child can write) and its 4 standing-mutant cases (the shipped definitions parse and their lines occur once, and the three standing mutants of `quality/mutation-controls/cores/evidence` are each killed through the executor). The seal of an admitted attempt is held by two compile-fail cases of `CompileFailSpec`, `ForgeAdmittedAttempt.hs` for the constructor and `ForgeAdmittedAttemptByUpdate.hs` for a record update through an exported field; during implementation the second was checked to fail its case when the record's field export was put back. The sprint's production Haskell is 344 significant lines in 2 modules (comments and blanks excluded, as the source guard counts them). On 2026-12-16 the publisher's formatter and linter gates, replayed over the audited census of the final tree with `fourmolu` 0.19.0.1 and `hlint` 3.10, passed all eleven groups with none failed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 19.19a: Supervised attempts and interruption [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/Evidence/Supervise.hs`,
+`core/hostbootstrap-core/test/RunEvidenceSpec.hs`, `core/hostbootstrap-core/hostbootstrap-core.cabal`,
+`core/hostbootstrap-core/test/Spec.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`,
+`core/hostbootstrap-core/test/SealedExportInventory.hs`, `quality/scopes/19.yaml`
+**Production modules**: `HostBootstrap.Harness.Evidence.Supervise` (1; cap 3)
+**Sprint budget**: one supervised-attempt contract, `superviseAttempt`, writing the journal of the previous sprint; at
+most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [harness workflow](../documents/architecture/harness_workflow.md), [testing](../documents/engineering/testing.md).
+
+#### Objective
+
+Run one attempt under a supervisor that writes down what it itself observed of the program, its tools, its sources, each case and the release of its workspace. The run-evidence work outgrew one sprint's budget with the supervisor in it, so the supervisor is split off here rather than the sprint stretched.
+
+#### Deliverables
+
+- `HostBootstrap.Harness.Evidence.Supervise` measures the identity itself, takes the liveness, opens the journal and a
+  run-owned workspace, lists the program's cases, then claims and runs each planned case as one bounded step with a
+  closed environment, recording the process's own exit and summary. It then releases the workspace, observes the path
+  gone, hashes the program again and closes. The listing and the summary are read from standard output alone, so a line
+  on standard error can hide neither.
+- The program supervised is this suite's own executable run as a five-case probe whose cases do what a state directory
+  says, so a supervisor can be held, killed and raced as a separate process.
+- `RunEvidenceSpec` runs the supervisor over that probe: an admitted attempt with its workspace released, printed
+  success with a non-zero exit, a case declined after a failure, receipts of other source, build, oracle, tools, lane or
+  host, a case cut off at its bound, and an attempt that cannot be identified, housed or listed; then a supervisor that is
+  hard-killed, an exception inside an attempt, a workspace that cannot be released, a supervisor killed at any moment and
+  two racing attempts. The exact export pin of `Supervise` holds the boundary.
+
+#### Validation
+
+On 2026-12-16, in the dedicated x86_64 Ubuntu 24.04.5 CPU guest (Linux 6.8.0-151, GHC 9.12.4, Cabal 3.16.1.0), `RunEvidenceSpec` passed, inside the unfiltered `cabal test all` from `core/`, its 8 supervised-attempt cases over the five-case probe (an attempt admitted with its workspace released, printed success with a non-zero exit and forged event text that writes no record, “a line on standard error cannot hide the names of a listing or the summary of a case or of a whole run”, a case declined after a failure, a receipt for other source, build, oracle or tools, evidence from another lane or host, a case that overruns its wall or output bound, and an attempt that cannot be identified, housed or listed) and its 5 interruption and contention cases (a hard-killed supervisor, an exception inside a running attempt, a workspace that could not be released, a supervisor killed at any moment, and two racing attempts). During implementation the listing and summary reads and the contended-case rule were mutated one change at a time and each mutant was killed; those runs were made in the implementation sessions and were not repeated in the gate. The sprint's production Haskell is 100 significant lines in 1 module (comments and blanks excluded, as the source guard counts them). On 2026-12-16 the publisher's formatter and linter gates, replayed over the audited census of the final tree with `fourmolu` 0.19.0.1 and `hlint` 3.10, passed all eleven groups with none failed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 19.20: Failure repair and resume [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/Resume.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Harness/Evidence.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Harness/Evidence/Supervise.hs`,
+`core/hostbootstrap-core/test/ResumeSelectionSpec.hs`, `core/hostbootstrap-core/test/RunEvidenceSpec.hs`,
+`core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/Spec.hs`,
+`core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
+`core/hostbootstrap-core/test/CompileFailSpec.hs`,
+`core/hostbootstrap-core/test/compile-fail/ForgeFullRunVerdict.hs`,
+`core/hostbootstrap-core/test/compile-fail/ForgeSweepView.hs`, `quality/mutation-controls/cores/resume`,
+`quality/mutation-controls/cores/evidence`, `quality/mutation-controls/mutations`, `quality/scopes/19.yaml`
+**Production modules**: `HostBootstrap.Harness.Resume`, `HostBootstrap.Harness.Evidence`, `HostBootstrap.Harness.Evidence.Supervise` (3; cap 3)
+**Sprint budget**: one resume-selection contract, `selectNext`, with the types that make up its vocabulary; at most 400
+production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [harness workflow](../documents/architecture/harness_workflow.md), [testing](../documents/engineering/testing.md).
+
+#### Objective
+
+Maintain a run-owned journal that selects failed IDs first, unrun eligible IDs second and a fresh confirmation only after a clean sweep.
+
+#### Deliverables
+
+- `HostBootstrap.Harness.Resume` is pure. It folds the attempts of one sweep into a view that gives every case in
+  run order one standing: unrun, in flight with a live peer, interrupted (its owner is gone), passed, failed, or
+  blocked behind a prerequisite that has not passed. The claim of the highest generation decides a case, and an
+  owner whose liveness cannot be probed is a live owner.
+- An attempt of another lane, host, oracle or tools, an unreadable record and an attempt that never opened are
+  excluded and listed, never combined. An attempt of another source or build still reports progress but only as
+  earlier: its passes show what to diagnose and never count toward the verdict. A case added since an attempt is
+  unrun, and a case removed is listed and selects nothing.
+- One `selectNext`, first match wins: an admitted whole run completes the sweep and a live one is awaited; every
+  observed failure is repaired together before any unrun case; the unrun and interrupted cases follow, those behind
+  an unpassed prerequisite excepted; the cases a live peer holds are awaited and never handed out twice; then, every
+  case having passed, exactly one whole confirmation, unless the whole run of this revision already failed and
+  awaits review.
+- `FullRunVerdict` has no exported constructor, and `confirmFullRun` takes one admitted whole attempt: a single
+  unfiltered process over the whole reviewed inventory that exited zero and reported every case passing. A union of
+  attempts, a selected run or a count that differs never confirms. A `SweepView` has no exported constructor either, so
+  `selectNext` reads only views that `foldSweep` built.
+- `HostBootstrap.Harness.Evidence` gains the whole scope and its one `WholeRan` record, ordered opened, collected,
+  one run, closed, with no claim, result or refusal in it. Admission plans every reviewed case, accounts for them by
+  that one run and owns none.
+- `HostBootstrap.Harness.Evidence.Supervise` gains `loadSweepView`, which measures the identity, probes each owner
+  before it reads that attempt's journal and folds the view, and `reclaimDeadAttempts`, which releases a dead
+  attempt's workspace through its ownership record, closes its journal only once the release is observed and leaves
+  it open for the next reclaim otherwise. A dead attempt whose journal cannot be read still has its workspace released
+  and is reported, and its damaged journal is never written to. A whole attempt runs the program's own arguments, and
+  an argument that selects cases is refused before anything is recorded.
+- A `resume` oracle project and three standing mutation definitions (a repair that also runs the unrun cases, a
+  confirmation chosen while a case is outstanding, a selection that combines the receipts of another lane) are
+  reviewed fixtures that the mutation executor kills.
+- `ResumeSelectionSpec` states the validation: A and B pass, C fails, D and E remain, only C then D and E are
+  selected, D fails and is repaired, E finishes and one whole confirmation is admitted. It runs against the real
+  probe program and store, kills an attempt during discovery, changes the inputs and sets incompatible receipts
+  aside; the compile-fail fixtures `ForgeFullRunVerdict.hs` and `ForgeSweepView.hs` and the exact export pin of
+  `Supervise` hold the boundary.
+
+#### Validation
+
+On 2026-12-16, in the dedicated x86_64 Ubuntu 24.04.5 CPU guest (Linux 6.8.0-151, GHC 9.12.4, Cabal 3.16.1.0), `ResumeSelectionSpec` passed 31 of 31 cases inside the unfiltered `cabal test all` from `core/`: 13 selection cases on values (after A and B pass and C fails only C is selected, D and E follow in inventory order, several failures are repaired together before any unrun case, a failed D is selected before the unrun E, a case recorded twice stands as a pass only when it passed both times, an unrun case behind an unpassed prerequisite is not selected, a case held by a peer that cannot be probed is held by a live peer, a clean sweep authorizes one whole confirmation and no sooner, an admitted confirmation completes the sweep, a failed confirmation is reviewed until the revision changes, a whole run that is still running is awaited and one that died counts for nothing, a confirmed whole run outranks a live one and a live one a failed one, and selection is total, deterministic and ordered over every assignment of five cases), 5 obligation and revision cases on values (receipts of another lane, host, oracle or tools excluded and listed, attempts read in the order of their keys, results of several revisions giving progress but no verdict, a pass current only for the source and build measured now, and added and removed cases), 9 cases against real processes and the real store (an attempt killed during listing reclaimed from its record, a live peer's cases never selected twice, a dead attempt's workspace released and its journal closed only then, a dead attempt with a damaged journal released without writing to it, two reclaimers closing each dead attempt once, receipts set aside in a real store, a whole attempt refused when its arguments select cases, a whole run awaited or counted for nothing in a real store, and the A to E scenario against the real probe suite) and 4 standing-mutant cases (the shipped definitions parse and their lines occur once, and the three standing mutants of `quality/mutation-controls/cores/resume` are each killed through the executor). The unreachable forgeries are held by `ForgeFullRunVerdict.hs` and `ForgeSweepView.hs` in the same compile-fail group. During implementation, mutants of the order and tie rule (4), of the precedence among whole runs (3) and of the reclaim (3) were each killed; those runs were made in the implementation sessions and were not repeated in the gate. The sprint's production Haskell is 223 significant lines in 3 modules (comments and blanks excluded, as the source guard counts them). On 2026-12-16 the publisher's formatter and linter gates, replayed over the audited census of the final tree with `fourmolu` 0.19.0.1 and `hlint` 3.10, passed all eleven groups with none failed.
+
+The final unfiltered run is the confirming run for a failure that did not reproduce. The implementers' first broad run of every case of the core suite except the compile-fail group ended “2 out of 5083 tests failed (3325.55s)”; the two names were lost to a `tail` of the output, and a second run over the same bytes passed “All 5083 tests passed (3105.85s)”. The two failures did not reproduce in the narrower runs of the repair, in the guest's first unfiltered run after these modules landed (whose only failures were the twelve compiled-fixture cases explained under Sprint 19.18, which have a different cause), or in the final unfiltered run, which passed all 6323 cases in 5,021.94 seconds. The likeliest cause is a loaded shared machine under a single-threaded, timing-sensitive suite, which is an inference and not an observation; the two failing cases are unidentified.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested), then the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern recovery-interruption'` (21 cases) ; pass ; covers a5deec816f85b7051665ca6dc15d68083fea505db2e816b7744e1219f5b4fac7
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/binary_context_config.md` — the surface this phase changes in it.
 - `documents/architecture/harness_workflow.md` — the ownership bracket, the sweep, and the engine.
 - `documents/architecture/run_models.md` — execution shape is the lifecycle plan.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the report card, per-variant isolation, and what the static suites cannot
   cover.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` §§ W, Y, and Z name this phase as the owner of the Harness command consumer
   and assertion engine.

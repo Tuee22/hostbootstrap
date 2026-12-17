@@ -6,11 +6,13 @@ and the ownership seam), Phase 15 (host providers and the self-reference lift)
 **Substrates**: linux-cpu
 **Gate**: `cd core && cabal test all` on the gate host that runs it (§ C;
 cross-family confirmation belongs to the
-[host-portability acceptance phase](phase-29-host-portability-acceptance.md)), composed with
+[host-portability acceptance phase](phase-29-host-portability-acceptance.md))
+and `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` to
+qualify the foreign cluster identity release assertion on the isolated prefix, composed with
 the bare core binary's `hostbootstrap test run cluster-live` on linux-cpu
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-14 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` (6077 of 6077 cases in 4,687 s) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-6beb01422e13`, 1/1 passed) ; pass ; covers b52e8584fee96a05ca1f82119e5226cb2da100a52b60670f4633b8266943775f
-**Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Cluster` `core/hostbootstrap-core/internal/cluster-ownership` `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs` `core/hostbootstrap-core/internal/colima-backend` `core/hostbootstrap-core/internal/cluster-backend` `core/hostbootstrap-core/internal/cluster-exposure` `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Dependency/Internal.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs` `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs` `core/hostbootstrap-core/internal/reconcile-error` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal/effect-command` `core/hostbootstrap-core/internal/colima-ownership` `core/hostbootstrap-core/internal/wall-observation` `core/hostbootstrap-core/internal/provider-start`
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-2fd9941cfd40`, 1/1 passed in 39.5 s) and `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` ; pass ; covers ecda34c113b956be80efb20fe5c39cb3e8f2adf729a8b9278ce987e16832605f
+**Evidence covers**: `quality/scopes/16.yaml` `core/hostbootstrap-core/src/HostBootstrap/Cluster` `core/hostbootstrap-core/internal/cluster-ownership` `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs` `core/hostbootstrap-core/internal/colima-backend` `core/hostbootstrap-core/internal/cluster-backend` `core/hostbootstrap-core/internal/cluster-exposure` `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Dependency/Internal.hs` `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs` `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs` `core/hostbootstrap-core/internal/reconcile-error` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal/effect-command` `core/hostbootstrap-core/internal/colima-ownership` `core/hostbootstrap-core/internal/wall-observation` `core/hostbootstrap-core/internal/provider-start`
 
 > **Purpose**: Bring a cluster up inside a declared resource budget, cordon what the project may consume, and
 > keep the durable host root outside everything the lifecycle may delete.
@@ -47,7 +49,7 @@ This phase’s gate exercises the reusable contracts in core.
 `core/hostbootstrap-core/internal/cluster-backend/HostBootstrap/Cluster/Backend/Internal.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`,
 `documents/architecture/durable_state.md`
 
@@ -93,7 +95,7 @@ None.
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -153,7 +155,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -211,7 +213,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/CoerceResolvedExposureRoles.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -269,7 +271,7 @@ None.
 `core/hostbootstrap-core/test/ExposureRelaySpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/engineering/cabal_layout.md`, `documents/architecture/hostbootstrap_core_library.md`,
 `documents/engineering/testing.md`, `DEVELOPMENT_PLAN/system-components.md`
 
@@ -352,7 +354,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`, `core/hostbootstrap-core/test/FakeCluster.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`, `documents/architecture/durable_state.md`
 
 #### Objective
@@ -432,7 +434,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/engineering/testing.md`
 
 #### Objective
@@ -465,7 +467,7 @@ None.
 `core/hostbootstrap-core/internal/cluster-backend/HostBootstrap/Cluster/Backend/Internal.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`,
 `documents/architecture/durable_state.md`
 
@@ -507,7 +509,7 @@ None.
 `core/hostbootstrap-core/internal/cluster-backend/HostBootstrap/Cluster/Backend/Internal.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/readiness.md`
 
 #### Objective
@@ -550,7 +552,7 @@ None.
 `core/hostbootstrap-core/internal/cluster-backend/HostBootstrap/Cluster/Backend/Internal.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/engineering/applied_cordon.md`,
 `documents/architecture/ownership_invariant.md`
 
@@ -591,7 +593,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs`, `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/CrossPlanClusterConsumer.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/lifecycle_state_model.md`,
 `documents/engineering/resource_budgeting.md`
 
@@ -675,7 +677,7 @@ None.
 `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`,
+**Contracts checked**: `documents/architecture/readiness.md`,
 `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
@@ -723,7 +725,7 @@ None.
 `core/hostbootstrap-core/test/FakeCluster.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
@@ -804,7 +806,7 @@ None.
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -886,7 +888,7 @@ None.
 `core/hostbootstrap-core/test/CordonSpec.hs`,
 `core/hostbootstrap-core/test/FakeCluster.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/applied_cordon.md`,
+**Contracts checked**: `documents/engineering/applied_cordon.md`,
 `documents/engineering/cluster_lifecycle.md`,
 `documents/engineering/resource_budgeting.md`
 
@@ -974,7 +976,7 @@ None.
 `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`,
+**Contracts checked**: `documents/architecture/readiness.md`,
 `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
@@ -1063,7 +1065,7 @@ None.
 `core/hostbootstrap-core/test/FakeCluster.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -1143,7 +1145,7 @@ None.
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -1217,7 +1219,7 @@ None.
 `core/hostbootstrap-core/test/LifecycleSpec.hs`,
 `core/hostbootstrap-core/test/TeardownSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -1251,7 +1253,7 @@ None. The end-to-end destroy/up/read assertion remains Sprint 24.3.
 `core/hostbootstrap-core/test/BudgetSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -1332,7 +1334,7 @@ None.
 `core/hostbootstrap-core/test/ReconcileSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -1399,7 +1401,7 @@ None.
 `core/hostbootstrap-core/test/BudgetSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -1490,7 +1492,7 @@ None.
 `core/hostbootstrap-core/test/BudgetSpec.hs`,
 `core/hostbootstrap-core/test/CordonSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -1530,7 +1532,7 @@ production launches with are Sprint 16.59's.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -1618,7 +1620,7 @@ None.
 `core/hostbootstrap-core/test/PortabilitySpec.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/ownership_invariant.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -1705,7 +1707,7 @@ None.
 `core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Run.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/DetachedSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -1796,7 +1798,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver/Testing.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -1874,7 +1876,7 @@ None.
 `core/hostbootstrap-core/hostbootstrap-core.cabal`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/ownership_invariant.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -1950,7 +1952,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/OwnershipPosixSpec.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -2023,7 +2025,7 @@ None.
 `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -2103,7 +2105,7 @@ None.
 `core/hostbootstrap-core/test/Spec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`,
 `DEVELOPMENT_PLAN/phase-29-host-portability-acceptance.md`
 
@@ -2199,7 +2201,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -2274,7 +2276,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipPosixSpec.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -2353,7 +2355,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipSpec.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -2441,7 +2443,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -2543,7 +2545,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -2626,7 +2628,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -2707,7 +2709,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipPosixSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -2795,7 +2797,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -2885,7 +2887,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Stage.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -2985,7 +2987,7 @@ None.
 `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -3085,7 +3087,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Stage.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -3177,7 +3179,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Stage.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -3273,7 +3275,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Stage.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -3364,7 +3366,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportColimaBackendRunner.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -3408,7 +3410,7 @@ is Sprint 16.29a's.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportReconcileError.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -3486,7 +3488,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportColimaNames.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -3575,7 +3577,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/resource_budgeting.md`
 
 #### Objective
@@ -3619,7 +3621,7 @@ confirmation is the Apple-Silicon phase's direct-Colima lane.
 `core/hostbootstrap-core/test/AuthoritySpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/library_hierarchy.md`,
+**Contracts checked**: `documents/architecture/library_hierarchy.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
@@ -3709,7 +3711,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportColimaOwnership.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -3796,7 +3798,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportWallObservation.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -3867,7 +3869,7 @@ None.
  `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
@@ -3947,7 +3949,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/architecture/lifecycle_state_model.md`, `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -4023,7 +4025,7 @@ None.
  `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -4101,7 +4103,7 @@ None.
 `core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/ColimaSpec.hs`,
 `core/hostbootstrap-core/test/BudgetSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -4187,7 +4189,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportColimaIdentity.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -4265,7 +4267,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/unrepresentable_state.md`, `documents/engineering/testing.md`
 
 #### Objective
@@ -4339,7 +4341,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
@@ -4427,7 +4429,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`,
+**Contracts checked**: `documents/architecture/build_and_run_model.md`,
 `documents/architecture/lifecycle_state_model.md`,
 `documents/engineering/ensure_reconcilers.md`
 
@@ -4515,7 +4517,7 @@ None.
 `core/hostbootstrap-core/test/ReconcileSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -4551,7 +4553,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -4633,7 +4635,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -4716,7 +4718,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -4791,7 +4793,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Stage.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -4880,7 +4882,7 @@ None.
 `core/hostbootstrap-core/test/SourceGuard.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`,
 `documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -4957,7 +4959,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -5032,7 +5034,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -5108,7 +5110,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -5193,7 +5195,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/WrongColimaCleanupPhase.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
@@ -5282,7 +5284,7 @@ None.
 `core/hostbootstrap-core/test/EffectSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -5368,7 +5370,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
 `core/hostbootstrap-core/test/EffectSpec.hs`, `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -5440,7 +5442,7 @@ None.
 `core/hostbootstrap-core/test/LifecycleSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/engineering/composition_patterns.md`, `documents/engineering/resource_budgeting.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
@@ -5493,7 +5495,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`,
+**Contracts checked**: `documents/engineering/testing.md`,
 `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
@@ -5558,7 +5560,7 @@ None.
 `core/hostbootstrap-core/test/ClusterCommandSpec.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -5630,7 +5632,7 @@ None.
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -5723,7 +5725,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Report.hs`,
 `core/hostbootstrap-core/test/ClusterReportSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -5782,7 +5784,7 @@ None.
 `core/hostbootstrap-core/test/ClusterReportSpec.hs`,
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -5841,7 +5843,7 @@ None.
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -5903,7 +5905,7 @@ None.
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
@@ -5985,7 +5987,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -6054,7 +6056,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Ownership.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -6135,7 +6137,7 @@ None.
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -6201,7 +6203,7 @@ None.
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`,
 `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -6272,7 +6274,7 @@ None.
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportProtectedPublication.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -6363,7 +6365,7 @@ None.
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -6447,7 +6449,7 @@ None.
 `core/hostbootstrap-core/test/ClusterResumeSpec.hs`,
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -6516,7 +6518,7 @@ None.
 `core/hostbootstrap-core/test/ClusterResumeSpec.hs`,
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -6590,7 +6592,7 @@ None.
 `core/hostbootstrap-core/test/ClusterResumeSpec.hs`,
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -6660,7 +6662,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -6725,7 +6727,7 @@ None.
 `core/hostbootstrap-core/test/ClusterCommandSpec.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -6797,7 +6799,7 @@ None.
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -6865,7 +6867,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`,
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -6922,7 +6924,7 @@ None.
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -6974,7 +6976,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -7025,7 +7027,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Runner.hs`,
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Stage.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -7073,7 +7075,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Runner.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -7123,7 +7125,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Runner.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -7175,7 +7177,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Runner.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -7225,7 +7227,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Runner.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -7274,7 +7276,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Runner.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -7322,7 +7324,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Runner.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -7371,7 +7373,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Runner.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -7418,7 +7420,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Runner.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -7466,7 +7468,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`,
 `core/hostbootstrap-core/internal/bare-runtime/HostBootstrap/CLI/Bare/Runtime.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/engineering/testing.md`, `documents/architecture/dhall_generation.md`
 
 #### Objective
@@ -7542,7 +7544,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Harness.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`, `documents/architecture/dhall_generation.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/architecture/dhall_generation.md`
 
 #### Objective
 
@@ -7587,7 +7589,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -7633,7 +7635,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -7674,7 +7676,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -7729,7 +7731,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver/Authority.hs`,
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver/Testing.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -7779,7 +7781,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver/Protocol.hs`,
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver/Testing.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -7826,7 +7828,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver/Native.hs`,
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver/Testing.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -7873,7 +7875,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver/Protocol.hs`,
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver/Testing.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -7920,7 +7922,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -7958,7 +7960,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -7996,7 +7998,7 @@ state directory are Sprints 16.52 to 16.55, each with its own scope.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/applied_cordon.md`
+**Contracts checked**: `documents/engineering/applied_cordon.md`
 
 #### Objective
 
@@ -8048,7 +8050,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -8089,7 +8091,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`, `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`, `core/hostbootstrap-core/test/BudgetSpec.hs`, `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/PrepareFixture.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -8143,7 +8145,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -8194,7 +8196,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -8239,7 +8241,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -8284,7 +8286,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -8329,7 +8331,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -8376,7 +8378,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Routing.hs`, `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Command.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -8420,7 +8422,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Runner.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -8465,7 +8467,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Command.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -8507,7 +8509,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Command.hs`, `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`, `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -8551,7 +8553,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Command.hs`, `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -8596,7 +8598,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Command.hs`, `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`, `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -8640,7 +8642,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Command.hs`, `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`, `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -8684,7 +8686,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Run.hs`, `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Report.hs`, `core/hostbootstrap-core/test/ColimaSpec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -8741,7 +8743,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`, `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget/Internal.hs`, `core/hostbootstrap-core/test/BudgetSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -8792,7 +8794,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`, `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon/Foundation.hs`, `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`, `core/hostbootstrap-core/test/BudgetSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`, `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/engineering/resource_budgeting.md`, `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -8843,7 +8845,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -8897,7 +8899,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon/Foundation.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -8941,7 +8943,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`, `core/hostbootstrap-core/test/ProviderSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -8993,7 +8995,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`
 **Substrates**: none
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`
 
 #### Objective
 
@@ -9040,7 +9042,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9086,7 +9088,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Dependency/Internal.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9131,7 +9133,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9177,7 +9179,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/readiness/HostBootstrap/Readiness/Kernel.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9222,7 +9224,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Readiness.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9270,7 +9272,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9316,7 +9318,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -9355,7 +9357,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9394,7 +9396,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9434,7 +9436,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9478,7 +9480,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9518,7 +9520,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9559,7 +9561,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9604,7 +9606,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Dependency/Internal.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9643,7 +9645,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -9678,7 +9680,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -9710,7 +9712,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Readiness.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -9743,7 +9745,7 @@ None.
 `core/hostbootstrap-core/internal/readiness/HostBootstrap/Readiness/Kernel.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Readiness.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -9774,7 +9776,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/readiness/HostBootstrap/Readiness/Kernel.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Readiness.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -9804,7 +9806,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -9839,7 +9841,7 @@ None.
 `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -9868,7 +9870,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/provider-live/ProviderLiveAliasFixture.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -9903,7 +9905,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/ImportRawDependencyProbe.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -9935,7 +9937,7 @@ None.
 `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -9965,7 +9967,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -9996,7 +9998,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Readiness.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -10028,7 +10030,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
 `core/hostbootstrap-core/provider-live/ProviderLiveAliasFixture.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -10058,7 +10060,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Readiness.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -10104,7 +10106,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Primitive.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`, `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -10134,7 +10136,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Primitive.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -10166,7 +10168,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Ownership.hs`,
 `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -10194,7 +10196,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -10226,7 +10228,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/GuestVm.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -10260,7 +10262,7 @@ None.
 `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs`
 **Substrates**: linux-cpu
-**Docs to update**: None.
+**Contracts checked**: None.
 
 #### Objective
 
@@ -10290,7 +10292,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/GuestVm.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -10345,7 +10347,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/Colima.hs`,
 `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`
 
 #### Objective
 
@@ -10380,7 +10382,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10414,7 +10416,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10452,7 +10454,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10480,7 +10482,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10509,7 +10511,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10538,7 +10540,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10566,7 +10568,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10596,7 +10598,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10624,7 +10626,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10652,7 +10654,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10683,7 +10685,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10710,7 +10712,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10737,7 +10739,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -10761,7 +10763,7 @@ updated; the focused fixture passed and the full core rerun passed all 5,388 tes
 
 None.
 
-## Static Validation Evidence
+### Static Validation Evidence
 
 On 2026-08-10, the published
 `docker.io/tuee22/hostbootstrap:basecontainer-cpu-arm64` image at
@@ -10787,7 +10789,7 @@ passed `poetry run python -m hostbootstrap.check_code` and `poetry run python -m
 at 231. § II makes this a gate-host record rather than a substrate declaration, and it does not substitute
 for the composed live gate below.
 
-## Phase-Level Baseline Acceptance
+### Phase-Level Baseline Acceptance
 
 After the implementation sprints pass their static checks, run the exact phase gate on a disposable
 linux-cpu host:
@@ -10860,7 +10862,7 @@ the live half created and cordoned `hostbootstrap-test-run-c4456ff0010cb` and re
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -10891,7 +10893,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -10920,7 +10922,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -10959,7 +10961,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -10995,7 +10997,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11026,7 +11028,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11065,7 +11067,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11097,7 +11099,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11145,7 +11147,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Shipped.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11179,7 +11181,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Shipped.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11214,7 +11216,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11251,7 +11253,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11330,7 +11332,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11366,7 +11368,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11411,7 +11413,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -11451,7 +11453,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -11478,7 +11480,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -11503,7 +11505,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`
+**Contracts checked**: `documents/engineering/resource_budgeting.md`
 
 #### Objective
 
@@ -11528,7 +11530,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -11553,7 +11555,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -11578,7 +11580,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -11603,7 +11605,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -11628,7 +11630,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -11652,7 +11654,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -11675,13 +11677,99 @@ or after. The guest's copy of every changed source file matched the desktop's by
 
 None.
 
+### Sprint 16.121: Cluster ownership refusal mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/ClusterReleaseIdentitySpec.hs`, `core/hostbootstrap-core/test/ClusterResumeSpec.hs`,
+`quality/cluster-ownership/mutation.json`, `quality/cluster-ownership/test/Main.hs`, `quality/scopes/16.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which a foreign cluster identity is admitted for deletion to one exact case in ClusterResumeSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same replaced-node release case. The mutation catalog identifies the
+node-standing source line that classifies a container other than the bound one as a replacement, the exact replacement
+that admits that container as the owned object for deletion, the case path and the observed failure expected from the
+variant. The independent assertion reads the deletion plan as the identities the release decision admits and states its
+content as a literal: the bound container once per driver listing and never the foreign one, so the expected plan does
+not come from the decision it checks. ClusterResumeSpec holds the case because it applies the total release decision to
+values; the release cases of ClusterOwnershipSpec reach that decision only through the whole ownership transaction and
+its authored tool fixture, whose source closure the isolated prefix does not stage.
+
+#### Validation
+
+On the unmodified candidate prove that teardown leaves the foreign cluster outside the deletion plan. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.cluster resumption.release resumption.release preserves replacement identity refusal under either listing”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: [ObjectIdentity "616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616 …” and the observed “but got: [ObjectIdentity "6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161 …”. The qualification passed in
+15.66 seconds and removed its temporary prefix.
+
+The original cluster resumption source had SHA-256
+55c90be0e99110ac7c83c14862b7b52d34a4644b0a91e5007ff61d21200294b2.
+The scratch variant had SHA-256
+f3831094c594448d6d44531ff859a9b3c4c690b56f427be692522c418b9f7cf9.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, Phase 8, Phase 9, Phase 10, Phase 11, Phase 12, Phase 13, Phase 14 and Phase 15 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component in the CPU guest. Each quoted failure fragment is the leading part of the one the manifest records.
+
+On 2026-12-15, the unfiltered core gate run in the dedicated x86_64 Ubuntu 24.04.5 CPU guest passed all 6,123 core cases in
+5985.90 seconds, with the live provider confirmation on.
+
+On 2026-12-15, from 21:29 to 23:11 EST, the same candidate ran `cabal test all --test-show-details=direct` from `core/` in the dedicated CPU guest (6,149 seconds in all, with the live provider confirmation on). The guest is an Incus 6.0.0 virtual machine on the desktop with 10 vCPU, 24 GiB of memory and a 214 GB root disk, running Ubuntu 24.04.5 with Linux 6.8.0-151-generic, QEMU 8.2.2 with nested KVM, GHC 9.12.4, Cabal 3.16.1.0 and Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1. The first attempt at the guest's default soft open-file limit of 1,024 failed 95 of 6,123 cases with “Too many open files”, so this run raised the soft limit to 1,048,576 in the launching shell. A sampler of the test process every 10 seconds saw 15 to 20 descriptors at rest and a high-water of 790, and the process held about 1.4 GB resident. Sprint 29.6 owns the repair of the suite's open-file appetite. At 20:39 EST the bare core executable built in that checkout installed its identity into a fresh run directory outside the checkout and ran `hostbootstrap test run cluster-live` (run `run-26dd4494797`): the read-only status, the refused second generation, the refused wrong-generation retirement and the kubectl version probe all held, the report read 1/1 passed, and the run took 56.9 seconds. Every covered source of this phase is byte-identical in the tree the guest ran and in the final tree: the two differ only in plan documents, and measuring the final sources under the earlier document layout reproduces the digest the guest measured when the gate ran, 4686c0a65bfc5e3bf79b3026be2cab7c1a4764c571972a3159c210bc7e8c5597. This phase's document had two stray level-2 headings inside its sprint region, which made the covers digest depend on the text of every later sprint. Demoting them to level 3 moves the covers digest to 67204bfd6b426461c70a2b4c55605e1d0f5b7d635500629e4c1f59a2cf2bcdb5 without touching a covered source, and closing a sprint no longer moves it. The focused case “governed documentation conforms to the standard” then passed in the guest on the repaired tree in 66.00 seconds, where the guest and the checkout measured the same digest, and passed on the closed tree on the desktop in 52.28 seconds.
+
+#### Remaining Work
+
+None.
+
+### Sprint 16.122: Refresh cluster evidence after the routed service modules [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md)
+
+#### Objective
+
+Re-run the declared gate against the covered source that changed when the main library gained two exposed modules and
+the core suite gained two spec modules for the routed service, then seven exposed harness modules and three harness
+spec modules (the mutation executor, the run evidence with its supervisor, and the resume selector), and a hidden
+command-selection module registered in the library and in the suite: `core/hostbootstrap-core/hostbootstrap-core.cabal`.
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+On 2026-12-16 the declared gate was re-run over the covered source, whose cabal file gained the two exposed routed service modules and their two specs, seven exposed harness modules and three harness specs, and the hidden command-selection module. In the dedicated x86_64 Ubuntu 24.04.5 CPU guest the unfiltered `cabal test all` from `core/` passed all 6323 cases in 5,021.94 seconds of test time with the soft open-file limit at 1,048,576, and the bare `hostbootstrap test run cluster-live` with its installed identity, run from a scratch directory outside the checkout, reported 1 of 1 passed in 39.5 seconds (run id run-2fd9941cfd40): its read-only observation saw the cluster present and then absent with the records and containers unchanged, and no container was left afterwards. From `quality/cluster-ownership/` on the native desktop, `cabal test --offline cluster-ownership-controls --test-show-details=direct` passed 1 of 1 in 18.78 seconds, qualifying the foreign cluster identity release assertion on the isolated prefix.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-12-14 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` (6077 of 6077 cases in 4,687 s) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-6beb01422e13`, 1/1 passed) ; pass ; covers b52e8584fee96a05ca1f82119e5226cb2da100a52b60670f4633b8266943775f
+**Gate evidence**: 2026-12-15 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6123 of 6123 cases in 5,985.90 s) and the bare `hostbootstrap test run cluster-live` with the installed identity (run `run-26dd4494797`, 1/1 passed in 56.9 s) and `cabal test --offline cluster-ownership-controls --test-show-details=direct` from `quality/cluster-ownership/` ; pass ; covers 67204bfd6b426461c70a2b4c55605e1d0f5b7d635500629e4c1f59a2cf2bcdb5
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/build_and_run_model.md` — settled backend routes and their consumers.
 - `documents/architecture/durable_state.md` — the never-delete invariant and the preserve policy.
 - `documents/architecture/hostbootstrap_core_library.md` — exact cluster and direct-Colima library surfaces.
@@ -11693,14 +11781,14 @@ None.
 - `documents/architecture/unrepresentable_state.md` — provider-start, settlement, live, and cleanup authority
   boundaries and their named compile-fail evidence.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the gate kinds this phase closes on and the run it records.
 - `documents/engineering/cluster_lifecycle.md` — exact plan-owned bring-up, status, readiness, and teardown.
 - `documents/engineering/applied_cordon.md` — the pure preflight and the applied constructive slice.
 - `documents/engineering/resource_budgeting.md` — generic budget admission and exact cluster/Colima consumers.
 - `documents/engineering/ensure_reconcilers.md` — why the direct Colima wall is not a config-free reconciler.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § K records the fixed private direct-Colima resolver as a closed host-tool
   resolution form; § O names this phase as the owner of the applied cordon; §§ EE/HH bind ownership and
   bounded child lifetime to the exact consumer.

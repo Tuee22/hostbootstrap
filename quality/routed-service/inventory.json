@@ -1,0 +1,58 @@
+{
+  "service": "routed-fixture",
+  "authority": "routed-service:8080",
+  "surfaces": [
+    { "name": "notes-page", "route": "GET /", "kind": "browsed" },
+    { "name": "create-note-api", "route": "POST /api/notes", "kind": "requested" },
+    { "name": "read-note-api", "route": "GET /api/notes/:id", "kind": "requested" }
+  ],
+  "journeys": [
+    {
+      "name": "create-note",
+      "actor": "visitor",
+      "kind": "browsed",
+      "surfaces": ["notes-page", "create-note-api", "read-note-api"],
+      "variants": ["ascii", "unicode"],
+      "assertions": ["form-submitted", "note-visible", "note-persists-after-reload"],
+      "effects": [
+        { "route": "GET /", "status": 200 },
+        { "route": "POST /api/notes", "status": 201 },
+        { "route": "GET /api/notes/:id", "status": 200 }
+      ],
+      "stores": true
+    },
+    {
+      "name": "readback-note",
+      "actor": "client",
+      "kind": "requested",
+      "surfaces": ["create-note-api", "read-note-api"],
+      "variants": ["default"],
+      "assertions": ["created", "read-back-equal"],
+      "effects": [
+        { "route": "POST /api/notes", "status": 201 },
+        { "route": "GET /api/notes/:id", "status": 200 }
+      ],
+      "stores": true
+    },
+    {
+      "name": "refuse-invalid",
+      "actor": "client",
+      "kind": "requested",
+      "surfaces": ["create-note-api"],
+      "variants": ["empty-note"],
+      "assertions": ["refused-invalid"],
+      "effects": [{ "route": "POST /api/notes", "status": 422 }],
+      "stores": false
+    },
+    {
+      "name": "refuse-closed",
+      "actor": "client",
+      "kind": "requested",
+      "surfaces": ["create-note-api"],
+      "variants": ["closed-neighbour"],
+      "assertions": ["refused-closed"],
+      "effects": [{ "route": "<unmatched>", "status": 404 }],
+      "stores": false
+    }
+  ]
+}

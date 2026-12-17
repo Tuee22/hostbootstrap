@@ -4,10 +4,11 @@
 **Depends on**: Phase 7 (Dhall configuration and the generic project model)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-28 ; native Windows 11 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-28 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+and `cabal test --offline idempotent-ensure-controls --test-show-details=direct` from `quality/idempotent-ensure/` to
+qualify the idempotent reconciliation assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline idempotent-ensure-controls --test-show-details=direct` from `quality/idempotent-ensure/` ; pass ; covers 854a7eefa8af87848189cb9d27b227adffb4d8858bf6e98dddba3badf2d868cf
+**Evidence covers**: `quality/scopes/8.yaml`
 
 > **Purpose**: Bring each host dependency to a declared state idempotently, with substrate applicability
 > decided by the classified substrate rather than attempted and caught, and supply the generic resolved-tool
@@ -39,7 +40,7 @@ This phase’s gate exercises the reusable contracts in core.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure.hs`,
 `core/hostbootstrap-core/test/EnsureSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -80,7 +81,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/Wsl2.hs`,
 `core/hostbootstrap-core/test/EnsureSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -127,7 +128,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/Homebrew.hs`,
 `core/hostbootstrap-core/test/EnsureSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/engineering/prerequisites.md`, `documents/architecture/hostbootstrap_core_library.md`,
 `documents/architecture/build_and_run_model.md`
 
@@ -174,7 +175,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/Cuda.hs`,
 `core/hostbootstrap-core/test/EnsureSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/accelerator_daemon.md`
+**Contracts checked**: `documents/engineering/accelerator_daemon.md`
 
 #### Objective
 
@@ -233,7 +234,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/HostTool.hs`,
 `core/hostbootstrap-core/test/HostToolSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
 
@@ -280,7 +281,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`,
 `core/hostbootstrap-core/test/Spec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`,
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`,
 `documents/architecture/composition_methodology.md`,
 `documents/architecture/build_and_run_model.md`
 
@@ -351,7 +352,7 @@ None.
 `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon/Foundation.hs`,
 `core/hostbootstrap-core/test/EnsureSpec.hs`, `core/hostbootstrap-core/test/SubstrateSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -409,7 +410,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`,
 `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/build_and_run_model.md`
 
 #### Objective
@@ -483,7 +484,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Lift.hs`,
 `core/hostbootstrap-core/test/compile-fail/RepointSelfReference.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/library_hierarchy.md`
+**Contracts checked**: `documents/architecture/library_hierarchy.md`
 
 #### Objective
 
@@ -521,7 +522,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/Incus.hs`,
 `core/hostbootstrap-core/test/EnsureSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -576,7 +577,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/Cuda.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/CudaWin.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -606,7 +607,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/Wsl2.hs`,
 `core/hostbootstrap-core/test/EnsureSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`, `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/wsl2.md`, `documents/engineering/ensure_reconcilers.md`,
 `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -662,7 +663,7 @@ None.
 `core/hostbootstrap-core/cbits/wsl_hypervisor.c`, `core/hostbootstrap-core/hostbootstrap-core.cabal`,
 `core/hostbootstrap-core/test/EnsureSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`, `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/wsl2.md`, `documents/engineering/ensure_reconcilers.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -731,7 +732,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/HostTool.hs`, `core/hostbootstrap-core/test/EnsureSpec.hs`,
 `core/hostbootstrap-core/test/HostToolSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`, `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/incus.md`, `documents/engineering/ensure_reconcilers.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -802,7 +803,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/ForgeIncusProviderReady.hs`,
 `core/hostbootstrap-core/provider-live/ProviderLiveRunner.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`, `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/incus.md`, `documents/engineering/ensure_reconcilers.md`,
 `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -866,7 +867,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/Cuda.hs`,
 `core/hostbootstrap-core/test/EnsureSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/accelerator_daemon.md`,
+**Contracts checked**: `documents/engineering/accelerator_daemon.md`,
 `documents/engineering/ensure_reconcilers.md`, `DEVELOPMENT_PLAN/rationale.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
@@ -933,7 +934,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/Docker.hs`,
 `core/hostbootstrap-core/test/EnsureSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`, `DEVELOPMENT_PLAN/rationale.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`, `DEVELOPMENT_PLAN/rationale.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -995,7 +996,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/RepointGuestBootstrapTarget.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeGuestBootstrapStep.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/build_and_run_model.md`, `DEVELOPMENT_PLAN/rationale.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
@@ -1061,7 +1062,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/RepointGuestBootstrapTarget.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/build_and_run_model.md`
 
 #### Objective
@@ -1105,7 +1106,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -1147,7 +1148,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -1190,7 +1191,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -1232,7 +1233,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/ForgeGuestBootstrapStep.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`
 
 #### Objective
 
@@ -1277,7 +1278,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`, `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/ForgeGuestBootstrapStep.hs`, `core/hostbootstrap-core/test/compile-fail/TransposeGuestBinaryRoles.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/ensure_reconcilers.md`,
+**Contracts checked**: `documents/engineering/ensure_reconcilers.md`,
 `documents/architecture/build_and_run_model.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`,
 `DEVELOPMENT_PLAN/rationale.md`
 
@@ -1336,7 +1337,7 @@ None.
 `core/hostbootstrap-core/test/LiftSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/hostbootstrap_core_library.md`, `documents/engineering/derived_dockerfile.md`,
 `documents/engineering/config_generation.md`, `DEVELOPMENT_PLAN/rationale.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`
@@ -1408,7 +1409,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lift/Context.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`, `core/hostbootstrap-core/test/LiftSpec.hs`, `core/hostbootstrap-core/test/LiftContextSpec.hs`, `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -1464,7 +1465,7 @@ None.
 `core/hostbootstrap-core/test/LiftContextSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1521,7 +1522,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Registry.hs`,
 `core/hostbootstrap-core/test/RegistrySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1569,7 +1570,7 @@ None.
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -1630,7 +1631,7 @@ None.
 `core/hostbootstrap-core/test/ReconcileSpec.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1677,7 +1678,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1727,7 +1728,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1780,7 +1781,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1829,7 +1830,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md`
 
 #### Objective
@@ -1883,7 +1884,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1939,7 +1940,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1997,7 +1998,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`,
 `core/hostbootstrap-core/test/ProviderSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -2061,7 +2062,7 @@ None.
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
 `core/hostbootstrap-core/test/RegistrySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
@@ -2130,7 +2131,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lift/Context.hs`, `core/hostbootstrap-core/src/HostBootstrap/Lift.hs`, `core/hostbootstrap-core/test/LiftContextSpec.hs`, `core/hostbootstrap-core/test/LiftSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/VMLayerAfterContainer.hs`, `core/hostbootstrap-core/test/compile-fail/RecordUpdateLiftLayers.hs`, `core/hostbootstrap-core/test/compile-fail/ForgeLiftContext.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/EffectSpec.hs`, `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`, `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`, `core/hostbootstrap-core/test/RegistrySpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/hostbootstrap_core_library.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`,
@@ -2227,7 +2228,7 @@ None.
 `core/hostbootstrap-core/test/LiftSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/hostbootstrap_core_library.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`, `DEVELOPMENT_PLAN/rationale.md`,
@@ -2299,18 +2300,75 @@ test-driver locale proof and the subsequent full-checkout run.
 
 None.
 
+### Sprint 8.41: Idempotent reconciliation mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/IdempotentEnsureSpec.hs`, `core/hostbootstrap-core/test/EnsureSpec.hs`,
+`quality/idempotent-ensure/mutation.json`, `quality/idempotent-ensure/test/Main.hs`, `quality/scopes/8.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which an already satisfied dependency is scheduled for installation to one exact case in EnsureSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same second-invocation case. The mutation catalog identifies the
+install-and-verify driver source line that reads the probe's answer, the exact replacement that discards the answer so
+an already satisfied dependency takes the install path, the case path and the observed failure expected from the
+variant. The independent assertion compares the ledger file the stand-in installer left on disk with the literal bytes
+one installation wrote, so the observation passes neither through the driver's own report nor through the order its
+effects were recorded in.
+
+#### Validation
+
+On the unmodified candidate prove that the second reconciliation reports no installation effect. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline idempotent-ensure-controls --test-show-details=direct` from `quality/idempotent-ensure/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.EnsureSpec.install-and-verify driver.absent dependency runs every step, verifies, then a second invocation is a no-op”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: "Brew install demo\nGhcup install demo\n"” and the observed “but got: "Brew install demo\nGhcup install demo\nBrew install demo\nGhcup install demo\n"”. The qualification passed in
+32.35 seconds and removed its temporary prefix.
+
+The original ensure reconciler source had SHA-256
+e7ddc30df828c85b33d9e21a45017424d96b1092e4c1f8cac54cf0543cde9d70.
+The scratch variant had SHA-256
+f189d75184110cb3a6e343ccd419e5a3443e8dc56780fa38dad719c758082c95.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6 and Phase 7 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
+4763.70 seconds, run in a build copy of the checkout that held the landed Phase 7 and Phase 8 files and the same covered-scope digest.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-28 ; native Windows 11 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-28 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/build_and_run_model.md` — where reconcilers sit between the host floor and the plan.
 - `documents/architecture/hostbootstrap_core_library.md` — the generic Lift over the pure context vocabulary.
 - `documents/architecture/composition_methodology.md` — resolved outer dispatch and nested command folding.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/ensure_reconcilers.md` — the reconciler contract and the applicability rule.
 - `documents/engineering/derived_dockerfile.md`, `documents/engineering/config_generation.md` — the
   image entry point and ordinary configuration-copy channel.
@@ -2318,7 +2376,7 @@ None.
   provider reconcilers.
 - `documents/engineering/accelerator_daemon.md` — the per-substrate accelerator toolchain matrix.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § L names this phase as the owner of the reconciler contract.
 - `development_plan_standards.md` § U names this phase as the owner of the provider-neutral resolved-tool
   self-reference Lift.

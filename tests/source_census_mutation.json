@@ -1,0 +1,8 @@
+{
+  "id": "admit-an-empty-core-census",
+  "target": "hostbootstrap/source_census.py",
+  "before": "    if not haskell:\n",
+  "after": "    if False:\n",
+  "selector": "tests/python_floor/test_source_census.py::test_a_census_with_no_haskell_sources_is_refused",
+  "assertion": "a core census without Haskell sources was admitted to the style gates"
+}

@@ -18,13 +18,16 @@ _PACKAGES: Final[tuple[str, ...]] = ("hostbootstrap",)
 
 FLOOR_SOURCES: Final[tuple[str, ...]] = (
     "hostbootstrap/__init__.py",
+    "hostbootstrap/base_image.py",
     "hostbootstrap/bootstrap.py",
     "hostbootstrap/check_code.py",
     "hostbootstrap/cli.py",
+    "hostbootstrap/docker_ops.py",
     "hostbootstrap/prereqs.py",
     "hostbootstrap/process.py",
     "hostbootstrap/resources.py",
     "hostbootstrap/self_update.py",
+    "hostbootstrap/source_census.py",
     "hostbootstrap/substrate.py",
     "hostbootstrap/test_all.py",
 )

@@ -46,7 +46,7 @@
 
 ## The `ConfigArtifact` Registry
 
-[`HostBootstrap.Dhall.Gen`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Dhall/Gen.hs) is the
+`HostBootstrap.Dhall.Gen` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Dhall/Gen.hs`) is the
 generation module. An artifact stores three `Text` values behind ordinary readers:
 
 | Reader | Value `artifactOf name codec value` stores |
@@ -214,7 +214,7 @@ The registry surface `context schema` prints is the transitive union of the in-s
 (`coreArtifacts ++ project artifacts`), each labelled by name — the validated project-local
 `ProjectConfig` schema is printed by `service schema`, not `context schema`. For the bare core registry the
 output is exactly the committed snapshot
-[`context_schema_core.txt`](../../core/hostbootstrap-core/test/golden/context_schema_core.txt); record
+`core/hostbootstrap-core/test/golden/context_schema_core.txt`; record
 fields appear in normalized (alphabetical) order:
 
 ```text

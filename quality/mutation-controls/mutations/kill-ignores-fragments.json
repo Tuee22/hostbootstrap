@@ -1,0 +1,11 @@
+{
+  "id": "kill-ignores-fragments",
+  "owner": "a kill needs both evidence fragments in the output of the one failing case",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Harness/Mutation.hs",
+  "original_line": "    | not (all present [mutationRefusal spec, mutationObserved spec]) = WrongAssertion",
+  "replacement_line": "    | not (all present []) = WrongAssertion",
+  "target": "test:mutation-oracle",
+  "case": "hostbootstrap-core.MutationOracle.a failing run without the intended fragments is a wrong assertion",
+  "expected_refusal": "expected: WrongAssertion",
+  "observed_mutation": "but got: Killed"
+}

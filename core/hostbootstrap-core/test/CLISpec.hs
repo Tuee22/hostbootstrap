@@ -49,6 +49,7 @@ import HostBootstrap.CLI (
     addServices,
     addSteps,
     finalizeProjectSpec,
+    projectActionExtension,
     projectArtifactNames,
     projectServiceVariantNames,
     projectSpec,
@@ -57,7 +58,20 @@ import HostBootstrap.CLI (
 import qualified HostBootstrap.CLI as CLI
 import HostBootstrap.Cluster.Lifecycle (durableDataPath)
 import HostBootstrap.Command (coreCommandNames)
-import HostBootstrap.Config.Class (AssemblyRequest (..), ConfigAssembly, ExistingOutputPolicy (OverwriteExistingOutput), ProjectCfg (cfgContext, withHarnessProjectCodec, withProductionProjectCodec), configInput, failConfigAssembly, projectCodecSpecDigest, pureConfigAssembly)
+import HostBootstrap.Command.Selection (
+    RunPlan,
+    RunRefusal (..),
+    RunVerdict (..),
+    admitRun,
+    mkRunRequest,
+    planVariants,
+    renderRunPlan,
+    renderRunRefusal,
+    renderRunVerdict,
+    runVerdict,
+    verdictFails,
+ )
+import HostBootstrap.Config.Class (AssemblyRequest (..), ConfigAssembly, ExistingOutputPolicy (OverwriteExistingOutput), FullSelection, FullSelectionError (..), GateId, ProjectCfg (cfgContext, withHarnessProjectCodec, withProductionProjectCodec), configInput, failConfigAssembly, mkFullSelection, mkGateId, projectCodecSpecDigest, pureConfigAssembly)
 import HostBootstrap.Config.Fields (inspectLocalContext, localCurrentFrame, renderValidatedServiceRequest)
 import qualified HostBootstrap.Config.Schema as Schema
 import qualified HostBootstrap.Config.Vocab as V
@@ -72,10 +86,25 @@ import HostBootstrap.Harness (
     Case (Case),
     CaseId,
     CaseLifecycle (AssertAcrossRestart, AssertOnce),
+    CaseResult (Fail, Pass),
+    IdentifierError (InvalidCaseId, ReservedCaseId),
+    Report (Report),
     SafetyRefusal (SafetyRefusal),
+    TestMatrix,
+    TestMatrixError (EmptyCaseRegistry),
     TestSuite (TestSuite),
+    VariantId,
     allCasesSelector,
+    caseIdText,
     mkCaseId,
+    mkTestMatrix,
+    mkVariantId,
+    parseCaseSelector,
+    selectedVariantCaseIds,
+    selectedVariantDraft,
+    variantDraft,
+    variantDraftId,
+    variantIdText,
  )
 import HostBootstrap.Lifecycle.Execution (stepExecutionFrame, stepExecutionPlanDigest)
 import HostBootstrap.Lifecycle.Mode (
@@ -187,7 +216,7 @@ import qualified SourceGuard
 import System.Directory (Permissions (writable), canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, findExecutable, getCurrentDirectory, getFileSize, getPermissions, listDirectory, removeFile, removePathForcibly, setPermissions, withCurrentDirectory)
 import System.Environment (getEnvironment, getExecutablePath, lookupEnv, setEnv, unsetEnv, withArgs)
 import qualified System.Environment.Blank as BlankEnvironment
-import System.Exit (ExitCode (ExitFailure, ExitSuccess), die)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess), die, exitWith)
 import System.FilePath (takeDirectory, (</>))
 import System.IO (SeekMode (AbsoluteSeek), hClose, hFlush, hGetLine, hSeek, openBinaryTempFile, stderr, stdout)
 import System.IO.Error (isPermissionError)
@@ -236,7 +265,8 @@ builderWithoutForwardChildPlan ::
 builderWithoutForwardChildPlan root projectName suite check arts =
     projectSpec
         suite
-        check
+        Fixture.fixtureCommonQuality
+        (projectActionExtension check)
         arts
         Fixture.testConfigCodec
         fixtureTestInit
@@ -570,20 +600,105 @@ tests =
             case outcome of
                 Left (DuplicateStepIdentities _) -> pure ()
                 other -> assertFailure ("expected duplicate step rejection, got " ++ either show (const "validated") other)
-        , testCase "check-code runs the project-supplied hook" $ do
-            ran <- newIORef False
-            withProjectConfig $ do
-                result <-
-                    try (withArgs ["check-code"] (runHostBootstrapCLI (specWith passingSuite (writeIORef ran True) []))) ::
-                        IO (Either ExitCode ())
+        , testGroup
+            "check-code-route"
+            [ testCase "check-code runs the project extension after the common check passes" $ do
+                ran <- newIORef (0 :: Int)
+                (result, diagnostic) <-
+                    Fixture.withCheckCodeProject HostOrchestrator ["src"] $ \_ ->
+                        checkCodeOutcome (specWith passingSuite (modifyIORef' ran (+ 1)) [])
                 result @?= Right ()
+                diagnostic @?= ""
+                readIORef ran >>= (@?= 1)
+            , testCase "a failing common rule fails check-code although the extension passes" $ do
+                ran <- newIORef False
+                (result, diagnostic) <-
+                    withDecoyWorkingDirectory $
+                        Fixture.withCheckCodeProject HostOrchestrator [] $ \_ ->
+                            checkCodeOutcome (specWith passingSuite (writeIORef ran True) [])
+                result @?= Left (ExitFailure 2)
+                T.unpack diagnostic @?= "check-code: the common quality check found no directory for the required source root \"src\"\n"
+                readIORef ran >>= (@?= False)
+            , testCase "valid common checks reach a failing extension" $ do
+                ran <- newIORef False
+                (result, diagnostic) <-
+                    Fixture.withCheckCodeProject HostOrchestrator ["src"] $ \_ ->
+                        checkCodeOutcome (specWith passingSuite (writeIORef ran True >> exitWith (ExitFailure 9)) [])
+                result @?= Left (ExitFailure 3)
+                T.unpack diagnostic @?= "check-code: the project extension exited with status 9\n"
                 readIORef ran >>= (@?= True)
-        , testCase "check-code exits non-zero when the hook fails" $
-            withProjectConfig $ do
-                result <-
-                    try (withArgs ["check-code"] (runHostBootstrapCLI (specWith passingSuite (die "seeded check failure") []))) ::
-                        IO (Either ExitCode ())
+                -- An extension that ends through die is classified as exiting with status 1, so it is the extension status 3.
+                (dying, dyingDiagnostic) <-
+                    Fixture.withCheckCodeProject HostOrchestrator ["src"] $ \_ ->
+                        checkCodeOutcome (specWith passingSuite (die "seeded check failure") [])
+                dying @?= Left (ExitFailure 3)
+                T.unpack dyingDiagnostic @?= "seeded check failure\ncheck-code: the project extension exited with status 1\n"
+            , testCase "a violated common result is final and the extension never runs" $ do
+                ran <- newIORef False
+                (result, diagnostic) <-
+                    withDecoyWorkingDirectory $
+                        Fixture.withCheckCodeProject HostOrchestrator [] $ \_ ->
+                            checkCodeOutcome (specWith passingSuite (writeIORef ran True >> exitWith (ExitFailure 9)) [])
+                result @?= Left (ExitFailure 2)
+                readIORef ran >>= (@?= False)
+                assertBool
+                    ("the extension status must not be reported after a common violation, saw " ++ T.unpack diagnostic)
+                    (not ("exited with status" `T.isInfixOf` diagnostic))
+            , testCase "the bare binary keeps its no-project scope" $
+                withSystemTempDirectory "hostbootstrap-bare-check-code" $ \directory ->
+                    withCurrentDirectory directory $
+                        withPreservedInitSiblings $ \projectName _ -> do
+                            (initialized, _) <-
+                                captureCLIExitStderr $
+                                    withArgs ["project", "init", "--force"] $
+                                        CLI.runBareHostBootstrapCLI (T.unpack projectName)
+                            initialized @?= Right ()
+                            (result, output) <-
+                                captureCLIExitStdout $
+                                    withArgs ["check-code"] $
+                                        CLI.runBareHostBootstrapCLI (T.unpack projectName)
+                            result @?= Right ()
+                            -- In-process stdout can also carry the test runner's progress line, before or after the message, so the capture holds the message once and no other check-code line.
+                            let message = "check-code: bare core binary has no project checks\n"
+                            T.count message output @?= 1
+                            T.count "check-code:" output @?= 1
+            , testCase "check-code dispatches only through the route interpreter" $ do
+                cwd <- getCurrentDirectory
+                repoRoot <- findRepoRoot cwd >>= maybe (assertFailure ("could not locate repo root from " ++ cwd)) pure
+                let packageRoot = repoRoot </> "core" </> "hostbootstrap-core"
+                description <- SourceGuard.readPackageDescription
+                commandPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Command"
+                codeCheckPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.CLI.CodeCheck"
+                command <- TIO.readFile commandPath
+                codeCheck <- TIO.readFile codeCheckPath
+                let occurrences expected = SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens expected) . T.unpack
+                    identifiers name = SourceGuard.countHaskellIdentifier name . T.unpack
+                -- The command layer hands the route the root its admission produced, in both branches, and nothing else.
+                occurrences "runCheckRoute route signedRoot" command @?= 1
+                occurrences "runCheckRoute route (canonicalProjectRootPath root)" command @?= 1
+                occurrences "buildSourceRootFromFilePath signedRoot" command @?= 1
+                identifiers "runCheckRoute" command @?= 3
+                -- The command layer never runs an extension or composes a verdict itself, and the bare action is gone.
+                mapM_
+                    (\name -> identifiers name command @?= 0)
+                    ["checkCode", "runCheckExtension", "checkVerdictAt", "combineChecks", "observeCommonQuality", "enforceCheckVerdict"]
+                -- The interpreter reaches the extension only through the one composition site, which checks first.
+                occurrences "runCheckRoute (ProjectChecks quality extension) root = checkVerdictAt quality extension root >>= enforceCheckVerdict" codeCheck @?= 1
+                occurrences "checkVerdictAt quality extension root = combineChecks (observeCommonQuality quality root) (runCheckExtension extension)" codeCheck @?= 1
+                identifiers "runCheckExtension" codeCheck @?= 4
+            , testCase "check-code in an image-build container refuses before any check without the build secrets" $ do
+                let secrets = ["/run/secrets/hostbootstrap-build-verification", "/run/secrets/hostbootstrap-build-channel", "/run/secrets/hostbootstrap-build-coordinator"]
+                present <- traverse doesFileExist secrets
+                assertBool ("the build secrets must be absent for this case, found " ++ show [path | (path, True) <- zip secrets present]) (not (or present))
+                ran <- newIORef False
+                (result, diagnostic) <-
+                    Fixture.withCheckCodeProject Context.ImageBuildContainer [] $ \_ ->
+                        checkCodeOutcome (specWith passingSuite (writeIORef ran True) [])
                 result @?= Left (ExitFailure 1)
+                assertBool ("the refusal names the build authority, saw " ++ T.unpack diagnostic) ("build authority:" `T.isInfixOf` diagnostic)
+                assertBool ("no check ran, saw " ++ T.unpack diagnostic) (not ("check-code:" `T.isInfixOf` diagnostic))
+                readIORef ran >>= (@?= False)
+            ]
         , testCase "test run fails fast without a test.dhall" $ withIsolatedHarnessState $ do
             projectName <- executableProjectName
             cfgPath <- Schema.siblingProjectConfigPath projectName
@@ -595,7 +710,7 @@ tests =
             before <- snapshotTree storeRoot
             (result, diagnostic) <-
                 captureCLIExitStderr
-                    (withArgs ["test", "run", "all"] (runHostBootstrapCLI (specWithHarnessContext stateRoot projectName passingSuite (pure ()) [])))
+                    (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI (specWithHarnessContext stateRoot projectName passingSuite (pure ()) [])))
             result @?= Left (ExitFailure 1)
             assertBool
                 ("the refusal names the missing test config, saw " ++ T.unpack diagnostic)
@@ -724,7 +839,7 @@ tests =
                     initialized <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
                     initialized @?= Right ()
                     result <-
-                        try (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec)) ::
+                        try (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec)) ::
                             IO (Either ExitCode ())
                     result @?= Left (ExitFailure 1)
                     -- The generated config is present each time an assertion environment
@@ -799,7 +914,7 @@ tests =
                             IO (Either ExitCode ())
                     initialized @?= Right ()
                     ran <-
-                        try (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec)) ::
+                        try (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec)) ::
                             IO (Either ExitCode ())
                     ran @?= Right ()
                     observations <- readIORef observed
@@ -925,7 +1040,7 @@ tests =
             ( do
                     initialized <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
                     initialized @?= Right ()
-                    (result, outputText) <- captureCLIExitOutput (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec))
+                    (result, outputText) <- captureCLIExitOutput (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec))
                     let output = T.unpack outputText
                     result @?= Left (ExitFailure 1)
                     assertBool ("the first variant's assertion row is kept: " ++ output) ("OK" `isInfixOf` output || "ok" `isInfixOf` output)
@@ -951,7 +1066,7 @@ tests =
             ( do
                     initialized <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
                     initialized @?= Right ()
-                    (result, outputText) <- captureCLIExitOutput (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec))
+                    (result, outputText) <- captureCLIExitOutput (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec))
                     let output = T.unpack outputText
                     result @?= Left (ExitFailure 1)
                     assertBool ("the card lacks the tripwire row: " ++ output) ("production-state tripwire" `isInfixOf` output)
@@ -1018,7 +1133,7 @@ tests =
                             IO (Either ExitCode ())
                     initialized @?= Right ()
                     ran <-
-                        try (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec)) ::
+                        try (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec)) ::
                             IO (Either ExitCode ())
                     ran @?= Right ()
                     readIORef forwardCalls >>= (@?= 4)
@@ -1085,7 +1200,7 @@ tests =
                             IO (Either ExitCode ())
                     initialized @?= Right ()
                     ran <-
-                        try (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec)) ::
+                        try (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec)) ::
                             IO (Either ExitCode ())
                     ran @?= Left (ExitFailure 1)
                     -- Both fixture variants reaching the forward action proves
@@ -1129,7 +1244,7 @@ tests =
                         try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) ::
                             IO (Either ExitCode ())
                     initialized @?= Right ()
-                    (ran, outputText) <- captureCLIExitOutput (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec))
+                    (ran, outputText) <- captureCLIExitOutput (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec))
                     ran @?= Left (ExitFailure 1)
                     let output = T.unpack outputText
                     readIORef forwardCalls >>= (@?= 2)
@@ -1234,7 +1349,7 @@ tests =
                             IO (Either ExitCode ())
                     initialized @?= Right ()
                     ran <-
-                        try (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec)) ::
+                        try (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec)) ::
                             IO (Either ExitCode ())
                     ran @?= Left (ExitFailure 1)
                     readIORef acquired >>= (@?= 2)
@@ -1274,7 +1389,7 @@ tests =
                         cfgPath
                         (Fixture.defaultProjectConfig projectName "/workspace/demo" HostOrchestrator)
                     before <- ByteString.readFile cfgPath
-                    (result, diagnostic) <- captureCLIExitOutput (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec))
+                    (result, diagnostic) <- captureCLIExitOutput (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec))
                     result @?= Left (ExitFailure 1)
                     assertBool
                         ("the refusal names the existing config, saw " ++ T.unpack diagnostic)
@@ -1419,7 +1534,7 @@ tests =
                     initialized @?= Right ()
                     Schema.writeProjectConfigFile Fixture.projectConfigCodec cfgPath (offRootProjectConfig projectName)
                     before <- snapshotTree (stateRoot </> ".hostbootstrap")
-                    (result, diagnostic) <- captureCLIExitStderr (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec))
+                    (result, diagnostic) <- captureCLIExitStderr (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec))
                     result @?= Left (ExitFailure 1)
                     assertBool
                         ("the refusal names the current frame, saw " ++ T.unpack diagnostic)
@@ -1542,15 +1657,21 @@ tests =
                 ("the metavariable names a case id, saw " ++ T.unpack output)
                 ("CASE-ID" `T.isInfixOf` output)
             -- The bare token `all` is a substring of `.dhall`, so pin the exact phrases.
+            -- The option help wraps at the terminal width, so this phrase is read with its line breaks folded.
             assertBool
                 ("the help names the every-case selector, saw " ++ T.unpack output)
-                (T.pack ("or `" ++ allCasesSelector ++ "` for every compiled case") `T.isInfixOf` output)
+                (T.pack ("or `" ++ allCasesSelector ++ "` for every compiled case (with --gate)") `T.isInfixOf` T.unwords (T.words output))
             assertBool
                 ("the help names the whole-matrix selector, saw " ++ T.unpack output)
                 (T.pack ("or `" ++ allCasesSelector ++ "` for the whole matrix") `T.isInfixOf` output)
             assertBool
                 ("no surface text names a suite, saw " ++ T.unpack output)
                 (not ("SUITE" `T.isInfixOf` output) && not ("suite" `T.isInfixOf` output))
+            -- The whole matrix is admitted by a named gate, and one row by a named variant.
+            forM_ ["--gate", "GATE-ID", "--variant", "VARIANT-ID"] $ \fragment ->
+                assertBool
+                    ("the help names " ++ T.unpack fragment ++ ", saw " ++ T.unpack output)
+                    (fragment `T.isInfixOf` output)
         , testCase "test run refuses an unknown case by naming the compiled set" $ withIsolatedHarnessState $ do
             projectName <- executableProjectName
             testPath <- Schema.siblingTestConfigPath projectName
@@ -1575,6 +1696,418 @@ tests =
                     readIORef opened >>= (@?= False)
                 )
                 `finally` removeFile testPath
+        , testGroup
+            "phase-scoped-dispatch"
+            [ testCase "a diagnostic case dispatches only that case through the normal harness" $ do
+                rows <- newIORef []
+                opened <- newIORef False
+                withDispatchProject (recordingSuite dispatchCases (const AssertionPass) rows opened) $ \run _ -> do
+                    (result, output) <- run ["test", "run", "beta"]
+                    result @?= Right ()
+                    -- Only the selected case reached an assertion, once under each variant it runs under.
+                    readIORef rows >>= (@?= [("default", "beta"), ("alternate", "beta")])
+                    -- The normal harness ran: its safety probe and an assertion environment were reached.
+                    readIORef opened >>= (@?= True)
+                    assertOutputHas output "safety-probe-reached"
+                    assertOutputHas output "test run: diagnostic selection (2 rows): [default] beta, [alternate] beta; not a full-run verdict"
+                    assertOutputHas output "test run: diagnostic selection passed 2 rows; this is not a full-run verdict"
+                    assertNoFullRunVerdict output
+            , testCase "an exact row dispatches one variant of one case" $ do
+                rows <- newIORef []
+                opened <- newIORef False
+                withDispatchProject (recordingSuite dispatchCases (const AssertionPass) rows opened) $ \run _ -> do
+                    (result, output) <- run ["test", "run", "--variant", "alternate", "gamma"]
+                    result @?= Right ()
+                    readIORef rows >>= (@?= [("alternate", "gamma")])
+                    assertOutputHas output "test run: diagnostic selection (1 rows): [alternate] gamma; not a full-run verdict"
+                    assertNoFullRunVerdict output
+            , testCase "an aggregate without a gate is refused before any config is read or resource acquired" $ withIsolatedHarnessState $ do
+                projectName <- executableProjectName
+                testPath <- Schema.siblingTestConfigPath projectName
+                stateRoot <- getCurrentDirectory
+                rows <- newIORef []
+                opened <- newIORef False
+                let spec = specWithHarnessContext stateRoot projectName (recordingSuite dispatchCases (const AssertionPass) rows opened) (pure ()) []
+                    refusal = "test run: the whole matrix needs a declared phase gate; pass --gate GATE-ID, or give a case id for a diagnostic run"
+                doesFileExist testPath >>= \present -> when present (removeFile testPath)
+                -- No test config exists yet: a refusal that read it first would name the missing file instead.
+                (early, earlyOutput) <- captureCLIExitOutput (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec))
+                early @?= Left (ExitFailure 1)
+                assertOutputHas earlyOutput refusal
+                assertBool ("the refusal read the test config first: " ++ T.unpack earlyOutput) (not ("test run: missing" `T.isInfixOf` earlyOutput))
+                ( do
+                        initialized <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+                        initialized @?= Right ()
+                        before <- snapshotTree stateRoot
+                        (result, output) <- captureCLIExitOutput (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec))
+                        result @?= Left (ExitFailure 1)
+                        assertOutputHas output refusal
+                        assertNothingAcquired rows opened output
+                        snapshotTree stateRoot >>= (@?= before)
+                    )
+                    `finally` removeFile testPath
+            , testCase "no ambient setting, wrapper or earlier run authorizes an aggregate" $ do
+                rows <- newIORef []
+                opened <- newIORef False
+                -- The argv forwarder is all a wrapper can be: it passes arguments, never a declaration.
+                withDispatchProject (recordingSuite dispatchCases (const AssertionPass) rows opened) $ \forwardArgv stateRoot -> do
+                    let refusal = "test run: the whole matrix needs a declared phase gate"
+                    before <- snapshotTree stateRoot
+                    (ambient, ambientOutput) <-
+                        withEnvironmentBindings
+                            [("HOSTBOOTSTRAP_TEST_ALL", "1"), ("CI", "true")]
+                            (forwardArgv ["test", "run", "all"])
+                    ambient @?= Left (ExitFailure 1)
+                    assertOutputHas ambientOutput refusal
+                    assertNothingAcquired rows opened ambientOutput
+                    snapshotTree stateRoot >>= (@?= before)
+                    -- A gated run is a different request; it grants nothing to the next bare one.
+                    (gated, gatedOutput) <- forwardArgv Fixture.fixtureFullRunArgs
+                    gated @?= Right ()
+                    assertOutputHas gatedOutput "test run: full-run verdict: gate fixture-gate passed all 6 expected rows"
+                    writeIORef rows []
+                    writeIORef opened False
+                    (later, laterOutput) <- forwardArgv ["test", "run", "all"]
+                    later @?= Left (ExitFailure 1)
+                    assertOutputHas laterOutput refusal
+                    assertNothingAcquired rows opened laterOutput
+            , testCase "contradictory and undeclared requests are refused with nothing acquired" $ do
+                rows <- newIORef []
+                opened <- newIORef False
+                withDispatchProject (recordingSuite dispatchCases (const AssertionPass) rows opened) $ \run stateRoot -> do
+                    before <- snapshotTree stateRoot
+                    forM_
+                        [
+                            ( ["test", "run", "--variant", "default", "all"]
+                            , "test run: --variant selects one row of one case and cannot be combined with the whole matrix"
+                            )
+                        ,
+                            ( ["test", "run", "--gate", "fixture-gate", "beta"]
+                            , "test run: --gate authorizes only the whole matrix; drop it to run one case"
+                            )
+                        ,
+                            ( ["test", "run", "--gate", "no-such-gate", "all"]
+                            , "test run: gate no-such-gate is not declared by this project; declared gates: fixture-gate, fixture-stale-gate, fixture-narrow-gate"
+                            )
+                        ,
+                            ( ["test", "run", "--variant", "no-such-variant", "beta"]
+                            , "test run: unknown variant \"no-such-variant\"; available: default, alternate"
+                            )
+                        ,
+                            ( ["test", "run", "no-such-case"]
+                            , "unknown test case \"no-such-case\"; available: alpha, beta, gamma, all"
+                            )
+                        ,
+                            ( ["test", "run", "--gate", "bad/gate", "all"]
+                            , "option --gate: "
+                            )
+                        ]
+                        $ \(args, expected) -> do
+                            (result, output) <- run args
+                            result @?= Left (ExitFailure 1)
+                            assertOutputHas output expected
+                            assertNothingAcquired rows opened output
+                    snapshotTree stateRoot >>= (@?= before)
+            , testCase "a stale or narrow roster is refused naming the missing and the unlisted cases" $ do
+                rows <- newIORef []
+                opened <- newIORef False
+                withDispatchProject (recordingSuite dispatchCases (const AssertionPass) rows opened) $ \run stateRoot -> do
+                    before <- snapshotTree stateRoot
+                    forM_
+                        [
+                            ( ["test", "run", "--gate", "fixture-stale-gate", "all"]
+                            , "test run: gate fixture-stale-gate names cases this binary does not register: ghost"
+                            )
+                        ,
+                            ( ["test", "run", "--gate", "fixture-narrow-gate", "all"]
+                            , "test run: gate fixture-narrow-gate omits registered cases: gamma"
+                            )
+                        ]
+                        $ \(args, expected) -> do
+                            (result, output) <- run args
+                            result @?= Left (ExitFailure 1)
+                            assertOutputHas output expected
+                            assertNothingAcquired rows opened output
+                    snapshotTree stateRoot >>= (@?= before)
+            , testCase "an admitted gate reports its roster before acquiring resources and runs every row" $ do
+                let planLines =
+                        [ "test run: gate fixture-gate admits the full selection"
+                        , "test run: expected cases (3): alpha, beta, gamma"
+                        , "test run: variants (2): default, alternate; rows: 6"
+                        , "test run: prerequisites: a sibling test config"
+                        , "test run: cost: in-process fixture run"
+                        ]
+                rows <- newIORef []
+                opened <- newIORef False
+                withDispatchProject (recordingSuite dispatchCases (const AssertionPass) rows opened) $ \run _ -> do
+                    (result, output) <- run Fixture.fixtureFullRunArgs
+                    result @?= Right ()
+                    let (beforeProbe, fromProbe) = T.breakOn "safety-probe-reached" output
+                    assertBool ("the safety probe never ran: " ++ T.unpack output) (not (T.null fromProbe))
+                    assertBool
+                        ("the roster was not printed before the safety probe: " ++ T.unpack output)
+                        (T.unlines planLines `T.isInfixOf` beforeProbe)
+                    readIORef rows >>= (@?= dispatchFullRows dispatchCases)
+                    -- The verdict follows the report card: its last row is already printed when the verdict is.
+                    let (beforeVerdict, fromVerdict) = T.breakOn "test run: full-run verdict:" output
+                    T.takeWhile (/= '\n') fromVerdict @?= "test run: full-run verdict: gate fixture-gate passed all 6 expected rows"
+                    assertBool ("the verdict came before the last report row: " ++ T.unpack output) ("[alternate] gamma" `T.isInfixOf` beforeVerdict)
+                -- A refused safety probe still reports what it was asked to run, records nothing, and issues no verdict.
+                refusedRows <- newIORef []
+                refusedOpened <- newIORef False
+                withDispatchProject (refusingSafety (recordingSuite dispatchCases (const AssertionPass) refusedRows refusedOpened)) $ \run _ -> do
+                    (result, output) <- run Fixture.fixtureFullRunArgs
+                    result @?= Left (ExitFailure 1)
+                    assertOutputHas output (T.unlines planLines)
+                    assertNoFullRunVerdict output
+                    readIORef refusedRows >>= (@?= [])
+                    readIORef refusedOpened >>= (@?= False)
+            , testCase "a repair sweep of exact selections never issues a full-run verdict" $ do
+                rows <- newIORef []
+                opened <- newIORef False
+                -- The fixture also declares a stale gate and a narrow gate; neither blocks a diagnostic run.
+                withDispatchProject (recordingSuite dispatchCases (const AssertionPass) rows opened) $ \run _ -> do
+                    outputs <-
+                        mapM
+                            ( \name -> do
+                                (result, output) <- run ["test", "run", T.unpack name]
+                                result @?= Right ()
+                                pure output
+                            )
+                            dispatchCases
+                    -- Together the exact runs touched every row of the matrix, yet none speaks for the gate.
+                    swept <- readIORef rows
+                    sort swept @?= sort (dispatchFullRows dispatchCases)
+                    forM_ outputs $ \output -> do
+                        assertOutputHas output "this is not a full-run verdict"
+                        assertNoFullRunVerdict output
+                    -- Only a run under the gate speaks for the gate.
+                    (gated, gatedOutput) <- run Fixture.fixtureFullRunArgs
+                    gated @?= Right ()
+                    assertOutputHas gatedOutput "test run: full-run verdict: gate fixture-gate passed all 6 expected rows"
+            , testCase "a failing row withholds the full-run verdict and an exact rerun isolates it" $ do
+                rows <- newIORef []
+                opened <- newIORef False
+                let seeded row = if row == ("alternate", "beta") then AssertionFail "seeded failure" else AssertionPass
+                withDispatchProject (recordingSuite dispatchCases seeded rows opened) $ \run _ -> do
+                    (full, fullOutput) <- run Fixture.fixtureFullRunArgs
+                    full @?= Left (ExitFailure 1)
+                    assertOutputHas fullOutput "test run: gate fixture-gate admits the full selection"
+                    assertOutputHas fullOutput "test: one or more cases failed"
+                    assertNoFullRunVerdict fullOutput
+                    -- Every row ran; the one failing row is what withholds the verdict.
+                    readIORef rows >>= (@?= dispatchFullRows dispatchCases)
+                    writeIORef rows []
+                    (rerun, rerunOutput) <- run ["test", "run", "--variant", "alternate", "beta"]
+                    rerun @?= Left (ExitFailure 1)
+                    readIORef rows >>= (@?= [("alternate", "beta")])
+                    assertNoFullRunVerdict rerunOutput
+                    writeIORef rows []
+                    (control, _) <- run ["test", "run", "--variant", "default", "beta"]
+                    control @?= Right ()
+                    readIORef rows >>= (@?= [("default", "beta")])
+            , testCase "an exact selection of the only case runs the same rows but issues no full-run verdict" $ do
+                rows <- newIORef []
+                opened <- newIORef False
+                withDispatchProject (recordingSuite ["ok"] (const AssertionPass) rows opened) $ \run _ -> do
+                    (exact, exactOutput) <- run ["test", "run", "ok"]
+                    exact @?= Right ()
+                    exactRows <- readIORef rows
+                    writeIORef rows []
+                    (gated, gatedOutput) <- run Fixture.fixtureFullRunArgs
+                    gated @?= Right ()
+                    gatedRows <- readIORef rows
+                    exactRows @?= dispatchFullRows ["ok"]
+                    gatedRows @?= exactRows
+                    assertNoFullRunVerdict exactOutput
+                    assertOutputHas gatedOutput "test run: full-run verdict: gate fixture-gate passed all 2 expected rows"
+            , testCase "the resolver admits exactly what the refusal table says" $ do
+                let matrix = dispatchMatrix ["default", "alternate"] [("alpha", ["default", "alternate"]), ("beta", ["default"])]
+                    declared =
+                        Right
+                            [ dispatchDeclaration "p-full" ["alpha", "beta"] [] "cheap"
+                            , dispatchDeclaration "p-stale" ["alpha", "ghost"] [] "cheap"
+                            , dispatchDeclaration "p-narrow" ["alpha"] [] "cheap"
+                            , dispatchDeclaration "p-reordered" ["beta", "alpha"] [] "cheap"
+                            ]
+                    rowsOf declarations selection gate variant =
+                        dispatchRows (dispatchAdmit matrix declarations selection gate variant)
+                    alpha = fixtureCaseId "alpha"
+                    beta = fixtureCaseId "beta"
+                    defaultVariant = dispatchVariantId "default"
+                    alternateVariant = dispatchVariantId "alternate"
+                -- An exact selection reads argv and the registry, never the declarations.
+                rowsOf declared "alpha" Nothing Nothing @?= Right [("default", ["alpha"]), ("alternate", ["alpha"])]
+                rowsOf declared "beta" Nothing Nothing @?= Right [("default", ["beta"])]
+                rowsOf declared "alpha" Nothing (Just "alternate") @?= Right [("alternate", ["alpha"])]
+                rowsOf declared "beta" Nothing (Just "alternate") @?= Left (RowNotRegistered alternateVariant [defaultVariant])
+                rowsOf declared "alpha" Nothing (Just "elsewhere")
+                    @?= Left (UnknownVariant (dispatchVariantId "elsewhere") [defaultVariant, alternateVariant])
+                rowsOf declared "nope" Nothing Nothing @?= Left (UnknownCase (fixtureCaseId "nope") [alpha, beta])
+                rowsOf declared "nope" Nothing (Just "elsewhere") @?= Left (UnknownCase (fixtureCaseId "nope") [alpha, beta])
+                rowsOf (Left BlankCost) "beta" Nothing Nothing @?= Right [("default", ["beta"])]
+                -- The shape of argv decides the first refusals.
+                rowsOf declared "all" Nothing Nothing @?= Left AggregateWithoutGate
+                rowsOf declared "all" (Just "p-full") (Just "default") @?= Left VariantWithAggregate
+                rowsOf declared "all" Nothing (Just "default") @?= Left VariantWithAggregate
+                rowsOf declared "alpha" (Just "p-full") Nothing @?= Left GateWithExactCase
+                rowsOf declared "alpha" (Just "p-full") (Just "default") @?= Left GateWithExactCase
+                -- The whole matrix needs a declared gate whose roster is the registry.
+                rowsOf declared "all" (Just "p-full") Nothing @?= Right [("default", ["alpha", "beta"]), ("alternate", ["alpha"])]
+                rowsOf declared "all" (Just "p-stale") Nothing
+                    @?= Left (RosterCasesNotCompiled (dispatchGateId "p-stale") (fixtureCaseId "ghost" NonEmpty.:| []))
+                rowsOf declared "all" (Just "p-narrow") Nothing
+                    @?= Left (CompiledCasesNotInRoster (dispatchGateId "p-narrow") (beta NonEmpty.:| []))
+                rowsOf declared "all" (Just "p-reordered") Nothing @?= Left (RosterOrderDiffers (dispatchGateId "p-reordered"))
+                rowsOf declared "all" (Just "p-absent") Nothing
+                    @?= Left (GateNotDeclared (dispatchGateId "p-absent") (map dispatchGateId ["p-full", "p-stale", "p-narrow", "p-reordered"]))
+                rowsOf (Right []) "all" (Just "p-absent") Nothing @?= Left (GateNotDeclared (dispatchGateId "p-absent") [])
+                rowsOf (Right [dispatchDeclaration "p-full" ["alpha", "beta"] [] "cheap", dispatchDeclaration "p-full" ["alpha"] [] "dear"]) "all" (Just "p-full") Nothing
+                    @?= Left (GateDeclaredTwice (dispatchGateId "p-full"))
+                rowsOf (Left BlankCost) "all" (Just "p-full") Nothing @?= Left (InvalidDeclaration BlankCost)
+                -- A reviewed declaration is validated where it is built.
+                mkFullSelection "p-full" [] [] "cheap" @?= Left EmptyRoster
+                mkFullSelection "all" ["alpha"] [] "cheap" @?= Left (InvalidGate (ReservedCaseId "all"))
+                mkFullSelection "p-full" ["bad/case"] [] "cheap" @?= Left (InvalidRosterCase (InvalidCaseId "bad/case"))
+                mkFullSelection "p-full" ["alpha", "beta", "alpha"] [] "cheap" @?= Left (DuplicateRosterCase alpha)
+                mkFullSelection "p-full" ["alpha"] [] "  " @?= Left BlankCost
+                -- Every refusal states its own cause.
+                let refusals =
+                        [
+                            ( AggregateWithoutGate
+                            , "test run: the whole matrix needs a declared phase gate; pass --gate GATE-ID, or give a case id for a diagnostic run"
+                            )
+                        ,
+                            ( VariantWithAggregate
+                            , "test run: --variant selects one row of one case and cannot be combined with the whole matrix"
+                            )
+                        , (GateWithExactCase, "test run: --gate authorizes only the whole matrix; drop it to run one case")
+                        , (UnknownCase (fixtureCaseId "nope") [alpha, beta], "unknown test case \"nope\"; available: alpha, beta, all")
+                        , (SelectionRefused EmptyCaseRegistry, "test run: invalid test-matrix selection: EmptyCaseRegistry")
+                        , (UnknownVariant alternateVariant [defaultVariant], "test run: unknown variant \"alternate\"; available: default")
+                        ,
+                            ( RowNotRegistered alternateVariant [defaultVariant]
+                            , "test run: the selected case has no row under variant \"alternate\"; it runs under: default"
+                            )
+                        , (InvalidDeclaration BlankCost, "test run: invalid gate declaration: BlankCost")
+                        ,
+                            ( GateNotDeclared (dispatchGateId "p-absent") []
+                            , "test run: gate p-absent is not declared by this project; this project declares no phase gates"
+                            )
+                        ,
+                            ( GateNotDeclared (dispatchGateId "p-absent") (map dispatchGateId ["p-full", "p-stale"])
+                            , "test run: gate p-absent is not declared by this project; declared gates: p-full, p-stale"
+                            )
+                        , (GateDeclaredTwice (dispatchGateId "p-full"), "test run: gate p-full is declared more than once")
+                        ,
+                            ( RosterCasesNotCompiled (dispatchGateId "p-stale") (fixtureCaseId "ghost" NonEmpty.:| [fixtureCaseId "phantom"])
+                            , "test run: gate p-stale names cases this binary does not register: ghost, phantom"
+                            )
+                        ,
+                            ( CompiledCasesNotInRoster (dispatchGateId "p-narrow") (beta NonEmpty.:| [])
+                            , "test run: gate p-narrow omits registered cases: beta"
+                            )
+                        ,
+                            ( RosterOrderDiffers (dispatchGateId "p-reordered")
+                            , "test run: gate p-reordered lists the registered cases in another order than the registry runs them"
+                            )
+                        ]
+                forM_ refusals $ \(refusal, expected) -> renderRunRefusal refusal @?= expected
+            , testCase "the verdict never lets a diagnostic plan pass as a full run" $ do
+                let matrix = dispatchMatrix ["default", "alternate"] [("alpha", ["default", "alternate"]), ("beta", ["default"])]
+                    declared =
+                        Right
+                            [ dispatchDeclaration "p-full" ["alpha", "beta"] ["a sibling test config", "a pulled base image"] "about ten minutes"
+                            , dispatchDeclaration "p-bare" ["alpha", "beta"] [] "cheap"
+                            ]
+                    admitted gate selection =
+                        either (assertFailure . show) pure (dispatchAdmit matrix declared selection gate Nothing)
+                    passing labels = Report [(label, Pass) | label <- labels]
+                    wholeLabels = ["[default] alpha", "[default] beta", "[alternate] alpha"]
+                    alphaLabels = ["[default] alpha", "[alternate] alpha"]
+                    full = dispatchGateId "p-full"
+                fullPlan <- admitted (Just "p-full") "all"
+                barePlan <- admitted (Just "p-bare") "all"
+                alphaPlan <- admitted Nothing "alpha"
+                -- The plan is printed before anything is acquired, and says what kind of run it is.
+                renderRunPlan fullPlan
+                    @?= [ "test run: gate p-full admits the full selection"
+                        , "test run: expected cases (2): alpha, beta"
+                        , "test run: variants (2): default, alternate; rows: 3"
+                        , "test run: prerequisites: a sibling test config; a pulled base image"
+                        , "test run: cost: about ten minutes"
+                        ]
+                renderRunPlan barePlan
+                    @?= [ "test run: gate p-bare admits the full selection"
+                        , "test run: expected cases (2): alpha, beta"
+                        , "test run: variants (2): default, alternate; rows: 3"
+                        , "test run: prerequisites: none declared"
+                        , "test run: cost: cheap"
+                        ]
+                renderRunPlan alphaPlan
+                    @?= ["test run: diagnostic selection (2 rows): [default] alpha, [alternate] alpha; not a full-run verdict"]
+                -- Both kinds of plan judge a report by the same facts: failure first, then the exact rows.
+                forM_ [(fullPlan, wholeLabels, FullRunPassed full 3), (alphaPlan, alphaLabels, SelectionPassed 2)] $ \(plan, labels, passed) -> do
+                    runVerdict plan (passing labels) @?= passed
+                    runVerdict plan (passing (reverse labels)) @?= passed
+                    runVerdict plan (Report [(label, if label == "[default] alpha" then Fail "seeded failure" else Pass) | label <- labels]) @?= CasesFailed
+                    runVerdict plan (passing (take (length labels - 1) labels)) @?= RowsDiffer ["[alternate] alpha"] []
+                    runVerdict plan (passing (labels <> ["[default] stray"])) @?= RowsDiffer [] ["[default] stray"]
+                    runVerdict plan (passing (labels <> ["[default] alpha"])) @?= RowsDiffer [] ["[default] alpha"]
+                    runVerdict plan (passing []) @?= RowsDiffer labels []
+                    runVerdict plan (Report [("[default] elsewhere", Fail "seeded failure")]) @?= CasesFailed
+                -- A report for the other plan cannot promote a selection or demote the gate.
+                runVerdict alphaPlan (passing wholeLabels) @?= RowsDiffer [] ["[default] beta"]
+                runVerdict fullPlan (passing alphaLabels) @?= RowsDiffer ["[default] beta"] []
+                -- The same rows under either plan: the verdict follows the request, not the row set.
+                let onlyMatrix = dispatchMatrix ["default"] [("only", ["default"])]
+                    onlyDeclared = Right [dispatchDeclaration "p-only" ["only"] [] "cheap"]
+                    onlyReport = passing ["[default] only"]
+                onlyFull <- either (assertFailure . show) pure (dispatchAdmit onlyMatrix onlyDeclared "all" (Just "p-only") Nothing)
+                onlyExact <- either (assertFailure . show) pure (dispatchAdmit onlyMatrix onlyDeclared "only" Nothing Nothing)
+                runVerdict onlyFull onlyReport @?= FullRunPassed (dispatchGateId "p-only") 1
+                runVerdict onlyExact onlyReport @?= SelectionPassed 1
+                -- The process fails for exactly the verdicts that withhold a pass, including a report whose rows differ.
+                map verdictFails [CasesFailed, RowsDiffer [] [], FullRunPassed full 1, SelectionPassed 1] @?= [True, True, False, False]
+                -- Each verdict renders its own sentence.
+                renderRunVerdict (FullRunPassed full 6) @?= "test run: full-run verdict: gate p-full passed all 6 expected rows"
+                renderRunVerdict (SelectionPassed 2) @?= "test run: diagnostic selection passed 2 rows; this is not a full-run verdict"
+                renderRunVerdict CasesFailed @?= "test: one or more cases failed"
+                renderRunVerdict (RowsDiffer ["[default] beta"] [])
+                    @?= "test run: the report rows do not match the plan; missing: [default] beta; unexpected: none"
+                renderRunVerdict (RowsDiffer [] ["[default] stray", "[default] other"])
+                    @?= "test run: the report rows do not match the plan; missing: none; unexpected: [default] stray, [default] other"
+            , testCase "the test command routes through admission and the plan in order" $ do
+                cwd <- getCurrentDirectory
+                repoRoot <- findRepoRoot cwd >>= maybe (assertFailure ("could not locate repo root from " ++ cwd)) pure
+                let packageRoot = repoRoot </> "core" </> "hostbootstrap-core"
+                description <- SourceGuard.readPackageDescription
+                commandPath <- SourceGuard.libraryModulePath packageRoot description "HostBootstrap.Command"
+                command <- TIO.readFile commandPath
+                let route = "either (die . renderRunRefusal) runTestRun (mkRunRequest selector gate variant)"
+                    ending = "defaultInitArgs :: InitArgs"
+                    fromRun = snd (T.breakOn "runTestRun selector = do" command)
+                    runSlice = T.unwords (T.words (fst (T.breakOn ending fromRun)))
+                    appearsBefore earlier later =
+                        case T.breakOn earlier runSlice of
+                            (_, rest)
+                                | T.null rest -> False
+                                | otherwise -> later `T.isInfixOf` T.drop (T.length earlier) rest
+                    admission = "admitRun selector declarations matrix"
+                    report = "mapM_ putStrLn (renderRunPlan admittedPlan)"
+                assertBool "could not isolate the test run body" (not (T.null runSlice) && ending `T.isInfixOf` fromRun)
+                -- The only route to the interpreter is the argv admission, and it is used once.
+                SourceGuard.countHaskellTokenSequence (SourceGuard.haskellTokens route) (T.unpack command) @?= 1
+                SourceGuard.countHaskellIdentifier "runTestRun" (T.unpack command) @?= 2
+                T.count admission runSlice @?= 1
+                T.count report runSlice @?= 1
+                -- The verdict alone decides whether the process fails, so no verdict can default to success.
+                T.count "(if verdictFails verdict then die else putStrLn) (renderRunVerdict verdict)" runSlice @?= 1
+                assertBool "admission must precede the printed plan" (appearsBefore admission report)
+                mapM_
+                    (\acquisition -> assertBool ("the printed plan must precede " ++ T.unpack acquisition) (appearsBefore report acquisition))
+                    ["siblingDirectory <-", "withCanonicalProjectRoot", "runSuiteSelection"]
+            ]
         , testCase "service run verifies activation and dispatches exactly its signed program variant" $ do
             webRan <- newIORef False
             acceleratorRan <- newIORef False
@@ -2821,6 +3354,143 @@ tests =
                     ("the refusal names the retained reverse-root intent: " <> T.unpack diagnostic)
                     ("a durable reverse-root intent owns ordinary lifecycle admission" `T.isInfixOf` diagnostic)
                 readIORef effects >>= (@?= 1)
+                readProtectedStoreImage (isolatedStoreRoot paths) >>= (@?= before)
+        , testCase "project up after project down rebinds the retained run and a later destroy still settles it" $
+            withIsolatedProjectConfig $ \paths -> do
+                observed <- newIORef ([] :: [TeardownAction])
+                acquired <- newIORef (0 :: Int)
+                let chain :: FixtureFragment
+                    chain _ _ =
+                        [ reversedBy
+                            (\_ action -> modifyIORef' observed (action :) >> pure TeardownReleased)
+                            (deployVMStep "launch the VM" (StepFrame "host-orchestrator-0" "metal") (\_ -> modifyIORef' acquired (+ 1) >> pure StepChanged))
+                        ]
+                    spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+                    run verb = try (withArgs ["project", verb] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+                    reverseRootVersion = do
+                        image <- readProtectedStoreImage (isolatedStoreRoot paths)
+                        (_, version, _) <- expectSingleRecord "reverse-root." image
+                        pure version
+                run "up" >>= (@?= Right ())
+                run "down" >>= (@?= Right ())
+                reverseRootVersion >>= (@?= 3)
+                -- The Down retained the Production mode for the Destroy that may continue it.
+                readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "mode." 1
+                run "up" >>= (@?= Right ())
+                readIORef acquired >>= (@?= 2)
+                -- The rebinding consumed the terminal row: no reverse-root intent stands over the new run.
+                readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "reverse-root." 0
+                run "down" >>= (@?= Right ())
+                reverseRootVersion >>= (@?= 3)
+                readIORef observed >>= (@?= [StopFrame, StopFrame])
+                run "destroy" >>= (@?= Right ())
+                readIORef observed >>= (@?= [DeleteFrame, StopFrame, StopFrame])
+                readIORef acquired >>= (@?= 2)
+                reverseRootVersion >>= (@?= 6)
+                readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "mode." 0
+        , testCase "project up after a refused rearm leaves a store the next up and destroy settle" $
+            withIsolatedProjectConfig $ \paths -> do
+                observed <- newIORef ([] :: [TeardownAction])
+                acquired <- newIORef (0 :: Int)
+                let chain :: FixtureFragment
+                    chain _ _ =
+                        [ reversedBy
+                            (\_ action -> modifyIORef' observed (action :) >> pure TeardownReleased)
+                            (deployVMStep "launch the VM" (StepFrame "host-orchestrator-0" "metal") (\_ -> modifyIORef' acquired (+ 1) >> pure StepChanged))
+                        ]
+                    spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+                    run verb = try (withArgs ["project", verb] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+                    original = Fixture.defaultProjectConfig (isolatedProjectName paths) (T.pack (isolatedCanonicalRoot paths)) HostOrchestrator
+                    changed = original{Fixture.resources = Fixture.Resources 6 "8GiB" "20GiB"}
+                run "up" >>= (@?= Right ())
+                run "down" >>= (@?= Right ())
+                -- A changed project config makes the fresh Up refuse after it rearmed the lease and before any step ran.
+                Schema.writeProjectConfigFile Fixture.projectConfigCodec (isolatedConfigPath paths) changed
+                run "up" >>= (@?= Left (ExitFailure 1))
+                readIORef acquired >>= (@?= 1)
+                refused <- readProtectedStoreImage (isolatedStoreRoot paths)
+                assertRecordCount "reverse-root." 0 refused
+                (_, _, lease) <- expectSingleRecord "lease." refused
+                assertBool "the refused Up left the rearmed lease unbound" ("unbound\t" `ByteString.isPrefixOf` lease)
+                Schema.writeProjectConfigFile Fixture.projectConfigCodec (isolatedConfigPath paths) original
+                run "up" >>= (@?= Right ())
+                readIORef acquired >>= (@?= 2)
+                run "destroy" >>= (@?= Right ())
+                readIORef observed >>= (@?= [DeleteFrame, StopFrame])
+                settled <- readProtectedStoreImage (isolatedStoreRoot paths)
+                -- A destroy that no down preceded records its own terminal row.
+                (_, version, _) <- expectSingleRecord "reverse-root." settled
+                version @?= 3
+                (_, _, closed) <- expectSingleRecord "lease." settled
+                assertBool "the destroy closed the lease" ("closed\t" `ByteString.isPrefixOf` closed)
+                assertRecordCount "mode." 0 settled
+        , testCase "project up after a failed project up and its project down rebinds the retained run" $
+            withIsolatedProjectConfig $ \paths -> do
+                attempts <- newIORef (0 :: Int)
+                let chain :: FixtureFragment
+                    chain _ _ =
+                        [ reversedBy
+                            (\_ _ -> pure TeardownReleased)
+                            ( projectStep
+                                (fixtureProjectStepId "acquired-before-failure")
+                                ProjectManagedReverse
+                                "acquire"
+                                (StepFrame "host-orchestrator-0" "metal")
+                                (\_ -> pure StepChanged)
+                            )
+                        , projectStep
+                            (fixtureProjectStepId "fails-once")
+                            ProjectManagedReverse
+                            "fail once"
+                            (StepFrame "host-orchestrator-0" "metal")
+                            ( \_ -> do
+                                attempt <- readIORef attempts
+                                writeIORef attempts (attempt + 1)
+                                pure (if attempt == 0 then StepConflict "ready" "failed" "fixture forward failure" else StepChanged)
+                            )
+                        ]
+                    spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+                    run verb = try (withArgs ["project", verb] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+                run "up" >>= (@?= Left (ExitFailure 1))
+                run "down" >>= (@?= Right ())
+                readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "reverse-root." 1
+                -- The fresh Up the failed-Up recovery names rebinds the lease the Down retained.
+                run "up" >>= (@?= Right ())
+                readIORef attempts >>= (@?= 2)
+                readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "reverse-root." 0
+                run "destroy" >>= (@?= Right ())
+                readProtectedStoreImage (isolatedStoreRoot paths) >>= assertRecordCount "mode." 0
+        , testCase "project up refuses while a Destroy Pending intent is retained, leaving the store unchanged" $
+            withIsolatedProjectConfig $ \paths -> do
+                acquired <- newIORef (0 :: Int)
+                let chain :: FixtureFragment
+                    chain _ _ =
+                        [ reversedBy
+                            (\_ _ -> pure TeardownReleased)
+                            (deployVMStep "launch the VM" (StepFrame "host-orchestrator-0" "metal") (\_ -> modifyIORef' acquired (+ 1) >> pure StepChanged))
+                        ]
+                    spec = finalized (addSteps chain (builderWith passingSuite (pure ()) []))
+                    run verb = captureCLIExitStderr (withArgs ["project", verb] (runHostBootstrapCLI spec))
+                _ <- run "up"
+                _ <- run "down"
+                readIORef acquired >>= (@?= 1)
+                image <- readProtectedStoreImage (isolatedStoreRoot paths)
+                (keyText, _, bytes) <- expectSingleRecord "reverse-root." image
+                pending <- pendingDestroyAfterDown bytes
+                key <- either (assertFailure . show) pure (mkRecordKey keyText)
+                store <- openProtectedStore (isolatedStoreRoot paths) >>= either (assertFailure . show) pure
+                written <- withProtectedEntry store $ \session -> do
+                    found <- readProtectedRecord session key >>= either (assertFailure . show) pure
+                    record <- maybe (assertFailure "terminal Down disappeared") pure found
+                    compareAndSwapProtectedRecord session key (ExpectVersion (protectedRecordVersion record)) pending
+                either (assertFailure . show) (const (pure ())) written
+                before <- readProtectedStoreImage (isolatedStoreRoot paths)
+                (result, diagnostic) <- run "up"
+                result @?= Left (ExitFailure 1)
+                assertBool
+                    ("the refusal names the retained reverse-root intent: " <> T.unpack diagnostic)
+                    ("a durable reverse-root intent owns ordinary lifecycle admission" `T.isInfixOf` diagnostic)
+                readIORef acquired >>= (@?= 1)
                 readProtectedStoreImage (isolatedStoreRoot paths) >>= (@?= before)
         , testCase "project down refuses a source cursor still at Prepare" $
             withIsolatedProjectConfig $ \paths -> do
@@ -4088,7 +4758,7 @@ harnessCoreFailedUpCase = withIsolatedHarnessState $ do
     ( do
             initialized <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
             initialized @?= Right ()
-            result <- try (withArgs ["test", "run", "all"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+            result <- try (withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
             result @?= Left (ExitFailure 1)
             records <- readProtectedStoreImage storeRoot
             assertBool
@@ -5136,15 +5806,143 @@ emptySuiteFixture =
 fixtureCaseId :: T.Text -> CaseId
 fixtureCaseId value = either (error . show) id (mkCaseId value)
 
-{- | Write a fixture project config at the executable sibling path for a
-gate-needing command, then remove it.
+{- | A suite that records which row each assertion saw and whether an assertion
+environment was ever opened. Its safety precondition prints a marker, so the order
+of a printed plan against the first acquisition is observable in the output.
 -}
-withProjectConfig :: IO () -> IO ()
-withProjectConfig action = do
+recordingSuite ::
+    [T.Text] ->
+    ((T.Text, T.Text) -> AssertionVerdict) ->
+    IORef [(T.Text, T.Text)] ->
+    IORef Bool ->
+    TestSuite
+recordingSuite names verdictFor rows opened =
+    TestSuite
+        (putStrLn "safety-probe-reached" >> pure (Right ()))
+        (\_ variant -> writeIORef opened True >> pure variant)
+        [Case (fixtureCaseId name) AssertOnce | name <- names]
+        ( \variant (Case selected _) -> do
+            let row = (variantIdText variant, caseIdText selected)
+            modifyIORef' rows (<> [row])
+            pure (verdictFor row)
+        )
+        (pure ())
+
+-- | The same suite behind a safety precondition that refuses, so no variant is entered.
+refusingSafety :: TestSuite -> TestSuite
+refusingSafety (TestSuite _ open registered assertCase reversed) =
+    TestSuite (pure (Left "operator state present")) open registered assertCase reversed
+refusingSafety other = other
+
+-- | The compiled cases of the dispatch fixtures; the fixture project runs each under two variants.
+dispatchCases :: [T.Text]
+dispatchCases = ["alpha", "beta", "gamma"]
+
+-- | Every row of the fixture matrix in the order the harness runs it: variant-major, registry order within.
+dispatchFullRows :: [T.Text] -> [(T.Text, T.Text)]
+dispatchFullRows names = [(variant, name) | variant <- ["default", "alternate"], name <- names]
+
+{- | An isolated harness state with a generated test config. The body receives a
+forwarder that runs the real command line with the given argv and returns the exit
+and the captured output, and the state root a run would write under.
+-}
+withDispatchProject ::
+    TestSuite ->
+    (([String] -> IO (Either ExitCode (), T.Text)) -> FilePath -> IO ()) ->
+    IO ()
+withDispatchProject suite body = withIsolatedHarnessState $ do
     projectName <- executableProjectName
-    path <- Schema.siblingProjectConfigPath projectName
-    let cfg = Fixture.defaultProjectConfig projectName "." HostOrchestrator
-    (Schema.writeProjectConfigFile Fixture.projectConfigCodec path cfg >> action) `finally` removeFile path
+    testPath <- Schema.siblingTestConfigPath projectName
+    stateRoot <- getCurrentDirectory
+    let spec = specWithHarnessContext stateRoot projectName suite (pure ()) []
+    ( do
+            initialized <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
+            initialized @?= Right ()
+            body (\args -> captureCLIExitOutput (withArgs args (runHostBootstrapCLI spec))) stateRoot
+        )
+        `finally` removeFile testPath
+
+assertOutputHas :: T.Text -> T.Text -> IO ()
+assertOutputHas output expected =
+    assertBool ("expected " ++ show expected ++ " in the output, saw: " ++ T.unpack output) (expected `T.isInfixOf` output)
+
+assertNoFullRunVerdict :: T.Text -> IO ()
+assertNoFullRunVerdict output =
+    assertBool
+        ("a full-run verdict was issued: " ++ T.unpack output)
+        (not ("test run: full-run verdict:" `T.isInfixOf` output))
+
+-- | After a refusal nothing was acquired: no assertion ran, no environment opened, the safety probe never reached.
+assertNothingAcquired :: IORef [(T.Text, T.Text)] -> IORef Bool -> T.Text -> IO ()
+assertNothingAcquired rows opened output = do
+    readIORef rows >>= (@?= [])
+    readIORef opened >>= (@?= False)
+    assertBool ("a refusal reached the safety probe: " ++ T.unpack output) (not ("safety-probe-reached" `T.isInfixOf` output))
+
+dispatchVariantId :: T.Text -> VariantId
+dispatchVariantId raw = either (error . show) id (mkVariantId raw)
+
+dispatchGateId :: T.Text -> GateId
+dispatchGateId raw = either (error . show) id (mkGateId raw)
+
+dispatchDeclaration :: T.Text -> [T.Text] -> [T.Text] -> T.Text -> FullSelection
+dispatchDeclaration gate roster prerequisites cost =
+    either (error . show) id (mkFullSelection gate roster prerequisites cost)
+
+-- | A matrix over the named variants and, for each case, the variants it runs under.
+dispatchMatrix :: [T.Text] -> [(T.Text, [T.Text])] -> TestMatrix T.Text
+dispatchMatrix variants rows =
+    either
+        (error . show)
+        id
+        ( mkTestMatrix
+            (map (fixtureCaseId . fst) rows)
+            [variantDraft (dispatchVariantId variant) variant | variant <- variants]
+            [(fixtureCaseId name, map dispatchVariantId under) | (name, under) <- rows]
+        )
+
+-- | Resolve one request the way the command does: argv first, then the declarations and the matrix.
+dispatchAdmit ::
+    TestMatrix T.Text ->
+    Either FullSelectionError [FullSelection] ->
+    T.Text ->
+    Maybe T.Text ->
+    Maybe T.Text ->
+    Either RunRefusal (RunPlan T.Text)
+dispatchAdmit matrix declarations selection gate variant = do
+    selector <- either (error . show) Right (parseCaseSelector selection)
+    request <- mkRunRequest selector (dispatchGateId <$> gate) (dispatchVariantId <$> variant)
+    admitRun request declarations matrix
+
+-- | The rows a resolution would run, as (variant, cases) in the order the harness receives them.
+dispatchRows :: Either RunRefusal (RunPlan T.Text) -> Either RunRefusal [(T.Text, [T.Text])]
+dispatchRows =
+    fmap
+        ( map
+            ( \selected ->
+                ( variantIdText (variantDraftId (selectedVariantDraft selected))
+                , map caseIdText (NonEmpty.toList (selectedVariantCaseIds selected))
+                )
+            )
+            . planVariants
+        )
+
+{- | Run the public @check-code@ command for a spec against whatever sibling
+config the caller installed, returning how it ended and what it wrote to
+standard error.
+-}
+checkCodeOutcome :: ProjectSpec Fixture.ProjectConfig Fixture.TestConfig -> IO (Either ExitCode (), T.Text)
+checkCodeOutcome spec = captureCLIExitStderr (withArgs ["check-code"] (runHostBootstrapCLI spec))
+
+{- | Run an action with the working directory set to a fresh directory that holds
+the required @src@ root, so a check that read the working directory instead of
+the project root the command admitted would find the root and pass.
+-}
+withDecoyWorkingDirectory :: IO result -> IO result
+withDecoyWorkingDirectory action =
+    withSystemTempDirectory "hostbootstrap-check-code-decoy" $ \decoy -> do
+        createDirectoryIfMissing True (decoy </> "src")
+        withCurrentDirectory decoy action
 
 withServiceProjectConfig :: IO () -> IO ()
 withServiceProjectConfig action = do
@@ -5375,7 +6173,8 @@ runSchemaFixture fixture = do
                             addForwardChildPlan Fixture.refusingForwardChildPlan $
                                 projectSpec
                                     passingSuite
-                                    (pure ())
+                                    Fixture.fixtureCommonQuality
+                                    (projectActionExtension (pure ()))
                                     []
                                     Fixture.testConfigCodec
                                     fixtureTestInit
@@ -5384,7 +6183,7 @@ runSchemaFixture fixture = do
                                         _ -> fixtureAssembleAt root name request
                                     )
             _ <- try (withArgs ["test", "init"] (runHostBootstrapCLI spec)) :: IO (Either ExitCode ())
-            withArgs ["test", "run", "all"] (runHostBootstrapCLI spec)
+            withArgs Fixture.fixtureFullRunArgs (runHostBootstrapCLI spec)
         _ -> die ("unknown schema fixture " ++ show fixture)
 
 assertGolden :: FilePath -> T.Text -> IO ()

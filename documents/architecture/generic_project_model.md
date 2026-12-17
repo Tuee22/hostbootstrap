@@ -213,7 +213,7 @@ set makes it available to the service-projection plan and Web handler without ex
 >
 > **RIGHT (implemented)** — `message` is a typed mandatory field of the demo's own `ProjectConfig`, and
 > the Web role's own record carries it to the handler. In
-> [the demo's service registry](../../demo/src/HostBootstrapDemo/Commands.hs) the role record `WebRoleFields` holds
+> the demo's service registry (`demo/src/HostBootstrapDemo/Commands.hs`) the role record `WebRoleFields` holds
 > `servedMessage` and `webParameters`; the projection `selectWeb`, registered through `serviceProgramDefinition`, returns
 > that record only in the cluster-service context and nothing in any other context; and the handler `runWeb` sees only the
 > role record inside `RoleParams`, reading it with `roleParamsValue` and serving `servedMessage` with `webParameters`.
@@ -229,14 +229,14 @@ set makes it available to the service-projection plan and Web handler without ex
 ## The extension contract: `ProjectSpec cfg tcfg`
 
 The public construction surface is the builder export list of
-[`HostBootstrap.CLI`](../../core/hostbootstrap-core/src/HostBootstrap/CLI.hs); the signatures live
+`HostBootstrap.CLI` (`core/hostbootstrap-core/src/HostBootstrap/CLI.hs`); the signatures live
 there. `projectSpec` starts an unfinished `ProjectSpecBuilder cfg tcfg`, each other builder appends one
 contribution, and `finalizeProjectSpec` returns either a `ProjectSpecError` or the opaque
 `ProjectSpec cfg tcfg`:
 
 | Builder | Contribution | Required | Finalization refusal |
 |---|---|---|---|
-| `projectSpec` | test suite, check-code action, initial `ConfigArtifact`s, test-config `CodecWitness`, `psTestInit`, and the scope-polymorphic `psAssemble` | yes, once | `EmptyProjectTestSuite`, `DuplicateProjectCaseIds` |
+| `projectSpec` | test suite, required common quality selection, check-code extension, initial `ConfigArtifact`s, test-config `CodecWitness`, `psTestInit`, and the scope-polymorphic `psAssemble` | yes, once | `EmptyProjectTestSuite`, `DuplicateProjectCaseIds`, `InvalidCommonQuality` |
 | `addArtifacts` | more `ConfigArtifact`s | no | `CoreArtifactShadowing`, `DuplicateProjectArtifacts` |
 | `addAssemblyInputs` | the `ConfigInput` read allowlist for `psAssemble` | no (an empty list allows no reads) | `DuplicateAssemblyInputs` |
 | `addSteps` | one step fragment over `CanonicalProjectRoot scope rootId` and `cfg scope` | at least one | `MissingStepPlan` |
@@ -277,7 +277,7 @@ The project config is a family `cfg :: Type -> Type`. Production init/decode/dis
 `HarnessAuthority projectId runId` and returns only
 `cfg (Harness projectId runId)`. `HarnessAuthority` and its narrowed `HarnessConfigAuthority` both
 declare their project and run indices nominal in
-[`Config.Authority.Internal`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Authority/Internal.hs),
+`Config.Authority.Internal` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Authority/Internal.hs`),
 so `coerce` cannot transfer authority between runs. Their constructors and minting functions remain
 private. `HarnessConfigAuthority` yields no run name: it only answers
 `harnessConfigAuthorityNamesRun` for a candidate, which a Harness codec uses to refuse another run's config.
@@ -606,18 +606,18 @@ invariants; the full host static gate is canonical in
 
 | Invariant | Checked by |
 |---|---|
-| Builder finalization refusals (missing or duplicate forward-child projector, duplicate assembly inputs, empty suite) | [CLISpec](../../core/hostbootstrap-core/test/CLISpec.hs) |
-| One complete specification field set and no raw context updater anywhere in package sources | [SchemaSpec](../../core/hostbootstrap-core/test/SchemaSpec.hs), using the balanced record and identifier checks in [SourceGuard](../../core/hostbootstrap-core/test/SourceGuard.hs) |
-| The public scope-kind class maps Production and Harness indices to their descriptive tags | [SchemaSpec](../../core/hostbootstrap-core/test/SchemaSpec.hs) |
-| Runtime executable identity matches the declared project before dispatch | [CLISpec](../../core/hostbootstrap-core/test/CLISpec.hs): mismatching-name subprocess with valid arguments and matching-name control; [AuthoritySpec](../../core/hostbootstrap-core/test/AuthoritySpec.hs) |
-| Raw `ProjectSpec`, `Step`, and unfinished-builder dispatch are unrepresentable | compile-fail [RawProjectSpec](../../core/hostbootstrap-core/test/compile-fail/RawProjectSpec.hs), [RawStep](../../core/hostbootstrap-core/test/compile-fail/RawStep.hs), [DispatchUnfinishedBuilder](../../core/hostbootstrap-core/test/compile-fail/DispatchUnfinishedBuilder.hs) |
-| `mkStepPlan` ordering, duplicate, and descent rules | [StepSpec](../../core/hostbootstrap-core/test/StepSpec.hs), [ProjectPlanSpec](../../core/hostbootstrap-core/test/ProjectPlanSpec.hs) |
-| Recovered-specification bridge and reindex kernels, including empty registries, mismatched registry carriers, and canonical recovered draft bytes | [ProjectPlanSpec](../../core/hostbootstrap-core/test/ProjectPlanSpec.hs); compile-fail [OpenFinalizedServiceRegistryReindex](../../core/hostbootstrap-core/test/compile-fail/OpenFinalizedServiceRegistryReindex.hs), [CoerceFinalizedProjectSpec](../../core/hostbootstrap-core/test/compile-fail/CoerceFinalizedProjectSpec.hs), [CoerceProjectCodecSpec](../../core/hostbootstrap-core/test/compile-fail/CoerceProjectCodecSpec.hs) |
-| Harness config never becomes Production; plaintext only under the matching run | compile-fail [HarnessConfigAsProduction](../../core/hostbootstrap-core/test/compile-fail/HarnessConfigAsProduction.hs), [ProductionPlaintext](../../core/hostbootstrap-core/test/compile-fail/ProductionPlaintext.hs), [CrossRunPlaintext](../../core/hostbootstrap-core/test/compile-fail/CrossRunPlaintext.hs), [ForgeHarnessAuthority](../../core/hostbootstrap-core/test/compile-fail/ForgeHarnessAuthority.hs); [SchemaSpec](../../core/hostbootstrap-core/test/SchemaSpec.hs) |
-| Harness root and config authority cannot be coerced to another run | compile-fail [CoerceHarnessAuthorityRun](../../core/hostbootstrap-core/test/compile-fail/CoerceHarnessAuthorityRun.hs), [CoerceHarnessConfigAuthorityRun](../../core/hostbootstrap-core/test/compile-fail/CoerceHarnessConfigAuthorityRun.hs) |
-| Typed test matrix validation | [HarnessSpec](../../core/hostbootstrap-core/test/HarnessSpec.hs) |
-| Generated-config release only on identity and payload match | [GeneratedConfigSpec](../../core/hostbootstrap-core/test/GeneratedConfigSpec.hs) |
-| Handler receives only `RoleParams`, cannot forge them, runs no raw `IO`, and declares every effect | [ServiceProgramSpec](../../core/hostbootstrap-core/test/ServiceProgramSpec.hs), [ActivationSpec](../../core/hostbootstrap-core/test/ActivationSpec.hs); compile-fail [ForgeRoleParams](../../core/hostbootstrap-core/test/compile-fail/ForgeRoleParams.hs), [IOServiceHandler](../../core/hostbootstrap-core/test/compile-fail/IOServiceHandler.hs), [UndeclaredServiceEffect](../../core/hostbootstrap-core/test/compile-fail/UndeclaredServiceEffect.hs) |
+| Builder finalization refusals (missing or duplicate forward-child projector, duplicate assembly inputs, empty suite) | CLISpec (`core/hostbootstrap-core/test/CLISpec.hs`) |
+| One complete specification field set and no raw context updater anywhere in package sources | SchemaSpec (`core/hostbootstrap-core/test/SchemaSpec.hs`), using the balanced record and identifier checks in SourceGuard (`core/hostbootstrap-core/test/SourceGuard.hs`) |
+| The public scope-kind class maps Production and Harness indices to their descriptive tags | SchemaSpec (`core/hostbootstrap-core/test/SchemaSpec.hs`) |
+| Runtime executable identity matches the declared project before dispatch | CLISpec (`core/hostbootstrap-core/test/CLISpec.hs`): mismatching-name subprocess with valid arguments and matching-name control; AuthoritySpec (`core/hostbootstrap-core/test/AuthoritySpec.hs`) |
+| Raw `ProjectSpec`, `Step`, and unfinished-builder dispatch are unrepresentable | compile-fail RawProjectSpec (`core/hostbootstrap-core/test/compile-fail/RawProjectSpec.hs`), RawStep (`core/hostbootstrap-core/test/compile-fail/RawStep.hs`), DispatchUnfinishedBuilder (`core/hostbootstrap-core/test/compile-fail/DispatchUnfinishedBuilder.hs`) |
+| `mkStepPlan` ordering, duplicate, and descent rules | StepSpec (`core/hostbootstrap-core/test/StepSpec.hs`), ProjectPlanSpec (`core/hostbootstrap-core/test/ProjectPlanSpec.hs`) |
+| Recovered-specification bridge and reindex kernels, including empty registries, mismatched registry carriers, and canonical recovered draft bytes | ProjectPlanSpec (`core/hostbootstrap-core/test/ProjectPlanSpec.hs`); compile-fail OpenFinalizedServiceRegistryReindex (`core/hostbootstrap-core/test/compile-fail/OpenFinalizedServiceRegistryReindex.hs`), CoerceFinalizedProjectSpec (`core/hostbootstrap-core/test/compile-fail/CoerceFinalizedProjectSpec.hs`), CoerceProjectCodecSpec (`core/hostbootstrap-core/test/compile-fail/CoerceProjectCodecSpec.hs`) |
+| Harness config never becomes Production; plaintext only under the matching run | compile-fail HarnessConfigAsProduction (`core/hostbootstrap-core/test/compile-fail/HarnessConfigAsProduction.hs`), ProductionPlaintext (`core/hostbootstrap-core/test/compile-fail/ProductionPlaintext.hs`), CrossRunPlaintext (`core/hostbootstrap-core/test/compile-fail/CrossRunPlaintext.hs`), ForgeHarnessAuthority (`core/hostbootstrap-core/test/compile-fail/ForgeHarnessAuthority.hs`); SchemaSpec (`core/hostbootstrap-core/test/SchemaSpec.hs`) |
+| Harness root and config authority cannot be coerced to another run | compile-fail CoerceHarnessAuthorityRun (`core/hostbootstrap-core/test/compile-fail/CoerceHarnessAuthorityRun.hs`), CoerceHarnessConfigAuthorityRun (`core/hostbootstrap-core/test/compile-fail/CoerceHarnessConfigAuthorityRun.hs`) |
+| Typed test matrix validation | HarnessSpec (`core/hostbootstrap-core/test/HarnessSpec.hs`) |
+| Generated-config release only on identity and payload match | GeneratedConfigSpec (`core/hostbootstrap-core/test/GeneratedConfigSpec.hs`) |
+| Handler receives only `RoleParams`, cannot forge them, runs no raw `IO`, and declares every effect | ServiceProgramSpec (`core/hostbootstrap-core/test/ServiceProgramSpec.hs`), ActivationSpec (`core/hostbootstrap-core/test/ActivationSpec.hs`); compile-fail ForgeRoleParams (`core/hostbootstrap-core/test/compile-fail/ForgeRoleParams.hs`), IOServiceHandler (`core/hostbootstrap-core/test/compile-fail/IOServiceHandler.hs`), UndeclaredServiceEffect (`core/hostbootstrap-core/test/compile-fail/UndeclaredServiceEffect.hs`) |
 
 ## Cross-references
 

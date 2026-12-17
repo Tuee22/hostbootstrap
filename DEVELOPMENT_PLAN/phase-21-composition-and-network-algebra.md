@@ -5,10 +5,11 @@
 command)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-12-06 ; x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4,
-Cabal 3.16.1.0 ; `cabal test all -j2 --test-show-details=direct --test-log=/dev/null
---test-machine-log=/dev/null --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
+and `cabal test --offline network-reachability-controls --test-show-details=direct` from `quality/network-reachability/` to
+qualify the foreign endpoint scope assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic, GHC 9.12.4 and Cabal 3.16.1.0, and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2 ; `cabal test all --test-show-details=direct` from `core/` in the CPU guest with the soft open-file limit at 1,048,576 (6123 of 6123 cases in 5,985.90 s) and `cabal test --offline network-reachability-controls --test-show-details=direct` from `quality/network-reachability/` ; pass ; covers 56b857fddd817d15db04b27ab63c876712c599ced91739f0dd49034541ff7b68
+**Evidence covers**: `quality/scopes/21.yaml`
 
 > **Purpose**: Supply the scope-indexed endpoint and reachability algebra, the proof-gated blob delivery it
 > enables, and the opaque role phase machine a long-running workload is driven by.
@@ -34,7 +35,7 @@ This phase’s gate exercises the reusable contracts in core.
 `core/hostbootstrap-core/test/RegistrySpec.hs`, `core/hostbootstrap-core/test/RegistryPlanSpec.hs`,
 `core/hostbootstrap-core/test/LiftSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`
+**Contracts checked**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
@@ -112,7 +113,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/ForgeReadyBlobRoute.hs`,
 `core/hostbootstrap-core/test/compile-fail/RawRegistryPlan.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`
+**Contracts checked**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
@@ -175,7 +176,7 @@ None.
 `core/hostbootstrap-core/test/RoleLifecycleSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeRoleCursor.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -233,7 +234,7 @@ reprobe-and-release contract. Adoption at `service run` is Phase 22's work.
 
 None.
 
-## Completion Evidence
+#### Completion Evidence
 
 `RoleLifecycleSpec` passes 42/42 under `-Werror`. It covers the one-use cursor, a distinct measured peer
 refused by the live exclusive kernel holder before acquisition, forced delayed failures, a callback-thrown
@@ -242,7 +243,7 @@ recovery. `CoerceRoleLifecycleAuthorityRoles.hs` pins every nominal axis of the 
 effect authorization, and cursor. Unknown acquisition cleanup has the documented narrow total
 reprobe-and-release contract. Adoption at `service run` is Phase 22's work.
 
-#### Remaining Work
+#### Earlier remaining-work list
 
 - `RoleLifecycle.hs`: delete the exports and declarations of AcquirePhase, `ReadyPhase`, ServePhase,
   DrainPhase, and ExitPhase, which no signature uses. `ForgeRoleCursor.hs` forges
@@ -282,7 +283,7 @@ reprobe-and-release contract. Adoption at `service run` is Phase 22's work.
   that Drain ran and that `exitReason` names the unknown acquisition of `worker`. The other-store refusal
   case asserts that `protectedStoreRoot other </> "liveness"` does not exist after the run.
 
-## Completion Evidence
+#### Completion Evidence
 
 The lifecycle route validates its closed launch policy but derives every provider crossing through
 `foldLeaf`/`lifecycleProcessLeaf`; Registry authentication likewise builds on lower Lift. Thus § LL has one
@@ -320,7 +321,7 @@ modules are `HostBootstrap.Network`, `HostBootstrap.Cluster.Backend`, and `HostB
 (3 changed; cap 3).
 **Sprint budget**: one new named type and its two surfaces; at most 120 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`
+**Contracts checked**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
@@ -368,7 +369,7 @@ The two range predicates that survive in `HostBootstrap.Cluster.Shipped` and
 `HostBootstrap.Lifecycle.Dependency.Internal` (3; cap 3)
 **Sprint budget**: no new named type and three call-site adoptions; at most 80 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`
+**Contracts checked**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
@@ -409,7 +410,7 @@ Routing the runtime dependency package through the shared producer needed the
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`,
 `core/hostbootstrap-core/test/RoleLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -478,7 +479,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Chain.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`
+**Contracts checked**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
@@ -506,7 +507,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Reconcile.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`
+**Contracts checked**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
@@ -534,7 +535,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Network.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`
+**Contracts checked**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
@@ -568,7 +569,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/ClusterBackendSpec.hs`, `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/ClusterReconcileSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/ClusterWorkloadSpec.hs`, `core/hostbootstrap-core/test/SessionSpec.hs`, `core/hostbootstrap-core/test/RegistryPlanSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/CoerceResolvedExposureRoles.hs`, `core/hostbootstrap-core/test/compile-fail/RelabelVmExposureAsHost.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`
+**Contracts checked**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
@@ -605,7 +606,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`, `core/hostbootstrap-core/test/RegistryPlanSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`,
+**Contracts checked**: `documents/architecture/network_reachability.md`,
 `documents/engineering/in_cluster_registry.md`
 
 #### Objective
@@ -660,7 +661,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Registry.hs`,
 `core/hostbootstrap-core/test/RegistrySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/registry_credentials.md`
+**Contracts checked**: `documents/engineering/registry_credentials.md`
 
 #### Objective
 
@@ -685,7 +686,7 @@ called by any test.
   writes the credential into Dhall, a `show`-based log, or a generated artifact. `registryConfigPayload`
   returns the raw bytes, and a caller holding them can log or persist them.
 
-#### Validation
+#### Acceptance cases
 
 `RegistrySpec` covers each key spelling, each non-credential entry shape, and the full credential lifecycle,
 including an action that throws. The sprint closes when the cases below exist and pass under
@@ -719,7 +720,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/registry_credentials.md`
+**Contracts checked**: `documents/engineering/registry_credentials.md`
 
 #### Objective
 
@@ -751,7 +752,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/registry_credentials.md`
+**Contracts checked**: `documents/engineering/registry_credentials.md`
 
 #### Objective
 
@@ -782,7 +783,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process/Route.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/CLI.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/registry_credentials.md`
+**Contracts checked**: `documents/engineering/registry_credentials.md`
 
 #### Objective
 
@@ -815,7 +816,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Command/Child.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/registry_credentials.md`
+**Contracts checked**: `documents/engineering/registry_credentials.md`
 
 #### Objective
 
@@ -848,7 +849,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/registry_credentials.md`
+**Contracts checked**: `documents/engineering/registry_credentials.md`
 
 #### Objective
 
@@ -888,7 +889,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`, `core/hostbootstrap-core/test/RegistryPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`
+**Contracts checked**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
@@ -911,7 +912,7 @@ binds the witness to the plan it was settled for.
 - The worked consumer's `pushImageBlob` checks its witness against the plan it pushes through before it
   pushes.
 
-#### Validation
+#### Acceptance cases
 
 `RegistryPlanSpec` settles a route against one plan and checks it against same-revision replacements. The
 sprint closes when the cases below exist and pass under `cabal test all` from `core/`.
@@ -940,7 +941,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 **Substrates**: none
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`
 
 #### Objective
 
@@ -972,7 +973,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Network.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/network_reachability.md`
+**Contracts checked**: `documents/architecture/network_reachability.md`
 
 #### Objective
 
@@ -1001,18 +1002,101 @@ contains the text `minio`, and the warning-clean `cabal test all` from `core/` p
 None.
 
 
+### Sprint 21.15: Network reachability admission mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/network-scope/HostBootstrap/Network/Reachability.hs`, `core/hostbootstrap-core/src/HostBootstrap/Network.hs`,
+`core/hostbootstrap-core/test/EndpointScopeAdmissionSpec.hs`, `core/hostbootstrap-core/test/RegistryPlanSpec.hs`,
+`quality/network-reachability/mutation.json`, `quality/network-reachability/test/Main.hs`, `quality/scopes/21.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which an endpoint for another reachability scope is admitted to one exact case in RegistryPlanSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same foreign-scope case. The closed reachability relation, its two
+index projections, `decideReachability` and `reachableFrom` move unchanged out of `HostBootstrap.Network` into the leaf
+module `HostBootstrap.Network.Reachability` beside `HostBootstrap.Network.Scope`, the way the port vocabulary already
+sits below the cluster backend, so the isolated prefix compiles the production relation without the backend the
+endpoint vocabulary imports. `HostBootstrap.Network` re-exports every moved name and its export list does not change.
+The mutation catalog identifies the source line that decides whether a client scope reaches an endpoint scope, the exact
+replacement that decides it from the client's own scope twice so that every endpoint scope is admitted, the case path
+and the observed failure expected from the variant. The independent assertion states the four legal client and
+endpoint pairs as literals and compares them with the pairs the relation admits across all nine scope pairs, so the
+expected answers do not come from the decision they check.
+
+#### Validation
+
+On the unmodified candidate prove that the client cannot resolve the foreign endpoint for that frame. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline network-reachability-controls --test-show-details=direct` from `quality/network-reachability/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.RegistryPlanSpec.the reachability relation.every supported pair is reachable and every other pair is not”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: [(HostLocal,HostLocal),(VmLocal,VmLocal),(VmLocal,ClusterOnly),(ClusterOnly,ClusterOnly)]” and the observed “but got: [(HostLocal,HostLocal),(HostLocal,VmLocal),(HostLocal,ClusterOnly),(VmLocal,HostLocal),(VmLocal,VmLocal),(VmLocal,ClusterOnly),(ClusterOnly,H …”. The qualification passed in
+14.88 seconds and removed its temporary prefix.
+
+The original network reachability source had SHA-256
+d61362e8547ed1d580469c3d0f59c00493b3b3c3ec126e50a4cd7c7e3064a667.
+The scratch variant had SHA-256
+c8d573dd45ed0e478a2a59ef70cdbb97fc146eeaf75b359bc175199747a3ef8b.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, Phase 8, Phase 9, Phase 10, Phase 11, Phase 12, Phase 13, Phase 14, Phase 17 and Phase 18 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host. Each quoted failure fragment is the leading part of the one the manifest records.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
+3865.84 seconds, run once in a build copy of the checkout that held every isolated-proof file landed for Phases 7 to 18 and 21 and the same covered-scope digest for this phase.
+
+On 2026-12-15 a layout repair of this phase's document expired the covers digest recorded above, and this sprint
+refreshes it. Two legacy level-2 “Completion Evidence” headings inside Sprint 21.3 ended the sprint region of the
+digest's projection, so closing this sprint had moved the digest from b6c883f5cea8c97448db127b6495e0e07efda3d86c494b14ba3460031510ae53
+to 004bbc3334d8b13c30b44acefaf780688af30a9176c9ff9b13b5cbedf640a962; Phases 15 and 16 had the same defect and the
+repair is the same. The two headings are now level-4 subsections of Sprint 21.3 and its second legacy list of remaining
+work is retitled, which moves the covers digest to 56b857fddd817d15db04b27ab63c876712c599ced91739f0dd49034541ff7b68 and leaves closure edits inert. No covered source changed:
+the final sources under the earlier layout measure 004bbc3334d8b13c30b44acefaf780688af30a9176c9ff9b13b5cbedf640a962, and
+a comparison of every file shows the CPU guest ran the same covered sources.
+
+The isolated qualification ran again on the final tree on matt-caledon-desktop and passed in 14.39 seconds with the same
+source hashes. The same candidate then ran `cabal test all --test-show-details=direct` from `core/` in the dedicated
+x86_64 Ubuntu 24.04.5 CPU guest (an Incus 6.0.0 virtual machine with 10 vCPU, 24 GiB of memory, Linux 6.8.0-151-generic,
+nested KVM and GHC 9.12.4 with Cabal 3.16.1.0) and passed all 6,123 core cases in 5985.90 seconds, 6,149 seconds in all
+with the live provider confirmation on. The guest's default soft open-file limit of 1,024 had failed 95 of 6,123 cases on
+the first attempt, so this run raised it to 1,048,576 (Sprint 29.6 owns the repair of the suite's open-file appetite).
+The focused case “governed documentation conforms to the standard” passed on the repaired tree on the desktop in 125.85
+seconds and in the guest in 66.00 seconds, where the guest and the checkout measured the same digest, and passed on the
+closed tree on the desktop in 52.28 seconds.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline network-reachability-controls --test-show-details=direct` from `quality/network-reachability/` ; pass ; covers b6c883f5cea8c97448db127b6495e0e07efda3d86c494b14ba3460031510ae53
+
+**Gate evidence**: 2026-12-06 ; x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4,
+Cabal 3.16.1.0 ; `cabal test all -j2 --test-show-details=direct --test-log=/dev/null
+--test-machine-log=/dev/null --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/network_reachability.md` — scope-indexed endpoints and proof-gated delivery.
 - `documents/architecture/composition_methodology.md` — the role phase machine.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/composition_patterns.md` — using the role machine.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § GG and § AA name this phase as the owner of these algebras.

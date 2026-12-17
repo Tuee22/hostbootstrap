@@ -1,0 +1,39 @@
+cabal-version: 3.12
+name: hostbootstrap-cluster-ownership-fixture
+version: 0.1.0.0
+synopsis: Isolated cluster release identity decision fixture
+license: MIT
+build-type: Simple
+tested-with: GHC ==9.12.4
+
+test-suite cluster-ownership-fixture
+  type: exitcode-stdio-1.0
+  hs-source-dirs: src, test
+  main-is: Spec.hs
+  other-modules:
+      ClusterReleaseIdentitySpec
+      HostBootstrap.Cluster.Report
+      HostBootstrap.Cluster.Resume
+      HostBootstrap.Effect.Run
+      HostBootstrap.Ownership.Object
+      HostBootstrap.Protected
+      HostBootstrap.Protected.Publication
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -Wpartial-fields -Werror
+  build-depends:
+      aeson
+    , base >=4.18 && <5
+    , bytestring
+    , crypton <1.1
+    , directory
+    , filepath
+    , memory
+    , process
+    , safe-exceptions
+    , tasty
+    , tasty-hunit
+    , text
+  if !os(windows)
+    build-depends: unix
+  if os(windows)
+    build-depends: Win32

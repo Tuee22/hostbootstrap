@@ -10,8 +10,13 @@ servant) so a derived project's container build hits the base-image warm store.
 -}
 module HostBootstrapDemo.Web.Server (
     AcceleratorHub,
+    Route (..),
     appAtDurableRoot,
     appAtMarkerPath,
+    servedApp,
+    routeOf,
+    routeTemplate,
+    demoServedRoutes,
     acceleratorIngressApp,
     serveWebWithConfig,
     serveAcceleratorIngress,
@@ -29,13 +34,14 @@ import Control.Concurrent (MVar, ThreadId, forkFinally, killThread, myThreadId, 
 import Control.Concurrent.STM (TVar, atomically, newTVarIO, readTVar, readTVarIO, writeTVar)
 import Control.Exception (SomeAsyncException, SomeException, bracketOnError, finally, fromException, mask, onException, throwIO, tryJust)
 import Control.Monad (join, void, when)
-import Data.Aeson (encode)
+import Data.Aeson (encode, object, (.=))
 import qualified Data.ByteString.Char8 as BS8
 import qualified Data.ByteString.Lazy as LBS
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import Data.Text.Encoding.Error (lenientDecode)
 import HostBootstrap.Network (Port, portNumber)
 import HostBootstrapDemo.Accelerator.Protocol (
     AcceleratorMessage (..),
@@ -54,13 +60,14 @@ import HostBootstrapDemo.Web.Api (
     budgetView,
     mkAcceleratorAddRequest,
  )
-import Network.HTTP.Types (Status, hContentType, hOrigin, methodGet, methodPost, status200, status400, status404, status405, status503)
+import Network.HTTP.Types (Method, Status, hContentType, hHost, hOrigin, hUserAgent, methodGet, methodPost, status200, status400, status404, status405, status503, statusCode)
 import Network.Socket (Family (AF_INET), SockAddr (SockAddrInet), Socket, SocketOption (ReuseAddr), SocketType (Stream), bind, close, defaultProtocol, listen, setSocketOption, socket)
-import Network.Wai (Application, Request, Response, pathInfo, queryString, requestMethod, responseFile, responseLBS)
+import Network.Wai (Application, Request, Response, ResponseReceived, mapResponseHeaders, pathInfo, queryString, requestHeaders, requestMethod, responseFile, responseLBS, responseStatus)
 import Network.Wai.Handler.Warp (defaultSettings, runSettingsSocket)
 import Network.Wai.Handler.WebSockets (websocketsOr)
 import qualified Network.WebSockets as WS
 import System.FilePath ((</>))
+import System.IO (Handle, hFlush, stdout)
 import System.IO.Error (isDoesNotExistError, tryIOError)
 import System.Timeout (timeout)
 import Text.Read (readMaybe)
@@ -129,20 +136,111 @@ acceleratorIngressApp hub =
     privateNotFound _ respond =
         respond (responseLBS status404 [(hContentType, "text/plain")] "not found")
 
+{- | Every route the public application dispatches, and the one that answers every other request.
+
+The dispatch and the served-route table both read this type, so a route cannot be served without
+being named here and cannot be named without being dispatched.
+-}
+data Route
+    = RouteIndex
+    | RouteBundle
+    | RouteBudget
+    | RouteAccelerator
+    | RouteMarkerRead
+    | RouteMarkerWrite
+    | RouteMarkerRefused
+    | RouteUnmatched
+    deriving (Eq, Show, Enum, Bounded)
+
+-- | The route a request is dispatched to, a total function of its method and its path.
+routeOf :: Method -> [Text] -> Route
+routeOf method path = case path of
+    ["api", "budget"] -> RouteBudget
+    ["api", "accelerator", "add"] -> RouteAccelerator
+    ["api", "durable", "marker"]
+        | method == methodGet -> RouteMarkerRead
+        | method == methodPost -> RouteMarkerWrite
+        | otherwise -> RouteMarkerRefused
+    ["app.js"] -> RouteBundle
+    [] -> RouteIndex
+    _ -> RouteUnmatched
+
+-- | The route as the service journals it: @METHOD /template@, or @<unmatched>@ for the route nothing names.
+routeTemplate :: Route -> Text
+routeTemplate route = case route of
+    RouteIndex -> "ANY /"
+    RouteBundle -> "ANY /app.js"
+    RouteBudget -> "ANY /api/budget"
+    RouteAccelerator -> "ANY /api/accelerator/add"
+    RouteMarkerRead -> "GET /api/durable/marker"
+    RouteMarkerWrite -> "POST /api/durable/marker"
+    RouteMarkerRefused -> "OTHER /api/durable/marker"
+    RouteUnmatched -> "<unmatched>"
+
+-- | The routes the public application serves, in constructor order, the unmatched route left out.
+demoServedRoutes :: [Text]
+demoServedRoutes = [routeTemplate route | route <- [minBound .. maxBound], route /= RouteUnmatched]
+
 httpApp :: FilePath -> Text -> AcceleratorHub -> Application
-httpApp markerPath msg hub req respond = case pathInfo req of
-    ["api", "budget"] ->
-        respond (responseLBS status200 [(hContentType, "application/json")] (encode (budgetView msg)))
-    ["api", "accelerator", "add"] ->
-        acceleratorAddResponse hub req >>= respond
-    ["api", "durable", "marker"] ->
-        durableMarkerResponse markerPath req >>= respond
-    ["app.js"] ->
-        respond (responseFile status200 [(hContentType, "application/javascript")] bundlePath Nothing)
-    [] ->
-        respond (responseLBS status200 [(hContentType, "text/html; charset=utf-8")] indexHtml)
-    _ ->
-        respond (responseLBS status404 [(hContentType, "text/plain")] "not found")
+httpApp markerPath msg hub req respond = case routeOf (requestMethod req) (pathInfo req) of
+    RouteBudget -> respond (budgetResponse msg)
+    RouteAccelerator -> acceleratorAddResponse hub req >>= respond
+    RouteMarkerRead -> marker
+    RouteMarkerWrite -> marker
+    RouteMarkerRefused -> marker
+    RouteBundle -> respond bundleResponse
+    RouteIndex -> respond indexResponse
+    RouteUnmatched -> respond notFoundResponse
+  where
+    marker = durableMarkerResponse markerPath req >>= respond
+
+-- | The budget view as JSON, for the message the active config carries.
+budgetResponse :: Text -> Response
+budgetResponse msg = responseLBS status200 [(hContentType, "application/json")] (encode (budgetView msg))
+
+-- | The bundled single-page application, served from its path under the working directory.
+bundleResponse :: Response
+bundleResponse = responseFile status200 [(hContentType, "application/javascript")] bundlePath Nothing
+
+-- | The HTML shell that loads the bundle.
+indexResponse :: Response
+indexResponse = responseLBS status200 [(hContentType, "text/html; charset=utf-8")] indexHtml
+
+-- | The answer to every path the public application does not serve.
+notFoundResponse :: Response
+notFoundResponse = responseLBS status404 [(hContentType, "text/plain")] "not found"
+
+{- | The public application with its own witness: every response names the deployment in
+@x-routed-deployment@, and every request leaves one JSON line on the journal handle, written after
+the response is decided and before it is sent. The line carries the route the request dispatched
+to, the status it got and the host, user agent and run token it carried; the token is recorded as
+sent and no decision reads it, so the service judges nothing.
+-}
+servedApp :: Handle -> Text -> FilePath -> Text -> AcceleratorHub -> Application
+servedApp journal label markerPath msg hub request respond =
+    appAtMarkerPath markerPath msg hub request (journaledAnswer journal label request respond)
+
+-- | Leave the response's journal line, flushed, and only then send the response with the deployment named.
+journaledAnswer :: Handle -> Text -> Request -> (Response -> IO ResponseReceived) -> Response -> IO ResponseReceived
+journaledAnswer journal label request respond response = do
+    BS8.hPut journal (journalLine label request response)
+    hFlush journal
+    respond (mapResponseHeaders (("x-routed-deployment", TE.encodeUtf8 label) :) response)
+
+journalLine :: Text -> Request -> Response -> BS8.ByteString
+journalLine label request response =
+    LBS.toStrict (encode line <> "\n")
+  where
+    line =
+        object
+            [ "route" .= routeTemplate (routeOf (requestMethod request) (pathInfo request))
+            , "status" .= statusCode (responseStatus response)
+            , "host" .= sentHeader hHost
+            , "agent" .= sentHeader hUserAgent
+            , "token" .= sentHeader "x-routed-token"
+            , "deployment" .= label
+            ]
+    sentHeader name = maybe "" (TE.decodeUtf8With lenientDecode) (lookup name (requestHeaders request))
 
 durableMarkerResponse :: FilePath -> Request -> IO Response
 durableMarkerResponse markerPath req
@@ -315,10 +413,9 @@ parseAcceleratorAddRequest req = do
     pairs = queryString req
     lookupQuery key = join (lookup key pairs)
     required key rid =
-        maybe
-            (Left (acceleratorBadRequest rid ("missing query parameter: " <> T.pack (BS8.unpack key))))
-            Right
-            (lookupQuery key)
+        maybe (Left (missingParameter key rid)) Right (lookupQuery key)
+    missingParameter key rid =
+        acceleratorBadRequest rid ("missing query parameter: " <> T.pack (BS8.unpack key))
     -- The id is UTF-8 on the wire (the SPA percent-encodes it), so an invalid byte sequence is
     -- refused rather than mangled by a Latin-1 widening.
     requestIdOf raw =
@@ -342,7 +439,7 @@ indexHtml =
     LBS.fromStrict
         "<!doctype html>\n\
         \<html lang=\"en\">\n\
-        \<head><meta charset=\"utf-8\"><title>hostbootstrap-demo</title></head>\n\
+        \<head><meta charset=\"utf-8\"><title>hostbootstrap-demo</title><link rel=\"icon\" href=\"data:,\"></head>\n\
         \<body>\n\
         \  <div id=\"app\"></div>\n\
         \  <script src=\"/app.js\"></script>\n\
@@ -366,12 +463,13 @@ bindListenerSocket port =
 
 {- | Serve the public HTTP application of the @web@ cluster-service pod on the supplied,
 already-listening socket (normally port @8080@), over the shared accelerator hub. The
-config-driven @message@ is the value the active config carries (the worked-demo phase).
+config-driven @message@ is the value the active config carries (the worked-demo phase); the
+@label@ names the deployment, and the application's request journal goes to standard output.
 -}
-serveWebWithConfig :: FilePath -> Text -> AcceleratorHub -> Socket -> IO ()
-serveWebWithConfig markerPath msg hub sock = do
+serveWebWithConfig :: Text -> FilePath -> Text -> AcceleratorHub -> Socket -> IO ()
+serveWebWithConfig label markerPath msg hub sock = do
     putStrLn ("web serve: public HTTP listener acquired; message=" ++ T.unpack msg)
-    runSettingsSocket defaultSettings sock (appAtMarkerPath markerPath msg hub)
+    runSettingsSocket defaultSettings sock (servedApp stdout label markerPath msg hub)
 
 {- | Serve the daemon-only WebSocket ingress on its own supplied, already-listening socket
 (normally port @8081@). Only the dedicated accelerator Service targets this port; public NodePort
@@ -400,6 +498,13 @@ runLinkedListeners listeners =
         threads <- startAll (zip [0 ..] listeners) []
         let stop = mapM_ killThread threads
         (index, outcome) <- restore (takeMVar finished) `finally` stop
-        case outcome of
-            Left err -> throwIO err
-            Right () -> ioError (userError ("web listener " ++ show index ++ " stopped unexpectedly"))
+        failFromListener index outcome
+
+{- | The failure of the whole service once the listener at the given index has ended: the
+listener's own exception is rethrown as it came, and a listener that returned has stopped
+unexpectedly.
+-}
+failFromListener :: Int -> Either SomeException () -> IO a
+failFromListener index outcome = case outcome of
+    Left err -> throwIO err
+    Right () -> ioError (userError ("web listener " ++ show index ++ " stopped unexpectedly"))

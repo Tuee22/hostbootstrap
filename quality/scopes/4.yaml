@@ -1,0 +1,44 @@
+phase: 4
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/store-writes
+    argv: [cabal, test, --offline, store-writes-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.AuthoritySpec.the protected store.a write against a stale version is refused and changes nothing
+  - store-writes-controls:the stale-version assertion detects the compiled store-write mutation
+mutations:
+  - accept-stale-record-version
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs
+  - core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected/Publication.hs
+  - core/hostbootstrap-core/test/ProtectedStoreWriteSpec.hs
+  - quality/store-writes/cabal.project
+  - quality/store-writes/fixture
+  - quality/store-writes/hostbootstrap-store-writes-proof.cabal
+  - quality/store-writes/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HostBootstrap.Protected"
+    end: "      HostBootstrap.Ownership.Object"
+  - path: core/hostbootstrap-core/test/AuthoritySpec.hs
+    start: "-- The protected store ----------------------------------------------------------"
+    end: "-- Root and command authority ------------------------------------------------------"
+  - path: core/hostbootstrap-core/test/AuthoritySpec.hs
+    start: "-- A source guard holds ordering and cleanup scope. Host power loss and a"
+    end: "                        listDirectory parent >>= (@?= [])"
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/CoerceProtectedSession.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeProtectedSession.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeProtectedStore.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeProtectedStoreIdentity.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeRecordKey.hs
+  - core/hostbootstrap-core/test/compile-fail/ImportProtectedPublication.hs
+  - quality/store-writes/mutation.json

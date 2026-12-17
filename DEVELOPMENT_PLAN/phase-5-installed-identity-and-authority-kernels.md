@@ -5,10 +5,11 @@
 **Substrates**: none (static)
 **Gate**: `cabal test all` from `core/`, including the compile-fail fixtures,
 host-native on the gate host that runs it
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-27 ; native Windows 11 10.0.26300.9457 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from core and all four canonical host-static legs (§ JJ) ; pass ; covers in-gate
-**Gate evidence**: 2026-10-27 ; x86_64 Ubuntu 24.04.4 Linux CPU container, GHC 9.12.4, Cabal 3.16.1.0 ; complete `cabal test all` core gate ; pass ; covers in-gate
+and `cabal test --offline installed-identity-controls --test-show-details=direct` from `quality/installed-identity/` to
+qualify the installed identity admission assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline installed-identity-controls --test-show-details=direct` from `quality/installed-identity/` ; pass ; covers 0a1fe1b370073654d8ad0ecd5f973f45378c6d562f810b7517441a3e7327cb54
+**Evidence covers**: `quality/scopes/5.yaml`
 
 > **Purpose**: Turn independently verified executable, operating-system, store, and generation facts into
 > opaque authority inputs, while leaving lifecycle-specific command admission to the phases that possess
@@ -32,7 +33,7 @@ reifier, which accepts exactly the currently allocated nonzero generation and ne
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Authority.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -61,7 +62,7 @@ None.
 `core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -104,11 +105,11 @@ None.
 ### Sprint 5.2a: Source guards follow declared module homes [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
-`core/hostbootstrap-core/test/DocValidatorSpec.hs`, `core/hostbootstrap-core/test/SourceGuard.hs`,
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/test-support/DocValidatorSpec.hs`, `core/hostbootstrap-core/test/SourceGuard.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -151,7 +152,7 @@ None.
 `core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Testing.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/unrepresentable_state.md`,
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`,
 `documents/engineering/cabal_layout.md`
 
 #### Objective
@@ -195,7 +196,7 @@ None.
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/CLISpec.hs`,
 `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -244,7 +245,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Authority/ProjectPlan.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -295,7 +296,7 @@ None.
 `core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Testing.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -345,7 +346,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/OpenRecordedBrokerEpoch.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -413,7 +414,7 @@ None.
 `core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Testing.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -474,7 +475,7 @@ None.
 `core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Testing.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -516,7 +517,7 @@ None.
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SourceGuard.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeCommandAuthority.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -575,7 +576,7 @@ None.
 `core/hostbootstrap-core/test/SourceGuard.hs`,
 `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/engineering/testing.md`
 
 #### Objective
@@ -693,7 +694,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/test/ContextSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -740,7 +741,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: none
-**Docs to update**: `documents/architecture/unrepresentable_state.md`,
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`,
 `documents/engineering/testing.md`
 
 #### Objective
@@ -795,7 +796,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`,
 `core/hostbootstrap-core/test/compile-fail/ForgeTransactionPermitFromDescriptor.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -829,7 +830,7 @@ None. Which modules the `lifecycle-transaction-internal` stanza exposes beside t
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Rooted/Node.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/FrameExecutor.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -874,7 +875,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: none
-**Docs to update**: `documents/architecture/unrepresentable_state.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -954,7 +955,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: none
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`
 
 #### Objective
 
@@ -991,13 +992,70 @@ phase's complete declared gate. No base-image input changed.
 
 None.
 
+### Sprint 5.15: Installed identity admission mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/InstalledIdentityAdmissionSpec.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`,
+`quality/installed-identity/mutation.json`, `quality/installed-identity/test/Main.hs`, `quality/scopes/5.yaml`
+**Substrates**: none (static)
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which a mismatched installed identity is accepted to one exact case in AuthoritySpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same foreign-declaration case. The mutation catalog identifies
+the installed-identity source line that compares the declared project name with the invoked executable, the exact
+replacement that compares the declared name with itself so that any well-formed name is admitted, the case path and
+the observed failure expected from the variant. The independent assertion reads the identities the verifier handed
+to its continuation, which must be none for a foreign declaration, so the observation does not pass through the
+verifier's own refusal.
+
+#### Validation
+
+On the unmodified candidate prove that the verifier refuses the foreign invocation. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline installed-identity-controls --test-show-details=direct` from `quality/installed-identity/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.AuthoritySpec.root and command authority.installed identity refuses a different declared project”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“[]” and the observed “["declared-project"]”. The qualification passed in
+21.80 seconds and removed its temporary prefix.
+
+The original installed-identity source had SHA-256
+d88a3114ef6fddfefec5992b5968b747d6c7f2c12c893770c84378e8b317bf1d.
+The scratch variant had SHA-256
+834b4c45fd7917ab82973e7b91374630ee874de56961ecf9a88157453792e12c.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the Phase 3 and Phase 4 scope digests matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,082 core cases in
+5570.79 seconds, run in a build copy of the checkout that held the landed Phase 5 files and the same covered-scope digest.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-27 ; native Windows 11 10.0.26300.9457 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from core and all four canonical host-static legs (§ JJ) ; pass ; covers in-gate
+**Gate evidence**: 2026-10-27 ; x86_64 Ubuntu 24.04.4 Linux CPU container, GHC 9.12.4, Cabal 3.16.1.0 ; complete `cabal test all` core gate ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/binary_context_config.md` — installed identity, OS evidence, root scope, and the
   reservation kernel beneath proof-complete command gates.
 - `documents/architecture/lifecycle_state_model.md` — the composite lifecycle transaction that alone scopes a
@@ -1005,9 +1063,9 @@ None.
 - `documents/architecture/unrepresentable_state.md` — compile-fail fixture discipline, the export-surface and
   registration guards, and the coordinate types at the prepared-gate boundary.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — compile-fail/export/import guards and the cross-process reservation race.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § X and § EE name this phase as the owner of the lower authority vocabulary;
   Phases 9, 12, 13, 17, and 18 own its proof-complete lifecycle consumers.

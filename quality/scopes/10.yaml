@@ -1,0 +1,63 @@
+phase: 10
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/journal-revision
+    argv: [cabal, test, --offline, journal-revision-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.SessionSpec.the project journal.a retained older permit cannot advance the journal a second time
+  - journal-revision-controls:the retained-permit assertion detects the compiled journal revision mutation
+mutations:
+  - accept-stale-journal-revision
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/JournalRevisionAdmissionSpec.hs
+  - quality/journal-revision/cabal.project
+  - quality/journal-revision/fixture
+  - quality/journal-revision/hostbootstrap-journal-revision-proof.cabal
+  - quality/journal-revision/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      SessionSpec"
+    end: "      BuildAuthoritySpec"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs
+    start: "type role ProjectPermit nominal nominal"
+    end: "{- | Open or resume the dedicated acquisition record after Mode has verified"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs
+    start: "openProjectJournal ::"
+    end: "encodeJournalState :: ProjectJournalState -> ByteString"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs
+    start: "openOperationSession ::"
+    end: "operationKeyFor :: Text -> SessionId -> Text -> Either SessionError RecordKey"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs
+    start: "-- Coordinator permits -------------------------------------------------------------"
+    end: "-- Stamped target records -----------------------------------------------------------"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs
+    start: "ensureTransactionCoordinator ::"
+    end: "recoverApplying ::"
+  - path: core/hostbootstrap-core/test/SessionSpec.hs
+    start: "import JournalRevisionAdmissionSpec (retainedOlderPermitRefused)"
+    end: "import qualified PrepareFixture"
+  - path: core/hostbootstrap-core/test/SessionSpec.hs
+    start: "    , retainedOlderPermitRefused withEpoch"
+    end: "    , testCase \"a session open wins against a close presented the same permit\" $"
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/CoerceClosedProjectPermitPlan.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceClosedProjectPermitScope.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceClosingProjectPermitPlan.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceClosingProjectPermitScope.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceOperationAdvancePlan.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceOperationAdvanceScope.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceOperationSessionPlan.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceOperationSessionScope.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceProjectPermitPlan.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceProjectPermitScope.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeTransactionPermitFromDescriptor.hs
+  - core/hostbootstrap-core/test/compile-fail/ImportTransactionRunnerFromTestingUnit.hs
+  - quality/journal-revision/mutation.json

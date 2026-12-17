@@ -183,7 +183,8 @@ See [binary context](../architecture/binary_context_config.md).
 Then the Dockerfile runs `/usr/local/libexec/<project> check-code` with the fresh signed channel,
 verification material, and coordinator identity mounted as required secrets. This
 is the inherited core `check-code` verb whose body is supplied through the project's `ProjectSpec`; the
-demo's `demoCheckCode` runs `fourmolu --mode check` over `app`, `src`, and `test` and `hlint` over `app` and `src`, then the full
+demo's `demoCheckCode` audits the source inventory, or verifies the manifest the image build staged beside the sources, runs
+`fourmolu --mode check` over `app`, `src`, and `test` and `hlint` over `app` and `src`, checks the readability roster, then runs the full
 `cabal build -j1 --enable-tests --enable-benchmarks all --ghc-options=-Werror`. Because it is a `RUN`
 step, a non-zero exit fails the image build: the image cannot exist with style or lint violations in the
 sources the project's `check-code` covers (for the demo, the formatter covers `app/`, `src/`, and `test/`, and the
@@ -192,7 +193,7 @@ linter covers `app/` and `src/`; the demo's `CommandsSpec` case "the demo's chec
 channel, and coordinator secrets is canonical in
 [build and release](build_release.md#authenticated-derived-image-gates).
 
-The style legs fail fast, before any compilation. The gate's own type-correct leg is the full
+The style legs fail fast, before the project's own sources compile. The gate's own type-correct leg is the full
 warning-clean source build, so the source build that follows the gate (step 3 of the skeleton) reruns the
 same configuration against the warm build tree. That step exists to assert a non-empty in-image Cabal
 product under identical flags; its product never reaches the runtime path, which always receives the
@@ -239,8 +240,8 @@ The web build follows the gate, in three ordered steps:
 3. `esbuild --bundle --minify` — bundle the compiled output into the served
    `public/app.js`.
 
-The Playwright e2e suite is not part of the image build. It runs in the `test run all` harness's
-`e2e-tabs` case, from the already-built project image started as a one-off container joined to the Docker
+The Playwright e2e suite is not part of the image build. It runs in the `e2e-tabs` case of the
+`test run --gate <gate-id> all` harness, from the already-built project image started as a one-off container joined to the Docker
 `kind` network (`--network kind`), with `BASE_URL` set to the web Service's cluster-internal NodePort
 (`http://<run-scoped control-plane node>:30080`). Because the project image inherits the base image's global Playwright install
 and browser cache, the harness runs the e2e from that baked install: it does not pull a separate

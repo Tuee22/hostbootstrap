@@ -55,7 +55,7 @@ Template Haskell, `hint`-style runtime evaluation, and `ghci` all need
 way for the project's own libraries alongside the vanilla way.
 
 The warm store sets `shared: True` at the top level of
-[`core/warm-deps/warm-store.config`](../../core/warm-deps/warm-store.config).
+`core/warm-deps/warm-store.config`.
 Top-level package options in a Cabal project reach only that project's local
 packages, so that setting builds the dyn way of the warm store's own manifest
 packages, not of the dependencies cached in the store, which build with Cabal's
@@ -76,7 +76,7 @@ projects with:
 `-O2` produces measurably faster code, often by ≥10% on the relevant
 microbenchmarks. The choice is about the project's own code, not about cache
 reuse. The top-level `optimization: 2` in
-[`core/warm-deps/warm-store.config`](../../core/warm-deps/warm-store.config)
+`core/warm-deps/warm-store.config`
 reaches only the warm store's own manifest packages; the dependencies cached in
 the store build at Cabal's per-package default. A consumer's top-level
 `optimization` likewise reaches only its local packages, so a project's

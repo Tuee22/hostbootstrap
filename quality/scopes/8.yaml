@@ -1,0 +1,36 @@
+phase: 8
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/idempotent-ensure
+    argv: [cabal, test, --offline, idempotent-ensure-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.EnsureSpec.install-and-verify driver.absent dependency runs every step, verifies, then a second invocation is a no-op
+  - idempotent-ensure-controls:the second-invocation assertion detects the compiled reinstall mutation
+mutations:
+  - reinstall-satisfied-dependency
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/IdempotentEnsureSpec.hs
+  - quality/idempotent-ensure/cabal.project
+  - quality/idempotent-ensure/fixture
+  - quality/idempotent-ensure/hostbootstrap-idempotent-ensure-proof.cabal
+  - quality/idempotent-ensure/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      EnsureSpec"
+    end: "      GuestBootstrapSpec"
+  - path: core/hostbootstrap-core/src/HostBootstrap/Ensure.hs
+    start: "{- | Probe-first install-and-verify (see @development_plan_standards.md § L@). If"
+    end: "-- | Whether a host tool is resolved in the configuration."
+  - path: core/hostbootstrap-core/test/EnsureSpec.hs
+    start: "data InstallDriverEvent"
+    end: "data GroupMemberEvent"
+oracles:
+  - quality/idempotent-ensure/mutation.json

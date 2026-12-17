@@ -87,6 +87,7 @@ import HostBootstrap.Teardown
 import HostBootstrap.Teardown.Preparation (PreparationFacts (..), classifyPreparedRecord, renderReverseAdapterKernel, validatePreparation, validateRecoveryOfferScope)
 import qualified LifecycleSpec as LivePrepareFixture
 import qualified RecursiveLifecycleSpec as RecursiveFixture
+import ReverseTraversalOrderSpec (parentCleanupWaitsForChild)
 import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
 import System.Environment (getExecutablePath)
@@ -3781,6 +3782,60 @@ projectionTests =
                 "a descent result for another child"
                 "the Descend response names another child frame"
                 (TestTeardownExecutor.withStorelessReverseDescentResultKernel forest "another-frame" "" (const ()))
+    , testCase "a reverse pre-flight refusal is reported as an observed failure without running its effect" $
+        withExactPlan inContainer demoShapedPlan $ \plan current -> do
+            -- DEVELOPMENT_PLAN/rationale.md#a-reverse-child-reports-a-refusal-made-before-its-effect
+            forest <- openOrFail (teardownPlan plan current ProjectDown)
+            operation <- firstOutstandingOperation forest
+            runs <- newIORef (0 :: Int)
+            let refusal = "release predecessor is not owned"
+                -- The child's wrapper refuses a released row over a predecessor that is no longer owned.
+                refuseRelease wire = case teardownObservationsFromWire wire of
+                    Right [(_, TeardownReleased)] -> Left refusal
+                    _ -> Right wire
+                countRun _ _ = modifyIORef' runs (+ 1) >> pure TeardownReleased
+                expected = teardownErrorMessage (TeardownReverseDescentRefused refusal)
+            reported <-
+                TestTeardownExecutor.runStorelessReversePreparedKernel hostConfigFixture countRun refuseRelease forest (reverseGateFor plan operation) operation
+            case reported of
+                Left failure -> assertFailure ("the pre-flight refusal was raised, not reported: " <> teardownErrorMessage failure)
+                Right (successor, wire) -> do
+                    teardownObservationsFromWire wire @?= Right [(operation, TeardownFailed expected)]
+                    -- A failure keeps its node outstanding for the next verb; a refusal would settle it.
+                    teardownForestFailures successor @?= [(operation, Text.pack expected)]
+                    teardownForestForeign successor @?= []
+                    teardownForestOutstanding successor @?= teardownForestOutstanding forest
+            readIORef runs >>= (@?= 0)
+    , testCase "a reverse whose failure row cannot be rendered stays refused by the executor" $
+        withExactPlan inContainer demoShapedPlan $ \plan current -> do
+            -- DEVELOPMENT_PLAN/rationale.md#a-reverse-child-reports-a-refusal-made-before-its-effect
+            forest <- openOrFail (teardownPlan plan current ProjectDown)
+            operation <- firstOutstandingOperation forest
+            runs <- newIORef (0 :: Int)
+            let countRun _ _ = modifyIORef' runs (+ 1) >> pure TeardownReleased
+            reported <-
+                TestTeardownExecutor.runStorelessReversePreparedKernel hostConfigFixture countRun (const (Left "no row renders")) forest (reverseGateFor plan operation) operation
+            case reported of
+                Left (TeardownReverseDescentRefused detail) -> detail @?= "no row renders"
+                Left other -> assertFailure ("another refusal: " <> teardownErrorMessage other)
+                Right _ -> assertFailure "a refusal no row can carry was reported"
+            readIORef runs >>= (@?= 0)
+    , testCase "a reverse whose outcomes all render still runs its effect once" $
+        withExactPlan inContainer demoShapedPlan $ \plan current -> do
+            -- DEVELOPMENT_PLAN/rationale.md#a-reverse-child-reports-a-refusal-made-before-its-effect
+            forest <- openOrFail (teardownPlan plan current ProjectDown)
+            operation <- firstOutstandingOperation forest
+            runs <- newIORef (0 :: Int)
+            let countRun _ _ = modifyIORef' runs (+ 1) >> pure TeardownReleased
+            reported <-
+                TestTeardownExecutor.runStorelessReversePreparedKernel hostConfigFixture countRun Right forest (reverseGateFor plan operation) operation
+            case reported of
+                Left failure -> assertFailure ("a renderable reverse was refused: " <> teardownErrorMessage failure)
+                Right (successor, wire) -> do
+                    teardownObservationsFromWire wire @?= Right [(operation, TeardownReleased)]
+                    teardownForestFailures successor @?= []
+                    assertBool "the released operation is still outstanding" (operation `notElem` teardownForestOutstanding successor)
+            readIORef runs >>= (@?= 1)
     , testCase "the durable share survives down and releases only after destroy's child subtree" $
         withExactPlan id workedDemoReversePlan $ \plan current -> do
             downForest <- openOrFail (teardownPlan plan current ProjectDown)
@@ -3860,17 +3915,7 @@ projectionTests =
 
 forestTests :: [TestTree]
 forestTests =
-    [ testCase "worked demo destroy waits for its child before all parent cleanup" $
-        withExactPlan id workedDemoReversePlan $ \plan current -> do
-            forest <- openOrFail (teardownPlan plan current ProjectDestroy)
-            firstWork forest @?= Just (OfferedPreDescent "core:deploy-vm" "host-orchestrator-0")
-            drainOrder forest
-                @?= [ OfferedPreDescent "core:deploy-vm" "host-orchestrator-0"
-                    , OfferedDescent "host-orchestrator-0" "vm-orchestrator-1"
-                    , OfferedLocal "core:copy-source" ReleaseResource
-                    , OfferedLocal "core:build-pb" ReleaseResource
-                    , OfferedLocal "core:deploy-vm" DeleteFrame
-                    ]
+    [ parentCleanupWaitsForChild (withExactPlan id)
     , testCase "failed worked demo descent blocks every parent cleanup" $
         withExactPlan id workedDemoReversePlan $ \plan current -> do
             forest <- openOrFail (teardownPlan plan current ProjectDestroy)
@@ -4824,6 +4869,23 @@ openOrFail ::
     IO (TeardownForest scope planId frame verb)
 openOrFail projection =
     either (assertFailure . teardownErrorMessage) pure (openTeardownForest projection)
+
+-- | The operation a reverse forest offers first.
+firstOutstandingOperation :: TeardownForest scope planId frame verb -> IO Text
+firstOutstandingOperation forest = case teardownForestOutstanding forest of
+    operation : _ -> pure operation
+    [] -> assertFailure "the reverse forest has no outstanding operation"
+
+-- | A durable reverse gate for one operation of this exact plan.
+reverseGateFor :: ProjectPlan scope specDigest planId configId cfg -> Text -> TestPreparedGate.PreparedGate
+reverseGateFor plan operation =
+    TestPreparedGate.mintPreparedGate
+        (TestPreparedGate.GatePlanDigest (planDigestOf plan))
+        (TestPreparedGate.GateOperationKey operation)
+        (TestPreparedGate.GateSession "session")
+        (TestPreparedGate.GateFence 1)
+        (TestPreparedGate.GateAttempt 1)
+        (TestPreparedGate.GateJournalVersion 1)
 
 withDestroyForest ::
     ( forall projectId planId frame.

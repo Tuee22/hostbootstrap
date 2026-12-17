@@ -1,0 +1,5 @@
+packages: hostbootstrap-quality.cabal
+with-compiler: ghc-9.12.4
+
+package hostbootstrap-quality
+  flags: +governance-controls +strict-warnings

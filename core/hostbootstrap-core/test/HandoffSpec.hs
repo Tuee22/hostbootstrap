@@ -45,6 +45,7 @@ import qualified Fixture
 import GHC.Conc (BlockReason (BlockedOnMVar), ThreadStatus (ThreadBlocked), threadStatus)
 import GHC.Exts (Any)
 import GHC.IO.Exception (IOErrorType (UnsupportedOperation))
+import HandoffPayloadAdmissionSpec (payloadSwapRefused)
 import qualified HostBootstrap.Activation as Activation
 import HostBootstrap.Authority (
     InstalledProjectIdentity,
@@ -755,9 +756,14 @@ frameCrossingTests =
                         , "then withRegistryHandoffAuth $ \\credential -> runForwardLifecycleChild (Just credential) project finalizedSpec"
                         , "else case classifyFrameChild argv of"
                         , "Just entry -> runFrameChildEntry (frameInterpreter (interpretProjectFrameTransaction finalizedSpec)) entry"
-                        , "Nothing -> join (customExecParser (prefs showHelpOnEmpty) opts)"
+                        , "Nothing -> runCommandLine progName allCommands"
                         ]
                     )
+            parserSource <- readFile =<< handoffModulePath packageRoot "HostBootstrap.CLI.CommandLine"
+            parserDefinition <- either assertFailure pure (SourceGuard.haskellDefinitionTokens "runCommandLine" parserSource)
+            parserDefinition
+                @?= SourceGuard.haskellTokens
+                    "runCommandLine projectName commands = join (customExecParser (prefs showHelpOnEmpty) (commandLineInfo projectName commands))"
             traverse_
                 (\identifier -> SourceGuard.countHaskellIdentifier identifier cliSource @?= 0)
                 ["getProgName", "lookupEnv", "getEnvironment", "withArgs"]
@@ -3340,17 +3346,7 @@ protocolTests =
                     fresh
                     grant
                 )
-    , testCase "a payload swapped after signing fails its bound digest" $
-        withHandoff 7 ProjectUp $ \broker -> do
-            (binding, offer) <- newOffer broker childPayload
-            challenge <- freshChallenge
-            grant <- expectRightIO =<< grantHandoff broker offer challenge
-            let original = handoffOfferWire offer
-                swapped = frameWire "message = \"attacker\"" <> dropFirstFrame original
-            case verifyHandoff (rootBrokerVerificationKey broker) swapped binding challenge grant of
-                Left (HandoffPayloadDigestMismatch expected actual) ->
-                    assertBool "the digests differ" (expected /= actual)
-                other -> assertFailure ("expected a digest refusal, got " <> show other)
+    , payloadSwapRefused (withHandoff 7 ProjectUp)
     , testCase "a substituted well-formed token refuses its bound commitment" $
         withHandoff 7 ProjectUp $ \broker -> do
             (binding, offer) <- newOffer broker childPayload
@@ -16489,9 +16485,6 @@ removeIfPresent path = do
             | otherwise -> throwIO failure
     present <- doesPathExist path
     when (linked || present) (removePathForcibly path)
-
-dropFirstFrame :: ByteString.ByteString -> ByteString.ByteString
-dropFirstFrame = ByteString.drop (ByteString.length (frameWire childPayload))
 
 withHandoffPackageRoot :: (FilePath -> IO result) -> IO result
 withHandoffPackageRoot use =

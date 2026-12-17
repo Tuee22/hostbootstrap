@@ -63,6 +63,7 @@ import HostBootstrap.DocValidator (findRepoRoot)
 import HostBootstrap.Digest (frameWire, sha256Hex)
 import qualified HostBootstrap.Lifecycle.Context as LifecycleContext
 import HostBootstrap.Lifecycle.Mode
+import ModeAcquisitionSpec (heldModeRefusesContender)
 import HostBootstrap.Lifecycle.Session (
     IntentOrigin (NoHistory),
     ProjectJournalState (ClosedProject, ClosingProject),
@@ -143,6 +144,8 @@ import ResourceRecordSpec (recordFixtureRecoveredResourceReleased, replaceFrame,
 import qualified HostBootstrap.Lifecycle.Session as SessionKernel
 import qualified SessionSpec as TransactionFixture
 import qualified TeardownSpec as TeardownFixture
+import ProtectedStoreWriteSpec (staleWriteRefused)
+import InstalledIdentityAdmissionSpec (foreignDeclarationRefused)
 import SealedExportInventory (pinnedExportLists)
 import qualified SourceGuard
 import System.Directory (
@@ -383,14 +386,26 @@ sealedExportSurfaceCases =
             exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules packageDescription)
             sort exposed @?= sort (map fst pinnedExportLists <>
                 [ "HostBootstrap.Dhall.Hoist"
+                , "HostBootstrap.Harness.Evidence"
+                , "HostBootstrap.Harness.Mutation"
+                , "HostBootstrap.Harness.Resume"
                 , "HostBootstrap.Lifecycle.Closure"
                 , "HostBootstrap.ProjectRoot"
                 , "HostBootstrap.ProjectScope"
+                , "HostBootstrap.Service.Routed"
+                , "HostBootstrap.Service.Routed.Wire"
                 , "HostBootstrap.Wsl2.GlobalWall.ConfigBytes"
                 ])
             let inventory = [(name, SourceGuard.repoRelativePath packageRoot path, source) | (name, path, source) <- sources]
             checkSealedExportInventory
-                ["HostBootstrap.Protected", "HostBootstrap.Ensure.GuestBootstrap", "HostBootstrap.Lift.Context", "HostBootstrap.RegistryPlan", "HostBootstrap.Registry.Deployment", "HostBootstrap.DockerDaemon"]
+                [ "HostBootstrap.Protected"
+                , "HostBootstrap.Ensure.GuestBootstrap"
+                , "HostBootstrap.Lift.Context"
+                , "HostBootstrap.RegistryPlan"
+                , "HostBootstrap.Registry.Deployment"
+                , "HostBootstrap.DockerDaemon"
+                , "HostBootstrap.DocValidator"
+                ]
                 packageDescription inventory pinnedExportLists
                 @?= Right ()
     , testCase "every named library unit is explicitly private" $
@@ -981,30 +996,7 @@ storeCases =
                     readProtectedRecord session key
             fmap (fmap protectedRecordBytes) observed @?= Right (Just "first")
             assertNoRecordTemporaries store
-    , testCase "a write against a stale version is refused and changes nothing" $
-        withStore $ \store -> do
-            key <- expectKey "beta"
-            first <-
-                withProtectedEntry store $ \session ->
-                    compareAndSwapProtectedRecord session key ExpectAbsent "one"
-            stale <- either (assertFailure . show) pure first
-            _ <-
-                withProtectedEntry store $ \session ->
-                    compareAndSwapProtectedRecord session key (ExpectVersion stale) "two"
-            racing <-
-                withProtectedEntry store $ \session ->
-                    compareAndSwapProtectedRecord session key (ExpectVersion stale) "three"
-            case racing of
-                Right version ->
-                    assertFailure ("expected a version mismatch, wrote " <> show version)
-                Left failure -> case failure of
-                    ProtectedVersionMismatch{} -> pure ()
-                    other -> assertFailure ("expected a version mismatch, got " <> show other)
-            observed <-
-                withProtectedEntry store $ \session ->
-                    readProtectedRecord session key
-            fmap (fmap protectedRecordBytes) observed @?= Right (Just "two")
-            assertNoRecordTemporaries store
+    , staleWriteRefused
     , testCase "a create-if-absent write refuses an already published record" $
         withStore $ \store -> do
             key <- expectKey "gamma"
@@ -2271,19 +2263,7 @@ authorityCases =
            , testCase "installed identity normalizes the Windows executable suffix" $ do
                 normalizeExecutableIdentity "/installed/authority-project.ExE"
                     @?= "authority-project"
-           , testCase "installed identity refuses a different declared project" $ do
-                executable <- getExecutablePath
-                let invoked = normalizeExecutableIdentity executable
-                outcome <-
-                    withInstalledProjectIdentity
-                        "declared-project"
-                        (pure . installedProjectName)
-                case outcome of
-                    Left (AuthorityInvalidIdentity reason) ->
-                        assertBool "the refusal names both identities" $
-                            "declared-project" `Text.isInfixOf` reason
-                                && invoked `Text.isInfixOf` reason
-                    other -> assertFailure ("expected an executable-identity refusal, got " <> show other)
+           , foreignDeclarationRefused
            , testCase "installed identity refuses a non-stable project name" $ do
                 outcome <-
                     withInstalledProjectIdentity
@@ -2695,9 +2675,16 @@ authorityCases =
                 kernel <- TextIO.readFile kernelPath
                 assertBool "the kernel has no caller-fixed installed-identity escape" $
                     not ("installedProjectForKernel" `Text.isInfixOf` kernel)
+                let qualityRoot = root </> "quality"
+                    digestModule = "HostBootstrap.Quality.Digest"
+                qualityDescription <- readFile (qualityRoot </> "hostbootstrap-quality.cabal")
+                digestPath <- SourceGuard.libraryModulePath qualityRoot qualityDescription digestModule
+                digestSource <- readFile digestPath
+                let packageSources = [(name, SourceGuard.repoRelativePath packageRoot path, body) | (name, path, body) <- sources]
+                    sharedSource = (digestModule, SourceGuard.repoRelativePath root digestPath, digestSource)
                 dependencies <- either assertFailure pure $
                     SourceGuard.transitiveHostBootstrapImports
-                        [(name, SourceGuard.repoRelativePath packageRoot path, body) | (name, path, body) <- sources]
+                        (sharedSource : packageSources)
                         "HostBootstrap.Authority.Kernel"
                 filter (\(name, _) -> Text.isPrefixOf "HostBootstrap.Config" (Text.pack name)) dependencies @?= []
                 filter (\(name, _) -> Text.isPrefixOf "HostBootstrap.Reconcile" (Text.pack name)) dependencies @?= []
@@ -3622,54 +3609,7 @@ modeCases =
                 (secondName, secondEpoch) <- expectRight again
                 secondName @?= "production"
                 assertProductionRecord secondEpoch
-    , testCase "a mismatched mode cannot reach the harness planner or snapshot write" $
-        withStore $ \store ->
-            Fixture.withFixtureInstalledProject $ \project -> do
-                production <-
-                    withProductionRoot store project ProjectUp $ \_ -> pure (Right ())
-                production @?= Right ()
-                swept <- recoverAbandonedHarnessRuns store project neverResolves neverResolves
-                case swept of
-                    Left failure -> assertFailure (show failure)
-                    Right proof -> do
-                        outcome <-
-                            withHarnessRoot
-                                store
-                                project
-                                ProjectUp
-                                (satisfiedPreconditions project)
-                                proof
-                                ( \_ ->
-                                    assertFailure "the mismatched mode reached the harness planner" ::
-                                        IO (Either ModeError ())
-                                )
-                        case outcome of
-                            Left (ModeHeldByAnother held requested) -> do
-                                held @?= "production"
-                                assertBool
-                                    "the requested mode is the harness run"
-                                    ("harness:" `isPrefix` requested)
-                            other ->
-                                assertFailure ("expected a mode conflict, got " <> show other)
-                        snapshots <-
-                            withProtectedEntry' store $ \session -> do
-                                records <- listProtectedRecords session
-                                pure $ case records of
-                                    Left failure -> Left (ModeStoreFailure failure)
-                                    Right keys ->
-                                        Right
-                                            ( filter
-                                                ( ( ( "snapshot."
-                                                        <> installedProjectName project
-                                                        <> recordTupleSeparator
-                                                    )
-                                                        `Text.isPrefixOf`
-                                                  )
-                                                    . recordKeyText
-                                                )
-                                                keys
-                                            )
-                        snapshots @?= Right []
+    , heldModeRefusesContender
     , testCase "the harness bracket refuses when a production config exists" $
         withStore $ \store ->
             Fixture.withFixtureInstalledProject $ \project ->
@@ -7574,9 +7514,6 @@ isLeft _ = False
 isRight :: Either failure success -> Bool
 isRight (Right _) = True
 isRight _ = False
-
-isPrefix :: Text -> Text -> Bool
-isPrefix = Text.isPrefixOf
 
 -- | What a separate process observed when it attempted the same entry.
 data EntryProbe = Acquired | Contended | ProbeFailed String

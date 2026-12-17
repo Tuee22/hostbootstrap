@@ -247,7 +247,7 @@ Reused across shapes and step kinds:
   the planned step sequence in exact source order) before the mutating apply.
 - **Substrate multiplexing** — the same pure chain parameterized over `(model × substrate)` under one
   control-plane contract.
-- **The test surface drives the deploy** — `test run all` runs the standardized harness
+- **The test surface drives the deploy** — `test run --gate <gate-id> all` runs the standardized harness
   (`runSuiteSelection` over the config variants, `runMatrix` over each variant's cases). Each generated run retains an exact Harness-scoped plan and
   drives the hidden fixed root-Up entry into the lower current-frame Chain and the exact reverse boundary;
   it does not construct a second per-case deployment graph. The harness stays frame-agnostic and may lift a case into the

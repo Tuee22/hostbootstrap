@@ -1,0 +1,9 @@
+{
+  "id": "admit-contender-for-held-mode",
+  "source": "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs",
+  "original_line": "    | otherwise = Left (ModeHeldByAnother (modeWireName held) (modeWireName requested))",
+  "replacement_line": "    | otherwise = Right ()",
+  "case": "hostbootstrap-core.AuthoritySpec.project mode and run leases.a mismatched mode cannot reach the harness planner or snapshot write",
+  "expected_refusal": "expected: \"hbps1 1\\nproduction\\t1\"",
+  "observed_mutation": "but got: \"hbps1 2\\nharness\\t2\\trun-"
+}

@@ -1,0 +1,47 @@
+phase: 17
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/reverse-traversal
+    argv: [cabal, test, --offline, reverse-traversal-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.TeardownSpec.the forest.worked demo destroy waits for its child before all parent cleanup
+  - reverse-traversal-controls:the child-first order assertion detects the compiled reverse-traversal mutation
+mutations:
+  - offer-parent-cleanup-before-child-subtree
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/ReverseTraversalOrderSpec.hs
+  - quality/reverse-traversal/cabal.project
+  - quality/reverse-traversal/fixture
+  - quality/reverse-traversal/hostbootstrap-reverse-traversal-proof.cabal
+  - quality/reverse-traversal/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      ReverseTraversalOrderSpec"
+    end: "      TeardownSpec"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown.hs
+    start: "{- | Attach each direct child forest once. An empty frame still contributes its"
+    end: "initialState :: ProjectVerb verb -> ReverseStep -> [Node] -> NodeState"
+  - path: core/hostbootstrap-core/test/TeardownSpec.hs
+    start: "import ReverseTraversalOrderSpec (parentCleanupWaitsForChild)"
+    end: "import qualified SourceGuard"
+  - path: core/hostbootstrap-core/test/TeardownSpec.hs
+    start: "    [ parentCleanupWaitsForChild (withExactPlan id)"
+    end: '    , testCase "failed worked demo descent blocks every parent cleanup" $'
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/CoerceTeardownFrameRoles.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceTeardownWorkRoles.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeCompletedTeardownForest.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgePreDescentStep.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeSettledTeardownChildren.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeTeardownAuthorizationPoint.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeTeardownForest.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeTeardownProgressCompleted.hs
+  - quality/reverse-traversal/mutation.json

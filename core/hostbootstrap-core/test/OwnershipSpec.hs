@@ -71,7 +71,7 @@ import HostBootstrap.Ownership.Tape (
     storedRecordVersion,
  )
 import HostBootstrap.Protected (
-    Expectation (ExpectAbsent, ExpectVersion),
+    Expectation (ExpectAbsent),
     ProtectedError (..),
     ProtectedRecord (protectedRecordBytes, protectedRecordVersion),
     ProtectedSession,
@@ -88,6 +88,7 @@ import HostBootstrap.Protected (
     verifyProtectedSession,
     withProtectedEntry,
  )
+import ReservationReleaseSpec (foreignReleaseRefused)
 import qualified SourceGuard
 import System.Directory (createDirectory, doesDirectoryExist, doesPathExist, getCurrentDirectory)
 import System.FilePath ((</>))
@@ -1093,19 +1094,7 @@ tapeTests =
             forgetRecordAtVersion tape key (protectedRecordVersion before) >>= (@?= Right ())
             readProtectedRecord session key >>= (@?= Right Nothing)
             forgetRecord tape key >>= (@?= Right ())
-    , testCase "version-qualified forget refuses a real intervening write without changing it" $
-        withEntry $ \session -> do
-            key <- expectKey "tape-versioned-stale"
-            before <- publishRawTapeRecord session key (renderOriginRecord sampleRecord)
-            let version = protectedRecordVersion before
-            _ <-
-                OwnershipFixture.expectRight
-                    =<< compareAndSwapProtectedRecord session key (ExpectVersion version) (renderOriginRecord otherRecord)
-            after <- expectTapeRecord session key
-            let failure = ProtectedVersionMismatch (recordKeyText key) (Just version) (Just (protectedRecordVersion after))
-            forgetRecordAtVersion (recordTape session tapeSubject) key version
-                >>= (@?= Left (storeFault "forget the sample origin record" failure))
-            readProtectedRecord session key >>= (@?= Right (Just after))
+    , foreignReleaseRefused
     , testCase "version-qualified forget refuses absence while ordinary forget accepts settlement" $
         withEntry $ \session -> do
             key <- expectKey "tape-versioned-absent"

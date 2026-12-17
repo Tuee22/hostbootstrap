@@ -1,0 +1,11 @@
+{
+  "id": "unhealthy-baseline",
+  "owner": "a selected case that already fails on the unedited source is never credited",
+  "source": "quality/mutation-controls/fixture/src/Subject.hs",
+  "original_line": "settleSeconds = 0",
+  "replacement_line": "settleSeconds = 1",
+  "target": "test:mutation-fixture",
+  "case": "hostbootstrap-core.MutationFixture.the unhealthy baseline",
+  "expected_refusal": "this case fails on every build",
+  "observed_mutation": "this case fails on every build"
+}

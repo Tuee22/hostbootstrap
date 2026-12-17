@@ -3,16 +3,15 @@
 **Status**: Authoritative source
 **Supersedes**: N/A
 **Referenced by**: [README.md](README.md)
+**Policy release**: 0.1.0.0
 
 > **Purpose**: Define how the `hostbootstrap` development plan is organized, updated, and kept
 > aligned with implementation, validation, and the governed `documents/` suite.
 
-`hostbootstrap` is the reusable host-management layer for the project family
-([`daemon-substrate`](https://github.com/Tuee22/daemon-substrate),
-[`mcts`](https://github.com/Tuee22/mcts), [`infernix`](https://github.com/Tuee22/infernix), and
-[`jitML`](https://github.com/Tuee22/jitML)).
-It provides a Haskell `hostbootstrap-core` library plus a thin Python bootstrapper. This file is
-canonical for `hostbootstrap`'s own plan; each consuming project keeps its own plan standards.
+This file is both hostbootstrap's local plan standard and the source of the released common planning rules.
+The core principles govern every adopting project's own DEVELOPMENT_PLAN tree. The technical contracts below
+them describe this foundation. A consumer supplies its own technical contracts, gates and owners. Its local
+standard identifies the same immutable policy release as its documentation standard.
 
 ## Core Principles
 
@@ -61,8 +60,12 @@ phases ≤ *n* available at phase *n*, must produce the current architecture.
   reintroduce a known-bad shape belongs in [rationale.md](rationale.md), stated in the present tense.
 - **Every phase is independently validatable** by a gate that runs with only phases ≤ *n* built, and
   declares at most one substrate beyond the `linux-cpu` baseline (§ II).
-- **Phase 0 is always documentation and governance.** Its deliverables — the metadata standard, this
-  plan tree, and the documentation validator — precede every code-writing phase.
+- **Phase 0 delivers the complete documentation suite.** It owns all design and operator pages, the whole
+  constructive plan, contracts for future capabilities, an independent docs entry point and its controls.
+  All documentation checks pass with only the governance package and its own fixtures. Run them on the actual
+  root and the clean prefix, and prove an incomplete later component cannot affect the verdict. An application,
+  project interpreter, browser, Docker daemon or later Cabal component cannot be a prerequisite. Later
+  phases prove conformance of their implementation to these contracts.
 - **This doctrine governs future refactors.** An architectural change rewrites the narrative so that
   the new architecture is what the plan builds. It is not appended as a correction to a narrative that
   builds the old one.
@@ -132,6 +135,19 @@ Rules:
   module break the evidence of every sprint that froze it — a coupling between phases that no dependency
   edge justifies, and that § A's numerical order cannot express. The narrower freeze proves the same
   thing about the same subject.
+
+**Closure records are mutable evidence.** Record the actual host, substrate, command, selected and executed
+cases, candidate, policy, result, cleanup and receipt identity in sprint Validation and phase Gate evidence.
+Update status and Remaining Work in the phase and its index row. Validate their syntax, links and agreement
+after the edit. Exclude only these typed progress fields from semantic gate identity. Hash the normative
+objective, gate, case roster, fixtures, oracle, code and tool inputs by ownership. Editing the gate or its
+inputs invalidates the affected proof. Recording its result or repeating fast static checks does not
+reopen Phase 0. A digest or editable Markdown row alone cannot establish that a run took place.
+
+**Test cost is part of gate selection.** A full suite or transitive aggregate is authorized only by the
+working phase's express Gate. For a prefix gate, restrict build, discovery and execution before acquiring
+resources. Repair failures by exact ID, finish previously unrun cases, then confirm in one unfiltered run.
+See [validation evidence](../documents/engineering/gate_evidence.md).
 
 ### D. Declarative Current-State Language
 
@@ -271,23 +287,30 @@ the others do not share, and nothing reads it; `checkPhaseHeaderFields` refuses 
 records **every leg the gate names** — a phase that names a composed gate and records one half of it is
 claiming the whole — and `checkGateEvidenceLegs` compares the two.
 
-`**Gate kind**` says whether the run that validates this plan also re-executes this phase's gate.
-**Self-verifying** phases close on `cabal test all` from `core/` (or a spec inside it) — the one leg of
-the host static gate (§ JJ) that the run validating this plan re-executes — so the same `cabal test all`
-that reads this document re-establishes their currency; their `**Gate evidence**` records `covers in-gate`
-and carries no digest, because a stamp re-proved on every run protects nothing. **Deferred** phases
-declare something that run does not perform — a live provider, a realized host, a hardware acceptance,
-the Python suite, the `demo/` leg, or any other leg of § JJ beyond `cabal test all` from `core/` — so
-their evidence is a claim about a tree nothing is currently re-testing. Those name the paths whose
-change re-owes the run in `**Evidence covers**`, and their evidence carries a digest over exactly those
-paths. When the paths change the digest stops matching and the phase is refused as `Done` — it is
-`Active` (§ C) — until its gate is re-run and re-recorded.
+A **self-verifying** gate executes every declared leg in the very selection reporting its currency.
+Governance runs the standalone docs selection and its controls together. A single link scan or a call
+to an older core test cannot issue that verdict. The product phases use **deferred** evidence because
+the routine documentation selection does not build and exercise their candidates. Their actual gate
+must run before the header records a pass. Historical rows retain the kind and scope of the original run.
 
-That is the currency rule of [the plan index](README.md) made mechanical. What it cannot do is prove a
-run happened: the digest is recomputable without executing anything. It raises the cost of a stale claim
-from nothing to deliberately recording a result that was not obtained, and absent continuous integration
-that is the honest ceiling — so a `**Gate evidence**` row names its gate host and command, which is what
-a reader needs in order to judge the run this check cannot.
+Each product phase owns an authored input manifest at `quality/scopes/<phase-number>.yaml`. It enters
+the prefix with its owner. It lists or resolves the exact component inputs, tools, fixtures, mutation,
+independent oracle, selector, local policy and gate definition for that phase. Paths in the header's
+`**Evidence covers**` include the manifest and any additional explicit roots. The governance verifier
+hashes the manifest **and its resolved inputs**, including relevant untracked source in an active checkout.
+An unchanged manifest pointing at changed input must expire the proof. Refuse an empty, missing, escaped
+or duplicate required input and prove additions inside a declared source root are detected. Each owner
+checks the effective inventory against Cabal or its native build system before closure. Resolution for an
+earlier gate never requires a later manifest. For governed phase text, hash the normative projection
+described in § C. Validate mutable status and receipt fields independently on every documentation run.
+
+The quality library resolves the phase manifest and measures the canonical scope with the exact input
+paths, including newly authored files under a declared directory. It projects the typed progress
+fields out of governed phase and index text. A digest identifies the candidate a receipt covers.
+From `quality/`, run `cabal run hostbootstrap-quality -- digest --root <foundation-root> --phase <number>`
+to measure the inputs a deferred phase declares.
+The [evidence standard](../documents/engineering/gate_evidence.md) defines the independent
+execution and observation that establish the receipt.
 
 **A covers digest cannot see the toolchain that drove the run.** `measurePathSetDigest` hashes repository
 bytes under the cited paths and nothing else, so two runs of the same gate — one driven by a current
@@ -318,7 +341,7 @@ Each sprint is nested one level deeper:
 **Status**: Done | Active | Planned
 **Implementation**: `path/to/file` (required for Done, recommended for Active)
 **Substrates**: linux-cpu
-**Docs to update**: `documents/...`
+**Contracts checked**: `documents/...`
 
 #### Objective
 
@@ -345,6 +368,19 @@ declares work is not done, and one whose only outstanding item is a live confirm
 that confirmation owned by a later sprint of the same phase (a live `linux-cpu` confirmation) or listed by
 the acceptance phase declaring the hardware (a non-baseline context, § II).
 
+**Qualifying a phase.** Each introducing phase owns a concrete adverse candidate and independent oracle.
+Before the general harness exists, qualify one exact source edit in an isolated scratch copy using that
+phase's own build and selected tests (the Python floor uses its own native runner). Apply the mutation
+only to the candidate, verify the healthy control and expected assertion, and record the actual outcome.
+Later harness automation proves adoption of the same contract with its own fixture. A refactor of common
+tooling never makes the general harness or the demo prerequisites of an earlier gate. Check all owned
+source for static conformance at introduction. Split repairs exceeding the sprint budget within that owner.
+
+A documentation-only run checks records without certifying a product gate. A self-verifying gate obtains
+current proof when its own selection actually runs. External live and multi-host results use the deferred
+evidence rules. A phase whose declared gate has gained a leg retains its earlier observations under
+Recorded runs. Only execution of the strengthened gate supplies its new header evidence.
+
 **Sprint size budget.** A sprint is one working session. It lands **at most one new named
 contract/type, or one call-site adoption**, and stays within:
 
@@ -366,23 +402,15 @@ nothing later for it to wait on.
 
 ### H. Documentation Requirements Section
 
-Every phase document ends with a `## Documentation Requirements` section:
+Every phase names the already-authored contracts it checks in its final Documentation Requirements section.
+In Phase 0 these are the complete documents to deliver. In later phases these are conformance checks:
+read the named pages against the implementation, run the declared checks, and record actual results in
+the phase. The sprint field **Contracts checked** identifies that scope. Routine closure requires no
+planned edit to architecture, design or operator guidance. A genuinely changed design follows §§ A and C.
 
-```markdown
-## Documentation Requirements
-
-**Architecture docs to create/update:**
-- `documents/architecture/X.md` - design contract
-
-**Engineering docs to create/update:**
-- `documents/engineering/Y.md` - technical note
-
-**Cross-references to add:**
-- align the relevant plan and README entry points
-```
-
-Before Phase 0 closes, paths under `documents/` may not exist yet; they still appear in
-`Docs to update` and `Documentation Requirements` so obligations are explicit.
+Readers of earlier ledger and validation records may encounter the sprint field `Docs to update`.
+Its current counterpart names the contracts checked. The phase section `Documentation Requirements`
+identifies the common and project-specific obligations proved during closure.
 
 ### I. Absence Guards, and the Legacy Code Ledger
 
@@ -1175,18 +1203,18 @@ names the Production codec it ran.
 
 **Owning phase**: [the Haskell-core-scaffolding phase](phase-2-haskell-core-scaffolding.md)
 
-Static quality is a first-class requirement. The Haskell formatter is `ormolu`/`fourmolu` and
-`hlint` runs against supported source roots, both installed in the base image from current compatible
-upstream releases selected by the rolling build. Every image build is gated, and the two gates differ. A
-derived image gates on the project's canonical `check-code` — a single in-Dockerfile
-`RUN <project> check-code` stage whose body is project-defined. The base image has no project binary and
-so no `check-code`: it gates on its warm-store build succeeding and on a `fourmolu --mode check` and
-`hlint` pass over the warm-store sample sources (`core/warm-deps`). The standardized test harness's
-`<project> test` report card is the project-level validation gate. The mechanical documentation
-validator (`HostBootstrap.DocValidator`) runs through the core Cabal suite. The plan
-distinguishes mechanically enforced gates from editor-only guidance, and § II from § JJ: the container
-`check-code` owns the formatter and linter for a derived project, while the host static gate owns the
-behavioural and source-shape suites on every supported outer host.
+The versioned quality component supplies a read-only common action followed by additive project checks.
+It covers documentation, Cabal source inventory and generated-file hygiene, Fourmolu, selected HLint,
+the [Haskell structural policy](../documents/engineering/haskell_quality.md) and a warning-clean build.
+The derived builder enforces this through its authenticated check-code verb. The base publisher runs its
+own source preflight and compatibility smoke. The native host static gate remains § JJ. A phase checks
+its own sources and fixtures on this floor. The complete checkout gate must scan foundation, governance
+tooling and demo source, including newly authored files, and fail any unaccepted new or worsened hard finding.
+
+The governance owner supplies the standalone documentation component. Core scaffolding owns structural
+analysis and the tracked-artifact audit. The project-model owner admits additive extensions. The test-command
+owner dispatches the mandatory action. The publication and worked-consumer owners prove their actual uses.
+The [code-check doctrine](../documents/engineering/code_check_doctrine.md) distinguishes current wiring from target.
 
 **Haskell source conforms when its owning phase introduces or extends it.** Check the affected sources
 with the committed configuration and compatible host tools. Record tool versions and applicable CPP
@@ -1213,13 +1241,10 @@ leaving it to a test to find.
 
 **Owning phase**: [the governance-and-documentation-standards phase](phase-0-governance-and-documentation-standards.md)
 
-`hostbootstrap` borrows the governance shape (metadata blocks, phase plan structure, completion
-tracking, declarative current-state language) from the consumer projects. It does not adopt any
-consumer's product features, runtime surfaces, daemon-role model, or hardware-correctness
-validation cadence; those remain consumer concerns. Non-adopted external doctrine must not be
-treated as a current blocker or completion criterion. The standardized test harness and the four named
-execution shapes are `hostbootstrap`-owned doctrine, but the shapes are expressed by the consumed
-lifecycle plan rather than a parallel selector or Dhall literal (§ T).
+Hostbootstrap owns the common policy and its positive and negative controls. Local project standards
+adopt it and add their product contracts, service fixtures and domain oracles. A project cannot disable
+a mandatory check or substitute its own self-certified result. The [migration guide](../documents/engineering/project_migration.md)
+defines the adoption boundary.
 
 ### T. Library Hierarchy, Extension Streams, and Execution Shapes
 

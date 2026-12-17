@@ -1,0 +1,57 @@
+cabal-version: 3.12
+name: hostbootstrap-routed-service-proof
+version: 0.1.0.0
+synopsis: Routed service coverage contract qualification and deployed-route proof
+license: MIT
+build-type: Simple
+tested-with: GHC ==9.12.4
+extra-source-files:
+    mutations.json
+    fixture/cabal.project
+    fixture/hostbootstrap-routed-service-fixture.cabal
+    fixture/Spec.hs
+
+test-suite routed-service-controls
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Werror
+  build-depends:
+      aeson
+    , base >=4.18 && <5
+    , bytestring
+    , directory
+    , filepath
+    , hostbootstrap-quality
+    , process
+    , tasty
+    , tasty-hunit
+    , temporary
+    , text
+
+-- The live lane compiles everywhere and is asked for at run time with HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1;
+-- it imports the contract from the core source tree, so this package is never checked or distributed.
+test-suite routed-service-live
+  type: exitcode-stdio-1.0
+  hs-source-dirs: live ../../core/hostbootstrap-core/src
+  main-is: Main.hs
+  other-modules:
+      HostBootstrap.Service.Routed
+      HostBootstrap.Service.Routed.Wire
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -Wpartial-fields -Werror -threaded
+  build-depends:
+      aeson
+    , base >=4.18 && <5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+    , hostbootstrap-quality
+    , process
+    , tasty
+    , tasty-hunit
+    , temporary
+    , text
+    , time

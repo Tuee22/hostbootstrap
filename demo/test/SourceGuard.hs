@@ -12,12 +12,17 @@ module SourceGuard (
     countHaskellTokenSequence,
     listHaskellSources,
     readHaskellSources,
+    readUtf8,
 ) where
 
+import qualified Data.ByteString as ByteString
 import Data.Char (isSpace)
 import Data.List (sort)
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TextEncoding
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.FilePath (takeExtension, (</>))
+import Test.Tasty.HUnit (assertFailure)
 
 {- | The Haskell lexemes of a source, comments removed.
 
@@ -84,3 +89,15 @@ readHaskellSources :: FilePath -> IO [(FilePath, String)]
 readHaskellSources directory = do
     paths <- listHaskellSources directory
     traverse (\path -> (,) path <$> readFile path) paths
+
+{- | The contents of one file, read as bytes and decoded as UTF-8 whatever the process locale is.
+
+A file that is not valid UTF-8 fails the case and names its path, so a guard never judges
+text that a locale decoder replaced or refused on its own terms.
+-}
+readUtf8 :: FilePath -> IO String
+readUtf8 path = do
+    bytes <- ByteString.readFile path
+    either (assertFailure . invalidUtf8) (pure . T.unpack) (TextEncoding.decodeUtf8' bytes)
+  where
+    invalidUtf8 decodeFailure = path ++ " is not valid UTF-8: " ++ show decodeFailure

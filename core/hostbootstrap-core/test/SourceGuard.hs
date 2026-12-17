@@ -66,7 +66,7 @@ module SourceGuard (
 )
 where
 
-import Control.Monad (filterM, forM_)
+import Control.Monad (filterM, forM_, unless)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, toLower)
 import Data.List (groupBy, intercalate, isPrefixOf, isSuffixOf, nub, sort, sortOn)
 import HostBootstrap.DocValidator (findRepoRoot)
@@ -357,21 +357,23 @@ mainImplementationSources packageRoot description = do
     registrations <- either assertFailure pure (mainImplementationOwners description)
     let names = map fst registrations
     inventory <- readLibrarySources packageRoot description
-    forM_ registrations $ \(name, owner) -> do
+    forM_ registrations (checkRegistration inventory)
+    pure [entry | entry@(name, _, _) <- inventory, name `elem` names]
+  where
+    checkRegistration inventory (name, owner) = do
         component <- case [entry | entry <- componentStanzas description, componentHeader entry == owner] of
             [entry] -> pure entry
             _ -> assertFailure ("implementation owner component is missing or ambiguous: " <> owner)
         case [path | (observed, path, _) <- inventory, observed == name] of
-            [path] ->
-                if normalise path
-                    `elem` [ normalise (packageRoot </> directory </> moduleSourcePath name)
-                           | directory <- componentSourceDirs component
-                           ]
-                    then pure ()
-                    else assertFailure ("implementation module source is outside its owner's roots: " <> name <> " (" <> owner <> "): " <> path)
+            [path] -> checkOwnerPath name owner component path
             [] -> assertFailure ("implementation module source missing: " <> name)
             _ -> assertFailure ("implementation module source ambiguous: " <> name)
-    pure [entry | entry@(name, _, _) <- inventory, name `elem` names]
+    checkOwnerPath name owner component path =
+        unless (normalise path `elem` allowedPaths) (assertFailure detail)
+      where
+        modulePath = moduleSourcePath name
+        allowedPaths = [normalise (packageRoot </> directory </> modulePath) | directory <- componentSourceDirs component]
+        detail = concat ["implementation module source is outside its owner's roots: ", name, " (", owner, "): ", path]
 
 -- | The actual production registration owner of each Main implementation module.
 mainImplementationOwners :: String -> Either String [(String, String)]
@@ -425,18 +427,13 @@ moduleFieldsWithCommon description fields = go [] Nothing
                         Left ("library module field " <> field <> " appears in common stanza: " <> name)
                 _ -> Right ()
         local <- concat <$> traverse (`bareModuleField` body) fields
-        imported <-
-            concat
-                <$> traverse
-                    ( \name ->
-                        if name `elem` visited
-                            then Left ("cyclic common stanza in module fields: " <> name)
-                            else case namedStanza ("common " <> name) description of
-                                Nothing -> Left ("common stanza for module fields is absent: " <> name)
-                                Just common -> go (name : visited) (Just name) common
-                    )
-                    (fieldValues "import" body)
+        imported <- concat <$> traverse (readCommon visited) (fieldValues "import" body)
         pure (local <> imported)
+    readCommon visited name
+        | name `elem` visited = Left ("cyclic common stanza in module fields: " <> name)
+        | otherwise = case namedStanza ("common " <> name) description of
+            Nothing -> Left ("common stanza for module fields is absent: " <> name)
+            Just common -> go (name : visited) (Just name) common
 
 bareModuleField :: String -> String -> Either String [String]
 bareModuleField field body =
@@ -469,14 +466,10 @@ transitiveHostBootstrapImports inventory root = walk [(Nothing, root)] []
         case [(path, source) | (observed, path, source) <- inventory, observed == name] of
             [source] -> Right source
             [] -> Left ("HostBootstrap module missing: " <> name <> provenance origin)
-            sources ->
-                Left
-                    ( "HostBootstrap module ambiguous: "
-                        <> name
-                        <> provenance origin
-                        <> "; candidates: "
-                        <> show (sort (map fst sources))
-                    )
+            sources -> Left (concat ["HostBootstrap module ambiguous: ", label, "; candidates: ", show candidates])
+              where
+                label = name <> provenance origin
+                candidates = sort (map fst sources)
     provenance Nothing = " (root)"
     provenance (Just (importer, path)) = " imported by " <> importer <> " (" <> path <> ")"
 
@@ -566,15 +559,16 @@ listTestSources packageRoot description =
 
 -- | Run a guard over every test source, optionally excusing its one owning file.
 forEachTestSourceBut :: FilePath -> (FilePath -> String -> IO ()) -> IO ()
-forEachTestSourceBut owner check =
-    withPackageSourceIn [] $ \packageRoot _ -> do
+forEachTestSourceBut owner check = withPackageSourceIn [] checkPackage
+  where
+    checkPackage packageRoot _ = do
         description <- readFile (packageRoot </> "hostbootstrap-core.cabal")
         paths <- listTestSources packageRoot description
-        forM_ paths $ \path -> do
-            let relative = repoRelativePath packageRoot path
-            if relative == owner || relative == "test/" <> owner
-                then pure ()
-                else readFile path >>= check relative
+        forM_ paths (checkSource packageRoot)
+    checkSource packageRoot path =
+        unless (relative == owner || relative == "test/" <> owner) (readFile path >>= check relative)
+      where
+        relative = repoRelativePath packageRoot path
 
 {- | The body of the package description's /unnamed/ main library stanza.
 
@@ -836,10 +830,13 @@ haskellDefinitionNames source = sort . nub . concat <$> traverse declaration blo
     qualifiedPattern _ = Left "unsupported qualified argument pattern"
     literal (first : _) = isDigit first || first `elem` "\"'"
     literal [] = False
-    nestedBlocks block = case dropWhile (not . elem "where" . haskellTokens) (lines block) of
+    nestedBlocks block = case dropWhile (notElem "where" . haskellTokens) (lines block) of
         header : body -> case dropWhile (/= "where") (haskellTokens header) of
             ["where"] -> case [indentation line | line <- body, not (all isSpace line)] of
-                first : remaining -> Right (sourceTextBlocks (unlines (map (drop (foldl min first remaining)) body)))
+                first : remaining ->
+                    let margin = foldl min first remaining
+                        dedented = unlines (map (drop margin) body)
+                     in Right (sourceTextBlocks dedented)
                 [] -> Right []
             _ -> Left "unsupported inline class/GADT body"
         [] -> Left "a class/GADT declaration has no where line"
@@ -1254,7 +1251,7 @@ ownershipComputationViolations = fmap concat . traverse check
     check (rawPath, source) = do
         let path = map (\character -> if character == '\\' then '/' else character) rawPath
             tokens = haskellTokens source
-            present name = elem name tokens
+            present name = name `elem` tokens
             at reason = path <> ": " <> reason
             declaredHomes =
                 [ ("resumeOwnedRemoval", primitive)
@@ -1264,34 +1261,31 @@ ownershipComputationViolations = fmap concat . traverse check
                 , ("renderOriginRecord", object)
                 , ("parseOriginRecord", object)
                 ]
-        definitions <-
-            fmap concat $
-                traverse
-                    ( \(name, home) ->
-                        case haskellDefinitionClauseTokens name source of
-                            Right _ -> Right [at ("shared definition outside its home: " <> name) | path /= home]
-                            Left reason
-                                | reason == "value definition missing: " <> name -> Right []
-                                | otherwise -> Left (at reason)
-                    )
-                    declaredHomes
+            definition (name, home) =
+                case haskellDefinitionClauseTokens name source of
+                    Right _ -> Right [at ("shared definition outside its home: " <> name) | path /= home]
+                    Left reason
+                        | reason == "value definition missing: " <> name -> Right []
+                        | otherwise -> Left (at reason)
+        definitions <- concat <$> traverse definition declaredHomes
+        let foreignNames = map words (foreignImports source)
+            foreignLink = any hasLinkName foreignNames
+            hasLinkName = any (`elem` ["CreateHardLinkW", "link", "linkat"])
+            callsLink = any present ["createLink", "createHardLink", "rawCreateHardLinkW", "CreateHardLinkW"]
         let identity =
                 [ at "kernel identity encoding outside the declared rows/vocabulary"
                 | present "mkKernelObjectIdentity"
-                , not (elem path [object, posix, windows, shipped])
+                , path `notElem` [object, posix, windows, shipped]
                 ]
             linking =
                 [ at "no-replace link outside the declared primitive sites"
-                | any present ["createLink", "createHardLink", "rawCreateHardLinkW", "CreateHardLinkW"]
-                    || any (elem "CreateHardLinkW" . words) (foreignImports source)
-                    || any (elem "link" . words) (foreignImports source)
-                    || any (elem "linkat" . words) (foreignImports source)
-                , not (elem path [posix, windows, shipped, config])
+                | callsLink || foreignLink
+                , path `notElem` [posix, windows, shipped, config]
                 ]
             codec =
                 [ at "origin record codec outside Object/Tape"
                 | any present ["renderOriginRecord", "parseOriginRecord"]
-                , not (elem path [object, tape])
+                , path `notElem` [object, tape]
                 ]
             acts =
                 [ at ("identity-conditional act copied into " <> name)

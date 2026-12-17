@@ -145,9 +145,9 @@ frame. Project fragments declare lists; validation makes one opaque authoring gr
 it into the exact public interpreter input. `addSteps` appends a fragment that builds a step list from the canonical project
 root and the scope-indexed configuration; `mkStepPlan` validates a step list into one opaque `StepPlan` or a `StepPlanError`;
 and `forward` is the non-empty projection of planned steps that one `ProjectPlan` exposes. Their exact signatures live in
-[`HostBootstrap.CLI`](../../core/hostbootstrap-core/src/HostBootstrap/CLI.hs),
-[`HostBootstrap.Step`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs) and
-[`HostBootstrap.ProjectPlan`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs).
+`HostBootstrap.CLI` (`core/hostbootstrap-core/src/HostBootstrap/CLI.hs`),
+`HostBootstrap.Step` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`) and
+`HostBootstrap.ProjectPlan` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs`).
 
 Each constructor starts both implementation and reverse-adapter revisions at one. Attaching a reverse
 effect with `reversedBy` preserves the declared reverse-adapter revision; `reversedByAt` selects its
@@ -452,9 +452,9 @@ index, and its one eliminator exposes only the
 stripped route, binding input, and canonical payload under a fixed unit result. No plan, digest binding,
 current frame, catalog, or projected node key escapes through that eliminator. Its consumers are the
 process-route derivation in
-[`HostBootstrap.Handoff.Process.Route`](../../core/hostbootstrap-core/src/HostBootstrap/Handoff/Process/Route.hs)
+`HostBootstrap.Handoff.Process.Route` (`core/hostbootstrap-core/src/HostBootstrap/Handoff/Process/Route.hs`)
 and the root lifecycle entry in
-[`HostBootstrap.Command.LifecycleEntry`](../../core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs),
+`HostBootstrap.Command.LifecycleEntry` (`core/hostbootstrap-core/src/HostBootstrap/Command/LifecycleEntry.hs`),
 so the package feeds the production process route while exposing nothing beyond those three values.
 
 Launching that child is a separate closed decision from describing where it runs. The ordinary lift route in
@@ -892,7 +892,7 @@ still the chain and context graph, not a second hidden accelerator path; see
 A step's action receives the plan-minted `StepExecution scope planId` descriptor and never the plan
 itself. The descriptor is therefore the whole of what a node may act on, and it is derived from the
 validated plan rather than supplied beside it. The full exported surface is
-[`HostBootstrap.Lifecycle.Execution`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution.hs).
+`HostBootstrap.Lifecycle.Execution` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution.hs`).
 
 **Its own operation.** `stepExecutionOperationKey`, `stepExecutionFrame`, `stepExecutionPlanDigest`, and
 `stepExecutionDependencyKeys` are the node's own identities and its exact ordered plan prefix;
@@ -905,7 +905,7 @@ outside an interpretation, with no journal behind it, so a caller handles absenc
 producers refuse.
 
 The local `withStepPreparedGate` route in
-[`Lifecycle.Session`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs) reads the
+`Lifecycle.Session` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`) reads the
 plan digest and operation key directly from that descriptor and refuses a different session plan before
 preparing an effect. The protected store's `mkRecordName` encoding preserves distinct operation identities:
 a namespaced token cannot begin or end with a dot, so `core:.x` and `core:x.` refuse with
@@ -974,9 +974,9 @@ frame through every successor and `SubtreeSettled`. Only complete unique-root se
 Unknown effects retain their recorded recovery obligation and cannot be silently treated as absent.
 
 The reusable source contracts live in
-[ProjectPlan](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs),
-[Chain](../../core/hostbootstrap-core/src/HostBootstrap/Chain.hs), and
-[Teardown](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown.hs).
+ProjectPlan (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs`),
+Chain (`core/hostbootstrap-core/src/HostBootstrap/Chain.hs`), and
+Teardown (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Teardown.hs`).
 The [lifecycle state model](lifecycle_state_model.md) owns their journal, recovery, migration, and closure
 relationships; it links to the actual signatures rather than maintaining another illustrative API.
 

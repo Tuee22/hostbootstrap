@@ -4,10 +4,11 @@
 **Depends on**: Phase 6 (canonical quantities and reconcile results)
 **Substrates**: none (static)
 **Gate**: `cabal test all` from `core/`, including the schema golden tests
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-27 ; native Windows 11 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-27 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` ; pass ; covers in-gate
+and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-options=--pattern CheckCodeSpec` from `core/` to
+qualify mandatory common checks and extension admission on an owned mini-consumer.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-options=--pattern CheckCodeSpec` from guest `core/` (40 of 40 cases) ; pass ; covers bee33abac388bc05f1136f3e96b09bb21e8b7197f12f52c37530116377417401
+**Evidence covers**: `quality/scopes/7.yaml`
 
 > **Purpose**: Own the project-local Dhall vocabulary, the scope-indexed codec that turns untrusted wire
 > into typed configuration, its adapter to the lower canonical budget foundation, the generic project model
@@ -51,7 +52,7 @@ This phase’s gate exercises the reusable contracts in core.
 `core/hostbootstrap-core/test/compile-fail/CoerceHarnessAuthorityRun.hs`,
 `core/hostbootstrap-core/test/compile-fail/CoerceHarnessConfigAuthorityRun.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/generic_project_model.md`
+**Contracts checked**: `documents/architecture/generic_project_model.md`
 
 #### Objective
 
@@ -110,7 +111,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/UpdateConfigArtifactSchema.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/schema.md`, `documents/architecture/dhall_generation.md`,
+**Contracts checked**: `documents/engineering/schema.md`, `documents/architecture/dhall_generation.md`,
 `documents/engineering/config_generation.md`
 
 #### Objective
@@ -170,7 +171,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs`,
 `core/hostbootstrap-core/test/SchemaSpec.hs`, `core/hostbootstrap-core/test/HandoffSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/generic_project_model.md`
+**Contracts checked**: `documents/architecture/generic_project_model.md`
 
 #### Objective
 
@@ -219,7 +220,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs`,
 `core/hostbootstrap-core/test/ContextSpec.hs`, `core/hostbootstrap-core/test/SchemaSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/dhall_generation.md`
 
 #### Objective
@@ -275,7 +276,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/generic_project_model.md`
+**Contracts checked**: `documents/architecture/generic_project_model.md`
 
 #### Objective
 
@@ -305,7 +306,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/SchemaSpec.hs`,
 `core/hostbootstrap-core/test/SourceGuard.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/engineering/authoring_project_binaries.md`
 
 #### Objective
@@ -350,7 +351,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/CLISpec.hs`,
 `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/engineering/authoring_project_binaries.md`
 
 #### Objective
@@ -399,7 +400,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon.hs`,
 `core/hostbootstrap-core/test/CordonSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -449,7 +450,7 @@ None.
 `core/hostbootstrap-core/test/Wsl2Spec.hs`, `core/hostbootstrap-core/test/ProviderSpec.hs`,
 `core/hostbootstrap-core/test/RegistrySpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`,
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`,
 `documents/architecture/composition_methodology.md`, `documents/engineering/wsl2.md`
 
 #### Objective
@@ -504,7 +505,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs`,
 `core/hostbootstrap-core/test/SchemaSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -547,7 +548,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/test/ContextSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/generic_project_model.md`
+**Contracts checked**: `documents/architecture/generic_project_model.md`
 
 #### Objective
 
@@ -580,7 +581,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Fields/Internal.hs`,
 `core/hostbootstrap-core/test/SchemaSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/generic_project_model.md`
+**Contracts checked**: `documents/architecture/generic_project_model.md`
 
 #### Objective
 
@@ -623,7 +624,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs`,
 `core/hostbootstrap-core/test/ContextSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -682,7 +683,7 @@ None.
 `core/hostbootstrap-core/test/SchemaSpec.hs`, `core/hostbootstrap-core/test/ContextSpec.hs`,
 `core/hostbootstrap-core/test/SourceGuard.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/architecture/dhall_generation.md`, `documents/engineering/config_generation.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
@@ -751,7 +752,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/CrossScopeProjectRoot.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/engineering/config_generation.md`
 
 #### Objective
@@ -772,9 +773,9 @@ framework record reaching that decoder, because a full project wire of either sc
   project wire carries no framework record, so a file without one is a full project wire, whatever its other
   fields hold, and whether it decodes is the second-stage `ProjectCodec`'s judgement: an undecodable file keeps
   that decoder's diagnostic.
-- `withSiblingProjectConfigRoot` (and so `withSiblingProjectConfigContext`,
-  `withSiblingValidatedProjectConfigContext`, and `withSiblingValidatedProjectConfigRoot`, which the
-  lifecycle verbs and `check-code` use) runs that check before `decodeProjectCodecWithSettings`; a
+- `withSiblingProjectConfigRoot` (and so `withSiblingProjectConfigContext` and
+  `withSiblingValidatedProjectConfigRoot`, which the lifecycle verbs and `check-code` use) runs that
+  check before `decodeProjectCodecWithSettings`; a
   `ServiceRoleWire` is refused with `project config: <path> holds a service role wire; this command requires
   a full project config` and exit code 1, and the continuation does not run.
 - The full-config route decodes through `frameworkEnvelopeCodec`, and the admitted config's
@@ -816,7 +817,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI.hs`,
 `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
 
@@ -852,13 +853,103 @@ Production scope is one module.
 
 None.
 
+### Sprint 7.17: Mandatory checks and project extensions [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/CodeCheck.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/CLI.hs`, `core/hostbootstrap-core/test/CheckCodeSpec.hs`,
+`core/hostbootstrap-core/test/CompileFailSpec.hs`,
+`core/hostbootstrap-core/test/compile-fail/SwapCheckExtensionForCommonQuality.hs`, `quality/scopes/7.yaml`
+**Substrates**: none (static)
+**Contracts checked**: [code checks](../documents/engineering/code_check_doctrine.md), [project specifications](../documents/engineering/authoring_project_binaries.md).
+
+#### Objective
+
+Admit a versioned common quality specification and additive typed project checks. Adapt existing project actions at the extension boundary.
+
+#### Deliverables
+
+A required common policy selection and typed additive extension in the project specification, plus a fixture executable that attempts to return success with a broken common input.
+`finalizeProjectSpec` admits the selection by smart construction (a known policy release and non-empty, safe, distinct
+required source roots) and refuses it with a typed `InvalidCommonQuality`. One total combinator decides the single
+verdict, the common result first and the extension second, so a passing extension never turns a failing common result
+into success and a failing extension still fails a passing common result. An existing `IO ()` project action enters
+the extension slot only through the one named adapter `projectActionExtension`. `CheckCodeSpec` compiles the
+mini-consumer against the public library surface only and asserts its exit statuses and typed refusals.
+
+#### Validation
+
+Compile a real mini-consumer. A no-op extension cannot bypass a failing common rule. Reject an unknown policy version or a removed required source root.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran the focused
+`cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-options=--pattern CheckCodeSpec` from `core/`
+with GHC 9.12.4 and Cabal 3.16.1.0. All 40 CheckCodeSpec cases passed in 3.87 seconds of test time. The group admits the
+selection by smart construction (the implemented release with safe, distinct roots is admitted; an unknown release, a
+release that only extends the implemented one, an empty root list, a root named twice and each of nine unsafe root
+spellings are refused with their typed errors, the release judged before the roots), adapts an existing project action
+through the one named adapter (returning, exiting successfully, exiting with a failing status and throwing), and decides
+the single verdict for each of the four common and extension outcomes with their separate process statuses. A violated
+common result is final: the extension is not consulted, and a passing extension never turns a failing common result
+into success. At a project root a removed required source root fails the check although the extension passes, a
+required root that is a plain file is reported as missing like an absent one, every missing root is reported in the
+declared order, and a failing extension is reached only after the common check passed. An unsafe root declared after a
+safe one is still refused with its typed error.
+Five cases compile a real consumer separately against the public library surface only and run its executable: a broken
+common input with a no-op extension cannot exit successfully, a valid common input still fails on a failing extension,
+a valid common input with a passing extension exits successfully, an unknown policy release is refused at finalization
+before any check runs, and a required source root outside the project is refused at finalization. The inherited
+`check-code` verb keeps its present dispatch in this sprint: routing that verb through this one mandatory path belongs to
+the inherited check-code action sprint of the test and context commands phase, so this record claims the public
+combinator, the finalization refusals and the compiled consumer, not the verb.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,123 core cases in
+3387.66 seconds, run in a build copy of the checkout that held the landed Phase 7 files and the same covered-scope digest. The documentation gate passed and the scope digests of Phase 3, Phase 4, Phase 5 and Phase 6
+matched their recorded evidence.
+
+#### Remaining Work
+
+None.
+
+### Sprint 7.18: Refresh evidence after the check-code route [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: none (static)
+**Contracts checked**: `documents/engineering/code_check_doctrine.md`
+
+#### Objective
+
+Re-run the declared gate against the covered sources that changed when the inherited `check-code` verb began interpreting one mandatory route: `core/hostbootstrap-core/src/HostBootstrap/CLI/CodeCheck.hs`, `core/hostbootstrap-core/src/HostBootstrap/CLI.hs` and `core/hostbootstrap-core/test/Fixture.hs`.
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-16 the declared gate was re-run over the covered sources that changed when the inherited `check-code` verb began interpreting one mandatory route: `core/hostbootstrap-core/src/HostBootstrap/CLI/CodeCheck.hs`, `core/hostbootstrap-core/src/HostBootstrap/CLI.hs` and `core/hostbootstrap-core/test/Fixture.hs`. In the dedicated x86_64 Ubuntu 24.04.5 CPU guest the unfiltered `cabal test all` from `core/` passed all 6323 cases in 5,021.94 seconds of test time, the schema golden cases of `CLISpec` and the 61 `SchemaSpec` cases included. The focused `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-options=--pattern CheckCodeSpec` from `core/`, with the progress display and the colour switched off, then passed all 40 `CheckCodeSpec` cases in 3.73 seconds. Its last group compiles a separate consumer and shows that a broken common input with a no-op extension cannot exit successfully, that a valid common input still fails on a failing extension and exits successfully on a passing one, and that an unknown policy release and a required source root outside the project are refused at finalization before any check runs. The documentation gate passed at both roots, and the recorded covers digest of every Done phase was re-measured and matched.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-27 ; native Windows 11 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-27 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline hostbootstrap-core-test --test-show-details=direct --test-options=--pattern CheckCodeSpec` from `core/` ; pass ; covers 18939439f3656d9499f1055b605b3e4aa66453cd194a0eb059b579848771d79b
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/generic_project_model.md` — the generic spec, scoped codecs, and no-core-defaults
   contract.
 - `documents/architecture/dhall_generation.md` — the hand-written `Core.dhall` held judgmentally equal to
@@ -867,13 +958,13 @@ None.
 - `documents/architecture/hostbootstrap_core_library.md` — the pure lift-context module boundary.
 - `documents/architecture/composition_methodology.md` — context data beneath generic dispatch.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/authoring_project_binaries.md` — the surface this phase changes in it.
 - `documents/engineering/schema.md` — the schema commands and golden snapshots.
 - `documents/engineering/config_generation.md` — how a project declares its vocabulary.
 - `documents/engineering/resource_budgeting.md` and `documents/engineering/applied_cordon.md` — the
   configuration facade over the lower provider-neutral budget foundation.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` §§ O, Q, U, and BB name this phase as the owner of the configuration-facing
   cordon adapter, configuration contracts, and pure lift-context vocabulary.

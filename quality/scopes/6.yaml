@@ -1,0 +1,52 @@
+phase: 6
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/budget-arithmetic
+    argv: [cabal, test, --offline, budget-arithmetic-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.CordonSpec.verifyBudget.cpu over capacity fails naming cpu
+  - budget-arithmetic-controls:the over-capacity assertion detects the compiled budget mutation
+mutations:
+  - admit-cpu-one-core-over-capacity
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/internal/capacity/HostBootstrap/Cluster/Cordon/WindowsCapacity.hs
+  - core/hostbootstrap-core/test/BudgetCapacityLimitSpec.hs
+  - quality/budget-arithmetic/cabal.project
+  - quality/budget-arithmetic/fixture
+  - quality/budget-arithmetic/hostbootstrap-budget-arithmetic-proof.cabal
+  - quality/budget-arithmetic/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "library capacity-internal"
+    end: "library harness-lifecycle-internal"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HostBootstrap.Cluster.Cordon.Foundation"
+    end: "      HostBootstrap.Effect.Interpreter"
+  - path: core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon/Foundation.hs
+    start: "{- | A resolved resource budget in canonical units: whole CPU cores, and memory"
+    end: "{- | The complete @colima start@ argv that sizes a per-project VM to the budget"
+  - path: core/hostbootstrap-core/test/CordonSpec.hs
+    start: "verifyCases :: [TestTree]"
+    end: "capacitySourceCases :: [TestTree]"
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/CallerMintedBackendProbe.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceProbePlan.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceReadyPlan.hs
+  - core/hostbootstrap-core/test/compile-fail/DockerProbeForCluster.hs
+  - core/hostbootstrap-core/test/compile-fail/EscapeProbe.hs
+  - core/hostbootstrap-core/test/compile-fail/ImportPlanResource.hs
+  - core/hostbootstrap-core/test/compile-fail/ImportReadinessKernel.hs
+  - core/hostbootstrap-core/test/compile-fail/ImportWindowsCapacity.hs
+  - core/hostbootstrap-core/test/compile-fail/MemorySourceAsCpu.hs
+  - core/hostbootstrap-core/test/compile-fail/RawProbe.hs
+  - core/hostbootstrap-core/test/compile-fail/RawReadiness.hs
+  - core/hostbootstrap-core/test/compile-fail/RecordUpdateBudget.hs
+  - quality/budget-arithmetic/mutation.json

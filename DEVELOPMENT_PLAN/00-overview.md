@@ -28,6 +28,12 @@ Project behaviour arrives through typed extension streams: one lifecycle chain f
 configuration, test components, and service handlers. Core owns no default config values and no fixed config
 type.
 
+The project specification admits additive checks. The run owner binds expected cases, mutants and receipts
+to the candidate. Test command dispatch enforces the declared full-suite selection and supports focused
+repair. The service runtime proves routed E2E with its own fixture. The base publisher packages and smokes
+the quality release. The worked demo independently adopts it, including its own complete documentation
+suite. The final integration audit verifies the assembled source, docs and gate evidence on the same candidate.
+
 ## Why the order is what it is
 
 The order is a **dependency layering**, not a subject-matter grouping. That distinction is the whole reason the
@@ -37,10 +43,10 @@ with the consumer's gate.
 
 The layering, bottom to top:
 
-**Governance (0).** The metadata standard, the plan tree, and the validator's minimal test workspace.
+**Governance (0).** The complete authored contracts and plan, released policy and a standalone documentation checker with owned fixtures.
 
 **Bootstrapping (1–2).** The Python floor runs before the binary exists (1). The core package adds the
-entrypoint, warning policy, and committed Haskell source style (2).
+entrypoint, Cabal inventory, tracked-artifact audit, warning policy and calibrated Haskell AST checker (2).
 
 **The host (3).** Which executable a call names, the shape the call takes, what substrate this is, and where
 durable state lives. Everything above invokes host tools, so both invocation axes close here.
@@ -117,7 +123,7 @@ delivery of the reusable build-authority protocol to its actual command/Dockerfi
 Production/Harness confirmation of the recursive lifecycle command. It is the last constructive phase because
 a consumer depends on everything.
 
-**Reconciliation (25).** The governed-document sweep and the drift guards. It is the last baseline phase
+**Reconciliation (25).** The full source-conformance audit with the already adopted documentation rules. It is the last baseline phase
 because its subject is every phase below it, and it precedes the acceptance phases because its guards are
 source: landing them after a hardware run would expire that run's evidence.
 

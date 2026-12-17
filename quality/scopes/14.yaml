@@ -1,0 +1,73 @@
+phase: 14
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/reservation-ownership
+    argv: [cabal, test, --offline, reservation-ownership-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.OwnershipSpec.the shared record tape.version-qualified forget refuses a real intervening write without changing it
+  - reservation-ownership-controls:the foreign-release assertion detects the compiled record tape mutation
+mutations:
+  - release-record-held-by-another-owner
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/ReservationReleaseSpec.hs
+  - quality/reservation-ownership/cabal.project
+  - quality/reservation-ownership/fixture
+  - quality/reservation-ownership/hostbootstrap-reservation-ownership-proof.cabal
+  - quality/reservation-ownership/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HostBootstrap.Ownership.Object"
+    end: "      HostBootstrap.Ownership.Manifest"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HostBootstrap.Ownership.Clause"
+    end: "      HostBootstrap.Wire.LittleEndian"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      ReservationReleaseSpec"
+    end: "      OwnershipPosixSpec"
+  - path: core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Tape.hs
+    start: "{- | Remove the record under this key, if one is there."
+    end: "{- | Read the protected envelope without interpreting its origin body."
+  - path: core/hostbootstrap-core/test/OwnershipSpec.hs
+    start: "import ReservationReleaseSpec (foreignReleaseRefused)"
+    end: "import qualified SourceGuard"
+  - path: core/hostbootstrap-core/test/OwnershipSpec.hs
+    start: "    , foreignReleaseRefused"
+    end: '    , testCase "version-qualified forget refuses absence while ordinary forget accepts settlement" $'
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/CoerceOwnershipClauseObject.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceOwnershipClauseSession.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceStoredOwnershipRecord.hs
+  - core/hostbootstrap-core/test/compile-fail/CrossOwnershipRowHandle.hs
+  - core/hostbootstrap-core/test/compile-fail/CrossWallReservationAuthority.hs
+  - core/hostbootstrap-core/test/compile-fail/EscapeOwnedObjectIndex.hs
+  - core/hostbootstrap-core/test/compile-fail/EscapeOwnershipClauseEntry.hs
+  - core/hostbootstrap-core/test/compile-fail/EscapeOwnershipRowHandle.hs
+  - core/hostbootstrap-core/test/compile-fail/EscapeReenteredOwnershipEntry.hs
+  - core/hostbootstrap-core/test/compile-fail/EscapeReportedObjectIndex.hs
+  - core/hostbootstrap-core/test/compile-fail/EscapeStoredOwnershipRecord.hs
+  - core/hostbootstrap-core/test/compile-fail/EscapeWallReservation.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeObjectIdentity.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeOwnershipBound.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeOwnershipEntered.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeOwnershipOriginRecord.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeOwnershipPayloadDigest.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeOwnershipRecorded.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeOwnershipReleasable.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeWallReceiptAndAuthority.hs
+  - core/hostbootstrap-core/test/compile-fail/ImportOwnershipInternal.hs
+  - core/hostbootstrap-core/test/compile-fail/MutateBeforeOwnershipRecord.hs
+  - core/hostbootstrap-core/test/compile-fail/RebindOwnershipOriginRecord.hs
+  - core/hostbootstrap-core/test/compile-fail/ReenterInMemoryOwnershipRecord.hs
+  - core/hostbootstrap-core/test/compile-fail/ReenterInMemoryReportedRecord.hs
+  - core/hostbootstrap-core/test/compile-fail/ReleaseWithoutOwnershipBinding.hs
+  - core/hostbootstrap-core/test/compile-fail/UpdateStoredOwnershipRecord.hs
+  - core/hostbootstrap-core/test/compile-fail/UpdateStoredOwnershipVersion.hs
+  - quality/reservation-ownership/mutation.json

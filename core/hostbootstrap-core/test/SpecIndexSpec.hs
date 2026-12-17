@@ -29,14 +29,7 @@ tests :: TestTree
 tests =
     testGroup
         "specification-index carriers"
-        [ testCase "source guards ignore comments and retain constructor exports" $ do
-            contains <- try (assertContains "comment-only evidence" "critical = True" "-- critical = True\nactual = False") :: IO (Either SomeException ())
-            ordered <- try (assertFragmentsInOrder "comment-only order" ["first", "second"] "first = ()\n-- second\nlast = ()") :: IO (Either SomeException ())
-            case (contains, ordered) of
-                (Left _, Left _) -> pure ()
-                _ -> assertFailure "comment-only fragments satisfied a source guard"
-            fmap exportedNames (SourceGuard.moduleExportTokens "Example" "module Example (ProjectCodec (..)) where")
-                @?= Just ["ProjectCodec", "(", "..", ")"]
+        [ testCase "source guards ignore comments and retain constructor exports" verifySourceGuardSyntax
         , testCase "the installed project codec keeps one hidden owner and one relabelling authority" $
             withPackageSourceRoot $ \packageRoot _sourceRoot -> do
                 ownerPath <- requiredModulePath packageRoot "HostBootstrap.Config.Class.Internal"
@@ -285,6 +278,19 @@ tests =
                         , "("
                         , ".."
                         , ")"
+                        , "GateId"
+                        , "gateIdText"
+                        , "mkGateId"
+                        , "FullSelection"
+                        , "fullGate"
+                        , "fullRoster"
+                        , "fullPrerequisites"
+                        , "fullCost"
+                        , "FullSelectionError"
+                        , "("
+                        , ".."
+                        , ")"
+                        , "mkFullSelection"
                         , "ExistingOutputPolicy"
                         , "("
                         , ".."
@@ -441,6 +447,16 @@ assertHiddenModule moduleName cabalSource librarySource = do
 exportedNames :: [String] -> [String]
 exportedNames = filter (/= ",")
 
+verifySourceGuardSyntax :: IO ()
+verifySourceGuardSyntax = do
+    contains <- try (assertContains "comment-only evidence" "critical = True" "-- critical = True\nactual = False") :: IO (Either SomeException ())
+    ordered <- try (assertFragmentsInOrder "comment-only order" ["first", "second"] "first = ()\n-- second\nlast = ()") :: IO (Either SomeException ())
+    case (contains, ordered) of
+        (Left _, Left _) -> pure ()
+        _ -> assertFailure "comment-only fragments satisfied a source guard"
+    fmap exportedNames (SourceGuard.moduleExportTokens "Example" "module Example (ProjectCodec (..)) where")
+        @?= Just ["ProjectCodec", "(", "..", ")"]
+
 importersOf :: String -> [(String, FilePath, String)] -> [String]
 importersOf moduleName sources =
     sort
@@ -466,62 +482,50 @@ readProductionSources packageRoot = do
 readPublicModuleExports :: FilePath -> IO [(String, [String])]
 readPublicModuleExports packageRoot = do
     cabalSource <- readFile (packageRoot </> "hostbootstrap-core.cabal")
-    exposed <- sort <$> either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
+    exposed <- either assertFailure pure (SourceGuard.effectiveMainExposedModules cabalSource)
     sources <- SourceGuard.readLibrarySources packageRoot cabalSource
     let sourceByModule =
             [ (moduleName, source)
             | (moduleName, _path, source) <- sources
             ]
-    traverse
-        ( \moduleName -> do
-            source <-
-                maybe
-                    (assertFailure ("source missing for exposed module " <> moduleName))
-                    pure
-                    (lookup moduleName sourceByModule)
-            exports <- requiredModuleExports moduleName source
-            expanded <-
-                if "module" `elem` exports
-                    then do
-                        reviewed <- case moduleName of
-                            "HostBootstrap.Effect" -> pure ["HostBootstrap.Effect.Vocabulary", "HostBootstrap.Effect.Interpreter"]
-                            "HostBootstrap.Substrate.Provider" -> pure ["HostBootstrap.Effect.Vocabulary"]
-                            _ -> assertFailure (moduleName <> " uses an unreviewed module re-export")
-                        length (filter (== "module") exports) @?= length reviewed
-                        assertBool
-                            (moduleName <> " changed its reviewed re-exports")
-                            ( all
-                                (`isInfixOf` exports)
-                                [SourceGuard.haskellTokens ("module " <> name) | name <- reviewed]
-                            )
-                        concat
-                            <$> traverse
-                                ( \name -> do
-                                    reexported <- maybe (assertFailure ("missing re-exported module " <> name)) pure (lookup name sourceByModule)
-                                    tokens <- requiredModuleExports name reexported
-                                    assertBool (name <> " uses a nested module re-export") ("module" `notElem` tokens)
-                                    pure tokens
-                                )
-                                reviewed
-                    else pure []
-            mapM_
-                ( \name ->
-                    assertBool
-                        (moduleName <> " exposes constructor of " <> name)
-                        (not ([name, "(", "..", ")"] `isInfixOf` exports))
-                )
-                [ "ProjectCodec"
-                , "ServiceId"
-                , "ServiceDefinition"
-                , "ServiceRegistry"
-                , "ServiceActivationRevision"
-                , "FinalizedServiceRegistry"
-                , "FinalizedServiceDefinition"
-                , "RecoverySpecReindex"
-                ]
-            pure (moduleName, exports <> expanded)
-        )
-        exposed
+    traverse (readExposedModule sourceByModule) (sort exposed)
+  where
+    readExposedModule sourceByModule moduleName = do
+        source <- maybe (assertFailure ("source missing for exposed module " <> moduleName)) pure (lookup moduleName sourceByModule)
+        exports <- requiredModuleExports moduleName source
+        expanded <- readReexports sourceByModule moduleName exports
+        mapM_ (checkOpaque moduleName exports) opaqueTypes
+        pure (moduleName, exports <> expanded)
+    readReexports sourceByModule moduleName exports
+        | "module" `notElem` exports = pure []
+        | otherwise = do
+            reviewed <- reviewedReexports moduleName
+            length (filter (== "module") exports) @?= length reviewed
+            let reviewedTokens = map (SourceGuard.haskellTokens . ("module " <>)) reviewed
+            assertBool (moduleName <> " changed its reviewed re-exports") (all (`isInfixOf` exports) reviewedTokens)
+            concat <$> traverse (readReexport sourceByModule) reviewed
+    reviewedReexports "HostBootstrap.Effect" = pure ["HostBootstrap.Effect.Vocabulary", "HostBootstrap.Effect.Interpreter"]
+    reviewedReexports "HostBootstrap.Substrate.Provider" = pure ["HostBootstrap.Effect.Vocabulary"]
+    reviewedReexports moduleName = assertFailure (moduleName <> " uses an unreviewed module re-export")
+    readReexport sourceByModule name = do
+        reexported <- maybe (assertFailure ("missing re-exported module " <> name)) pure (lookup name sourceByModule)
+        tokens <- requiredModuleExports name reexported
+        assertBool (name <> " uses a nested module re-export") ("module" `notElem` tokens)
+        pure tokens
+    checkOpaque moduleName exports name =
+        assertBool (moduleName <> " exposes constructor of " <> name) (not (constructorExport `isInfixOf` exports))
+      where
+        constructorExport = [name, "(", "..", ")"]
+    opaqueTypes =
+        [ "ProjectCodec"
+        , "ServiceId"
+        , "ServiceDefinition"
+        , "ServiceRegistry"
+        , "ServiceActivationRevision"
+        , "FinalizedServiceRegistry"
+        , "FinalizedServiceDefinition"
+        , "RecoverySpecReindex"
+        ]
 
 {- | The directories the main library's @hs-source-dirs@ names.
 

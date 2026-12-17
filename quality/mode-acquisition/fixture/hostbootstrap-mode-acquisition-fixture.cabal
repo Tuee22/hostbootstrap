@@ -1,0 +1,102 @@
+cabal-version: 3.12
+name: hostbootstrap-mode-acquisition-fixture
+version: 0.1.0.0
+synopsis: Isolated project mode acquisition fixture
+license: MIT
+build-type: Simple
+tested-with: GHC ==9.12.4
+
+test-suite mode-acquisition-fixture
+  type: exitcode-stdio-1.0
+  hs-source-dirs: src, test
+  main-is: Spec.hs
+  other-modules:
+      HostBootstrap.Activation
+      HostBootstrap.Authority
+      HostBootstrap.Authority.Kernel
+      HostBootstrap.Config.Authority.Internal
+      HostBootstrap.Config.Class
+      HostBootstrap.Config.Class.Internal
+      HostBootstrap.Config.Fields
+      HostBootstrap.Config.Fields.Internal
+      HostBootstrap.Config.Install.Native
+      HostBootstrap.Config.Schema
+      HostBootstrap.Config.Schema.Internal
+      HostBootstrap.Config.Vocab
+      HostBootstrap.Context
+      HostBootstrap.Dhall.Gen
+      HostBootstrap.Dhall.Hoist
+      HostBootstrap.Digest
+      HostBootstrap.Effect.Run
+      HostBootstrap.Handoff
+      HostBootstrap.Handoff.Internal
+      HostBootstrap.Handoff.Recovery
+      HostBootstrap.Handoff.Rooted
+      HostBootstrap.Handoff.Runtime
+      HostBootstrap.Harness
+      HostBootstrap.Harness.Lifecycle.Internal
+      HostBootstrap.HostConfig
+      HostBootstrap.HostTool
+      HostBootstrap.Lifecycle.Closure
+      HostBootstrap.Lifecycle.Context
+      HostBootstrap.Lifecycle.Context.Internal
+      HostBootstrap.Lifecycle.Dependency.Internal
+      HostBootstrap.Lifecycle.Execution
+      HostBootstrap.Lifecycle.Execution.Core
+      HostBootstrap.Lifecycle.Execution.Internal
+      HostBootstrap.Lifecycle.FrameRole
+      HostBootstrap.Lifecycle.Mode
+      HostBootstrap.Lifecycle.Plan
+      HostBootstrap.Lifecycle.Prepared
+      HostBootstrap.Lifecycle.Prepared.Internal
+      HostBootstrap.Lifecycle.Recovery
+      HostBootstrap.Lifecycle.ResourceRecord
+      HostBootstrap.Lifecycle.ReverseRootIntent
+      HostBootstrap.Lifecycle.Rooted
+      HostBootstrap.Lifecycle.RootedPlan
+      HostBootstrap.Lifecycle.RootedPlan.Internal
+      HostBootstrap.Lifecycle.Session
+      HostBootstrap.Lifecycle.Snapshot.Core
+      HostBootstrap.Lifecycle.Transaction
+      HostBootstrap.Lift.Context
+      HostBootstrap.Network.Port
+      HostBootstrap.Plan.Resource
+      HostBootstrap.ProjectPlan
+      HostBootstrap.ProjectPlan.Construct.Internal
+      HostBootstrap.ProjectPlan.Frame
+      HostBootstrap.ProjectPlan.Projection.Internal
+      HostBootstrap.ProjectRoot
+      HostBootstrap.ProjectScope
+      HostBootstrap.Protected
+      HostBootstrap.Protected.Publication
+      HostBootstrap.Quality.Digest
+      HostBootstrap.RoleLifecycle
+      HostBootstrap.Service
+      HostBootstrap.Service.Handle.Internal
+      HostBootstrap.Service.Internal
+      HostBootstrap.Service.Program
+      HostBootstrap.Step
+      HostBootstrap.Substrate
+      HostBootstrap.Teardown
+      ModeAcquisitionSpec
+  default-language: Haskell2010
+  ghc-options: -threaded -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -Wpartial-fields -Werror
+  build-depends:
+      base >=4.18 && <5
+    , bytestring
+    , containers
+    , crypton <1.1
+    , dhall
+    , directory
+    , filepath
+    , memory
+    , process
+    , safe-exceptions
+    , tasty
+    , tasty-hunit
+    , temporary
+    , text
+  if !os(windows)
+    build-depends: unix
+  if os(windows)
+    build-depends: Win32

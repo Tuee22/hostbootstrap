@@ -1,0 +1,13 @@
+Core scaffolding.each declared command dispatches with its own argument
+Core scaffolding.the native command runner invokes the selected callback
+Core scaffolding.help lists the declared command surface
+Core scaffolding.undeclared entries are refused
+Core scaffolding.native fixture paths render absolute portable descriptors
+Core scaffolding.the source census resolves each declared component module
+Core scaffolding.Conditional rows.available.records an available row
+Core scaffolding.Conditional rows.unavailable.records an observed refusal
+Core scaffolding.CoverageManifest.Conditional rows / available: 1 cases, 1 expected to exercise the row against this gate host's kernel
+Core scaffolding.CoverageManifest.Conditional rows / unavailable: 1 cases, 1 expected to assert the row's declared refusal on this gate host (the unavailable fixture runs the refusal assertion)
+Core scaffolding.CoverageManifest.branch comparisons reject missing, opposite, and excess completions
+Core scaffolding.CoverageManifest.only callbacks returning successfully record their selected branch
+Core scaffolding.CoverageManifest.every conditional family ran the branch its row declares

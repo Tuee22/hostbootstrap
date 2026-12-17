@@ -226,15 +226,7 @@ persistentWorkerSupervisor spec startSession = do
                         Right value -> pure (Right value)
                         Left retryError -> do
                             closeCurrentSession
-                            pure
-                                ( Left
-                                    ( "accelerator worker failed after one restart: "
-                                        <> retryError
-                                        <> " (initial failure: "
-                                        <> firstError
-                                        <> ")"
-                                    )
-                                )
+                            pure (Left (restartFailureMessage retryError firstError))
     pure
         WorkerSupervisor
             { supervisedBackend = backendName (workerBackend spec)
@@ -242,6 +234,15 @@ persistentWorkerSupervisor spec startSession = do
             , workerAdd = add
             , stopWorkerSupervisor = stop
             }
+
+-- | The failure reported when the retry in a freshly started session fails as well, with both causes.
+restartFailureMessage :: Text -> Text -> Text
+restartFailureMessage retryError firstError =
+    "accelerator worker failed after one restart: "
+        <> retryError
+        <> " (initial failure: "
+        <> firstError
+        <> ")"
 
 runSessionAttempt :: IO (Either Text WorkerSession) -> IORef (Maybe WorkerSession) -> AcceleratorAddRequest -> IO (Either Text Float)
 runSessionAttempt startSession sessionRef request = do
@@ -252,12 +253,7 @@ runSessionAttempt startSession sessionRef request = do
             Nothing ->
                 mask $ \restore -> do
                     started <- restore (try startSession)
-                    case (started :: Either IOException (Either Text WorkerSession)) of
-                        Left err -> pure (Left (T.pack (show err)))
-                        Right (Left err) -> pure (Left err)
-                        Right (Right session) -> do
-                            writeIORef sessionRef (Just session)
-                            pure (Right session)
+                    cacheStartedSession sessionRef started
     case sessionResult of
         Left err -> pure (Left err)
         Right session -> do
@@ -267,6 +263,21 @@ runSessionAttempt startSession sessionRef request = do
                     Left err -> Left (T.pack (show err))
                     Right value -> value
                 )
+
+{- | The result of starting a session. A session that started is remembered, so the next
+request reuses it; a start that threw or refused leaves nothing cached.
+-}
+cacheStartedSession ::
+    IORef (Maybe WorkerSession) ->
+    Either IOException (Either Text WorkerSession) ->
+    IO (Either Text WorkerSession)
+cacheStartedSession sessionRef started =
+    case started of
+        Left err -> pure (Left (T.pack (show err)))
+        Right (Left err) -> pure (Left err)
+        Right (Right session) -> do
+            writeIORef sessionRef (Just session)
+            pure (Right session)
 
 closeSessionQuiet :: Maybe WorkerSession -> IO ()
 closeSessionQuiet Nothing = pure ()
@@ -417,17 +428,21 @@ buildWorker cfg spec outputPath =
             runBuild cfg Clangxx (cppBuildArgs (workerSourcePath spec) outputPath)
         LinuxGpuBackend ->
             runBuild cfg Nvcc (cudaBuildArgs (workerSourcePath spec) outputPath)
-        WindowsGpuBackend ->
-            case resolveMaybe cfg MsvcCl of
-                Nothing -> die "accelerator worker: cl.exe not resolved after ensure-cudawin"
-                Just clExe ->
-                    runBuild
-                        cfg
-                        Nvcc
-                        ( "-ccbin"
-                            : takeDirectory (absExePath clExe)
-                            : cudaBuildArgs (workerSourcePath spec) outputPath
-                        )
+        WindowsGpuBackend -> buildWindowsGpuWorker cfg spec outputPath
+
+-- | The Windows CUDA build: @nvcc@ is pointed at the MSVC host compiler that @ensure-cudawin@ resolved.
+buildWindowsGpuWorker :: HostConfig -> WorkerSpec -> FilePath -> IO ()
+buildWindowsGpuWorker cfg spec outputPath =
+    case resolveMaybe cfg MsvcCl of
+        Nothing -> die "accelerator worker: cl.exe not resolved after ensure-cudawin"
+        Just clExe ->
+            runBuild
+                cfg
+                Nvcc
+                ( "-ccbin"
+                    : takeDirectory (absExePath clExe)
+                    : cudaBuildArgs (workerSourcePath spec) outputPath
+                )
 
 macosSdkPathOrDie :: HostConfig -> IO FilePath
 macosSdkPathOrDie cfg = do
@@ -470,30 +485,58 @@ startWorkerSession spec = do
                                     }
                             )
                         )
-                case (started :: Either IOException (Maybe Handle, Maybe Handle, Maybe Handle, ProcessHandle)) of
-                    Left err -> pure (Left (T.pack (show err)))
-                    Right (Just inputHandle, Just outputHandle, _, processHandle) -> do
-                        let cleanup = stopProcessSession inputHandle outputHandle processHandle
-                        prepared <-
-                            restore
-                                ( try $ do
-                                    hSetBuffering inputHandle LineBuffering
-                                    hSetBuffering outputHandle LineBuffering
-                                )
-                                `onException` cleanup
-                        case (prepared :: Either IOException ()) of
-                            Left err -> cleanup >> pure (Left (T.pack (show err)))
-                            Right () ->
-                                pure
-                                    ( Right
-                                        WorkerSession
-                                            { sessionAdd = runSessionRequest inputHandle outputHandle
-                                            , stopWorkerSession = cleanup
-                                            }
-                                    )
-                    Right (_, _, _, processHandle) -> do
-                        terminateQuiet processHandle
-                        pure (Left "accelerator worker process did not expose stdin and stdout pipes")
+                adoptSpawnedWorker restore started
+
+{- | The @restore@ that 'mask' hands its body, at one result type: it runs an action in the
+masking state outside the mask.
+-}
+type Restore a = IO a -> IO a
+
+{- | What to do with a freshly spawned worker. A spawn that threw is reported, a process whose stdin
+and stdout were not both piped is stopped, and otherwise its pipes are prepared as a session. This
+runs inside the mask of 'startWorkerSession', with the @restore@ that mask supplied.
+-}
+adoptSpawnedWorker ::
+    Restore (Either IOException ()) ->
+    Either IOException (Maybe Handle, Maybe Handle, Maybe Handle, ProcessHandle) ->
+    IO (Either Text WorkerSession)
+adoptSpawnedWorker restore started =
+    case started of
+        Left err -> pure (Left (T.pack (show err)))
+        Right (Just inputHandle, Just outputHandle, _, processHandle) ->
+            prepareWorkerSession restore inputHandle outputHandle processHandle
+        Right (_, _, _, processHandle) -> do
+            terminateQuiet processHandle
+            pure (Left "accelerator worker process did not expose stdin and stdout pipes")
+
+{- | Put both worker pipes in line-buffered mode and wrap them as a session. The setup is
+interruptible through @restore@, and the process is stopped if it fails or is interrupted.
+-}
+prepareWorkerSession ::
+    Restore (Either IOException ()) ->
+    Handle ->
+    Handle ->
+    ProcessHandle ->
+    IO (Either Text WorkerSession)
+prepareWorkerSession restore inputHandle outputHandle processHandle = do
+    let cleanup = stopProcessSession inputHandle outputHandle processHandle
+    prepared <-
+        restore
+            ( try $ do
+                hSetBuffering inputHandle LineBuffering
+                hSetBuffering outputHandle LineBuffering
+            )
+            `onException` cleanup
+    case prepared of
+        Left err -> cleanup >> pure (Left (T.pack (show err)))
+        Right () ->
+            pure
+                ( Right
+                    WorkerSession
+                        { sessionAdd = runSessionRequest inputHandle outputHandle
+                        , stopWorkerSession = cleanup
+                        }
+                )
 
 runSessionRequest :: Handle -> Handle -> AcceleratorAddRequest -> IO (Either Text Float)
 runSessionRequest inputHandle outputHandle (AcceleratorAddRequest _ leftVal rightVal) = do
@@ -689,24 +732,7 @@ connectWebSocket :: Int -> IO Bool -> WebSocketEndpoint -> IO (Either Text Daemo
 connectWebSocket deadlineMicros shutdownCheck endpoint = do
     resultVar <- newEmptyMVar
     doneVar <- newEmptyMVar
-    clientThread <- forkIO $ do
-        outcome <-
-            trySynchronous $
-                WS.runClient (endpointHost endpoint) (portNumber (endpointPort endpoint)) (endpointPath endpoint) $ \conn -> do
-                    let connection =
-                            DaemonConnection
-                                { receiveRequest = receiveWebSocketRequest conn
-                                , sendResponse = sendWebSocketResponse conn
-                                , closeConnection =
-                                    void (trySynchronous (WS.sendClose conn ("daemon stopping" :: Text)))
-                                        `finally` void (tryPutMVar doneVar ())
-                                }
-                    void (tryPutMVar resultVar (Right connection))
-                    takeMVar doneVar
-        case outcome of
-            Right _ -> pure ()
-            Left (err :: SomeException) ->
-                void (tryPutMVar resultVar (Left (T.pack (show err))))
+    clientThread <- forkIO (runClientSession resultVar doneVar)
     watcherThread <- forkIO (watchConnect resultVar 0)
     result <-
         takeMVar resultVar
@@ -724,13 +750,32 @@ connectWebSocket deadlineMicros shutdownCheck endpoint = do
     -- for the exception to land before it can act on shutdown.
     stopThread = void . forkIO . killThread
 
+    -- The client thread: connect, publish the open connection through 'resultVar', and
+    -- keep the session alive until the connection is closed through 'doneVar'.
+    runClientSession resultVar doneVar = do
+        outcome <-
+            trySynchronous $
+                WS.runClient (endpointHost endpoint) (portNumber (endpointPort endpoint)) (endpointPath endpoint) $ \conn -> do
+                    let connection =
+                            DaemonConnection
+                                { receiveRequest = receiveWebSocketRequest conn
+                                , sendResponse = sendWebSocketResponse conn
+                                , closeConnection =
+                                    void (trySynchronous (WS.sendClose conn ("daemon stopping" :: Text)))
+                                        `finally` void (tryPutMVar doneVar ())
+                                }
+                    void (tryPutMVar resultVar (Right connection))
+                    takeMVar doneVar
+        case outcome of
+            Right _ -> pure ()
+            Left (err :: SomeException) ->
+                void (tryPutMVar resultVar (Left (T.pack (show err))))
+
+    deadlineMessage =
+        "accelerator daemon connect did not complete within " <> T.pack (show deadlineMicros) <> " microseconds"
+
     watchConnect resultVar elapsed
-        | elapsed >= deadlineMicros =
-            void
-                ( tryPutMVar
-                    resultVar
-                    (Left ("accelerator daemon connect did not complete within " <> T.pack (show deadlineMicros) <> " microseconds"))
-                )
+        | elapsed >= deadlineMicros = void (tryPutMVar resultVar (Left deadlineMessage))
         | otherwise = do
             stopping <- trySynchronous shutdownCheck
             case stopping of
@@ -799,17 +844,7 @@ runAcceleratorIngress acceleratorConfig readinessFile shutdownFile endpoint supe
     session = do
         let timeoutSeconds = timeoutSecondsNat (requestTimeoutSeconds acceleratorConfig)
             shutdownCheck = maybe (pure False) doesFileExist shutdownFile
-        putStrLn
-            ( "accelerator daemon: connecting to ws://"
-                ++ endpointHost endpoint
-                ++ ":"
-                ++ show (portNumber (endpointPort endpoint))
-                ++ endpointPath endpoint
-                ++ " as "
-                ++ T.unpack (supervisedBackend supervisor)
-                ++ " artifact "
-                ++ T.unpack (supervisedArtifactHash supervisor)
-            )
+        putStrLn connectingMessage
         let clientConfig =
                 defaultDaemonClientConfig
                     { requestTimeoutMicros = fromIntegral timeoutSeconds * 1000000
@@ -822,3 +857,16 @@ runAcceleratorIngress acceleratorConfig readinessFile shutdownFile endpoint supe
                         onDaemonEvent baseTransport event
                     }
         runDaemonClientLoop clientConfig supervisor readinessTransport
+
+    connectingMessage =
+        concat
+            [ "accelerator daemon: connecting to ws://"
+            , endpointHost endpoint
+            , ":"
+            , show (portNumber (endpointPort endpoint))
+            , endpointPath endpoint
+            , " as "
+            , T.unpack (supervisedBackend supervisor)
+            , " artifact "
+            , T.unpack (supervisedArtifactHash supervisor)
+            ]

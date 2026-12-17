@@ -1,0 +1,11 @@
+{
+  "id": "kill-ignores-artifact-identity",
+  "owner": "a kill needs a rebuilt test executable, so an executable identical to the baseline is no evidence",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Harness/Mutation.hs",
+  "original_line": "    | variantDigest artifact == baselineDigest artifact = InfrastructureError VariantNotRebuilt",
+  "replacement_line": "    | variantDigest artifact /= variantDigest artifact = InfrastructureError VariantNotRebuilt",
+  "target": "test:mutation-oracle",
+  "case": "hostbootstrap-core.MutationOracle.a variant executable identical to the baseline is not a kill",
+  "expected_refusal": "expected: InfrastructureError VariantNotRebuilt",
+  "observed_mutation": "but got: Killed"
+}

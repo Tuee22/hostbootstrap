@@ -20,8 +20,8 @@ When a host-local Docker client reaches a published registry backed by a cluster
 delivery is `proxyThroughRegistry`, and the renderer necessarily emits `redirect: disable: true`.
 
 The two owning modules are
-[`HostBootstrap.Network`](../../core/hostbootstrap-core/src/HostBootstrap/Network.hs) and
-[`HostBootstrap.RegistryPlan`](../../core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs).
+`HostBootstrap.Network` (`core/hostbootstrap-core/src/HostBootstrap/Network.hs`) and
+`HostBootstrap.RegistryPlan` (`core/hostbootstrap-core/src/HostBootstrap/RegistryPlan.hs`).
 They are the signature reference; this document describes their contracts without maintaining a
 second set of illustrative signatures that can drift from the compiled API.
 
@@ -123,10 +123,18 @@ of its four constructors:
 The absent case is the point of the module: there is no constructor taking a `HostLocal` client to a
 `ClusterOnly` endpoint, because a host-local client genuinely cannot resolve an in-cluster Service
 name. The bad redirect is not a runtime error to be checked; it is unrepresentable.
-`reachabilityClientScope` and `reachabilityEndpointScope` project the indices, and `reachableFrom`
-is the term-level view of the same relation for rendering and diagnostics. It is written separately, not
-derived from the GADT: `RegistryPlanSpec` pins the agreement by checking every scope pair against the
-four constructors' pairs, so adding a constructor requires changing both the function and that test.
+`reachabilityClientScope` and `reachabilityEndpointScope` project the indices, `decideReachability` answers
+with a witness or `Nothing` for every one of the nine scope pairs with no wildcard clause, and `reachableFrom`
+is the term-level view of the same relation for rendering and diagnostics. It is defined through
+`decideReachability`, and `RegistryPlanSpec` pins the answer for every scope pair against the four
+constructors' pairs written out as literals.
+
+The relation is declared in `HostBootstrap.Network.Reachability`
+(`core/hostbootstrap-core/internal/network-scope/HostBootstrap/Network/Reachability.hs`), a leaf above
+`HostBootstrap.Network.Scope` that names no endpoint, exposure or cluster, so the isolated mutation
+qualification of the foreign-scope assertion compiles the production relation without the cluster
+backend. `HostBootstrap.Network` re-exports it, because the endpoint vocabulary is where a reader looks
+for what a client can reach.
 
 A future provider may add a reachability proof only when it can verify a real route; it must not add
 a coercion or a string-based escape hatch.
@@ -136,10 +144,10 @@ a coercion or a string-based escape hatch.
 A port is a value, and the range `1..65535` has one definition. `Port` is opaque and `mkPort` is its
 only mint, so "this integer is a port" is a property of the value a consumer holds rather than of
 whether some earlier caller remembered to check.
-[`HostBootstrap.Network.Port`](../../core/hostbootstrap-core/internal/network-port/HostBootstrap/Network/Port.hs)
+`HostBootstrap.Network.Port` (`core/hostbootstrap-core/internal/network-port/HostBootstrap/Network/Port.hs`)
 declares it in a leaf module so the cluster backend that resolves an exposure and the runtime
 dependency package that ships one can sit above the same definition;
-[`HostBootstrap.Network`](../../core/hostbootstrap-core/src/HostBootstrap/Network.hs)
+`HostBootstrap.Network` (`core/hostbootstrap-core/src/HostBootstrap/Network.hs`)
 re-exports `Port`, `mkPort`, and `portNumber`, because the reachability vocabulary is where a reader
 looks for what a port is.
 
@@ -167,7 +175,7 @@ service. Its readers are `exposureEndpoint`, `exposurePort`, `exposureService`, 
 | `clusterServiceExposure` | a `ClusterOnly` exposure from a service name and port | the Service's cluster authority and port |
 
 `ResolvedExposure`, declared by
-[`HostBootstrap.Cluster.Backend`](../../core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs),
+`HostBootstrap.Cluster.Backend` (`core/hostbootstrap-core/src/HostBootstrap/Cluster/Backend.hs`),
 binds the selected service, inspected loopback port, internal target, and runtime identity to the
 scope of the inspecting frame. A host orchestrator and direct Linux GPU project container yield
 `HostLocal`. A provider VM orchestrator and its project container yield `VmLocal`. A test harness

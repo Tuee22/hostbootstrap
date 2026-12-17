@@ -5,11 +5,11 @@
 Phase 11 (prepared operations and preconditions)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-11-16 ; hostbootstrap-linux-ssd, Ubuntu 24.04.5 x86_64 on WSL2, GHC 9.12.4, Cabal 3.16.1.0 ;
-`cabal test all -j4 --test-show-details=direct --test-option=--hide-successes` from `core/` ;
-pass ; covers in-gate
-**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
+and `cabal test --offline reservation-ownership-controls --test-show-details=direct` from `quality/reservation-ownership/` to
+qualify the stale-version release assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline reservation-ownership-controls --test-show-details=direct` from `quality/reservation-ownership/` ; pass ; covers a56e43a9f9ef886e91b4938ca03a829afe2246311e21f1bac4dbfac1b0ca0039
+**Evidence covers**: `quality/scopes/14.yaml`
 
 > **Purpose**: Define the four Locked-Origin Identity Ownership clauses once, supply the one seam that
 > holds them, and supply the platform rows beneath it.
@@ -47,7 +47,7 @@ owns the frame table's rows and the one fold that reaches a frame.
 `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Posix.hs`,
 `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Windows.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -82,7 +82,7 @@ None. Clause 3's identity read is the platform row's primitive, which Sprint 14.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/DataRoot.hs`,
 `core/hostbootstrap-core/test/DataRootSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -122,7 +122,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Harness/GeneratedConfig.hs`,
 `core/hostbootstrap-core/test/GeneratedConfigSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -172,7 +172,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/EscapeWallReservation.hs`
 **Production budget**: at most 400 changed nonempty lines across three modules; one UTF-16 endianness contract
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`,
+**Contracts checked**: `documents/engineering/wsl2.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -384,7 +384,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipObjectSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/ownership_seam.md`
 
 #### Objective
@@ -520,7 +520,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`,
 `core/hostbootstrap-core/test/OwnershipObjectSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -572,7 +572,7 @@ seam's, and the seam is the next sprint.
 `core/hostbootstrap-core/test/compile-fail/`
 **Production budget**: at most 400 changed nonempty lines in three modules; one ownership-row capability adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -748,7 +748,7 @@ None.
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Production budget**: at most 400 changed nonempty lines in three modules; one POSIX-row ownership adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`,
 `documents/engineering/testing.md`
 
 #### Objective
@@ -940,7 +940,7 @@ None.
 `core/hostbootstrap-core/test/ProviderAliasSpec.hs`
 **Production budget**: at most 400 changed nonempty lines in three modules; one interpreter call-site adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -1084,7 +1084,7 @@ None.
 `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`,
 `documents/engineering/testing.md`,
 `documents/engineering/wsl2.md`
 
@@ -1401,7 +1401,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -1521,7 +1521,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
 `core/hostbootstrap-core/test/DataRootSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -1675,7 +1675,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Harness/Ownership.hs`,
 `core/hostbootstrap-core/test/GeneratedConfigSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -1835,7 +1835,7 @@ None.
 `core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -1942,7 +1942,7 @@ None.
 `core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`,
+**Contracts checked**: `documents/engineering/wsl2.md`,
 `documents/architecture/ownership_seam.md`
 
 #### Objective
@@ -2061,7 +2061,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`,
+**Contracts checked**: `documents/engineering/wsl2.md`,
 `documents/architecture/ownership_seam.md`,
 `DEVELOPMENT_PLAN/system-components.md`
 
@@ -2191,7 +2191,7 @@ None.
 `core/hostbootstrap-core/test/WslGlobalWallConfigBytesSpec.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`,
+**Contracts checked**: `documents/engineering/wsl2.md`,
 `documents/architecture/ownership_seam.md`
 
 #### Objective
@@ -2407,7 +2407,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Primitive.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -2505,7 +2505,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -2617,7 +2617,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Ownership.hs`,
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -2731,7 +2731,7 @@ None.
 `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Object.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective boundary
@@ -2903,7 +2903,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Ownership.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -2942,7 +2942,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Tape.hs`, `core/hostbootstrap-core/src/HostBootstrap/Harness/DataRoot.hs`, `core/hostbootstrap-core/src/HostBootstrap/Harness/GeneratedConfig.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`,
+**Contracts checked**: `documents/architecture/harness_workflow.md`,
 `documents/architecture/ownership_seam.md`
 
 #### Objective
@@ -3063,7 +3063,7 @@ None.
 `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective boundary
 
@@ -3219,7 +3219,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`, `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`, `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -3328,7 +3328,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Wsl2/GlobalWall/Host.hs`,
 `core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -3460,7 +3460,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -3573,7 +3573,7 @@ None.
 `core/hostbootstrap-core/test/DataRootSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -3652,7 +3652,7 @@ None.
 `core/hostbootstrap-core/test/GeneratedConfigSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -3731,7 +3731,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -3811,7 +3811,7 @@ None.
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -3892,7 +3892,7 @@ None.
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -3973,7 +3973,7 @@ None.
 `core/hostbootstrap-core/test/ColimaSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -4064,7 +4064,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/EscapeReenteredOwnershipEntry.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -4163,7 +4163,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipWindowsSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`, `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`, `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -4262,7 +4262,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`, `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`, `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -4376,7 +4376,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/OwnershipSpec.hs`,
 `core/hostbootstrap-core/test/SourceGuard.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -4479,7 +4479,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Primitive.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -4584,7 +4584,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -4681,7 +4681,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipWindowsSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipPosixSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -4774,7 +4774,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`,
 `documents/architecture/ownership_invariant.md`,
 `documents/architecture/unrepresentable_state.md`
 
@@ -4889,7 +4889,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -5001,7 +5001,7 @@ None.
 `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`,
+**Contracts checked**: `documents/engineering/wsl2.md`,
 `documents/architecture/ownership_seam.md`
 
 #### Objective
@@ -5100,7 +5100,7 @@ None.
 `core/hostbootstrap-core/test/SourceGuard.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`,
 `documents/architecture/harness_workflow.md`
 
 #### Objective
@@ -5213,7 +5213,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs`,
 `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -5237,13 +5237,70 @@ host-static leg passed its 171 cases and all 5,547 core cases (1,295.37s).
 
 None.
 
+### Sprint 14.46: Reservation ownership mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/ReservationReleaseSpec.hs`, `core/hostbootstrap-core/test/OwnershipSpec.hs`,
+`quality/reservation-ownership/mutation.json`, `quality/reservation-ownership/test/Main.hs`, `quality/scopes/14.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which a different owner can release a held reservation to one exact case in OwnershipSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same foreign-release case. The mutation catalog identifies the
+record-tape source line that selects the record version a release deletes, the exact replacement that always
+deletes the version the store now holds, the case path and the observed failure expected from the variant. The
+independent assertion compares the record file the store left on disk with the literal bytes the other owner's
+write published, so the observation does not pass through the tape's own result or the store's decoder.
+
+#### Validation
+
+On the unmodified candidate prove that the foreign release is refused and the original reservation remains held. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline reservation-ownership-controls --test-show-details=direct` from `quality/reservation-ownership/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.OwnershipSpec.the shared record tape.version-qualified forget refuses a real intervening write without changing it”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: Just "hbps1 2\nownership 1 directory 616e6f746865722d6f626a656374 - -\n"” and the observed “but got: Nothing”. The qualification passed in
+34.95 seconds and removed its temporary prefix.
+
+The original ownership record tape source had SHA-256
+d2a502cf5e159742829b460ca186d72f514d7d04bbe5a05e04e3988827391864.
+The scratch variant had SHA-256
+32e979eb45b52c17da05df61cbd583008f56a2d6a0630489fe3e738f8062d721.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, Phase 8, Phase 9, Phase 10, Phase 11, Phase 12 and Phase 13 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
+3865.84 seconds, run once in a build copy of the checkout that held every isolated-proof file landed for Phases 7 to 18 and 21 and the same covered-scope digest for this phase.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-11-16 ; hostbootstrap-linux-ssd, Ubuntu 24.04.5 x86_64 on WSL2, GHC 9.12.4, Cabal 3.16.1.0 ;
+`cabal test all -j4 --test-show-details=direct --test-option=--hide-successes` from `core/` ;
+pass ; covers in-gate
+**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/durable_state.md` — the surface this phase changes in it.
 - `documents/architecture/harness_workflow.md` — generated-config read lifetime and retry.
 - `documents/architecture/ownership_invariant.md` — the four clauses, the exact guarantee, and the
@@ -5251,11 +5308,11 @@ None.
 - `documents/architecture/ownership_seam.md` — the seam, the two platform rows, and the clause tokens.
 - `documents/architecture/unrepresentable_state.md` — the clause tokens and their compile-fail fixtures.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the gate kinds this phase closes on and the run it records.
 - `documents/engineering/wsl2.md` — the portable host-wall driver and its byte transformer.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § EE and § DD name this phase as the owner of the clause set.
 - [rationale.md](rationale.md) explains why the clauses are stated this way and why a bare exclusive create is
   not ownership.

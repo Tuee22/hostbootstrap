@@ -83,10 +83,29 @@ tests =
 
 protocolCases :: [TestTree]
 protocolCases =
-    [ testCase "request messages round-trip through CBOR" $ do
+    [ testCase "request messages round-trip through CBOR" requestRoundTrips
+    , testCase "decoding a CBOR double that Float32 cannot hold rounds it to the nearest Float" doubleRoundsToFloat
+    , testCase "result messages round-trip through CBOR" resultRoundTrips
+    , testCase "failure messages round-trip through CBOR" failureRoundTrips
+    , testGroup
+        "malformed messages are refused with the exact cause"
+        [ testCase label (decodeAcceleratorMessage wire @?= expected)
+        | (label, wire, expected) <- malformedWires
+        ]
+    , testCase "a text value holding invalid UTF-8 is refused" invalidUtf8IsRefused
+    , testGroup
+        "text lengths cross the one- and two-byte length encodings"
+        [ testCase (show size ++ "-byte request id round-trips") (lengthRoundTrips size)
+        | size <- [23, 24, 255, 256, 65536]
+        ]
+    , testCase "invalid CBOR payload is rejected" $
+        assertBool "invalid payload should fail to decode" (isLeft (decodeAcceleratorMessage "\255"))
+    ]
+  where
+    requestRoundTrips = do
         let msg = AcceleratorRequest (AcceleratorAddRequest "req-1" 1.25 2.75)
         decodeAcceleratorMessage (encodeAcceleratorMessage msg) @?= Right msg
-    , testCase "decoding a CBOR double that Float32 cannot hold rounds it to the nearest Float" $ do
+    doubleRoundsToFloat = do
         -- Hand-built wire bytes: the encoding of a request whose left operand is 1.0, with that
         -- double's eight bytes replaced by the double 16777217.0 (2^24 + 1, not a Float32).
         let encodedDouble value = BS.cons 0xfb (LBS.toStrict (toLazyByteString (word64BE (castDoubleToWord64 value))))
@@ -96,31 +115,19 @@ protocolCases =
         assertBool "the template carries the encoded double 1.0" (not (BS.null found))
         decodeAcceleratorMessage wire
             @?= Right (AcceleratorRequest (AcceleratorAddRequest "req-f32" 16777216 2))
-    , testCase "result messages round-trip through CBOR" $ do
+    resultRoundTrips = do
         let msg = AcceleratorResult (AcceleratorAddResult "req-2" 4.0 "linux-cpu" "abc123")
         decodeAcceleratorMessage (encodeAcceleratorMessage msg) @?= Right msg
-    , testCase "failure messages round-trip through CBOR" $ do
+    failureRoundTrips = do
         let msg = AcceleratorFailure (AcceleratorAddFailure "req-3" "worker failed" "linux-cpu" "abc123")
         decodeAcceleratorMessage (encodeAcceleratorMessage msg) @?= Right msg
-    , testGroup
-        "malformed messages are refused with the exact cause"
-        [ testCase label (decodeAcceleratorMessage wire @?= expected)
-        | (label, wire, expected) <- malformedWires
-        ]
-    , testCase "a text value holding invalid UTF-8 is refused" $
+    invalidUtf8IsRefused =
         case decodeAcceleratorMessage (cborMap [(cborText "type", BS.pack [0x62, 0xC3, 0x28])]) of
             Left failure -> assertBool ("unexpected refusal: " ++ T.unpack failure) ("invalid UTF-8 text" `T.isInfixOf` failure)
             Right message -> assertFailure ("invalid UTF-8 decoded to " ++ show message)
-    , testGroup
-        "text lengths cross the one- and two-byte length encodings"
-        [ testCase (show size ++ "-byte request id round-trips") $ do
-            let message = AcceleratorRequest (AcceleratorAddRequest (T.replicate size "r") 1 2)
-            decodeAcceleratorMessage (encodeAcceleratorMessage message) @?= Right message
-        | size <- [23, 24, 255, 256, 65536]
-        ]
-    , testCase "invalid CBOR payload is rejected" $
-        assertBool "invalid payload should fail to decode" (isLeft (decodeAcceleratorMessage "\255"))
-    ]
+    lengthRoundTrips size = do
+        let message = AcceleratorRequest (AcceleratorAddRequest (T.replicate size "r") 1 2)
+        decodeAcceleratorMessage (encodeAcceleratorMessage message) @?= Right message
 
 correlationCases :: [TestTree]
 correlationCases =
@@ -137,36 +144,39 @@ correlationCases =
     ]
 
 endpointCases :: [TestTree]
-endpointCases =
-    [ testCase "ws endpoint parser accepts explicit host port and path" $
-        fmap endpointParts (parseWebSocketEndpoint "ws://127.0.0.1:30081/api/accelerator/daemon")
-            @?= Right ("127.0.0.1", 30081, "/api/accelerator/daemon")
-    , testCase "ws endpoint parser defaults the port" $
-        fmap endpointParts (parseWebSocketEndpoint "ws://hostbootstrap-demo-web/api/accelerator/daemon")
-            @?= Right ("hostbootstrap-demo-web", 80, "/api/accelerator/daemon")
-    , testCase "ws endpoint parser defaults the path" $
-        fmap endpointParts (parseWebSocketEndpoint "ws://h:65535")
-            @?= Right ("h", 65535, "/")
-    , testCase "ws endpoint parser rejects non-ws schemes" $
-        parseWebSocketEndpoint "https://example.test/daemon"
-            @?= Left "accelerator daemon endpoint must use ws://"
-    , testGroup
-        "a malformed endpoint is refused with the exact cause"
-        [ testCase raw (fmap endpointParts (parseWebSocketEndpoint raw) @?= Left reason)
-        | (raw, reason) <-
-            [ ("ws://:30081/x", "accelerator daemon endpoint host is empty")
-            , ("ws://h:abc/x", invalidPort "abc")
-            , ("ws://h:1:2/x", invalidPort "1:2")
-            , ("ws://h:0/x", invalidPort "0")
-            , ("ws://h:-1/x", invalidPort "-1")
-            , ("ws://h:70000/x", invalidPort "70000")
-            , ("ws://h:0x7531/x", invalidPort "0x7531")
-            , ("ws://h:/x", invalidPort "")
-            , ("ws://h:99999999999999999999/x", invalidPort "99999999999999999999")
+endpointCases = acceptedEndpoints ++ refusedEndpoints
+  where
+    acceptedEndpoints =
+        [ testCase "ws endpoint parser accepts explicit host port and path" $
+            fmap endpointParts (parseWebSocketEndpoint "ws://127.0.0.1:30081/api/accelerator/daemon")
+                @?= Right ("127.0.0.1", 30081, "/api/accelerator/daemon")
+        , testCase "ws endpoint parser defaults the port" $
+            fmap endpointParts (parseWebSocketEndpoint "ws://hostbootstrap-demo-web/api/accelerator/daemon")
+                @?= Right ("hostbootstrap-demo-web", 80, "/api/accelerator/daemon")
+        , testCase "ws endpoint parser defaults the path" $
+            fmap endpointParts (parseWebSocketEndpoint "ws://h:65535")
+                @?= Right ("h", 65535, "/")
+        ]
+    refusedEndpoints =
+        [ testCase "ws endpoint parser rejects non-ws schemes" $
+            parseWebSocketEndpoint "https://example.test/daemon"
+                @?= Left "accelerator daemon endpoint must use ws://"
+        , testGroup
+            "a malformed endpoint is refused with the exact cause"
+            [ testCase raw (fmap endpointParts (parseWebSocketEndpoint raw) @?= Left reason)
+            | (raw, reason) <-
+                [ ("ws://:30081/x", "accelerator daemon endpoint host is empty")
+                , ("ws://h:abc/x", invalidPort "abc")
+                , ("ws://h:1:2/x", invalidPort "1:2")
+                , ("ws://h:0/x", invalidPort "0")
+                , ("ws://h:-1/x", invalidPort "-1")
+                , ("ws://h:70000/x", invalidPort "70000")
+                , ("ws://h:0x7531/x", invalidPort "0x7531")
+                , ("ws://h:/x", invalidPort "")
+                , ("ws://h:99999999999999999999/x", invalidPort "99999999999999999999")
+                ]
             ]
         ]
-    ]
-  where
     invalidPort text = "accelerator daemon endpoint port is invalid: " <> text
 
 endpointParts :: WebSocketEndpoint -> (String, Int, String)
@@ -184,20 +194,31 @@ backendCases =
 
 workerCases :: [TestTree]
 workerCases =
-    [ testCase "worker supervisor wraps successful worker output with metadata" $ do
+    [ testCase "worker supervisor wraps successful worker output with metadata" supervisorWrapsOutput
+    , testCase "worker supervisor turns worker failure into daemon failure" supervisorTurnsFailureIntoDaemonFailure
+    , testCase "persistent supervisor serves two requests through one session and closes it" persistentServesTwoRequests
+    , testCase "persistent supervisor restarts a crashed session once" persistentRestartsCrashedSession
+    , testCase "persistent supervisor clears a timed-out session before the next request" persistentClearsTimedOutSession
+    , testCase "supervisor passes the worker's value through unchanged" supervisorPassesValueThrough
+    , testCase "a session whose add always fails is restarted once, then reported with both causes" alwaysFailingSessionReportsBothCauses
+    , testCase "a session that cannot start is reported with the start error and nothing to stop" unstartableSessionReportsStartError
+    , testCase "a session start that throws IOException is reported with the exception text" throwingStartReportsExceptionText
+    ]
+  where
+    supervisorWrapsOutput = do
         let spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
             supervisor = addSupervisor spec
             req = AcceleratorAddRequest "req-1" 1.5 2.25
         response <- runWorkerRequest supervisor req
         response @?= AcceleratorSucceeded (AcceleratorAddResult "req-1" 3.75 "linux-cpu" (workerArtifactHash spec))
-    , testCase "worker supervisor turns worker failure into daemon failure" $ do
+    supervisorTurnsFailureIntoDaemonFailure = do
         let spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
             supervisor =
                 workerSupervisor spec $
                     \_ -> pure (Left "worker rejected input")
         response <- runWorkerRequest supervisor (AcceleratorAddRequest "req-2" 0 0)
         response @?= AcceleratorFailed (AcceleratorAddFailure "req-2" "worker rejected input" "linux-cpu" (workerArtifactHash spec))
-    , testCase "persistent supervisor serves two requests through one session and closes it" $ do
+    persistentServesTwoRequests = do
         startsRef <- newIORef (0 :: Int)
         requestsRef <- newIORef []
         stopsRef <- newIORef (0 :: Int)
@@ -227,7 +248,7 @@ workerCases =
         readIORef requestsRef >>= (@?= [firstRequest, secondRequest])
         stopWorkerSupervisor supervisor
         readIORef stopsRef >>= (@?= 1)
-    , testCase "persistent supervisor restarts a crashed session once" $ do
+    persistentRestartsCrashedSession = do
         startsRef <- newIORef (0 :: Int)
         stopsRef <- newIORef (0 :: Int)
         let spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
@@ -252,7 +273,7 @@ workerCases =
         readIORef stopsRef >>= (@?= 1)
         stopWorkerSupervisor supervisor
         readIORef stopsRef >>= (@?= 2)
-    , testCase "persistent supervisor clears a timed-out session before the next request" $ do
+    persistentClearsTimedOutSession = do
         startsRef <- newIORef (0 :: Int)
         stopsRef <- newIORef (0 :: Int)
         blockedRequest <- newEmptyMVar
@@ -281,13 +302,13 @@ workerCases =
         readIORef startsRef >>= (@?= 2)
         stopWorkerSupervisor supervisor
         readIORef stopsRef >>= (@?= 2)
-    , testCase "supervisor passes the worker's value through unchanged" $ do
+    supervisorPassesValueThrough = do
         let spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
         response <- runWorkerRequest (addSupervisor spec) (AcceleratorAddRequest "req-f32" 16777216 1)
         response
             @?= AcceleratorSucceeded
                 (AcceleratorAddResult "req-f32" 16777216 "linux-cpu" (workerArtifactHash spec))
-    , testCase "a session whose add always fails is restarted once, then reported with both causes" $ do
+    alwaysFailingSessionReportsBothCauses = do
         startsRef <- newIORef (0 :: Int)
         stopsRef <- newIORef (0 :: Int)
         let spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
@@ -308,7 +329,7 @@ workerCases =
         readIORef stopsRef >>= (@?= 2)
         stopWorkerSupervisor supervisor
         readIORef stopsRef >>= (@?= 2)
-    , testCase "a session that cannot start is reported with the start error and nothing to stop" $ do
+    unstartableSessionReportsStartError = do
         stopsRef <- newIORef (0 :: Int)
         let spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
             startSession = pure (Left "no worker executable")
@@ -324,7 +345,7 @@ workerCases =
                 )
         stopWorkerSupervisor supervisor
         readIORef stopsRef >>= (@?= 0)
-    , testCase "a session start that throws IOException is reported with the exception text" $ do
+    throwingStartReportsExceptionText = do
         startsRef <- newIORef (0 :: Int)
         let spec = workerSpec "/tmp/accelerator" LinuxCpuBackend
             startSession = do
@@ -338,74 +359,100 @@ workerCases =
                 assertBool ("the failure carries the start error: " ++ T.unpack message) ("user error (spawn failed)" `T.isInfixOf` message)
             AcceleratorSucceeded succeeded -> assertFailure ("a failed start succeeded: " ++ show succeeded)
         readIORef startsRef >>= (@?= 2)
-    ]
 
 workerSeamCases :: [TestTree]
 workerSeamCases =
     [ testCase "startWorkerSession refuses a spec whose executable is missing" $
-        withSystemTempDirectory "hostbootstrap-accelerator-empty" $ \root -> do
-            let spec = workerSpec root LinuxCpuBackend
-            started <- startWorkerSession spec
-            case started of
-                Left refusal ->
-                    refusal @?= ("accelerator worker executable not found near " <> T.pack (workerExecutablePath spec))
-                Right session -> stopWorkerSession session >> assertFailure "a session started without an executable"
+        withSystemTempDirectory "hostbootstrap-accelerator-empty" refusesMissingExecutable
     , testCase "startWorkerSession surfaces a worker's non-numeric output" $
         if os == "mingw32"
             then reportUnsupported "a shell-script worker needs a POSIX host"
-            else withSystemTempDirectory "hostbootstrap-accelerator-script" $ \root -> do
-                let spec = workerSpec root LinuxCpuBackend
-                    executable = workerExecutablePath spec
-                createDirectoryIfMissing True (takeDirectory executable)
-                writeFile executable "#!/bin/sh\nwhile read line; do echo not-a-number; done\n"
-                permissions <- getPermissions executable
-                setPermissions executable (setOwnerExecutable True permissions)
-                started <- startWorkerSession spec
-                session <- either (assertFailure . T.unpack) pure started
-                outcome <- sessionAdd session (AcceleratorAddRequest "req-script" 1 2) `finally` stopWorkerSession session
-                outcome @?= Left "accelerator worker returned non-numeric output: not-a-number"
+            else withSystemTempDirectory "hostbootstrap-accelerator-script" surfacesNonNumericOutput
     ]
+  where
+    refusesMissingExecutable root = do
+        let spec = workerSpec root LinuxCpuBackend
+        started <- startWorkerSession spec
+        case started of
+            Left refusal ->
+                refusal @?= ("accelerator worker executable not found near " <> T.pack (workerExecutablePath spec))
+            Right session -> stopWorkerSession session >> assertFailure "a session started without an executable"
+    surfacesNonNumericOutput root = do
+        let spec = workerSpec root LinuxCpuBackend
+            executable = workerExecutablePath spec
+        createDirectoryIfMissing True (takeDirectory executable)
+        writeFile executable "#!/bin/sh\nwhile read line; do echo not-a-number; done\n"
+        permissions <- getPermissions executable
+        setPermissions executable (setOwnerExecutable True permissions)
+        started <- startWorkerSession spec
+        session <- either (assertFailure . T.unpack) pure started
+        outcome <- sessionAdd session (AcceleratorAddRequest "req-script" 1 2) `finally` stopWorkerSession session
+        outcome @?= Left "accelerator worker returned non-numeric output: not-a-number"
 
 loopCases :: [TestTree]
 loopCases =
-    [ testCase "connection events maintain the daemon readiness marker" $
-        withMarkerPath $ \readyPath -> do
-            updateDaemonReadiness (Just readyPath) DaemonConnected
-            doesFileExist readyPath >>= (@?= True)
-            updateDaemonReadiness (Just readyPath) (DaemonRequestHandled "request")
-            doesFileExist readyPath >>= (@?= True)
-            updateDaemonReadiness (Just readyPath) DaemonDisconnected
-            doesFileExist readyPath >>= (@?= False)
-    , testGroup
-        "the readiness marker is removed by every event that ends a usable connection"
-        [ testCase label $
-            withMarkerPath $ \readyPath -> do
-                updateDaemonReadiness (Just readyPath) DaemonConnected
-                doesFileExist readyPath >>= (@?= True)
-                updateDaemonReadiness (Just readyPath) event
-                doesFileExist readyPath >>= (@?= False)
+    [ markerCase "connection events maintain the daemon readiness marker" connectionEventsMaintainMarker
+    , testGroup "the readiness marker is removed by every event that ends a usable connection" markerRemovalCases
+    , markerCase "updateDaemonReadiness without a marker path is a no-op for every event" absentMarkerPathIsNoOp
+    , testCase "client loop receives a request, runs the worker, sends a correlated response, and stops" loopServesRequest
+    , testCase "injected shutdown interrupts a blocked receive and closes the connection" shutdownInterruptsBlockedReceive
+    , testCase "idle connection outlives the worker request timeout without reconnecting" idleConnectionOutlivesTimeout
+    , testCase "client loop reconnects after a connection exception" loopReconnectsAfterException
+    , testCase "a failed connect is reported and the loop reconnects" failedConnectIsReported
+    , testCase "a connection that ends before shutdown is closed, reported, and replaced" earlyEndIsReplaced
+    , testCase "a worker slower than the request deadline times out with a failure response" slowWorkerTimesOut
+    , testCase "a worker that reports failure yields a failure response and a failed-request event" failingWorkerIsReported
+    , testCase "a malformed frame is a protocol error, not a disconnect, and the loop reconnects" malformedFrameIsProtocolError
+    , testGroup "a wire frame is classified as a request or as the reason it is not one" wireFrameCases
+    , testCase "a stop that blocks past the request deadline times the request out without an unbounded retry" blockedStopTimesOut
+    , silentPeerCase "a connect deadline abandons a handshake the peer never answers" connectDeadlineAbandonsHandshake
+    , silentPeerCase "a connect that never completes ends with DaemonStopping once shutdown turns true" shutdownEndsStalledConnect
+    ]
+  where
+    -- A case whose check receives a readiness-marker path inside a fresh directory that is removed afterwards.
+    markerCase title check = testCase title (withMarkerPath check)
+    -- A case whose check receives the port of a server that reads the upgrade request and never answers it.
+    silentPeerCase title check = testCase title (testWithApplication (pure stalledApplication) check)
+    isMalformed (FrameMalformed _) = True
+    isMalformed _ = False
+    isConnectFailed (DaemonConnectFailed reason) = "shutdown" `T.isInfixOf` reason
+    isConnectFailed _ = False
+    lastIs expected events = not (null events) && last events == expected
+    connectionEventsMaintainMarker readyPath = do
+        updateDaemonReadiness (Just readyPath) DaemonConnected
+        doesFileExist readyPath >>= (@?= True)
+        updateDaemonReadiness (Just readyPath) (DaemonRequestHandled "request")
+        doesFileExist readyPath >>= (@?= True)
+        updateDaemonReadiness (Just readyPath) DaemonDisconnected
+        doesFileExist readyPath >>= (@?= False)
+    markerRemovalCases =
+        [ markerCase label (markerRemovedBy event)
         | (label, event) <-
             [ ("after a failed connect", DaemonConnectFailed "x")
             , ("after stopping", DaemonStopping)
             , ("after a protocol error", DaemonProtocolError "bad frame")
             ]
         ]
-    , testCase "updateDaemonReadiness without a marker path is a no-op for every event" $
-        withMarkerPath $ \readyPath -> do
-            updateDaemonReadiness (Just readyPath) DaemonConnected
-            forM_
-                [ DaemonConnected
-                , DaemonConnectFailed "x"
-                , DaemonDisconnected
-                , DaemonProtocolError "bad frame"
-                , DaemonRequestHandled "r"
-                , DaemonRequestTimedOut "r"
-                , DaemonRequestFailed "r" "m"
-                , DaemonStopping
-                ]
-                (updateDaemonReadiness Nothing)
-            doesFileExist readyPath >>= (@?= True)
-    , testCase "client loop receives a request, runs the worker, sends a correlated response, and stops" $ do
+    markerRemovedBy event readyPath = do
+        updateDaemonReadiness (Just readyPath) DaemonConnected
+        doesFileExist readyPath >>= (@?= True)
+        updateDaemonReadiness (Just readyPath) event
+        doesFileExist readyPath >>= (@?= False)
+    absentMarkerPathIsNoOp readyPath = do
+        updateDaemonReadiness (Just readyPath) DaemonConnected
+        forM_
+            [ DaemonConnected
+            , DaemonConnectFailed "x"
+            , DaemonDisconnected
+            , DaemonProtocolError "bad frame"
+            , DaemonRequestHandled "r"
+            , DaemonRequestTimedOut "r"
+            , DaemonRequestFailed "r" "m"
+            , DaemonStopping
+            ]
+            (updateDaemonReadiness Nothing)
+        doesFileExist readyPath >>= (@?= True)
+    loopServesRequest = do
         sentRef <- newIORef []
         eventsRef <- newIORef []
         receivedRef <- newIORef False
@@ -439,7 +486,7 @@ loopCases =
         sent @?= [AcceleratorSucceeded (AcceleratorAddResult "req-loop" 15 "linux-cpu" (workerArtifactHash spec))]
         events <- readIORef eventsRef
         events @?= [DaemonConnected, DaemonRequestHandled "req-loop", DaemonStopping]
-    , testCase "injected shutdown interrupts a blocked receive and closes the connection" $ do
+    shutdownInterruptsBlockedReceive = do
         receiveStarted <- newEmptyMVar
         blockedReceive <- newEmptyMVar
         shutdownRef <- newIORef False
@@ -466,7 +513,7 @@ loopCases =
         runLoopWithin (DaemonClientConfig 0 10000000) (addSupervisor spec) transport
         readIORef closedRef >>= (@?= True)
         readIORef eventsRef >>= (@?= [DaemonConnected, DaemonStopping])
-    , testCase "idle connection outlives the worker request timeout without reconnecting" $ do
+    idleConnectionOutlivesTimeout = do
         shutdownRef <- newIORef False
         eventsRef <- newIORef []
         receivedRef <- newIORef False
@@ -493,7 +540,7 @@ loopCases =
                     }
         runLoopWithin (DaemonClientConfig 0 10000) (addSupervisor spec) transport
         readIORef eventsRef >>= (@?= [DaemonConnected, DaemonRequestHandled "req-after-idle", DaemonStopping])
-    , testCase "client loop reconnects after a connection exception" $ do
+    loopReconnectsAfterException = do
         attemptsRef <- newIORef (0 :: Int)
         sentRef <- newIORef []
         eventsRef <- newIORef []
@@ -530,14 +577,14 @@ loopCases =
         sent @?= [AcceleratorSucceeded (AcceleratorAddResult "req-reconnect" 10 "linux-cpu" (workerArtifactHash spec))]
         events <- readIORef eventsRef
         events @?= [DaemonConnected, DaemonDisconnected, DaemonConnected, DaemonRequestHandled "req-reconnect", DaemonStopping]
-    , testCase "a failed connect is reported and the loop reconnects" $ do
+    failedConnectIsReported = do
         rig <- newLoopRig
         healthy <- scriptedConnection rig [FrameRequest loopRequest]
         transport <- scriptedTransport rig [pure (Left "connection refused"), pure (Right healthy)]
         runLoopWithin (DaemonClientConfig 0 1000000) (addSupervisor loopSpec) transport
         rigEvents rig >>= (@?= [DaemonConnectFailed "connection refused", DaemonConnected, DaemonRequestHandled "req-branch", DaemonStopping])
         rigSent rig >>= (@?= [loopSuccess 15])
-    , testCase "a connection that ends before shutdown is closed, reported, and replaced" $ do
+    earlyEndIsReplaced = do
         rig <- newLoopRig
         closedEarly <- scriptedConnection rig []
         healthy <- scriptedConnection rig [FrameRequest loopRequest]
@@ -547,7 +594,7 @@ loopCases =
             >>= (@?= [DaemonConnected, DaemonDisconnected, DaemonConnected, DaemonRequestHandled "req-branch", DaemonStopping])
         -- One close for the early end, one for the shutdown of the healthy connection.
         rigCloses rig >>= (@?= 2)
-    , testCase "a worker slower than the request deadline times out with a failure response" $ do
+    slowWorkerTimesOut = do
         rig <- newLoopRig
         healthy <- scriptedConnection rig [FrameRequest loopRequest]
         transport <- scriptedTransport rig [pure (Right healthy)]
@@ -555,7 +602,7 @@ loopCases =
         runLoopWithin (DaemonClientConfig 0 50000) slow transport
         rigEvents rig >>= (@?= [DaemonConnected, DaemonRequestTimedOut "req-branch", DaemonStopping])
         rigSent rig >>= (@?= [loopFailure "accelerator worker timeout"])
-    , testCase "a worker that reports failure yields a failure response and a failed-request event" $ do
+    failingWorkerIsReported = do
         rig <- newLoopRig
         healthy <- scriptedConnection rig [FrameRequest loopRequest]
         transport <- scriptedTransport rig [pure (Right healthy)]
@@ -563,7 +610,7 @@ loopCases =
         runLoopWithin (DaemonClientConfig 0 1000000) failing transport
         rigEvents rig >>= (@?= [DaemonConnected, DaemonRequestFailed "req-branch" "worker rejected input", DaemonStopping])
         rigSent rig >>= (@?= [loopFailure "worker rejected input"])
-    , testCase "a malformed frame is a protocol error, not a disconnect, and the loop reconnects" $ do
+    malformedFrameIsProtocolError = do
         rig <- newLoopRig
         garbled <- scriptedConnection rig [FrameMalformed "unexpected end of accelerator CBOR message"]
         healthy <- scriptedConnection rig [FrameRequest loopRequest]
@@ -572,8 +619,7 @@ loopCases =
         rigEvents rig
             >>= (@?= [DaemonConnected, DaemonProtocolError "unexpected end of accelerator CBOR message", DaemonConnected, DaemonRequestHandled "req-branch", DaemonStopping])
         rigCloses rig >>= (@?= 2)
-    , testGroup
-        "a wire frame is classified as a request or as the reason it is not one"
+    wireFrameCases =
         [ testCase "an encoded request is a request" $
             classifyDaemonFrame (encodeAcceleratorMessage (AcceleratorRequest loopRequest)) @?= FrameRequest loopRequest
         , testCase "garbage bytes carry the decoder's refusal" $
@@ -581,14 +627,16 @@ loopCases =
                 @?= either FrameMalformed (const FrameClosed) (decodeAcceleratorMessage "\255")
         , testCase "garbage bytes are malformed, not closed" $
             assertBool "garbage must not classify as a request or a close" (isMalformed (classifyDaemonFrame "\255"))
-        , testCase "a result message is not a request" $
-            classifyDaemonFrame (encodeAcceleratorMessage (AcceleratorResult (AcceleratorAddResult "r" 1 "linux-cpu" "h")))
-                @?= FrameMalformed "unexpected accelerator message type: result"
-        , testCase "a failure message is not a request" $
-            classifyDaemonFrame (encodeAcceleratorMessage (AcceleratorFailure (AcceleratorAddFailure "r" "m" "linux-cpu" "h")))
-                @?= FrameMalformed "unexpected accelerator message type: failure"
+        , testCase "a result message is not a request" resultMessageIsNotARequest
+        , testCase "a failure message is not a request" failureMessageIsNotARequest
         ]
-    , testCase "a stop that blocks past the request deadline times the request out without an unbounded retry" $ do
+    resultMessageIsNotARequest =
+        classifyDaemonFrame (encodeAcceleratorMessage (AcceleratorResult (AcceleratorAddResult "r" 1 "linux-cpu" "h")))
+            @?= FrameMalformed "unexpected accelerator message type: result"
+    failureMessageIsNotARequest =
+        classifyDaemonFrame (encodeAcceleratorMessage (AcceleratorFailure (AcceleratorAddFailure "r" "m" "linux-cpu" "h")))
+            @?= FrameMalformed "unexpected accelerator message type: failure"
+    blockedStopTimesOut = do
         rig <- newLoopRig
         startsRef <- newIORef (0 :: Int)
         stopsRef <- newIORef (0 :: Int)
@@ -610,35 +658,26 @@ loopCases =
         -- The deadline interrupted the first stop; swallowing it would have started a second session.
         readIORef startsRef >>= (@?= 1)
         readIORef stopsRef >>= (@?= 1)
-    , testCase "a connect deadline abandons a handshake the peer never answers" $
-        testWithApplication (pure stalledApplication) $ \port -> do
-            endpoint <- endpointOnPort port
-            let transport = webSocketDaemonTransportBounded 200000 endpoint (pure False)
-            outcome <- timeout 5000000 (connectDaemon transport)
-            case outcome of
-                Nothing -> assertFailure "the bounded connect did not return"
-                Just (Right _) -> assertFailure "a connect to a silent peer succeeded"
-                Just (Left reason) ->
-                    assertBool ("unexpected refusal: " ++ T.unpack reason) ("did not complete within" `T.isInfixOf` reason)
-    , testCase "a connect that never completes ends with DaemonStopping once shutdown turns true" $
-        testWithApplication (pure stalledApplication) $ \port -> do
-            endpoint <- endpointOnPort port
-            rig <- newLoopRig
-            let base = webSocketDaemonTransportBounded 600000000 endpoint (readIORef (rigShutdown rig))
-                transport = base{onDaemonEvent = \event -> modifyIORef' (rigEventsRef rig) (++ [event])}
-            void . forkIO $ threadDelay 300000 >> writeIORef (rigShutdown rig) True
-            runLoopWithin (DaemonClientConfig 1000 1000000) (addSupervisor loopSpec) transport
-            events <- rigEvents rig
-            assertBool "a connection was reported for a peer that never answered" (DaemonConnected `notElem` events)
-            assertBool ("the loop did not end with DaemonStopping: " ++ show events) (lastIs DaemonStopping events)
-            assertBool ("the abandoned connect was not reported: " ++ show events) (any isConnectFailed events)
-    ]
-  where
-    isMalformed (FrameMalformed _) = True
-    isMalformed _ = False
-    isConnectFailed (DaemonConnectFailed reason) = "shutdown" `T.isInfixOf` reason
-    isConnectFailed _ = False
-    lastIs expected events = not (null events) && last events == expected
+    connectDeadlineAbandonsHandshake port = do
+        endpoint <- endpointOnPort port
+        let transport = webSocketDaemonTransportBounded 200000 endpoint (pure False)
+        outcome <- timeout 5000000 (connectDaemon transport)
+        case outcome of
+            Nothing -> assertFailure "the bounded connect did not return"
+            Just (Right _) -> assertFailure "a connect to a silent peer succeeded"
+            Just (Left reason) ->
+                assertBool ("unexpected refusal: " ++ T.unpack reason) ("did not complete within" `T.isInfixOf` reason)
+    shutdownEndsStalledConnect port = do
+        endpoint <- endpointOnPort port
+        rig <- newLoopRig
+        let base = webSocketDaemonTransportBounded 600000000 endpoint (readIORef (rigShutdown rig))
+            transport = base{onDaemonEvent = \event -> modifyIORef' (rigEventsRef rig) (++ [event])}
+        void . forkIO $ threadDelay 300000 >> writeIORef (rigShutdown rig) True
+        runLoopWithin (DaemonClientConfig 1000 1000000) (addSupervisor loopSpec) transport
+        events <- rigEvents rig
+        assertBool "a connection was reported for a peer that never answered" (DaemonConnected `notElem` events)
+        assertBool ("the loop did not end with DaemonStopping: " ++ show events) (lastIs DaemonStopping events)
+        assertBool ("the abandoned connect was not reported: " ++ show events) (any isConnectFailed events)
 
 -- | A server that reads the upgrade request and never answers it.
 stalledApplication :: Application
@@ -740,41 +779,48 @@ answers, a GPU lane implies a usable device, so the run is sound.
 -}
 realWorkerCases :: [TestTree]
 realWorkerCases =
-    [ testCase "detected-substrate worker builds and computes 1.5 + 2.25 = 3.75 (guarded on toolchain)" $ do
+    [ testCase "detected-substrate worker builds and computes 1.5 + 2.25 = 3.75 (guarded on toolchain)" smokeDetectedSubstrate
+    ]
+  where
+    smokeDetectedSubstrate = do
         detected <- detect
         case detected of
             Left failure -> assertFailure ("substrate detection failed: " ++ show failure)
-            Right sub ->
-                case acceleratorBackendForSubstrate sub of
-                    Left refusal -> reportUnsupported ("no accelerator lane on this substrate: " ++ show refusal)
-                    Right lane -> do
-                        cfg <- buildHostConfig sub
-                        if not (all (\t -> isJust (resolveMaybe cfg t)) (neededTools lane))
-                            then reportUnsupported ("the " ++ show lane ++ " lane's toolchain " ++ show (neededTools lane) ++ " is not installed on this host")
-                            else do
-                                -- A fresh root each run, so the atomic build executes every time.
-                                tmp <- getTemporaryDirectory
-                                (root, rootHandle) <- openTempFile tmp "hostbootstrap-accelerator-smoke"
-                                hClose rootHandle
-                                removeFile root
-                                spec <- buildWorkerArtifact cfg root lane
-                                started <- startWorkerSession spec
-                                session <- either (assertFailure . T.unpack) pure started
-                                (first, second) <-
-                                    ( do
-                                        first <- sessionAdd session (AcceleratorAddRequest "smoke-1" 1.5 2.25)
-                                        second <- sessionAdd session (AcceleratorAddRequest "smoke-2" 16777216 1)
-                                        pure (first, second)
-                                    )
-                                        `finally` (stopWorkerSession session >> removePathForcibly root)
-                                first @?= Right 3.75
-                                -- Every backend implements Float32 semantics;
-                                -- 2^24 + 1 rounds back to 2^24.
-                                second @?= Right 16777216
-                                assertBool
-                                    "worker artifact hash is 16 lowercase hex chars"
-                                    (isStableHash (workerArtifactHash spec))
-    ]
+            Right sub -> smokeSubstrate sub
+    smokeSubstrate sub =
+        case acceleratorBackendForSubstrate sub of
+            Left refusal -> reportUnsupported ("no accelerator lane on this substrate: " ++ show refusal)
+            Right lane -> do
+                cfg <- buildHostConfig sub
+                if not (all (\t -> isJust (resolveMaybe cfg t)) (neededTools lane))
+                    then reportUnsupported ("the " ++ describeToolchain lane ++ " is not installed on this host")
+                    else smokeLane cfg lane
+    -- The lane and the compilers its worker build needs, as the unsupported-host message names them.
+    describeToolchain lane = show lane ++ " lane's toolchain " ++ show (neededTools lane)
+    -- The toolchain resolves: build the worker for real, send it two requests, and always stop it and remove the build root.
+    smokeLane cfg lane = do
+        -- A fresh root each run, so the atomic build executes every time.
+        tmp <- getTemporaryDirectory
+        (root, rootHandle) <- openTempFile tmp "hostbootstrap-accelerator-smoke"
+        hClose rootHandle
+        removeFile root
+        spec <- buildWorkerArtifact cfg root lane
+        started <- startWorkerSession spec
+        session <- either (assertFailure . T.unpack) pure started
+        (first, second) <-
+            ( do
+                first <- sessionAdd session (AcceleratorAddRequest "smoke-1" 1.5 2.25)
+                second <- sessionAdd session (AcceleratorAddRequest "smoke-2" 16777216 1)
+                pure (first, second)
+            )
+                `finally` (stopWorkerSession session >> removePathForcibly root)
+        first @?= Right 3.75
+        -- Every backend implements Float32 semantics;
+        -- 2^24 + 1 rounds back to 2^24.
+        second @?= Right 16777216
+        assertBool
+            "worker artifact hash is 16 lowercase hex chars"
+            (isStableHash (workerArtifactHash spec))
 
 {- | The compiler(s) each lane's worker build resolves; the smoke runs only when all
 of them are present on the host (so it is a skip on a toolchain-less host).
@@ -816,60 +862,72 @@ cborDouble value = BS.cons 0xfb (LBS.toStrict (toLazyByteString (word64BE (castD
 
 -- | A definite-length CBOR map of fewer than 24 entries.
 cborMap :: [(BS.ByteString, BS.ByteString)] -> BS.ByteString
-cborMap entries = BS.concat (BS.singleton (0xa0 + fromIntegral (length entries)) : concatMap (\(key, value) -> [key, value]) entries)
+cborMap entries = BS.concat (header : concatMap (\(key, value) -> [key, value]) entries)
+  where
+    header = BS.singleton (0xa0 + fromIntegral (length entries))
 
 -- | Hand-built wires, each refused for one named reason.
 malformedWires :: [(String, BS.ByteString, Either T.Text AcceleratorMessage)]
-malformedWires =
-    [
-        ( "an encoded request plus one extra byte"
-        , encodeAcceleratorMessage validRequest <> BS.singleton 0
-        , Left "trailing bytes after accelerator CBOR message"
-        )
-    ,
-        ( "an unknown message type"
-        , cborMap [(cborText "type", cborText "bogus")]
-        , Left "unknown accelerator message type: bogus"
-        )
-    ,
-        ( "a request without requestId"
-        , cborMap [(cborText "type", cborText "request")]
-        , Left "missing accelerator CBOR field: requestId"
-        )
-    ,
-        ( "a requestId encoded as a double"
-        , cborMap [(cborText "type", cborText "request"), (cborText "requestId", cborDouble 1)]
-        , Left "accelerator CBOR field is not text: requestId"
-        )
-    ,
-        ( "a left operand encoded as text"
-        , cborMap [(cborText "type", cborText "request"), (cborText "requestId", cborText "r"), (cborText "left", cborText "x")]
-        , Left "accelerator CBOR field is not a double: left"
-        )
-    ,
-        ( "a map header with additional information 31"
-        , BS.pack [0xbf]
-        , Left "indefinite CBOR lengths are not supported"
-        )
-    ,
-        ( "a truncated message"
-        , BS.init (encodeAcceleratorMessage validRequest)
-        , Left "unexpected end of accelerator CBOR message"
-        )
-    ,
-        ( "a value of an unsupported major type"
-        , cborMap [(cborText "type", BS.singleton 0x01)]
-        , Left "unsupported accelerator CBOR value byte 0x01"
-        )
-    ,
-        ( "a map with two requestId entries"
-        , cborMap
+malformedWires = messageWires ++ fieldTypeWires ++ structureWires
+  where
+    validRequest = AcceleratorRequest (AcceleratorAddRequest "req-1" 1.25 2.75)
+    -- Wires refused for what the message as a whole carries: extra bytes, an unknown type, a missing field.
+    messageWires =
+        [
+            ( "an encoded request plus one extra byte"
+            , encodeAcceleratorMessage validRequest <> BS.singleton 0
+            , Left "trailing bytes after accelerator CBOR message"
+            )
+        ,
+            ( "an unknown message type"
+            , cborMap [(cborText "type", cborText "bogus")]
+            , Left "unknown accelerator message type: bogus"
+            )
+        ,
+            ( "a request without requestId"
+            , cborMap [(cborText "type", cborText "request")]
+            , Left "missing accelerator CBOR field: requestId"
+            )
+        ]
+    -- Wires refused because a field holds the wrong CBOR type.
+    fieldTypeWires =
+        [
+            ( "a requestId encoded as a double"
+            , cborMap [(cborText "type", cborText "request"), (cborText "requestId", cborDouble 1)]
+            , Left "accelerator CBOR field is not text: requestId"
+            )
+        ,
+            ( "a left operand encoded as text"
+            , cborMap [(cborText "type", cborText "request"), (cborText "requestId", cborText "r"), (cborText "left", cborText "x")]
+            , Left "accelerator CBOR field is not a double: left"
+            )
+        ]
+    -- Wires refused for their CBOR structure: an indefinite length, truncation, an unsupported value, a repeated field.
+    structureWires =
+        [
+            ( "a map header with additional information 31"
+            , BS.pack [0xbf]
+            , Left "indefinite CBOR lengths are not supported"
+            )
+        ,
+            ( "a truncated message"
+            , BS.init (encodeAcceleratorMessage validRequest)
+            , Left "unexpected end of accelerator CBOR message"
+            )
+        ,
+            ( "a value of an unsupported major type"
+            , cborMap [(cborText "type", BS.singleton 0x01)]
+            , Left "unsupported accelerator CBOR value byte 0x01"
+            )
+        ,
+            ( "a map with two requestId entries"
+            , duplicateRequestIdWire
+            , Left "duplicate accelerator CBOR field: requestId"
+            )
+        ]
+    duplicateRequestIdWire =
+        cborMap
             [ (cborText "type", cborText "request")
             , (cborText "requestId", cborText "a")
             , (cborText "requestId", cborText "b")
             ]
-        , Left "duplicate accelerator CBOR field: requestId"
-        )
-    ]
-  where
-    validRequest = AcceleratorRequest (AcceleratorAddRequest "req-1" 1.25 2.75)

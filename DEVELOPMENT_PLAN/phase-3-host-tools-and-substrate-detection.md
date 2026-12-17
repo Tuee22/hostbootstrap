@@ -4,13 +4,11 @@
 **Depends on**: Phase 2 (Haskell core scaffolding)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-26 ; `hostbootstrap-core-gate-20261026`, x86_64 Ubuntu 24.04.4 CPU-only container on WSL2 Linux 6.18.33.2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` and `demo/`, `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the root ; pass ; covers in-gate
-
-**Gate evidence**: 2026-11-07 ; hostbootstrap-linux-d, native x86_64 Ubuntu 24.04.5 on WSL2 Linux 6.18.54.1-microsoft-standard-WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
-**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
+and `cabal test --offline host-path-controls --test-show-details=direct` from `quality/host-path/` to
+qualify the host path admission assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline host-path-controls --test-show-details=direct` from `quality/host-path/` ; pass ; covers 2ffb1609c3120386b758d0d0743a1ac24238dd51f74ca79fe98061f2a5484274
+**Evidence covers**: `quality/scopes/3.yaml`
 
 > **Purpose**: Close both axes of host invocation — *which* executable a call names, and the *shape* the
 > call takes — and classify the outer host realization on which the binary is running.
@@ -32,7 +30,7 @@ sharply.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/HostConfig.hs`,
 `core/hostbootstrap-core/test/HostToolSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -114,7 +112,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Substrate.hs`,
 `core/hostbootstrap-core/test/SubstrateSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -168,7 +166,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`,
 `core/hostbootstrap-core/test/HostToolSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`,
+**Contracts checked**: `documents/architecture/build_and_run_model.md`,
 `documents/architecture/hostbootstrap_core_library.md`, `documents/engineering/prerequisites.md`
 
 #### Objective
@@ -216,7 +214,7 @@ None.
 `core/hostbootstrap-core/test/DetachedSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeDetachedLaunch.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -299,7 +297,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/CrossScopeProjectRoot.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -389,7 +387,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Effect.hs`,
 `core/hostbootstrap-core/test/EffectSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -455,7 +453,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/CLI.hs`,
 `core/hostbootstrap-core/test/EffectSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -558,7 +556,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`,
 `core/hostbootstrap-core/test/EffectSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -634,7 +632,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/EffectSpec.hs`,
 `documents/engineering/durable_windows_runs.md`, `CLAUDE.md`, `AGENTS.md`
 **Substrates**: none
-**Docs to update**: `documents/engineering/durable_windows_runs.md`
+**Contracts checked**: `documents/engineering/durable_windows_runs.md`
 
 #### Objective
 
@@ -685,7 +683,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Substrate.hs`,
 `core/hostbootstrap-core/test/SubstrateSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/python_haskell_boundary.md`, `documents/engineering/prerequisites.md`
+**Contracts checked**: `documents/architecture/python_haskell_boundary.md`, `documents/engineering/prerequisites.md`
 
 #### Objective
 
@@ -743,7 +741,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/HostToolSpec.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`, `documents/languages/haskell.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/languages/haskell.md`
 
 #### Objective
 
@@ -778,52 +776,80 @@ line and branch coverage. The closing phase evidence below records the commands 
 
 None.
 
+### Sprint 3.12: Host path admission mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/HostToolAdmissionSpec.hs`, `core/hostbootstrap-core/test/HostToolSpec.hs`,
+`quality/host-path/mutation.json`, `quality/host-path/test/Main.hs`, `quality/scopes/3.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which a relative executable path is accepted as absolute to one exact case in HostToolSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same relative-path case. The mutation catalog
+identifies the host-tool source line that rejects the path, the exact replacement, the case path
+and the observed failure expected from the variant.
+
+#### Validation
+
+On the unmodified candidate prove that the host-tool path constructor refuses the input. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline host-path-controls --test-show-details=direct` from `quality/host-path/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.HostToolSpec.AbsExe.relative
+path rejected”. The rebuilt variant had a different executable digest. The same single case
+failed with the expected absolute-path refusal and the observed admission of `./bin/docker`.
+The qualification passed in 19.25 seconds and removed its temporary prefix.
+
+The original host-tool source had SHA-256
+e8c59ed97fa4c25e0ca5b2ffb8859d538b7832518961f491a50ee70fe57cc87a.
+The scratch variant had SHA-256
+5865df779111dc050f35d937355234b41ae1d6163fba75a5099ba809d6546b68.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the Phase 2 scope digest matched its recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,082 core cases in
+3587.49 seconds. The provider suite recorded its expected unrequested result. The prefix and
+source inventory controls also passed through the core workspace.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-26 ; `hostbootstrap-core-gate-20261026`, x86_64 Ubuntu 24.04.4 CPU-only container on WSL2 Linux 6.18.33.2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` and `demo/`, `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the root ; pass ; covers in-gate
+
+**Gate evidence**: 2026-11-07 ; hostbootstrap-linux-d, native x86_64 Ubuntu 24.04.5 on WSL2 Linux 6.18.54.1-microsoft-standard-WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
-## Closing validation
-
-The 2026-10-26 Linux CPU gate ran in `hostbootstrap-core-gate-20261026`, an x86_64 Ubuntu 24.04.4
-container with no GPU devices or markers; the unmodified detector reports `linux-cpu/amd64`.
-The source mirror was verified byte-for-byte against all 987 current working-tree files. The container
-uses the published CPU base digest
-`sha256:64ccb7f28c96c8c4810bae44719118bf49fbed4700f93919d4d5b06cb22a36d8`, GHC 9.12.4 and
-Cabal 3.16.1.0 on WSL2 Linux 6.18.33.2. `cabal test all --test-options=--hide-successes` passed all
-2,633 core cases in 234.60 seconds. The output flag changes reporting only.
-
-The native host is `DESKTOP-R6BTBVS`, x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4 and
-Cabal 3.16.1.0. The full host static gate passed: core 2,626 in 442.17 seconds; demo 164 in 5.80
-seconds plus its included core 2,626 in 430.02 seconds; Python check_code passed and test_all passed
-376 in 6.38 seconds, covering all 1,585 statements and 460 branches. Plain `cabal build all` also
-passed in core and demo. Cabal ran with a UTF-8 console; no case was filtered out of these full runs.
-The existing LiftSpec/LifecycleSpec platform case differences belong to their later owning phases;
-this phase's Windows-resolution and POSIX-process families have the same sizes on both hosts.
-
-All 19 declared conditional families matched their observed completions: Linux 52 row/16 refusal,
-Windows 33 row/35 refusal. The opt-in provider-live and direct-Colima lanes reported their explicit
-unrequested results; this phase claims no provider/Apple acceptance from those messages.
-
-The initial Linux full run failed six expectations (two escape diagnostics, the abstract field
-diagnostic, pre-parser ordering, unrelated CLI attribution, and a malformed plan update); these were
-corrected before the closing run. The initial native core failed 71/2,625, chiefly because the new byte
-capture exposed CRLF from test protocol producers. FakeCluster and FakeProvider now emit explicit
-UTF-8/LF, preserving the production protocol refusals; the affected 271-case native selection passed
-before the complete reruns. Winget's valid native AppExecutionAlias is verified by actual execution.
-The plan update's heading-selection error was repaired with all eleven sprint sections restored.
-
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/build_and_run_model.md` — the closed `HostTool`/`AbsExe` boundary and the separate
   invocation-shape boundary.
 - `documents/architecture/build_and_run_model.md` — the closed substrate set and the evidence each branch reads.
 - `documents/architecture/durable_state.md` — the canonical project root and its durable projections.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/durable_windows_runs.md` — the surface this phase changes in it.
 - `documents/engineering/prerequisites.md` — the host floor per substrate.
 - `documents/engineering/testing.md` — what the static suites do and do not cover for host invocation.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § K and § HH name this phase as the owner of the two axes.

@@ -7,6 +7,46 @@
 > **Purpose**: List what every project that adopts hostbootstrap must keep out of version control,
 > including generated `./.build/` host artifacts and intended durable `.data/` state.
 
+Track human-authored source, tests, expectations, schemas, generator specifications, build declarations and
+documentation. **Do not version binaries or generated files.** This includes native executables/libraries,
+bytecode, generated bindings and clients, bundled web assets, rendered charts, generated reference pages and
+snapshots, tool output, dependency stores, lock/freeze outputs under this repository's policy, coverage,
+screenshots, browser traces, mutation reports and validation journals. A checked-in phase summary is authored
+evidence. The runner's raw output belongs in a private run directory or external artifact store. Preserve the
+existing Git-history boundary for agents.
+[Repository instructions](../../AGENTS.md)
+
+Give each generator an authored input set, output root and regeneration entry point. Register producers and add
+ignore rules. Build into an ignored or run-owned directory, verify expected outputs in scratch, and run from
+clean source with empty output directories. Author small semantic fixtures or expectations independently.
+Generate large datasets and test inputs in temporary storage. Publish exportable HTML or binary releases outside
+the source repository with their source identity. Where a legacy standard embeds generated inventories inside
+tracked Markdown, keep a handwritten contract and link to the generator or published reference. Build and
+compare the derived view in scratch.
+
+Enforce both sides of the rule. Audit the Git index (including already tracked or force-added files) against
+producer roots, output patterns and binary/content classification. Also inventory actual working-tree source,
+including new and modified files, for quality gates. Inspect file contents and declared producers for renamed
+binaries or generated text outside the expected root. Reject unclassified artifacts and report their owning
+path. Never confuse an executable permission bit with a binary format. On builds whose context lacks Git
+metadata, verify the upstream audited source manifest and its binding to the copied inputs. Test a previously
+tracked ignored output, a renamed binary, a generated text file, a legitimate authored fixture, and a clean
+build that leaves tracked inputs untouched. A matching ignore pattern alone proves none of these properties.
+
+## Current Status
+
+The source inventory reads declared Cabal components, reconciles the Git index with working-tree
+files and emits the audited source manifest. From `quality/`, the `hostbootstrap-source-quality`
+executable's `inventory` command takes a checkout root, Cabal package and reviewed component roster.
+Its `verify` command reads the manifest on stdin and checks the copied bytes at the supplied root.
+The [worked demo](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns adoption by its generators.
+
+## Validation
+
+Audit the index and the actual build context, then rebuild in scratch. A previously tracked ignored binary,
+a renamed binary and a generated text output each fail. An authored executable text input and a semantic
+test fixture pass the content classifier, subject to the project's separate source policy.
+
 Every project that adopts hostbootstrap must keep these out of git:
 
 * `.venv/`, `__pycache__/`, `*.pyc` — Python build state.
@@ -70,5 +110,5 @@ Every project that adopts hostbootstrap must keep these out of git:
   does not itself prove exact plan-owned profile/root projection (see
   [testing.md](testing.md)).
 
-The repo's [`.gitignore`](../../.gitignore) covers all of the above for
+The repo's `.gitignore` covers all of the above for
 hostbootstrap itself; downstream projects mirror the same pattern.

@@ -7,6 +7,7 @@ contracts those readers must establish.
 module PortabilitySpec (tests) where
 
 import Control.Monad (forM_, unless)
+import Data.Bifunctor (second)
 import Data.Char (isAlpha, toLower)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort, tails)
 import PlatformPath (hostFixturePath)
@@ -23,206 +24,330 @@ tests :: TestTree
 tests =
     testGroup
         "PortabilitySpec"
-        [ testCase "the suite driver fixes the locale encoding before the runner starts" $ do
-            driver <- readTestSource "Spec.hs"
-            assertBool sourceRationale (Source.importsModule "GHC.IO.Encoding" driver)
-            let body = dropMain (Source.haskellTokens driver)
-                locale = tokenPositions ["setLocaleEncoding", "utf8"] body
-                effects = concatMap (\name -> tokenPositions [name] body) ["getArgs", "readFile", "defaultMain"]
-            assertBool sourceRationale (["do", "setLocaleEncoding", "utf8"] `isPrefixOf` body)
-            case locale of
-                [position] -> assertBool sourceRationale (not (null effects) && all (> position) effects)
-                _ -> assertFailure (sourceRationale <> ": expected one locale application, observed " <> show locale)
-        , testCase "a separator rewrite lives only in SourceGuard and PlatformPath" $
-            Source.forEachTestSourceBut "" $ \name source ->
-                unless (name `elem` ["test/SourceGuard.hs", "test/PlatformPath.hs"]) $
-                    assertEqual (fixtureRationale <> ": " <> name) 0 (separatorOccurrences source)
-        , testCase "separator detection covers literals, splitDirectories, and POSIX imports" $
-            forM_
-                [ "x = " <> show (toEnum 92 :: Char)
-                , "x = " <> show [toEnum 92 :: Char]
-                , "x = splitDirectories path"
-                , "import qualified System.FilePath.Posix as Posix"
-                ]
-                (\source -> assertEqual fixtureRationale 1 (separatorOccurrences source))
-        , testCase "a quoted separator helper name is not an identifier" $
-            assertEqual fixtureRationale 0 (separatorOccurrences "name = \"splitDirectories\"")
-        , testCase "only the harness helper turns a source path into a comparable name" $
-            Source.forEachTestSourceBut "SourceGuard.hs" $ \name source ->
-                assertEqual (fixtureRationale <> ": " <> name) 0 (Source.countHaskellIdentifier "makeRelative" source)
-        , testCase "no frozen digest is derived from a locale-decoded read" $
-            Source.forEachTestSourceBut "" $ \name source ->
-                assertEqual (sourceRationale <> ": " <> name) 0 (reencodedDigestCount source)
-        , testCase "digest detection covers application, composition, and dollar application" $
-            forM_
-                [ "digest = childConfigDigest (TextEncoding.encodeUtf8 source)"
-                , "digest = childConfigDigest . TextEncoding.encodeUtf8 . Text.pack"
-                , "digest = sha256Text $ Text.encodeUtf8 source"
-                , "digest = childConfigDigest $ transform (raw) <> Text.encodeUtf8 source"
-                , "digest = childConfigDigest . a . b . c . d . e . f . g . h . i . Text.encodeUtf8"
-                ]
-                (\source -> assertEqual sourceRationale 1 (reencodedDigestCount source))
-        , testCase "digest detection leaves byte digests and unrelated encodings alone" $
-            forM_
-                [ "fields = [TextEncoding.encodeUtf8 (childConfigDigest request), TextEncoding.encodeUtf8 session]"
-                , "value <- pure (sha256Text bytes)\npure (Text.encodeUtf8 unrelated)"
-                , "digest = childConfigDigest $ request\nother = Text.encodeUtf8 unrelated"
-                ]
-                (\source -> assertEqual sourceRationale 0 (reencodedDigestCount source))
-        , testCase "no host tool fixture bypasses the fixture-path constructor" $
-            Source.forEachTestSourceBut "" $ \name source -> do
-                let observed = Source.countPosixAbsoluteLiteralApplications "mkAbsExe" source + Source.countPosixAbsoluteLiteralApplications "mustAbs" source
-                assertEqual (fixtureRationale <> ": " <> name) 0 observed
-        , testCase "hostFixturePath is absolute for a drive-letter segment" $
-            forM_ ["D:/x", "/D:/x", "D:x", "/D:x", "D:", "D:" <> [toEnum 92] <> "x"] $ \named ->
-                assertBool (fixtureRationale <> ": " <> show named) (isAbsolute (hostFixturePath named))
-        , testCase "an unrecognized probe flag is refused" $ do
-            executable <- getExecutablePath
-            (status, output, diagnostic) <- readProcessWithExitCode executable ["--hostbootstrap-no-such-probe"] ""
-            assertEqual skippedRationale (ExitFailure 97) status
-            assertEqual skippedRationale "" output
-            assertBool skippedRationale ("unrecognized probe:" `isInfixOf` diagnostic)
-        , testCase "no host condition decides which modules the package builds" $ do
-            description <- Source.readPackageDescription
-            assertEqual skippedRationale [] (hostConditionalFields description)
-        , testCase "host condition fields include elif, flags, and mixed field case" $
-            forM_
-                [ ("if flag(x)\n  build-depends: base\nelif os(windows)\n  other-modules: Hidden\n", ["other-modules"])
-                , ("if os(windows)\n  Buildable: False\n", ["buildable"])
-                , ("if flag(live)\n  buildable: False\n", ["buildable"])
-                , ("if arch(aarch64)\n  Exposed-Modules: Hidden\n", ["exposed-modules"])
-                , ("if !os(windows)\n  Build-Depends: unix\n", [])
-                ]
-                (\(source, expected) -> assertEqual skippedRationale expected (hostConditionalFields source))
-        , testCase "no spec binds PATH outside the allow-list" $ do
-            allowedSource <- readTestSource "RecursiveLifecycleSpec.hs"
-            resolverSource <- readTestSource "ColimaSpec.hs"
-            let allowedBody = bindingBody "fixtureToolEnvironment" allowedSource
-                resolverBody = bindingBody "runHostileResolverFixture" resolverSource
-                allowedCount = pathBindingCount allowedBody
-            assertBool (fakeRationale <> ": the process-transport fixture allow-list entry is stale") (allowedCount > 0)
-            assertEqual (fakeRationale <> ": the native resolver ambient probe binds PATH exactly once") 1 (pathBindingCount resolverBody)
-            Source.forEachTestSourceBut "" $ \name source -> do
-                let excused = case name of
-                        "test/RecursiveLifecycleSpec.hs" -> allowedCount
-                        "test/ColimaSpec.hs" -> 1
-                        _ -> 0
-                assertEqual (fakeRationale <> ": " <> name) excused (pathBindingCount source)
-        , testCase "PATH binding detection distinguishes writes and tuple bindings from lookup" $ do
-            forM_
-                [ "setEnv \"PATH\" dir"
-                , "unsetEnv \"PATH\""
-                , "[(\"PATH\", tools)]"
-                , "[(\"Path\", tools)]"
-                , "(proc exe []){env = Just [(\"PATH\", tools)]}"
-                ]
-                (\source -> assertEqual fakeRationale 1 (pathBindingCount source))
-            assertEqual fakeRationale 0 (pathBindingCount "lookup \"PATH\" inherited")
-        , testCase "HostBootstrap.Digest is the only module defining a SHA-256 or framing helper" $
-            Source.withPackageSourceIn [] $ \packageRoot _ -> do
-                sources <- concat <$> traverse (Source.readHaskellSources . (packageRoot </>)) ["src", "internal"]
-                assertEqual "a second digest or framing helper definition" [] (digestHelperDefinitions sources)
-        , testCase "the digest-helper scan reports a second definition and exempts HostBootstrap.Digest" $ do
-            let extra = "module Extra where\nimport Data.ByteString (ByteString)\nsha256Hex :: ByteString -> Text\n"
-                owner = "sha256Hex :: ByteString -> Text\nframeWire :: ByteString -> ByteString\n"
-            assertEqual "the extra module is reported at its line" [("fixture/Extra.hs", 3)] $
-                digestHelperDefinitions [("fixture/Extra.hs", extra), ("internal/ownership/HostBootstrap/Digest.hs", owner)]
-            assertEqual "an import or call is not a definition" [] $
-                digestHelperDefinitions [("fixture/Use.hs", "import HostBootstrap.Digest (sha256Hex)\nx = sha256Hex y\n")]
-        , testCase "no lifecycle module installs a thread-local crash point" $
-            Source.withPackageSourceIn [] $ \packageRoot _ -> do
-                sources <- concat <$> traverse (Source.readHaskellSources . (packageRoot </>)) ["src", "app", "internal"]
-                forM_ sources $ \(name, source) ->
-                    assertEqual (fakeRationale <> ": " <> name) 0 (sum (map (`Source.countHaskellIdentifier` source) crashPointNames))
-        , testCase "the build description carries the warning policy the gate asserts" $
-            forCorePackage $ \_ description ->
-                forM_ requiredWarningFlags $ \flag ->
-                    assertBool (warningRationale <> ": missing " <> flag) (flag `elem` words (Source.commonWarningsOptions description))
-        , testCase "every component imports the warning stanza and none overrides it" $
-            forCorePackage $ \_ description ->
-                forM_ (Source.componentStanzas description) $ \component -> do
-                    let body = Source.componentBody component
-                        label = warningRationale <> ": " <> Source.componentHeader component
-                    assertBool label ("warnings" `elem` Source.fieldValues "import" body)
-                    assertEqual label [] (filter (weakensPolicy (words (Source.commonWarningsOptions description))) (Source.fieldValues "ghc-options" body))
-        , testCase "no module suppresses a warning the policy asserts" $
-            forCorePackage $ \packageRoot description -> do
-                paths <- nub . concat <$> traverse (Source.listComponentSources packageRoot) (Source.componentStanzas description)
-                forM_ paths $ \path -> do
-                    source <- readFile path
-                    assertBool (warningRationale <> ": " <> path) (not (hasOptionsPragma source))
-        , testCase "warning pragma detection handles both accepted pragma names" $ do
-            forM_ ["{-# OPTIONS_GHC -Wno-missing-signatures #-}", "{-# options_ghc -Wwarn #-}", "{-# OPTIONS -Wwarn #-}"] $ \source ->
-                assertBool warningRationale (hasOptionsPragma source)
-            assertBool warningRationale (not (hasOptionsPragma "x = \"{-# OPTIONS_GHC -Wwarn #-}\""))
-        , testCase "warning overrides are matched as whole policy flags" $ do
-            forM_ ["-Wwarn", "-Wno-error", "-Wno-error=partial-fields", "-Wno-partial-fields"] $ \flag ->
-                assertBool warningRationale (weakensPolicy requiredWarningFlags flag)
-            assertBool warningRationale (not (weakensPolicy requiredWarningFlags "-Werror=unused-imports"))
-        , testCase "every component declares exactly the module files under its source directories" $
-            forCorePackage $ \packageRoot description -> do
-                let components = Source.componentStanzas description
-                inventories <- traverse (\component -> (,) component <$> Source.listComponentSources packageRoot component) components
-                forM_ inventories $ \(component, paths) -> do
-                    forM_ (declaredModules component) $ \name ->
-                        assertBool (skippedRationale <> ": missing declared module " <> name <> " in " <> Source.componentHeader component) (any (declaresModuleAt packageRoot component name) paths)
-                    forM_ (Source.fieldValues "main-is" (Source.componentBody component)) $ \mainFile ->
-                        assertBool (skippedRationale <> ": missing main-is " <> mainFile) (any (isMainSource packageRoot component mainFile) paths)
-                    forM_ paths $ \path ->
-                        assertBool (skippedRationale <> ": undeclared source " <> path) (any (ownsSource packageRoot path) inventories)
-        , testCase "the shared stanza reader accepts inline, continued, and common source fields" $ do
-            let description = "common shared\n  hs-source-dirs: internal\nlibrary private\n  import: shared\n  Exposed-Modules: HostBootstrap.A,HostBootstrap.A.Internal\n    Main\n  ghc-options: -Werror\ntest-suite suite\n  hs-source-dirs: test provider-live\n  other-modules: ConditionalCase, Expect\n"
-                components = Source.componentStanzas description
-            assertEqual skippedRationale ["library private", "test-suite suite"] (map Source.componentHeader components)
-            assertEqual skippedRationale [["internal"], ["test", "provider-live"]] (map Source.componentSourceDirs components)
-            case components of
-                [library, suite] -> do
-                    assertEqual skippedRationale ["HostBootstrap.A", "HostBootstrap.A.Internal", "Main"] (Source.fieldModules "exposed-modules" (Source.componentBody library))
-                    assertEqual skippedRationale ["ConditionalCase", "Expect"] (Source.fieldModules "OTHER-MODULES:" (Source.componentBody suite))
-                _ -> assertFailure (skippedRationale <> ": wrong synthetic components " <> show components)
-        , testCase "module enumeration distinguishes a module from its nested module" $ do
-            let packageRoot = hostFixturePath "package"
-                component = Source.ComponentStanza "library" "exposed-modules: HostBootstrap.A.Internal" ["src"]
-                nested = packageRoot </> "src" </> "HostBootstrap" </> "A" </> "Internal.hs"
-            assertBool skippedRationale (declaresModuleAt packageRoot component "HostBootstrap.A.Internal" nested)
-            assertBool skippedRationale (not (declaresModuleAt packageRoot component "HostBootstrap.A" nested))
-        , testCase "no test source removes a case under a CPP conditional" $
-            forCorePackage $ \packageRoot description -> do
-                paths <- Source.listTestSources packageRoot description
-                forM_ (filter (not . ("compile-fail" `isInfixOf`)) paths) $ \path -> do
-                    source <- readFile path
-                    assertEqual
-                        (skippedRationale <> ": " <> Source.repoRelativePath packageRoot path <> " removes a case under a CPP conditional; keep it and assert what the subject answers")
-                        []
-                        (caseRemovingRegions source)
-        , testCase "the CPP-region scan reports a removed case and ignores an import" $ do
-            assertEqual skippedRationale [1] (caseRemovingRegions "#ifndef mingw32_HOST_OS\n    , testCase \"x\" $ pure ()\n#endif\n")
-            assertEqual skippedRationale [2] $
-                caseRemovingRegions "module M where\n#ifdef mingw32_HOST_OS\nwindowsResolutionCases :: [TestTree]\nwindowsResolutionCases = []\n#endif\n"
-            assertEqual skippedRationale [] $
-                caseRemovingRegions "#ifndef mingw32_HOST_OS\nimport System.Posix.Files (setFileCreationMask)\n#endif\n"
-            -- A nested region and the region around it each carry the token, and an else arm counts.
-            assertEqual skippedRationale [1, 2] $
-                caseRemovingRegions "#ifdef a\n#ifdef b\nx = 1\n#else\n  testGroup \"g\" []\n#endif\n#endif\n"
-        , testCase "only SourceGuard walks a source tree" $
-            forCorePackage $ \packageRoot description -> do
-                paths <- Source.listTestSources packageRoot description
-                forM_ (filter (\path -> not ("compile-fail" `isInfixOf` path) && not ("SourceGuard.hs" `isSuffixOf` path)) paths) $ \path -> do
-                    source <- readFile path
-                    assertBool
-                        (skippedRationale <> ": " <> Source.repoRelativePath packageRoot path <> " walks a source tree; read sources through SourceGuard")
-                        (not (walksSourceTree source))
-        , testCase "the source-walker scan reports a directory listing that filters on .hs and ignores a file name" $ do
-            assertBool skippedRationale (walksSourceTree "entries <- listDirectory dir\nlet sources = [p | p <- entries, takeExtension p == \".hs\"]\n")
-            assertBool skippedRationale (walksSourceTree "go dir = listDirectory dir >>= pure . filter (\".hs\" `isSuffixOf`)\n")
-            assertBool skippedRationale (not (walksSourceTree "entries <- listDirectory records\nlet path = name <> \".hs\"\n"))
-            assertBool skippedRationale (not (walksSourceTree "let sources = [p | p <- paths, takeExtension p == \".hs\"]\n"))
-        , testCase "each portability guard names an existing rationale heading" $
-            Source.withPackageSourceIn [] $ \packageRoot _ -> do
-                rationale <- readFile (takeDirectory (takeDirectory packageRoot) </> "DEVELOPMENT_PLAN" </> "rationale.md")
-                forM_ rationaleHeadings $ \heading ->
-                    assertBool (heading <> ": missing rationale heading") (("### " <> heading) `elem` lines rationale)
+        [ testCase "the suite driver fixes the locale encoding before the runner starts" checkLocaleInitialization
+        , testCase "a separator rewrite lives only in SourceGuard and PlatformPath" checkSeparatorOwners
+        , testCase "separator detection covers literals, splitDirectories, and POSIX imports" checkSeparatorForms
+        , testCase "a quoted separator helper name is not an identifier" checkQuotedSeparator
+        , testCase "only the harness helper turns a source path into a comparable name" checkComparablePathOwner
+        , testCase "no frozen digest is derived from a locale-decoded read" checkFrozenDigestReads
+        , testCase "digest detection covers application, composition, and dollar application" checkEncodedDigestForms
+        , testCase "digest detection leaves byte digests and unrelated encodings alone" checkUnrelatedEncodings
+        , testCase "no host tool fixture bypasses the fixture-path constructor" checkHostFixturePathUse
+        , testCase "hostFixturePath is absolute for a drive-letter segment" checkDriveLetterPaths
+        , testCase "an unrecognized probe flag is refused" checkProbeRefusal
+        , testCase "no host condition decides which modules the package builds" checkHostConditionalFields
+        , testCase "host condition fields include elif, flags, and mixed field case" checkConditionalFieldForms
+        , testCase "no spec binds PATH outside the allow-list" checkPathBindings
+        , testCase "PATH binding detection distinguishes writes and tuple bindings from lookup" checkPathBindingForms
+        , testCase "HostBootstrap.Digest is the only module defining a SHA-256 or framing helper" checkDigestHelperOwner
+        , testCase "the digest-helper scan reports a second definition and exempts HostBootstrap.Digest" checkDigestHelperDefinitions
+        , testCase "no lifecycle module installs a thread-local crash point" checkNoThreadLocalCrashPoints
+        , testCase "the build description carries the warning policy the gate asserts" checkRequiredWarnings
+        , testCase "every component imports the warning stanza and none overrides it" checkComponentWarningOptions
+        , testCase "no module suppresses a warning the policy asserts" checkWarningSuppressions
+        , testCase "warning pragma detection handles both accepted pragma names" checkWarningPragmaForms
+        , testCase "warning overrides are matched as whole policy flags" checkWarningFlagForms
+        , testCase "every component declares exactly the module files under its source directories" checkComponentInventories
+        , testCase "the shared stanza reader accepts inline, continued, and common source fields" checkSharedStanzaReader
+        , testCase "module enumeration distinguishes a module from its nested module" checkNestedModuleDistinction
+        , testCase "no test source removes a case under a CPP conditional" checkCppCaseRegistration
+        , testCase "the CPP-region scan reports a removed case and ignores an import" checkCppRegionForms
+        , testCase "only SourceGuard walks a source tree" checkSourceWalkerOwner
+        , testCase "the source-walker scan reports a directory listing that filters on .hs and ignores a file name" checkSourceWalkerForms
+        , testCase "each portability guard names an existing rationale heading" checkRationaleHeadings
         ]
+
+checkLocaleInitialization :: IO ()
+checkLocaleInitialization = do
+    driver <- readTestSource "Spec.hs"
+    assertBool sourceRationale (Source.importsModule "GHC.IO.Encoding" driver)
+    let body = dropMain (Source.haskellTokens driver)
+        locale = tokenPositions ["setLocaleEncoding", "utf8"] body
+        effects = concatMap (\name -> tokenPositions [name] body) ["getArgs", "readFile", "defaultMain"]
+    assertBool sourceRationale (["do", "setLocaleEncoding", "utf8"] `isPrefixOf` body)
+    case locale of
+        [position] -> assertBool sourceRationale (not (null effects) && all (> position) effects)
+        _ -> assertFailure (sourceRationale <> ": expected one locale application, observed " <> show locale)
+
+checkSeparatorOwners :: IO ()
+checkSeparatorOwners =
+    Source.forEachTestSourceBut "" $ \name source ->
+        unless (name `elem` ["test/SourceGuard.hs", "test/PlatformPath.hs"]) $
+            assertEqual (fixtureRationale <> ": " <> name) 0 (separatorOccurrences source)
+
+checkSeparatorForms :: IO ()
+checkSeparatorForms =
+    forM_
+        [ "x = " <> show (toEnum 92 :: Char)
+        , "x = " <> show [toEnum 92 :: Char]
+        , "x = splitDirectories path"
+        , "import qualified System.FilePath.Posix as Posix"
+        ]
+        (\source -> assertEqual fixtureRationale 1 (separatorOccurrences source))
+
+checkQuotedSeparator :: IO ()
+checkQuotedSeparator =
+    assertEqual fixtureRationale 0 (separatorOccurrences "name = \"splitDirectories\"")
+
+checkComparablePathOwner :: IO ()
+checkComparablePathOwner =
+    Source.forEachTestSourceBut "SourceGuard.hs" $ \name source ->
+        assertEqual (fixtureRationale <> ": " <> name) 0 (Source.countHaskellIdentifier "makeRelative" source)
+
+checkFrozenDigestReads :: IO ()
+checkFrozenDigestReads =
+    Source.forEachTestSourceBut "" $ \name source ->
+        assertEqual (sourceRationale <> ": " <> name) 0 (reencodedDigestCount source)
+
+checkEncodedDigestForms :: IO ()
+checkEncodedDigestForms =
+    forM_
+        [ "digest = childConfigDigest (TextEncoding.encodeUtf8 source)"
+        , "digest = childConfigDigest . TextEncoding.encodeUtf8 . Text.pack"
+        , "digest = sha256Text $ Text.encodeUtf8 source"
+        , "digest = childConfigDigest $ transform (raw) <> Text.encodeUtf8 source"
+        , "digest = childConfigDigest . a . b . c . d . e . f . g . h . i . Text.encodeUtf8"
+        ]
+        (\source -> assertEqual sourceRationale 1 (reencodedDigestCount source))
+
+checkUnrelatedEncodings :: IO ()
+checkUnrelatedEncodings =
+    forM_
+        [ "fields = [TextEncoding.encodeUtf8 (childConfigDigest request), TextEncoding.encodeUtf8 session]"
+        , "value <- pure (sha256Text bytes)\npure (Text.encodeUtf8 unrelated)"
+        , "digest = childConfigDigest $ request\nother = Text.encodeUtf8 unrelated"
+        ]
+        (\source -> assertEqual sourceRationale 0 (reencodedDigestCount source))
+
+checkHostFixturePathUse :: IO ()
+checkHostFixturePathUse =
+    Source.forEachTestSourceBut "" $ \name source -> do
+        let observed = Source.countPosixAbsoluteLiteralApplications "mkAbsExe" source + Source.countPosixAbsoluteLiteralApplications "mustAbs" source
+        assertEqual (fixtureRationale <> ": " <> name) 0 observed
+
+checkDriveLetterPaths :: IO ()
+checkDriveLetterPaths =
+    forM_ ["D:/x", "/D:/x", "D:x", "/D:x", "D:", "D:" <> [toEnum 92] <> "x"] $ \named ->
+        assertBool (fixtureRationale <> ": " <> show named) (isAbsolute (hostFixturePath named))
+
+checkProbeRefusal :: IO ()
+checkProbeRefusal = do
+    executable <- getExecutablePath
+    (status, output, diagnostic) <- readProcessWithExitCode executable ["--hostbootstrap-no-such-probe"] ""
+    assertEqual skippedRationale (ExitFailure 97) status
+    assertEqual skippedRationale "" output
+    assertBool skippedRationale ("unrecognized probe:" `isInfixOf` diagnostic)
+
+checkHostConditionalFields :: IO ()
+checkHostConditionalFields = do
+    description <- Source.readPackageDescription
+    assertEqual skippedRationale [] (hostConditionalFields description)
+
+checkConditionalFieldForms :: IO ()
+checkConditionalFieldForms =
+    forM_
+        [ ("if flag(x)\n  build-depends: base\nelif os(windows)\n  other-modules: Hidden\n", ["other-modules"])
+        , ("if os(windows)\n  Buildable: False\n", ["buildable"])
+        , ("if flag(live)\n  buildable: False\n", ["buildable"])
+        , ("if arch(aarch64)\n  Exposed-Modules: Hidden\n", ["exposed-modules"])
+        , ("if !os(windows)\n  Build-Depends: unix\n", [])
+        ]
+        (\(source, expected) -> assertEqual skippedRationale expected (hostConditionalFields source))
+
+checkPathBindings :: IO ()
+checkPathBindings = do
+    allowedSource <- readTestSource "RecursiveLifecycleSpec.hs"
+    resolverSource <- readTestSource "ColimaSpec.hs"
+    let allowedBody = bindingBody "fixtureToolEnvironment" allowedSource
+        resolverBody = bindingBody "runHostileResolverFixture" resolverSource
+        allowedCount = pathBindingCount allowedBody
+    assertBool (fakeRationale <> ": the process-transport fixture allow-list entry is stale") (allowedCount > 0)
+    assertEqual (fakeRationale <> ": the native resolver ambient probe binds PATH exactly once") 1 (pathBindingCount resolverBody)
+    Source.forEachTestSourceBut "" $ \name source -> do
+        let excused = case name of
+                "test/RecursiveLifecycleSpec.hs" -> allowedCount
+                "test/ColimaSpec.hs" -> 1
+                _ -> 0
+        assertEqual (fakeRationale <> ": " <> name) excused (pathBindingCount source)
+
+checkPathBindingForms :: IO ()
+checkPathBindingForms = do
+    forM_
+        [ "setEnv \"PATH\" dir"
+        , "unsetEnv \"PATH\""
+        , "[(\"PATH\", tools)]"
+        , "[(\"Path\", tools)]"
+        , "(proc exe []){env = Just [(\"PATH\", tools)]}"
+        ]
+        (\source -> assertEqual fakeRationale 1 (pathBindingCount source))
+    assertEqual fakeRationale 0 (pathBindingCount "lookup \"PATH\" inherited")
+
+checkDigestHelperOwner :: IO ()
+checkDigestHelperOwner =
+    Source.withPackageSourceIn [] $ \packageRoot _ -> do
+        sources <- concat <$> traverse (Source.readHaskellSources . (packageRoot </>)) ["src", "internal"]
+        assertEqual "a second digest or framing helper definition" [] (digestHelperDefinitions sources)
+
+checkDigestHelperDefinitions :: IO ()
+checkDigestHelperDefinitions = do
+    let extra = "module Extra where\nimport Data.ByteString (ByteString)\nsha256Hex :: ByteString -> Text\n"
+        owner = "sha256Hex :: ByteString -> Text\nframeWire :: ByteString -> ByteString\n"
+    assertEqual "the extra module is reported at its line" [("fixture/Extra.hs", 3)] $
+        digestHelperDefinitions [("fixture/Extra.hs", extra), ("internal/ownership/HostBootstrap/Digest.hs", owner)]
+    assertEqual "an import or call is not a definition" [] $
+        digestHelperDefinitions [("fixture/Use.hs", "import HostBootstrap.Digest (sha256Hex)\nx = sha256Hex y\n")]
+
+checkNoThreadLocalCrashPoints :: IO ()
+checkNoThreadLocalCrashPoints = Source.withPackageSourceIn [] checkPackage
+  where
+    checkPackage packageRoot _ = do
+        let directories = map (packageRoot </>) ["src", "app", "internal"]
+        sources <- concat <$> traverse Source.readHaskellSources directories
+        forM_ sources checkSource
+    checkSource (name, source) =
+        let count = sum (map (`Source.countHaskellIdentifier` source) crashPointNames)
+         in assertEqual (fakeRationale <> ": " <> name) 0 count
+
+checkRequiredWarnings :: IO ()
+checkRequiredWarnings = forCorePackage $ \_ description -> do
+    let options = words (Source.commonWarningsOptions description)
+    forM_ requiredWarningFlags (requireOption options)
+  where
+    requireOption options flag =
+        assertBool (warningRationale <> ": missing " <> flag) (flag `elem` options)
+
+checkComponentWarningOptions :: IO ()
+checkComponentWarningOptions = forCorePackage $ \_ description -> do
+    let policy = words (Source.commonWarningsOptions description)
+        components = Source.componentStanzas description
+    forM_ components (checkComponent policy)
+  where
+    checkComponent policy component = do
+        let body = Source.componentBody component
+            label = warningRationale <> ": " <> Source.componentHeader component
+            overrides = filter (weakensPolicy policy) (Source.fieldValues "ghc-options" body)
+        assertBool label ("warnings" `elem` Source.fieldValues "import" body)
+        assertEqual label [] overrides
+
+checkWarningSuppressions :: IO ()
+checkWarningSuppressions = forCorePackage $ \packageRoot description -> do
+    let components = Source.componentStanzas description
+    inventories <- traverse (Source.listComponentSources packageRoot) components
+    forM_ (nub (concat inventories)) checkSource
+  where
+    checkSource path = do
+        source <- readFile path
+        assertBool (warningRationale <> ": " <> path) (not (hasOptionsPragma source))
+
+checkWarningPragmaForms :: IO ()
+checkWarningPragmaForms = do
+    forM_ ["{-# OPTIONS_GHC -Wno-missing-signatures #-}", "{-# options_ghc -Wwarn #-}", "{-# OPTIONS -Wwarn #-}"] $ \source ->
+        assertBool warningRationale (hasOptionsPragma source)
+    assertBool warningRationale (not (hasOptionsPragma "x = \"{-# OPTIONS_GHC -Wwarn #-}\""))
+
+checkWarningFlagForms :: IO ()
+checkWarningFlagForms = do
+    forM_ ["-Wwarn", "-Wno-error", "-Wno-error=partial-fields", "-Wno-partial-fields"] $ \flag ->
+        assertBool warningRationale (weakensPolicy requiredWarningFlags flag)
+    assertBool warningRationale (not (weakensPolicy requiredWarningFlags "-Werror=unused-imports"))
+
+checkComponentInventories :: IO ()
+checkComponentInventories = forCorePackage $ \packageRoot description -> do
+    let components = Source.componentStanzas description
+    inventories <- traverse (readInventory packageRoot) components
+    forM_ inventories (checkInventory packageRoot inventories)
+  where
+    readInventory packageRoot component = do
+        paths <- Source.listComponentSources packageRoot component
+        pure (component, paths)
+    checkInventory packageRoot inventories (component, paths) = do
+        let mainFiles = Source.fieldValues "main-is" (Source.componentBody component)
+        forM_ (declaredModules component) checkModule
+        forM_ mainFiles checkMain
+        forM_ paths checkOwner
+      where
+        checkModule name = do
+            let message = concat [skippedRationale, ": missing declared module ", name, " in ", Source.componentHeader component]
+            assertBool message (any (declaresModuleAt packageRoot component name) paths)
+        checkMain mainFile =
+            assertBool (skippedRationale <> ": missing main-is " <> mainFile) (any (isMainSource packageRoot component mainFile) paths)
+        checkOwner path =
+            assertBool (skippedRationale <> ": undeclared source " <> path) (any (ownsSource packageRoot path) inventories)
+
+checkSharedStanzaReader :: IO ()
+checkSharedStanzaReader = do
+    let description = "common shared\n  hs-source-dirs: internal\nlibrary private\n  import: shared\n  Exposed-Modules: HostBootstrap.A,HostBootstrap.A.Internal\n    Main\n  ghc-options: -Werror\ntest-suite suite\n  hs-source-dirs: test provider-live\n  other-modules: ConditionalCase, Expect\n"
+        components = Source.componentStanzas description
+    assertEqual skippedRationale ["library private", "test-suite suite"] (map Source.componentHeader components)
+    assertEqual skippedRationale [["internal"], ["test", "provider-live"]] (map Source.componentSourceDirs components)
+    case components of
+        [library, suite] -> do
+            assertEqual skippedRationale ["HostBootstrap.A", "HostBootstrap.A.Internal", "Main"] (Source.fieldModules "exposed-modules" (Source.componentBody library))
+            assertEqual skippedRationale ["ConditionalCase", "Expect"] (Source.fieldModules "OTHER-MODULES:" (Source.componentBody suite))
+        _ -> assertFailure (skippedRationale <> ": wrong synthetic components " <> show components)
+
+checkNestedModuleDistinction :: IO ()
+checkNestedModuleDistinction = do
+    let packageRoot = hostFixturePath "package"
+        component = Source.ComponentStanza "library" "exposed-modules: HostBootstrap.A.Internal" ["src"]
+        nested = packageRoot </> "src" </> "HostBootstrap" </> "A" </> "Internal.hs"
+    assertBool skippedRationale (declaresModuleAt packageRoot component "HostBootstrap.A.Internal" nested)
+    assertBool skippedRationale (not (declaresModuleAt packageRoot component "HostBootstrap.A" nested))
+
+checkCppCaseRegistration :: IO ()
+checkCppCaseRegistration = forCorePackage $ \packageRoot description -> do
+    paths <- Source.listTestSources packageRoot description
+    forM_ (filter (not . isCompileFailInput) paths) (checkSource packageRoot)
+  where
+    checkSource packageRoot path = do
+        source <- readFile path
+        let relative = Source.repoRelativePath packageRoot path
+            reason = " removes a case under a CPP conditional; keep it and assert what the subject answers"
+            message = concat [skippedRationale, ": ", relative, reason]
+        assertEqual message [] (caseRemovingRegions source)
+
+checkCppRegionForms :: IO ()
+checkCppRegionForms = do
+    assertEqual skippedRationale [1] (caseRemovingRegions "#ifndef mingw32_HOST_OS\n    , testCase \"x\" $ pure ()\n#endif\n")
+    assertEqual skippedRationale [2] $
+        caseRemovingRegions "module M where\n#ifdef mingw32_HOST_OS\nwindowsResolutionCases :: [TestTree]\nwindowsResolutionCases = []\n#endif\n"
+    assertEqual skippedRationale [] $
+        caseRemovingRegions "#ifndef mingw32_HOST_OS\nimport System.Posix.Files (setFileCreationMask)\n#endif\n"
+    -- A nested region and the region around it each carry the token, and an else arm counts.
+    assertEqual skippedRationale [1, 2] $
+        caseRemovingRegions "#ifdef a\n#ifdef b\nx = 1\n#else\n  testGroup \"g\" []\n#endif\n#endif\n"
+
+checkSourceWalkerOwner :: IO ()
+checkSourceWalkerOwner = forCorePackage $ \packageRoot description -> do
+    paths <- Source.listTestSources packageRoot description
+    forM_ (filter shouldCheck paths) (checkSource packageRoot)
+  where
+    shouldCheck path = not (isCompileFailInput path || "SourceGuard.hs" `isSuffixOf` path)
+    checkSource packageRoot path = do
+        source <- readFile path
+        let relative = Source.repoRelativePath packageRoot path
+            reason = " walks a source tree; read sources through SourceGuard"
+        assertBool (concat [skippedRationale, ": ", relative, reason]) (not (walksSourceTree source))
+
+isCompileFailInput :: FilePath -> Bool
+isCompileFailInput = isInfixOf "compile-fail"
+
+checkSourceWalkerForms :: IO ()
+checkSourceWalkerForms = do
+    assertBool skippedRationale (walksSourceTree "entries <- listDirectory dir\nlet sources = [p | p <- entries, takeExtension p == \".hs\"]\n")
+    assertBool skippedRationale (walksSourceTree "go dir = listDirectory dir >>= pure . filter (\".hs\" `isSuffixOf`)\n")
+    assertBool skippedRationale (not (walksSourceTree "entries <- listDirectory records\nlet path = name <> \".hs\"\n"))
+    assertBool skippedRationale (not (walksSourceTree "let sources = [p | p <- paths, takeExtension p == \".hs\"]\n"))
+
+checkRationaleHeadings :: IO ()
+checkRationaleHeadings = Source.withPackageSourceIn [] checkPackage
+  where
+    checkPackage packageRoot _ = do
+        let root = takeDirectory (takeDirectory packageRoot)
+        rationale <- readFile (root </> "DEVELOPMENT_PLAN" </> "rationale.md")
+        forM_ rationaleHeadings (checkHeading (lines rationale))
+    checkHeading source heading =
+        assertBool (heading <> ": missing rationale heading") (("### " <> heading) `elem` source)
 
 {- | The first line of every CPP region that carries a test-tree token. A region runs from a line that begins @#if@,
 @#ifdef@ or @#ifndef@ to its matching @#endif@ (nesting counted, with @#else@ and @#elif@ lines inside it), and carries a
@@ -240,7 +365,7 @@ caseRemovingRegions source = go (zip [1 ..] (lines source)) [] []
             (start, body) : outer -> go rest outer (if carries (reverse body) then start : found else found)
             [] -> go rest [] found
         | otherwise = go rest (addToAll line stack) found
-    addToAll line = map (\(start, body) -> (start, line : body))
+    addToAll line = map (second (line :))
     firstWord = take 1 . words
     opens line = firstWord line `elem` [["#if"], ["#ifdef"], ["#ifndef"]]
     closes line = firstWord line == ["#endif"]
@@ -256,9 +381,12 @@ walksSourceTree source = "listDirectory" `elem` tokens && any filtersOnHs positi
     tokens = Source.haskellTokens source
     positions = [index | (index, token) <- zip [0 :: Int ..] tokens, token == "\".hs\""]
     filtersOnHs index =
-        (index > 0 && tokens !! (index - 1) == "==")
-            || "isSuffixOf" `elem` take 3 (drop (index + 1) tokens)
-            || "isSuffixOf" `elem` take 3 (drop (max 0 (index - 3)) (take index tokens))
+        adjacentEquality || suffixAfter || suffixBefore
+      where
+        adjacentEquality = index > 0 && tokens !! (index - 1) == "=="
+        suffixAfter = "isSuffixOf" `elem` take 3 (drop (index + 1) tokens)
+        suffixBefore = "isSuffixOf" `elem` preceding
+        preceding = take 3 (drop (max 0 (index - 3)) (take index tokens))
 
 sourceRationale, fixtureRationale, skippedRationale, fakeRationale, warningRationale :: String
 sourceRationale = "A source-byte guard reads bytes, because a locale-decoded read freezes the wrong thing"
@@ -294,10 +422,13 @@ tokenPositions :: [String] -> [String] -> [Int]
 tokenPositions wanted tokens = [index | (index, suffix) <- zip [0 ..] (tails tokens), wanted `isPrefixOf` suffix]
 
 separatorOccurrences :: String -> Int
-separatorOccurrences source =
-    length [() | token <- Source.haskellTokens source, (readMaybe token :: Maybe Char) == Just (toEnum 92) || (readMaybe token :: Maybe String) == Just [toEnum 92]]
-        + Source.countHaskellIdentifier "splitDirectories" source
-        + if Source.importsModule "System.FilePath.Posix" source then 1 else 0
+separatorOccurrences source = literals + splits + posixImport
+  where
+    literals = length (filter isSeparator (Source.haskellTokens source))
+    isSeparator token = readMaybe token == Just separator || readMaybe token == Just [separator]
+    separator = toEnum 92 :: Char
+    splits = Source.countHaskellIdentifier "splitDirectories" source
+    posixImport = fromEnum (Source.importsModule "System.FilePath.Posix" source)
 
 reencodedDigestCount :: String -> Int
 reencodedDigestCount source =
@@ -330,9 +461,12 @@ pathBindingCount source = length [() | suffix <- tails (Source.haskellTokens sou
     binds _ = False
 
 bindingBody :: String -> String -> String
-bindingBody name source = case dropWhile (\line -> not (name `isPrefixOf` line && "=" `elem` Source.haskellTokens line)) (lines source) of
+bindingBody name source = case dropWhile (not . isEquation) (lines source) of
     [] -> ""
-    first : rest -> unlines (first : takeWhile (\line -> null (Source.trim line) || Source.indentation line > 0) rest)
+    first : rest -> unlines (first : takeWhile inBody rest)
+  where
+    isEquation line = name `isPrefixOf` line && "=" `elem` Source.haskellTokens line
+    inBody line = null (Source.trim line) || Source.indentation line > 0
 
 hasOptionsPragma :: String -> Bool
 hasOptionsPragma source = any options (tails (Source.haskellTokens source))

@@ -59,20 +59,24 @@ its row here.
 | 17 | [Recursive lifecycle command](phase-17-recursive-lifecycle-command.md) | Done | linux-cpu | — |
 | 18 | [Recovery and migration](phase-18-recovery-and-migration.md) | Done | linux-cpu | — |
 | 19 | [Test harness and run ownership](phase-19-test-harness-and-run-ownership.md) | Done | linux-cpu | — |
-| 20 | [`test` and `context` commands](phase-20-test-and-context-commands.md) | Active | linux-cpu | Sprint 20.20; 1 Active |
+| 20 | [`test` and `context` commands](phase-20-test-and-context-commands.md) | Done | linux-cpu | — |
 | 21 | [Composition and network algebra](phase-21-composition-and-network-algebra.md) | Done | linux-cpu | — |
-| 22 | [Service runtime](phase-22-service-runtime.md) | Active | linux-cpu | Sprint 22.25; 1 Active |
-| 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Done | linux-cpu | — |
-| 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.46; 5 Active, 4 Planned |
-| 25 | [Documentation reconciliation](phase-25-documentation-reconciliation.md) | Active | — | Sprint 25.25; 1 Active |
-| 26 | [Apple Silicon substrate](phase-26-apple-silicon-substrate.md) | Active | **apple-silicon** | Sprint 26.8; 1 Active |
-| 27 | [NVIDIA GPU substrate](phase-27-nvidia-gpu-substrate.md) | Active | **nvidia** | Sprint 27.11; 1 Active |
-| 28 | [Windows and WSL2 substrate](phase-28-windows-and-wsl2-substrate.md) | Active | **windows** | Sprint 28.5; 1 Active, 2 Planned |
-| 29 | [Host-portability acceptance](phase-29-host-portability-acceptance.md) | Active | — | Sprint 29.6; 1 Active |
+| 22 | [Service runtime](phase-22-service-runtime.md) | Done | linux-cpu | — |
+| 23 | [Base image and warm store](phase-23-base-image-and-warm-store.md) | Active | linux-cpu | Sprint 23.14; 1 Active |
+| 24 | [The worked demo](phase-24-worked-demo.md) | Active | linux-cpu | Sprint 24.74; 4 Active, 5 Planned |
+| 25 | [Documentation reconciliation](phase-25-documentation-reconciliation.md) | Active | — | Sprint 25.25; 1 Active, 1 Planned |
+| 26 | [Apple Silicon substrate](phase-26-apple-silicon-substrate.md) | Active | **apple-silicon** | Sprint 26.8; 1 Active, 1 Planned |
+| 27 | [NVIDIA GPU substrate](phase-27-nvidia-gpu-substrate.md) | Active | **nvidia** | Sprint 27.11; 1 Active, 1 Planned |
+| 28 | [Windows and WSL2 substrate](phase-28-windows-and-wsl2-substrate.md) | Active | **windows** | Sprint 28.5; 1 Active, 3 Planned |
+| 29 | [Host-portability acceptance](phase-29-host-portability-acceptance.md) | Active | — | Sprint 29.6; 1 Active, 1 Planned |
 
 ## The current frontier
 
-The status table identifies the current sprint for each open phase.
+Start with the lowest open phase in the table. Each Active phase has an outstanding qualification
+specific to its contract. Previous runs remain in their phase as dated evidence for their
+original scope. The new gate must include the named adverse candidate or platform observation and the
+applicable static source selection. Earlier phases use their own bounded controls before the general
+harness exists. Changing a progress field alone does not reopen governance.
 A `Done` phase whose covered source a later sprint edits expires its evidence (§ C) and owes its gate again,
 so a phase 17 sprint that edits provider code reopens phase 15 and names the phase 15 sprint that re-runs it.
 Each Active baseline phase owes code changes and behavioural tests that its own contracts name. Its
@@ -104,10 +108,10 @@ lower phase expires their evidence: a `Done` acceptance phase whose digest stops
 and owes its run again at the next visit to the hardware or gate hosts it declares. Running them before the
 baseline phases settle records evidence the next sprint expires.
 
-The documentation reconciliation phase (25) precedes the acceptance phases for the same reason in reverse:
-its drift guards are source, so landing them after a hardware run would expire that run's evidence. Each
-acceptance phase keeps its own documents aligned under § C, and the reconciliation guards then hold every
-page.
+The governance phase owns the complete documentation rules and their independent fixtures. The last
+baseline phase audits implementation conformance, including the foundation's own Haskell, governance
+tooling and demo. It records actual closure against the declared inventories. Terminal acceptances
+then qualify the same candidate on native hardware.
 
 [The legacy ledger](legacy_tracking_for_deletion.md) lists the code still standing that the architecture
 does not want. Each row names the phase, and the Active or Planned sprint within it, whose completion
@@ -120,7 +124,8 @@ deletion.
 in its scope. A phase closes on **its own** gate; it never carries a closure obligation that needs a
 substrate or accelerator it does not declare (§ C).
 
-Two gate kinds **close phases**, and a phase says which one closes it (§ II). The **host static gate** —
+Governance closes on its standalone documentation suite and controls. A product phase names its
+required static selections, mutation controls and host or substrate observations (§ II). The **host static gate** —
 all four commands in [§ JJ](development_plan_standards.md#jj-host-portable-static-gate-and-test-harness) — runs as an
 ordinary process of the gate host and proves the pure, typed, and lexical contracts. Because every binary
 is built host-native (§ N), it must pass host-native on macOS, Linux, and Windows alike (§ JJ); running it

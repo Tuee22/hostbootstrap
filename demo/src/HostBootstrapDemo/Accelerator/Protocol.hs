@@ -113,15 +113,17 @@ encodeText value =
 
 encodeMajorLen :: Word8 -> Word64 -> Builder
 encodeMajorLen major len
-    | len < 24 = word8 (majorTag major .|. fromIntegral len)
+    | len < 24 = initialByte (fromIntegral len)
     | len <= fromIntegral (maxBound :: Word8) =
-        word8 (majorTag major .|. 24) <> word8 (fromIntegral len)
+        initialByte 24 <> word8 (fromIntegral len)
     | len <= fromIntegral (maxBound :: Word16) =
-        word8 (majorTag major .|. 25) <> word16BE (fromIntegral len)
+        initialByte 25 <> word16BE (fromIntegral len)
     | len <= fromIntegral (maxBound :: Word32) =
-        word8 (majorTag major .|. 26) <> word32BE (fromIntegral len)
+        initialByte 26 <> word32BE (fromIntegral len)
     | otherwise =
-        word8 (majorTag major .|. 27) <> word64BE len
+        initialByte 27 <> word64BE len
+  where
+    initialByte additional = word8 (majorTag major .|. additional)
 
 majorTag :: Word8 -> Word8
 majorTag major = major `shiftL` 5
@@ -210,39 +212,19 @@ parseWord16BE = do
     b <- takeByte
     pure ((fromIntegral a `shiftL` 8) .|. fromIntegral b)
 
+-- | Two big-endian 16-bit halves, high half first.
 parseWord32BE :: Parser Word32
 parseWord32BE = do
-    a <- takeByte
-    b <- takeByte
-    c <- takeByte
-    d <- takeByte
-    pure
-        ( (fromIntegral a `shiftL` 24)
-            .|. (fromIntegral b `shiftL` 16)
-            .|. (fromIntegral c `shiftL` 8)
-            .|. fromIntegral d
-        )
+    high <- parseWord16BE
+    low <- parseWord16BE
+    pure ((fromIntegral high `shiftL` 16) .|. fromIntegral low)
 
+-- | Two big-endian 32-bit halves, high half first.
 parseWord64BE :: Parser Word64
 parseWord64BE = do
-    a <- takeByte
-    b <- takeByte
-    c <- takeByte
-    d <- takeByte
-    e <- takeByte
-    f <- takeByte
-    g <- takeByte
-    h <- takeByte
-    pure
-        ( (fromIntegral a `shiftL` 56)
-            .|. (fromIntegral b `shiftL` 48)
-            .|. (fromIntegral c `shiftL` 40)
-            .|. (fromIntegral d `shiftL` 32)
-            .|. (fromIntegral e `shiftL` 24)
-            .|. (fromIntegral f `shiftL` 16)
-            .|. (fromIntegral g `shiftL` 8)
-            .|. fromIntegral h
-        )
+    high <- parseWord32BE
+    low <- parseWord32BE
+    pure ((fromIntegral high `shiftL` 32) .|. fromIntegral low)
 
 takeByte :: Parser Word8
 takeByte =
@@ -274,30 +256,33 @@ messageFromFields fields = do
     requireDistinctKeys fields
     tag <- requireText "type" fields
     case tag of
-        "request" ->
-            AcceleratorRequest
-                <$> ( AcceleratorAddRequest
-                        <$> requireText "requestId" fields
-                        <*> (realToFrac <$> requireDouble "left" fields)
-                        <*> (realToFrac <$> requireDouble "right" fields)
-                    )
-        "result" ->
-            AcceleratorResult
-                <$> ( AcceleratorAddResult
-                        <$> requireText "requestId" fields
-                        <*> (realToFrac <$> requireDouble "result" fields)
-                        <*> requireText "backend" fields
-                        <*> requireText "artifactHash" fields
-                    )
-        "failure" ->
-            AcceleratorFailure
-                <$> ( AcceleratorAddFailure
-                        <$> requireText "requestId" fields
-                        <*> requireText "failureMessage" fields
-                        <*> requireText "backend" fields
-                        <*> requireText "artifactHash" fields
-                    )
+        "request" -> AcceleratorRequest <$> requestFromFields fields
+        "result" -> AcceleratorResult <$> resultFromFields fields
+        "failure" -> AcceleratorFailure <$> failureFromFields fields
         other -> Left ("unknown accelerator message type: " <> other)
+
+requestFromFields :: [(Text, CborValue)] -> Either Text AcceleratorAddRequest
+requestFromFields fields =
+    AcceleratorAddRequest
+        <$> requireText "requestId" fields
+        <*> requireFloat "left" fields
+        <*> requireFloat "right" fields
+
+resultFromFields :: [(Text, CborValue)] -> Either Text AcceleratorAddResult
+resultFromFields fields =
+    AcceleratorAddResult
+        <$> requireText "requestId" fields
+        <*> requireFloat "result" fields
+        <*> requireText "backend" fields
+        <*> requireText "artifactHash" fields
+
+failureFromFields :: [(Text, CborValue)] -> Either Text AcceleratorAddFailure
+failureFromFields fields =
+    AcceleratorAddFailure
+        <$> requireText "requestId" fields
+        <*> requireText "failureMessage" fields
+        <*> requireText "backend" fields
+        <*> requireText "artifactHash" fields
 
 -- | A map that names one key twice is ambiguous, so it is refused rather than resolved by first match.
 requireDistinctKeys :: [(Text, CborValue)] -> Either Text ()
@@ -319,3 +304,7 @@ requireDouble key fields =
         Just (DoubleValue value) -> Right value
         Just (TextValue _) -> Left ("accelerator CBOR field is not a double: " <> key)
         Nothing -> Left ("missing accelerator CBOR field: " <> key)
+
+-- | A double field narrowed to the 'Float' the accelerator messages carry.
+requireFloat :: Text -> [(Text, CborValue)] -> Either Text Float
+requireFloat key fields = realToFrac <$> requireDouble key fields

@@ -1,0 +1,11 @@
+{
+  "id": "admit-other-lane",
+  "owner": "a journal recorded for another lane is refused, so one lane's evidence never stands for another's",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Harness/Evidence.hs",
+  "original_line": "        [ (FieldLane, idLane recorded /= idLane fresh)",
+  "replacement_line": "        [ (FieldLane, False)",
+  "target": "test:evidence-oracle",
+  "case": "hostbootstrap-core.EvidenceOracle.evidence recorded for another lane is refused",
+  "expected_refusal": "expected: [IdentityMismatch FieldLane]",
+  "observed_mutation": "but got: []"
+}

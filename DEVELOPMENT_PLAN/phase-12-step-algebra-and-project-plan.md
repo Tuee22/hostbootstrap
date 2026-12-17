@@ -6,8 +6,11 @@
 Phase 9 (lifecycle modes and run leases), Phase 11 (prepared operations)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-11-01 ; x86_64 Linux, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+and `cabal test --offline node-identities-controls --test-show-details=direct` from `quality/node-identities/` to
+qualify the unique project node identities assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline node-identities-controls --test-show-details=direct` from `quality/node-identities/` ; pass ; covers 85687314ea2a8c6d92a9ba98aaa7da6551653fbcd4ffe1adc7ef6def7db1c1da
+**Evidence covers**: `quality/scopes/12.yaml`
 
 > **Purpose**: Admit a project's authored nodes into one scope-, specification-, plan-, and
 > configuration-indexed value whose forward order, topology, stable snapshot, and reverse effects are
@@ -459,7 +462,7 @@ This phase’s gate exercises the reusable contracts in core.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`,
 `core/hostbootstrap-core/test/StepSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -535,7 +538,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Chain.hs`,
 `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/StepSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/engineering/testing.md`
 
 #### Objective
@@ -601,7 +604,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Chain.hs`,
 `core/hostbootstrap-core/test/StepSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -686,7 +689,7 @@ None.
 `core/hostbootstrap-core/test/HarnessSpec.hs`, `core/hostbootstrap-core/test/RecoveryInterruptionSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/binary_context_config.md`,
 `documents/architecture/unrepresentable_state.md`,
@@ -791,7 +794,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`,
 `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -867,7 +870,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -943,7 +946,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/composition_patterns.md`
+**Contracts checked**: `documents/engineering/composition_patterns.md`
 
 #### Objective
 
@@ -977,7 +980,7 @@ None.
 `core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/authoring_project_binaries.md`
+**Contracts checked**: `documents/engineering/authoring_project_binaries.md`
 
 #### Objective
 
@@ -1070,7 +1073,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1102,7 +1105,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/StepSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1171,7 +1174,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -1203,7 +1206,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/ChainSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/dhall_topology.md`
+**Contracts checked**: `documents/engineering/dhall_topology.md`
 
 #### Objective
 
@@ -1242,7 +1245,7 @@ None.
 `core/hostbootstrap-core/test/LifecycleSpec.hs`,
 `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/composition_methodology.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`,
 `DEVELOPMENT_PLAN/system-components.md`, `DEVELOPMENT_PLAN/rationale.md`
@@ -1353,7 +1356,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/ContextSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -1421,7 +1424,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/ProjectPlan/Snapshot.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1457,7 +1460,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/ProjectPlan/Snapshot.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1496,7 +1499,7 @@ None.
 `core/hostbootstrap-core/test/AuthoritySpec.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1595,7 +1598,7 @@ None.
 `core/hostbootstrap-core/test/LifecycleSpec.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1711,7 +1714,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1796,7 +1799,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/generic_project_model.md`,
 `documents/architecture/composition_methodology.md`
 
@@ -1890,7 +1893,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/composition_methodology.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`,
 `DEVELOPMENT_PLAN/system-components.md`
@@ -1982,7 +1985,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -2038,7 +2041,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/binary_context_config.md`,
 `documents/architecture/composition_methodology.md`,
 `documents/architecture/unrepresentable_state.md`,
@@ -2123,7 +2126,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/binary_context_config.md`,
 `documents/architecture/composition_methodology.md`,
 `documents/architecture/unrepresentable_state.md`,
@@ -2207,7 +2210,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -2250,7 +2253,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Context/Internal.hs`,
 `core/hostbootstrap-core/test/ContextSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`,
 `DEVELOPMENT_PLAN/system-components.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
@@ -2327,7 +2330,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`,
 `DEVELOPMENT_PLAN/system-components.md`
@@ -2425,7 +2428,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/composition_methodology.md`
 
 #### Objective
@@ -2492,7 +2495,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/system-components.md`
 
 #### Objective
@@ -2581,7 +2584,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/composition_methodology.md`, `documents/architecture/lifecycle_state_model.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`,
 `documents/architecture/unrepresentable_state.md`,
@@ -2693,7 +2696,7 @@ None.
 `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/Fixture.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -2773,7 +2776,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`,
 `core/hostbootstrap-core/provider-live/ProviderLiveAliasFixture.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/system-components.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`, `DEVELOPMENT_PLAN/rationale.md`
@@ -2868,7 +2871,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`,
 `core/hostbootstrap-core/provider-live/ProviderLiveAliasFixture.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/system-components.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`, `DEVELOPMENT_PLAN/rationale.md`
@@ -2962,7 +2965,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution.hs`,
 `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/Fixture.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/run_models.md`,
+**Contracts checked**: `documents/architecture/run_models.md`,
 `documents/architecture/hostbootstrap_core_library.md`,
 `documents/architecture/ownership_invariant.md`,
 `documents/architecture/binary_context_config.md`,
@@ -3057,7 +3060,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/test/ReconcileSpec.hs`, `core/hostbootstrap-core/test/ChainSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/composition_methodology.md`, `documents/architecture/run_models.md`,
 `DEVELOPMENT_PLAN/rationale.md`
 
@@ -3125,7 +3128,7 @@ None.
 `core/hostbootstrap-core/test/ChainSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/generic_project_model.md`, `documents/architecture/unrepresentable_state.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/system-components.md`
 
@@ -3198,7 +3201,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/hostbootstrap_core_library.md`,
 `documents/architecture/binary_context_config.md`, `documents/architecture/unrepresentable_state.md`,
 `documents/architecture/run_models.md`, `DEVELOPMENT_PLAN/rationale.md`,
@@ -3274,7 +3277,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/authoring_project_binaries.md`
+**Contracts checked**: `documents/engineering/authoring_project_binaries.md`
 
 #### Objective
 
@@ -3320,7 +3323,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/architecture/lifecycle_state_model.md`, `documents/architecture/generic_project_model.md`,
 `documents/architecture/hostbootstrap_core_library.md`, `documents/architecture/unrepresentable_state.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`, `DEVELOPMENT_PLAN/system-components.md`,
@@ -3420,7 +3423,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/CoerceValidatedContextRoles.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`,
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`,
 `documents/engineering/testing.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -3526,7 +3529,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/compile-fail/EmptyValidatedStepPlan.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -3559,7 +3562,7 @@ None. The budget-admission contract is Sprint 12.33.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`,
 `core/hostbootstrap-core/test/BudgetSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`
+**Contracts checked**: `documents/engineering/resource_budgeting.md`
 
 #### Objective
 
@@ -3614,7 +3617,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/hostbootstrap_core_library.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -3674,7 +3677,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/hostbootstrap_core_library.md`, `documents/architecture/unrepresentable_state.md`,
 `DEVELOPMENT_PLAN/system-components.md`, `DEVELOPMENT_PLAN/rationale.md`
 
@@ -3732,7 +3735,7 @@ None.
 `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`, `DEVELOPMENT_PLAN/rationale.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
 
@@ -3816,7 +3819,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Plan.hs`,
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`
 **Substrates**: none
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`, `DEVELOPMENT_PLAN/rationale.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
 
@@ -3871,7 +3874,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/rationale.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
 
@@ -3927,7 +3930,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Fields.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Schema.hs`, `core/hostbootstrap-core/test/SchemaSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/generic_project_model.md`, `DEVELOPMENT_PLAN/rationale.md`
+**Contracts checked**: `documents/architecture/generic_project_model.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
 
@@ -3984,7 +3987,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/FenceEpochFromOtherPermit.hs`,
 `core/hostbootstrap-core/test/compile-fail/CrossFenceEpochPreparedSession.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -4081,7 +4084,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/rationale.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
 
@@ -4150,7 +4153,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`, `core/hostbootstrap-core/src/HostBootstrap/Chain.hs`,
 `core/hostbootstrap-core/test/LifecycleSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`, `documents/architecture/harness_workflow.md`,
 `DEVELOPMENT_PLAN/rationale.md`
 
@@ -4260,7 +4263,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportVerifyPhaseTransition.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -4339,13 +4342,71 @@ Final phase/sprint closure and README frontier metadata passed all 17 `DocValida
 
 None.
 
+### Sprint 12.44: Unique project node identities mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/ProjectNodeIdentitySpec.hs`, `core/hostbootstrap-core/test/StepSpec.hs`,
+`quality/node-identities/mutation.json`, `quality/node-identities/test/Main.hs`, `quality/scopes/12.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which two nodes with the same identity enter the finalized plan to one exact case in StepSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same duplicate-identity case. The mutation catalog identifies
+the step-algebra source line that selects the identities a plan repeats, the exact replacement that selects only
+an identity repeated three or more times, so that two nodes with one identity enter the plan, the case path and
+the observed failure expected from the variant. The case is the step algebra's own refusal in StepSpec rather
+than an admission case in ProjectPlanSpec: project finalization, plan admission and the bare binary each call
+the one plan validation that case drives and forward its refusal, whereas the admission cases cannot be staged
+without the whole plan kernel and its fixtures. The independent assertion lists the nodes the validated plan
+would hand an interpreter and requires none, so the observation does not pass through the validation's own
+verdict.
+
+#### Validation
+
+On the unmodified candidate prove that finalization refuses the duplicate before execution. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline node-identities-controls --test-show-details=direct` from `quality/node-identities/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.StepSpec.plan validation.duplicate typed identities are rejected”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: []” and the observed “but got: [ProjectStepIdentity (ProjectStepId "duplicate"),ProjectStepIdentity (ProjectStepId "duplicate")]”. The qualification passed in
+81.48 seconds and removed its temporary prefix.
+
+The original step algebra source had SHA-256
+2736a42ea1321613fbd2dce05ae5917a6549674d581eb0d177efe0f253205108.
+The scratch variant had SHA-256
+67e6655cf613dc3e511c42965d271d1272e0b4ec55ec9e0a810d5f035624415d.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, Phase 8, Phase 9, Phase 10 and Phase 11 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
+3865.84 seconds, run once in a build copy of the checkout that held every isolated-proof file landed for Phases 7 to 18 and 21 and the same covered-scope digest for this phase.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-11-01 ; x86_64 Linux, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/hostbootstrap_core_library.md` — the surface this phase changes in it.
 - `documents/architecture/generic_project_model.md` — the surface this phase changes in it.
 - `documents/architecture/composition_methodology.md` — static/scope-finalized specification boundaries, the
@@ -4361,7 +4422,7 @@ None.
   test-harness phase owns the Harness consumer.
 - `documents/architecture/unrepresentable_state.md` — compile-fail and source-level absence invariants.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — nonblocking durable-before-effect, observation-row controls, and
   complete recovery-marker publication with bracketed process cleanup; pure compatibility backstops
   remain distinct from executable-identity admission.
@@ -4373,7 +4434,7 @@ None.
 - `documents/engineering/resource_budgeting.md` — generic budget admission from exact plan-owned topology and
   resource projections, with concrete consumer ownership left to the cluster and worked-demo phases.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` §§ T, U, W, X, Y, and EE name this phase as the owner of the exact plan,
   current-frame evidence substrate, and Production consumer. The test-harness phase owns the Harness
   consumer, while the

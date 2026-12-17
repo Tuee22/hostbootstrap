@@ -13,6 +13,7 @@ import HostBootstrap.HostConfig (HostConfig (HostConfig))
 import HostBootstrap.Lift (localContext)
 import HostBootstrap.Step
 import HostBootstrap.Substrate (Arch (Amd64), Substrate (Substrate), SubstrateName (LinuxCpu))
+import ProjectNodeIdentitySpec (duplicateIdentitiesRefused)
 import qualified SourceGuard
 import System.Directory (getCurrentDirectory)
 import System.FilePath ((</>))
@@ -590,14 +591,7 @@ validationCases =
             [ deployVMStep "provider" metal noop
             , postHandoffStep "unknown-frame" "late hook" vmFrame noop
             ]
-    , testCase "duplicate typed identities are rejected" $
-        case mkStepPlan
-            [ projectStep duplicateId ProjectManagedReverse "first" metal noop
-            , projectStep duplicateId ProjectManagedReverse "second" metal noop
-            ] of
-            Left (DuplicateStepIdentities identities) ->
-                identities @?= [ProjectStepIdentity duplicateId]
-            other -> assertFailure ("expected duplicate identity rejection, got " ++ either show (const "validated") other)
+    , duplicateIdentitiesRefused
     , testCase "core and project identities remain disjoint despite equal presentation" $ do
         let projectContextInit =
                 projectStep
@@ -765,8 +759,6 @@ validationCases =
         map (stepDependencies demoPlan) steps
             @?= [take index (map stepIdentity steps) | index <- [0 .. length steps - 1]]
     ]
-  where
-    duplicateId = fixtureProjectStepId "duplicate"
 
 assertPlanRefusal :: StepPlanError -> [Step] -> IO ()
 assertPlanRefusal expected steps = case mkStepPlan steps of

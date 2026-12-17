@@ -11030,6 +11030,7 @@ preflightProductionRoot store session project rearmClosed =
                     admitted <-
                         readUnboundLeaseAdmission
                             session
+                            project
                             (runKeyText productionRunKey)
                             (leaseLocationLeaseKey location)
                             rearmClosed
@@ -11040,23 +11041,60 @@ preflightProductionRoot store session project rearmClosed =
 
 {- | Retain the exact record and whether it needs Closed-Up rearming. This
 classification performs no writes and is shared by preflight and recording.
+A bound lease is rearmed only for Up, and only when it is the lease a terminal
+Down recorded.
 -}
 readUnboundLeaseAdmission ::
     ProtectedSession session ->
+    InstalledProjectIdentity projectId ->
     Text ->
     RecordKey ->
     Bool ->
     IO (Either ModeError (Maybe (ProtectedRecord, Bool)))
-readUnboundLeaseAdmission session run key rearmClosed = do
+readUnboundLeaseAdmission session project run key rearmClosed = do
     observed <- readProtectedRecord session key
-    pure $ case observed of
-        Left failure -> Left (ModeStoreFailure failure)
-        Right Nothing -> Right Nothing
+    case observed of
+        Left failure -> pure (Left (ModeStoreFailure failure))
+        Right Nothing -> pure (Right Nothing)
         Right (Just record) -> case decodeLease (protectedRecordBytes record) of
-            Nothing -> Left (ModeMalformedRecord (recordKeyText key))
-            Just LeaseUnbound{} -> Right (Just (record, False))
-            Just LeaseClosed{} | rearmClosed -> Right (Just (record, True))
-            Just other -> Left (ModeLeaseNotBindable run (leaseStateName other))
+            Nothing -> pure (Left (ModeMalformedRecord (recordKeyText key)))
+            Just LeaseUnbound{} -> pure (Right (Just (record, False)))
+            Just LeaseClosed{} | rearmClosed -> pure (Right (Just (record, True)))
+            Just bound@LeaseBound{}
+                | rearmClosed ->
+                    withModeResult (retainedTerminalDownLease session project record) $ \retained ->
+                        pure $
+                            if retained
+                                then Right (Just (record, True))
+                                else Left (ModeLeaseNotBindable run (leaseStateName bound))
+            Just other -> pure (Left (ModeLeaseNotBindable run (leaseStateName other)))
+
+{- | Whether this bound lease is exactly the lease a terminal Down recorded,
+which is the lease the Destroy that continues that Down verifies. The row is the
+only evidence that no invocation still holds the lease, so an absent row, an
+in-flight or migration row, and a Down row that recorded another lease version
+or other lease bytes do not match.
+-}
+retainedTerminalDownLease ::
+    ProtectedSession session ->
+    InstalledProjectIdentity projectId ->
+    ProtectedRecord ->
+    IO (Either ModeError Bool)
+retainedTerminalDownLease session project lease =
+    withRecordKey (reverseRootIntentKey project) $ \key -> do
+        observed <- readProtectedRecord session key
+        pure $ case observed of
+            Left failure -> Left (ModeStoreFailure failure)
+            Right Nothing -> Right False
+            Right (Just record)
+                | reverseRootPhaseVersion ProjectDown 3 (recordVersionWord (protectedRecordVersion record))
+                , Just (ReverseRootDownTerminal _ _ _ _ leaseVersion leaseBytes) <-
+                    decodeReverseRootIntent ProjectDown (protectedRecordBytes record) ->
+                    Right
+                        ( leaseVersion == recordVersionWord (protectedRecordVersion lease)
+                            && leaseBytes == protectedRecordBytes lease
+                        )
+                | otherwise -> Right False
 
 recordUnboundLease ::
     ProtectedStore ->
@@ -11088,7 +11126,7 @@ recordUnboundLease store session project run epoch rearmClosed =
                                     (const (UnboundRunLease run location epoch leaseVersion))
                                     initialized
                                 )
-            observed <- readUnboundLeaseAdmission session (runIdentityText run) key rearmClosed
+            observed <- readUnboundLeaseAdmission session project (runIdentityText run) key rearmClosed
             withModeResult (pure observed) $ \prior -> do
                 retired <- if rearmClosed then readRetiredProductionMigration session project location else pure (Right Nothing)
                 withModeResult (pure retired) $ \migration -> case (migration, prior) of

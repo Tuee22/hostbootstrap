@@ -4,16 +4,11 @@
 **Depends on**: Phase 3 (host tools and substrate detection)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-09-06 ; arm64 macOS 26.6.2 (build 25G83), GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --ghc-options=-Werror` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-26 ; `hostbootstrap-core-gate-20261026`, x86_64 Ubuntu 24.04.4 CPU-only container on WSL2 Linux 6.18.33.2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` and `demo/`, `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the root ; pass ; covers in-gate
-
-**Gate evidence**: 2026-11-07 ; hostbootstrap-linux-d, native x86_64 Ubuntu 24.04.5 on WSL2 Linux 6.18.54.1-microsoft-standard-WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
-**Gate evidence**: 2026-11-12 ; hostbootstrap-linux-ssd, x86_64 Ubuntu 24.04.5 on WSL2 Linux 6.18.58.1-microsoft-standard-WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j12` from `core/` ; pass ; covers in-gate
-**Gate evidence**: 2026-11-13 ; hostbootstrap-linux-ssd, x86_64 Ubuntu 24.04.5 on WSL2 Linux 6.18.58.1-microsoft-standard-WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j8 --test-show-details=direct --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
-**Gate evidence**: 2026-11-16 ; hostbootstrap-linux-ssd, x86_64 Ubuntu 24.04.5 on WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j4 --test-show-details=direct --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
-**Gate evidence**: 2026-11-19 ; native x86_64 Windows 11 Pro 10.0.26300, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
+and `cabal test --offline store-writes-controls --test-show-details=direct` from `quality/store-writes/` to
+qualify the stale-version write assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline store-writes-controls --test-show-details=direct` from `quality/store-writes/` ; pass ; covers 0221013528f7144a47e91f6ee8984b98ac6abfc099c5d986c89990fac21c49c6
+**Evidence covers**: `quality/scopes/4.yaml`
 
 > **Purpose**: Provide the one durable, exclusively entered, versioned record store every later ownership,
 > authority, and lifecycle decision is made inside.
@@ -34,7 +29,7 @@ that store and nothing else; it knows nothing about what is recorded in it.
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -138,7 +133,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -203,7 +198,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs`,
 `core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -240,7 +235,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -301,7 +296,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -350,7 +345,7 @@ None.
 `core/hostbootstrap-core/test/HarnessSpec.hs`, `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/test/RoleLifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -392,7 +387,7 @@ None.
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`, `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -435,7 +430,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -476,7 +471,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -514,7 +509,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -560,7 +555,7 @@ None.
 `core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected/Publication.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -631,7 +626,7 @@ None.
 `core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected/Publication.hs`,
 `core/hostbootstrap-core/test/AuthoritySpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -667,7 +662,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs`
 **Substrates**: linux-cpu
-**Docs to update**: none
+**Contracts checked**: none
 
 #### Objective
 
@@ -697,20 +692,83 @@ suite on Linux.
 
 None.
 
+### Sprint 4.8: Versioned store writes mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/ProtectedStoreWriteSpec.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`,
+`quality/store-writes/mutation.json`, `quality/store-writes/test/Main.hs`, `quality/scopes/4.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which a write accepts a stale record version to one exact case in AuthoritySpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same stale-write case. The mutation catalog identifies the
+protected-store source line that reconciles a write's expected version with the stored version, the exact
+replacement that accepts a superseded version, the case path and the observed failure expected from the
+variant. The independent assertion compares the record file the store left on disk with the literal bytes the
+current version published, so the observation does not pass through the store's own decoder.
+
+#### Validation
+
+On the unmodified candidate prove that the original record remains intact after the stale compare-and-swap. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline store-writes-controls --test-show-details=direct` from `quality/store-writes/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.AuthoritySpec.the protected store.a
+write against a stale version is refused and changes nothing”. The rebuilt variant had a different
+executable digest. The same single case failed with the expected on-disk record “hbps1 2\ntwo” and the
+observed record of the superseded write “hbps1 3\nthree”. The qualification passed in 19.55 seconds and
+removed its temporary prefix.
+
+The original protected-store source had SHA-256
+bf2fe436550e3ae752eb46a0594390bc43b5f89b4eee0725b4bd8d1d402d7189.
+The scratch variant had SHA-256
+3734d337d8def1395141bafe101bc5322d8332459e81d1f3805a7a344a352774.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the Phase 3 scope digest matched its recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,082 core cases in
+3694.33 seconds.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-09-06 ; arm64 macOS 26.6.2 (build 25G83), GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --ghc-options=-Werror` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-26 ; `hostbootstrap-core-gate-20261026`, x86_64 Ubuntu 24.04.4 CPU-only container on WSL2 Linux 6.18.33.2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` from `core/` and `demo/`, `poetry run python -m hostbootstrap.check_code` and `poetry run python -m hostbootstrap.test_all` from the root ; pass ; covers in-gate
+
+**Gate evidence**: 2026-11-07 ; hostbootstrap-linux-d, native x86_64 Ubuntu 24.04.5 on WSL2 Linux 6.18.54.1-microsoft-standard-WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-11-12 ; hostbootstrap-linux-ssd, x86_64 Ubuntu 24.04.5 on WSL2 Linux 6.18.58.1-microsoft-standard-WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j12` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-11-13 ; hostbootstrap-linux-ssd, x86_64 Ubuntu 24.04.5 on WSL2 Linux 6.18.58.1-microsoft-standard-WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j8 --test-show-details=direct --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-11-16 ; hostbootstrap-linux-ssd, x86_64 Ubuntu 24.04.5 on WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j4 --test-show-details=direct --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-11-19 ; native x86_64 Windows 11 Pro 10.0.26300, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes` from `core/` ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/ownership_invariant.md` — exclusive entry and the liveness lock as clause 1's primitive.
 - `documents/architecture/lifecycle_state_model.md` — versioned records and store identity binding.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the out-of-process contention probes and why they are not
   `os(windows)`-gated.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § EE names this phase as the supplier of clause 1's primitive.
 - [rationale.md](rationale.md) explains why liveness must precede any sweep.

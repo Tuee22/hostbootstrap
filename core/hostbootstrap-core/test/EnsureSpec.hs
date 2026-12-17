@@ -49,6 +49,7 @@ import qualified HostBootstrap.Ensure.Wsl2 as Wsl2
 import HostBootstrap.HostConfig (HostConfig (..))
 import HostBootstrap.HostTool (AbsExe, HostTool (..), ghcupBinCandidates, mkAbsExe)
 import HostBootstrap.Substrate (Arch (..), Substrate (..), SubstrateName (..), nvidiaDeviceMarker)
+import IdempotentEnsureSpec (secondInvocationIsNoOp)
 import PlatformPath (hostFixturePath)
 import SourceGuard (
     haskellDefinitionNames,
@@ -311,35 +312,7 @@ installDriverCases =
             plan _ = error "present dependency must not evaluate its install plan"
         installAndVerifyWith runner refresh "test" probe plan cpuConfig
         readIORef events >>= (@?= [Probed cpu True])
-    , testCase "absent dependency runs every step, verifies, then a second invocation is a no-op" $ do
-        installed <- newIORef False
-        events <- newIORef []
-        let note event = modifyIORef' events (++ [event])
-            probe cfg = do
-                present <- readIORef installed
-                note (Probed (hcSubstrate cfg) present)
-                pure present
-            runner cfg tool args = do
-                note (RanStep (hcSubstrate cfg) tool args)
-                if tool == Ghcup
-                    then writeIORef installed True
-                    else pure ()
-                pure (Right (ExitSuccess, "", ""))
-            refresh cfg = note (Refreshed (hcSubstrate cfg)) >> pure cfg{hcSubstrate = gpu}
-            steps = [InstallStep Brew ["install", "demo"], InstallStep Ghcup ["install", "demo"]]
-        installAndVerifyWith runner refresh "test" probe (const (Right steps)) cpuConfig
-        installAndVerifyWith runner refresh "test" probe (const (Right steps)) cpuConfig
-        readIORef events
-            >>= ( @?=
-                    [ Probed cpu False
-                    , RanStep cpu Brew ["install", "demo"]
-                    , Refreshed cpu
-                    , RanStep gpu Ghcup ["install", "demo"]
-                    , Refreshed gpu
-                    , Probed gpu True
-                    , Probed cpu True
-                    ]
-                )
+    , secondInvocationIsNoOp
     , testCase "winget already-installed failure refreshes before a successful re-probe" $ do
         refreshed <- newIORef False
         events <- newIORef []

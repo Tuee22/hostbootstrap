@@ -1,0 +1,70 @@
+phase: 22
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: core
+    argv: [cabal, test, hostbootstrap-core:test:hostbootstrap-core-test, --test-show-details=direct, "--test-options=--pattern CLISpec"]
+  - directory: quality/routed-service
+    argv: [cabal, test, --offline, routed-service-controls, --test-show-details=direct]
+  - directory: quality/routed-service
+    argv: [cabal, test, --offline, routed-service-live, --test-show-details=direct]
+  - directory: quality/routed-service
+    argv: [env, HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1, cabal, test, --offline, routed-service-live, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.CLISpec.service run verifies activation and dispatches exactly its signed program variant
+  - hostbootstrap-core.RoutedServiceSpec.admission.a registered route without a journey refuses admission
+  - hostbootstrap-core.RoutedServiceSpec.closure.dropping one required engine result refuses closure and issues no receipt
+  - routed-service-controls:the uncovered-route and dropped-engine assertions detect their compiled mutations
+  - routed-service-live:the deployed fixture is observed in three engines, refuses its two controls and leaves no resource
+  - routed-service-live:the live lane reads its request variable as unset, 1 or invalid
+mutations:
+  - admit-route-without-journey
+  - admit-missing-engine-result
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/src/HostBootstrap/Service/Routed.hs
+  - core/hostbootstrap-core/src/HostBootstrap/Service/Routed
+  - core/hostbootstrap-core/test/RoutedServiceContractSpec.hs
+  - core/hostbootstrap-core/test/RoutedServiceSpec.hs
+  - quality/routed-service/cabal.project
+  - quality/routed-service/hostbootstrap-routed-service-proof.cabal
+  - quality/routed-service/inventory.json
+  - quality/routed-service/fixture
+  - quality/routed-service/live
+  - quality/routed-service/test
+  - quality/routed-service/playwright
+  - quality/routed-service/service
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HostBootstrap.Registry.Deployment"
+    end: "      HostBootstrap.DockerDaemon"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      ServiceProgramSpec"
+    end: "      ReverseTraversalOrderSpec"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "import qualified RoleLifecycleSpec"
+    end: "import qualified SchemaSpec"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "                    , ServiceProgramSpec.tests"
+    end: "                    , TeardownSpec.tests"
+  - path: core/hostbootstrap-core/test/AuthoritySpec.hs
+    start: "                , \"HostBootstrap.ProjectScope\""
+    end: "                , \"HostBootstrap.Wsl2.GlobalWall.ConfigBytes\""
+  - path: core/hostbootstrap-core/test/CompileFailSpec.hs
+    start: "        \"ForgeRoutedPlanAndReceipt.hs\""
+    end: "        \"ForgeWallReceiptAndAuthority.hs\""
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/ForgeRoutedPlanAndReceipt.hs
+  - core/hostbootstrap-core/test/compile-fail/UpdateRoutedReceipt.hs
+  - core/hostbootstrap-core/test/golden/routed-service/journal.ndjson
+  - core/hostbootstrap-core/test/golden/routed-service/list.json
+  - core/hostbootstrap-core/test/golden/routed-service/notes.ndjson
+  - core/hostbootstrap-core/test/golden/routed-service/routes.txt
+  - core/hostbootstrap-core/test/golden/routed-service/run.json
+  - quality/routed-service/mutations.json

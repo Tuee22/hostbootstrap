@@ -1,0 +1,37 @@
+phase: 21
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/network-reachability
+    argv: [cabal, test, --offline, network-reachability-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.RegistryPlanSpec.the reachability relation.every supported pair is reachable and every other pair is not
+  - network-reachability-controls:the foreign-scope assertion detects the compiled reachability mutation
+mutations:
+  - admit-foreign-endpoint-scope
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/internal/network-scope/HostBootstrap/Network/Reachability.hs
+  - core/hostbootstrap-core/internal/network-scope/HostBootstrap/Network/Scope.hs
+  - core/hostbootstrap-core/src/HostBootstrap/Network.hs
+  - core/hostbootstrap-core/test/EndpointScopeAdmissionSpec.hs
+  - core/hostbootstrap-core/test/RegistryPlanSpec.hs
+  - quality/network-reachability/cabal.project
+  - quality/network-reachability/fixture
+  - quality/network-reachability/hostbootstrap-network-reachability-proof.cabal
+  - quality/network-reachability/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "library network-scope-internal"
+    end: "library lifecycle-dependency-internal"
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/EndpointScopeSubstitution.hs
+  - core/hostbootstrap-core/test/compile-fail/HostLocalClusterRedirect.hs
+  - core/hostbootstrap-core/test/compile-fail/RelabelVmExposureAsHost.hs
+  - quality/network-reachability/mutation.json

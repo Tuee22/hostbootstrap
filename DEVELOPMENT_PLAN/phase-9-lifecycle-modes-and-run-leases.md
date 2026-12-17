@@ -5,10 +5,11 @@
 (Dhall configuration and the generic project model)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-09-06 ; arm64 macOS 26.6.2 (build 25G83), GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --ghc-options=-Werror` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-28 ; native Windows 11 x86_64 DESKTOP-R6BTBVS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-28 ; Ubuntu 24.04.4 x86_64 native-filesystem CPU container hostbootstrap-core-gate-20261026, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+and `cabal test --offline mode-acquisition-controls --test-show-details=direct` from `quality/mode-acquisition/` to
+qualify the exclusive mode acquisition assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline mode-acquisition-controls --test-show-details=direct` from `quality/mode-acquisition/` ; pass ; covers 50edb737f2cb205a8a6fe2ec5224b109e1e9f85a77f43cf7e9d7f64edc9dd6cf
+**Evidence covers**: `quality/scopes/9.yaml`
 
 > **Purpose**: Establish exact Production and Harness mode, run, lease, snapshot, and lifecycle-profile
 > authority before project-plan construction begins.
@@ -39,7 +40,7 @@ match. Retaining ordinary Haskell values therefore cannot open a second profile 
 `core/hostbootstrap-core/test/compile-fail/ForgeProjectModeLease.hs`,
 `core/hostbootstrap-core/test/HarnessSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -115,7 +116,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/CoerceRunId.hs`,
 `core/hostbootstrap-core/test/compile-fail/OpenRunKeyParser.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/harness_workflow.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
@@ -220,7 +221,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/ForgeBoundRunLease.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeVerifiedPlanSnapshot.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -315,7 +316,7 @@ None.
 `core/hostbootstrap-core/test/AuthoritySpec.hs`,
 `core/hostbootstrap-core/test/LifecycleSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -395,7 +396,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeActiveProjectMode.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -452,7 +453,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/ForgeLifecycleProfile.hs`,
 `core/hostbootstrap-core/test/compile-fail/CoerceLifecycleProfileScope.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/harness_workflow.md`,
 `documents/architecture/unrepresentable_state.md`
 
@@ -565,7 +566,7 @@ None.
 `core/hostbootstrap-core/test/AuthoritySpec.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/harness_workflow.md`
 
 #### Objective
@@ -618,13 +619,71 @@ same-epoch refusal before snapshot persistence, and all 123 public compile-fail 
 
 None.
 
+### Sprint 9.8: Exclusive mode acquisition mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/ModeAcquisitionSpec.hs`, `core/hostbootstrap-core/test/AuthoritySpec.hs`,
+`quality/mode-acquisition/mutation.json`, `quality/mode-acquisition/test/Main.hs`, `quality/scopes/9.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which a second concurrent acquisition gets a lease for an already owned project to one exact case in AuthoritySpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same mismatched-mode case. The mutation catalog identifies the
+mode-eligibility source line that refuses every request except Production's own retained re-entry, the exact
+replacement that admits any request so that a Harness contender takes the mode record from its elected owner and
+receives a lease, the case path and the observed failure expected from the variant. The independent assertion
+compares the mode record file the store left on disk with the literal bytes the elected owner published, so the
+observation does not pass through the store's decoder or the acquisition's own refusal. The fixture compiles the
+complete import closure of the mode module, because no smaller set of production sources builds it.
+
+#### Validation
+
+On the unmodified candidate prove that only the elected owner enters and the contender is refused. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline mode-acquisition-controls --test-show-details=direct` from `quality/mode-acquisition/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.AuthoritySpec.project mode and run leases.a mismatched mode cannot reach the harness planner or snapshot write”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: "hbps1 1\nproduction\t1"” and the observed “but got: "hbps1 2\nharness\t2\trun-”. The qualification passed in
+331.77 seconds and removed its temporary prefix.
+
+The original lifecycle mode source had SHA-256
+94559528d1becc8595686fa38ea7f268bfef25a96e90000432982038fd772a8e.
+The scratch variant had SHA-256
+63eed5693703f599642fb10537ddd10a939bbd5cf5b2a70c472b655e044ba4d5.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6, Phase 7 and Phase 8 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
+3865.84 seconds, run once in a build copy of the checkout that held every isolated-proof file landed for Phases 7 to 18 and 21 and the same covered-scope digest for this phase.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-09-06 ; arm64 macOS 26.6.2 (build 25G83), GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --ghc-options=-Werror` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-28 ; native Windows 11 x86_64 DESKTOP-R6BTBVS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-28 ; Ubuntu 24.04.4 x86_64 native-filesystem CPU container hostbootstrap-core-gate-20261026, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 
 - `documents/architecture/lifecycle_state_model.md` — indexed modes, generative run identity,
   scope-indexed lease binding, active-mode narrowing, and protected profile slots.
@@ -632,12 +691,12 @@ None.
 - `documents/architecture/unrepresentable_state.md` — sealed profile proofs and precise active or
   malformed reverse-intent admission limits.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 
 - `documents/engineering/testing.md` — protected compare-and-swap races and compile-fail authority
   fixtures.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 
 - Keep `development_plan_standards.md` § EE and the Phase 9 README status row aligned with these
   foundations.

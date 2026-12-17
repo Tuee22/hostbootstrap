@@ -7,12 +7,15 @@ import qualified CommandsSpec
 import qualified ConfigSpec
 import Data.List (isInfixOf)
 import GHC.IO.Encoding (getLocaleEncoding, setLocaleEncoding, textEncodingName, utf8)
-import HostBootstrap.DocValidator (findRepoRoot)
+import qualified GovernanceSpec
+import qualified JourneySpec
 import qualified PackageSpec
-import System.Directory (getCurrentDirectory)
-import System.FilePath ((</>))
+import qualified QualityRouteSpec
+import RootSelection (consumerPath, requireConsumerRoot)
+import qualified RootSelectionSpec
+import System.IO (readFile')
 import Test.Tasty (TestTree, defaultMain, localOption, testGroup)
-import Test.Tasty.HUnit (assertBool, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 import Test.Tasty.Runners (NumThreads (NumThreads))
 import qualified WebServerSpec
 
@@ -30,7 +33,11 @@ main = do
             , ClusterConfigSpec.tests
             , CommandsSpec.tests
             , ConfigSpec.tests
+            , GovernanceSpec.tests
+            , JourneySpec.tests
             , PackageSpec.tests
+            , QualityRouteSpec.tests
+            , RootSelectionSpec.tests
             , WebServerSpec.tests
             , componentContract
             , localeEncodingContract
@@ -45,9 +52,8 @@ localeEncodingContract =
 componentContract :: TestTree
 componentContract =
     testCase "the Warp test component retains the threaded RTS contract" $ do
-        cwd <- getCurrentDirectory
-        root <- findRepoRoot cwd >>= maybe (assertFailure ("could not locate repo root from " ++ cwd)) pure
-        cabalFile <- readFile (root </> "demo" </> "hostbootstrap-demo.cabal")
+        root <- requireConsumerRoot
+        cabalFile <- readFile' (consumerPath root ["hostbootstrap-demo.cabal"])
         let stanza =
                 unlines
                     . takeWhile isStanzaLine

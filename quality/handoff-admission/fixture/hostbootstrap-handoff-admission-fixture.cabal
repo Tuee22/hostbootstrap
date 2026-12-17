@@ -1,0 +1,50 @@
+cabal-version: 3.12
+name: hostbootstrap-handoff-admission-fixture
+version: 0.1.0.0
+synopsis: Isolated authenticated handoff payload admission fixture
+license: MIT
+build-type: Simple
+tested-with: GHC ==9.12.4
+
+test-suite handoff-admission-fixture
+  type: exitcode-stdio-1.0
+  hs-source-dirs: src, test
+  main-is: Spec.hs
+  other-modules:
+      HostBootstrap.Authority
+      HostBootstrap.Authority.Kernel
+      HostBootstrap.Config.Authority.Internal
+      HostBootstrap.Config.Vocab
+      HostBootstrap.Digest
+      HostBootstrap.Handoff
+      HostBootstrap.Handoff.Internal
+      HostBootstrap.Handoff.Recovery
+      HostBootstrap.Handoff.Rooted
+      HostBootstrap.Lifecycle.Dependency.Internal
+      HostBootstrap.Lifecycle.Prepared.Internal
+      HostBootstrap.Network.Port
+      HostBootstrap.ProjectScope
+      HostBootstrap.Protected
+      HostBootstrap.Protected.Publication
+      HostBootstrap.Quality.Digest
+      HandoffPayloadAdmissionSpec
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -Wpartial-fields -Werror
+  build-depends:
+      base >=4.18 && <5
+    , bytestring
+    , containers
+    , crypton <1.1
+    , dhall
+    , directory
+    , filepath
+    , memory
+    , safe-exceptions
+    , tasty
+    , tasty-hunit
+    , temporary
+    , text
+  if !os(windows)
+    build-depends: unix
+  if os(windows)
+    build-depends: Win32

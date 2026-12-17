@@ -1,16 +1,16 @@
 # Phase 23 — Base image publication and the opportunistic warm store
 
-**Status**: Done
+**Status**: Active
 **Depends on**: Phase 22 (service runtime)
 **Substrates**: linux-cpu
 **Gate**: `poetry run hostbootstrap base build-and-push` for the affected native rolling tags on
 `linux-cpu`. Complete the Python and core Haskell source preflight, current-compatible resolution,
 native build, local compatibility consumer smoke, push, pull, and smoke against the pulled digest.
+Include the shared quality release and source manifest in preflight and prove them in both compatibility smokes.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-11 ; Apple M1 Max MacBook, native arm64 macOS 27.2 with a dedicated Colima profile (aarch64, 4 vCPUs, 14 GiB, 120 GiB) ; `DOCKER_CONTEXT=colima-hostbootstrap-publish poetry run hostbootstrap base build-and-push --flavor cpu --arch arm64` (source preflight, build, local compatibility smoke, push, pull, and smoke against the pulled digest `docker.io/tuee22/hostbootstrap@sha256:ca7afe64d03a86197db1b5bf9a391b647563a51361998c09793992658635a904`) ; pass ; covers c206ff55f86c8ae8f4b3551735b8b4c2fb4a231dc203061726fc043cd9349847
-**Evidence covers**: `fourmolu.yaml` `.hlint.yaml` `.dockerignore` `docker/basecontainer.Dockerfile` `docker/compatibility-smoke.Dockerfile`
+**Evidence covers**: `quality/scopes/23.yaml` `fourmolu.yaml` `.hlint.yaml` `.dockerignore` `docker/basecontainer.Dockerfile` `docker/compatibility-smoke.Dockerfile`
 `core/warm-deps` `hostbootstrap/base_image.py` `hostbootstrap/cli.py`
-`hostbootstrap/docker_ops.py`
+`hostbootstrap/docker_ops.py` `hostbootstrap/source_census.py`
 
 > **Purpose**: Publish a rolling, native-architecture base image whose warm Cabal store is an opportunistic
 > cache, and prove a real consumer builds against the pulled tag.
@@ -36,7 +36,7 @@ The warm Cabal store inside the image is a cache and nothing more. A miss resolv
 `hostbootstrap/docker_ops.py`, `hostbootstrap/cli.py`, `.dockerignore`, `tests/python_floor/test_cli.py`,
 `tests/test_base_image.py`, `tests/test_docker_ops.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/base_image.md`, `documents/engineering/build_release.md`
+**Contracts checked**: `documents/engineering/base_image.md`, `documents/engineering/build_release.md`
 
 #### Objective
 
@@ -102,7 +102,7 @@ None.
 **Implementation**: `hostbootstrap/base_image.py`, `hostbootstrap/cli.py`, `hostbootstrap/docker_ops.py`, `docker/`,
 `tests/test_base_image.py`, `tests/python_floor/test_cli.py`, `tests/test_docker_ops.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/base_image.md`
+**Contracts checked**: `documents/engineering/base_image.md`
 
 #### Objective
 
@@ -146,7 +146,7 @@ Closing evidence, 2026-11-09, native Windows 11 Pro 10.0.26300 (Python 3.14.3, P
 `RuntimeError` matching `exactly one`, a non-string entry beside the expected one, the `index.docker.io/`
 normalization, and a `localhost:5000/repo` repository keeping its registry port.
 `tests/test_base_image.py::test_python_owns_no_demo_path` is now an `ast` check of every string constant, with the
-`cli.py` `_FORMATTER_ROOTS`, `_LINTER_ROOTS`, and `_quality_gates` allow-list, and
+`cli.py` formatter-root, linter-root and `_quality_gates` allow-list, and
 `test_demo_path_check_refuses_a_segment_spelling` refuses `context / "demo" / "docker" / "Dockerfile"`, a
 `("demo", "docker")` tuple, `"demo/docker/..."`, and `"build/demo/..."`.
 `poetry run python -m hostbootstrap.check_code` passes and `poetry run python -m hostbootstrap.test_all` passes
@@ -161,7 +161,7 @@ None.
 **Status**: Done
 **Implementation**: `core/warm-deps/`, `core/cabal.project`, `tests/test_base_image.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/warm_store.md`, `documents/engineering/cabal_layout.md`
+**Contracts checked**: `documents/engineering/warm_store.md`, `documents/engineering/cabal_layout.md`
 
 #### Objective
 
@@ -211,7 +211,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -251,7 +251,7 @@ None.
 **Status**: Done
 **Implementation**: `docker/basecontainer.Dockerfile`, `tests/test_base_image.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/base_image.md`
+**Contracts checked**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/base_image.md`
 
 #### Objective
 
@@ -279,7 +279,7 @@ None.
 **Status**: Done
 **Implementation**: `hostbootstrap/cli.py`, `tests/python_floor/test_cli.py`, `tests/test_base_image.py`
 **Substrates**: none
-**Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/build_release.md`
+**Contracts checked**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/build_release.md`
 
 #### Objective
 
@@ -305,9 +305,9 @@ also found source differences. HLint 3.10 reported findings in the core Registry
 Lifecycle Mode, and Lifecycle Recovery modules. These findings identify source-owner work under § R.
 The check reported differences without editing the source.
 
-`_FORMATTER_ROOTS` and `_LINTER_ROOTS` in `hostbootstrap/cli.py` name core roots only, and the path guard
-`test_python_owns_no_demo_path` in `tests/test_base_image.py` has no allow-list: no module under
-`hostbootstrap/` names a `demo` path segment. On 2026-12-07 these cases passed under
+On 2026-12-07 the publisher's formatter and linter roots named core roots only and the path guard
+`test_python_owns_no_demo_path` in `tests/test_base_image.py` had no allow-list: no module under
+`hostbootstrap/` named a `demo` path segment, and these cases passed under
 `poetry run python -m hostbootstrap.test_all`:
 
 - `test_style_gates_enumerate_sources_and_skip_the_modules_fourmolu_cannot_read` in
@@ -317,8 +317,8 @@ The check reported differences without editing the source.
 - `test_the_publication_preflight_is_independent_of_an_unrelated_consumer` schedules the gates with and
   without a failing consumer and requires the same commands; a core formatter failure raises before any
   Docker build.
-- `test_formatter_roots_cover_every_cabal_source_directory` in `tests/test_haskell_source_guards.py` derives
-  formatter coverage from the core Cabal `hs-source-dirs`.
+- A root-coverage case in `tests/test_haskell_source_guards.py` derived formatter coverage from the core Cabal
+  `hs-source-dirs`.
 - `test_demo_path_check_refuses_a_segment_spelling` in `tests/test_base_image.py` holds the guard.
 
 #### Remaining Work
@@ -331,7 +331,7 @@ None.
 **Implementation**: `hostbootstrap/cli.py`, `tests/python_floor/test_cli.py`, `tests/test_base_image.py`,
 `tests/test_haskell_source_guards.py`
 **Substrates**: none
-**Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/build_release.md`
+**Contracts checked**: `documents/engineering/code_check_doctrine.md`, `documents/engineering/build_release.md`
 
 #### Objective
 
@@ -382,7 +382,7 @@ None.
 **Status**: Done
 **Implementation**: `docker/compatibility-smoke.Dockerfile`, `hostbootstrap/base_image.py`, `tests/test_base_image.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/base_image.md`, `documents/engineering/warm_store.md`
+**Contracts checked**: `documents/engineering/base_image.md`, `documents/engineering/warm_store.md`
 
 #### Objective
 
@@ -436,7 +436,7 @@ None.
 **Status**: Done
 **Implementation**: `hostbootstrap/base_image.py`, `hostbootstrap/docker_ops.py`, `tests/test_docker_ops.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/base_image.md`
+**Contracts checked**: `documents/engineering/base_image.md`
 
 #### Objective
 
@@ -485,7 +485,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/base_image.md`
+**Contracts checked**: `documents/engineering/base_image.md`
 
 #### Objective
 
@@ -531,7 +531,7 @@ base installs both unpinned (§ FF), so a later republication can carry newer ve
 **Implementation**: `docker/basecontainer.Dockerfile`, `docker/compatibility-smoke.Dockerfile`,
 `hostbootstrap/base_image.py`, `tests/test_base_image.py`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/development_plan_standards.md`,
+**Contracts checked**: `DEVELOPMENT_PLAN/development_plan_standards.md`,
 `documents/engineering/base_image.md`, `documents/engineering/cabal_layout.md`,
 `documents/languages/haskell.md`, `documents/engineering/testing.md`
 
@@ -563,11 +563,12 @@ bootstrapper and core workspace pin under § FF.
   piping into `grep` (`v="$(ghc --numeric-version)"; test "$v" = "${GHC_VERSION}"` for an exact match, a
   `case "$v" in *"${X}"*) ;; *) exit 1 ;; esac` for a substring match), so a probe that exits non-zero fails
   the build under `set -eu` as `documents/engineering/base_image.md` requires.
-- The Dockerfile header names the three classes of input: resolved on the host by `hostbootstrap/base_image.py`
+- The Dockerfile header names four classes of input: resolved on the host by `hostbootstrap/base_image.py`
   (Go, Node, PureScript, kind, kubectl, Helm, MinIO client, Pulumi, the AWS CLI URL, the CUDA parent), rolling
   at `docker build` time inside the Dockerfile (nvkind `@latest`, Cabal `recommended`, unversioned `fourmolu`
-  and `hlint`, npm globals, Playwright browsers, pip and Poetry, Rust `stable`), and pinned (GHC through
-  `GHC_VERSION`, LLVM through `LLVM_MAJOR`).
+  and `hlint`, npm globals, Playwright browsers, pip and Poetry, Rust `stable`), pinned (GHC through
+  `GHC_VERSION`, LLVM through `LLVM_MAJOR`), and shipped (the common quality release, copied from the
+  publisher's audited source and verified).
 
 #### Validation
 
@@ -615,7 +616,7 @@ None.
 **Status**: Done
 **Implementation**: none (publication from the repository's base inputs)
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -644,22 +645,204 @@ Running the core and demo suites natively on macOS for the first time found and 
 
 None.
 
+### Sprint 23.13: Quality distribution and build manifest [Done]
+
+**Status**: Done
+**Implementation**: `hostbootstrap/source_census.py`, `hostbootstrap/cli.py`,
+`docker/basecontainer.Dockerfile`, `docker/compatibility-smoke.Dockerfile`, `quality/scopes/23.yaml`,
+`tests/python_floor/test_source_census.py`, `tests/python_floor/test_cli.py`, `tests/test_base_image.py`,
+`tests/test_haskell_source_guards.py`, `tests/source_census_mutation.json`,
+`tests/quality_tool_mutations.json`
+**Substrates**: linux-cpu
+**Contracts checked**: [code checks](../documents/engineering/code_check_doctrine.md), [base publisher](../documents/engineering/base_image.md).
+
+#### Objective
+
+Ship the policy data and native checker, include mandatory source preflight and validate the copied source manifest in authenticated builder contexts.
+
+#### Deliverables
+
+- Pinned quality tools in the builder. `docker/basecontainer.Dockerfile` copies the publisher's staged audit of the shared
+  quality package at its one release, builds the manifest verifier first, requires it to accept every copied byte, then
+  builds the documentation checker and the readability checker, all before the style tools and the warm store.
+- An admitted source manifest. `hostbootstrap/source_census.py` asks the shared inventory for the shared quality
+  package and the core package, admits the quality release only when the Cabal version equals the profile release,
+  derives the formatter and linter groups from the audited core census (a stale named exclusion, a census with no
+  Haskell source and drifted bytes each refuse), and stages exactly the audited quality files with `source-manifest.json`
+  in the Git-ignored `docker/build/quality-release/`. The commands run the census after the Python gates and before any
+  style or Cabal gate, and stage the release around the Docker work only.
+- A standalone compatibility consumer that exercises a failing common rule before a successful build.
+  `docker/compatibility-smoke.Dockerfile` pairs every refusal with a control: the tools start as root and as another uid and
+  match the image machine, the copied inputs verify and a changed byte is refused, the inventory admits a clean consumer
+  and refuses a fresh source and a missing component, the readability check passes a clean module, rejects the policy's
+  own calibrated violation and refuses a missing policy, and a stale policy release is refused beside the shipped one.
+  The steps precede the derived-consumer plan and print the shipped release.
+- Guards and records. Fast tests hold the Dockerfile text and layer order, the build decisions of both quality layers,
+  the exit status, diagnostic and setup of every smoke probe, the source spelling of every diagnostic the smoke asserts
+  against the shared package, equality of the publisher's two inventory selections with the reviewed scope commands, and
+  the unlinted roots against the Cabal test-suite roots. `quality/scopes/23.yaml` declares the phase's cases, mutations,
+  tools and shipped inputs, `tests/source_census_mutation.json` records the census mutation, and
+  `tests/quality_tool_mutations.json` records the six shared-tool mutations, each bound to the smoke step that must
+  fail; a fast test holds every registered mutation to a record with a real preimage.
+- Governed pages and the plan agree. The base-image, build-release, code-check and testing documents state the shipped
+  release, the census and the in-image gates, and the Python floor phase names the sprint that re-runs its gate over the
+  census source.
+
+#### Validation
+
+On 2026-12-15 on a native Ubuntu 24.04 x86_64 host (Linux 7.0.0-44-generic, 16 cores, Python 3.12.3, GHC 9.12.4, Cabal
+3.16.1.0, Docker 29.10.1 (build c48360f), load average about 6) the Python gates passed through the repository Poetry
+environment: `hostbootstrap.check_code` (ruff, black and mypy strict over 13 files) and `hostbootstrap.test_all` (463
+cases passed with 100% statement and branch coverage over 1700 statements and 478 branches). No Docker Hub operation
+ran and neither the base nor the smoke image was built.
+
+`tests/python_floor/test_source_census.py` holds 50 cases over the reviewed `inventory` invocation, every malformed
+manifest shape (a digest one digit too long included), release admission from hash-checked bytes (a release missing
+from both files, and a longer key or a nested line that merely contains the word release, never read as the profile's
+release), a core inventory held to the same manifest rules as the quality inventory, each failed tool outcome, the
+audit's two selections and working directory, an audited path that is a directory, the style groups with their named
+exclusions, and staging with its drift refusal, its refusal of a leftover it cannot remove, its cleanup after a failed
+or an interrupted copy, and a failed removal that never masks the Docker result. The preflight cases of
+`tests/python_floor/test_cli.py` prove the order authority, architecture, Python gates, census, style gates, Cabal
+gates and Docker, and that the staged directory exists during the Docker work only:
+`test_the_census_runs_after_the_python_gates_and_before_any_style_or_cabal_gate`,
+`test_a_census_refusal_stops_before_style_and_cabal_gates`,
+`test_base_commands_stage_the_audited_release_around_the_docker_work` and
+`test_a_drifted_audit_refuses_before_any_docker_build`. `tests/test_haskell_source_guards.py` holds the unlinted roots
+equal to the Cabal test-suite roots (`test_unlinted_roots_are_exactly_the_cabal_test_roots`), the named exclusions in
+the core tree, the publisher selections equal to the reviewed scope commands, every smoke diagnostic spelled by the
+shared sources (`test_smoke_diagnostics_are_spelled_by_the_shared_tools`) and every registered mutation held to a
+record with a real preimage (`test_every_registered_mutation_has_a_record_naming_a_real_preimage`).
+`tests/test_base_image.py` holds the Dockerfile order and text
+(`test_quality_release_layers_follow_the_compiler_and_precede_the_style_tools`,
+`test_quality_release_is_copied_only_from_the_staged_audit`), the build decisions of both quality layers
+(`test_quality_release_block_pins_its_build_decisions`), the ignore rules of the staged path
+(`test_staged_release_path_is_git_ignored_and_reaches_the_build_context`), the smoke idiom that pairs every refusal
+with a control (`test_smoke_probes_pair_each_failure_with_a_control_and_assert_status_and_text`), and the exit status,
+diagnostic, setup and root and non-root parity of each probe
+(`test_smoke_probes_expect_one_exit_status_and_one_diagnostic_each`,
+`test_smoke_tools_start_as_root_and_as_the_other_uid_and_match_the_machine` and
+`test_smoke_probes_prepare_their_subject_before_refusing_it`).
+
+The registered mutation `admit-an-empty-core-census` (`tests/source_census_mutation.json`) was applied in a scratch
+copy: the selector `test_a_census_with_no_haskell_sources_is_refused` passed on the original and failed on the mutant
+with the recorded assertion. Thirty-eight single-line mutations (that one included) of the census, the command wiring,
+both Dockerfiles and the ignore rules each failed their designated case for the intended reason, and the six
+single-line mutations of the shared tools' own diagnostics recorded in `tests/quality_tool_mutations.json` (a fresh
+source, a missing component, a tampered copied byte, a stale release, a rule violation, a missing catalog), each
+rebuilt offline, failed the smoke step that owns the diagnostic. A review then replayed 93 further single-site
+mutations of the census, the command wiring, both Dockerfiles, the ignore rules and the Cabal file: nine survived,
+each an equivalent change (a redundant sort, a JSON whitespace choice, a value equal after its check) or an ordering
+this sprint does not own, and after the repair each of the 21 weakenings the first replay had found fails a designated
+case, as do 29 further mutations of the stage cleanup, the two quality layers and the smoke probes.
+
+The host rehearsal used the real executables built from the audited source (`cabal build` of the verifier alone in 55
+s and of the other two in 36 s, offline). `source_census.audit` over the final tree admitted release 0.1.0.0 with 39
+shipped quality inputs and 1099 core inputs, 1096 of them Haskell sources in five roots (`app` 1, `internal` 134,
+`provider-live` 4, `src` 78 and `test` 879); the 13 named formatter exclusions leave 129, 75 and 874 sources for the
+formatter in `internal`, `src` and `test`, and `app`, `internal` and `src` are linted. Every one of the 13 named
+formatter exclusions is an audited source. `stage_release` wrote the 39 files and their manifest, the real verifier
+answered “Verified 39 copied inputs”, and one appended byte in `quality/policy/readability.json` was refused with
+“quality/policy/readability.json: copied bytes disagree with the audited source manifest”. The five smoke steps of
+`docker/compatibility-smoke.Dockerfile`, extracted mechanically, ran against those executables and exited 0: the
+inventory admits a clean consumer, refuses a fresh source (“source has no owning component: src/Fresh.hs”) and a
+roster naming `exe:consumer-tool` (“missing component: exe:consumer-tool”); the readability check passes the clean
+module, rejects the policy's calibrated sample (rule READ003, Hard, outstanding; status 1) and exits 2 with
+“configuration error” for a missing catalog; and a profile naming release 0.0.0.0 is refused with
+“unknown policy release 0.0.0.0; expected 0.1.0.0” beside the shipped release.
+
+`docker build --check` over both Dockerfiles reported no warnings, and a scratch build context holding the staged tree
+and decoys showed that the Docker engine delivers all 40 staged files under `docker/build/quality-release/` and none
+of the decoys (a root-level `build/`, `core/dist-newstyle`, `quality/dist-newstyle`). The documentation gate passed
+and `digest --phase 23` validates `quality/scopes/23.yaml`.
+
+Every in-image observation (the three tools starting as root and as uid 65534, the native ELF machine, `verify` inside
+the image, the shipped release line from both smokes) belongs to Sprint 23.14, which publishes the rolling tags. A
+derived project's authenticated builder runs the shipped checks through the inherited check-code action, which Sprint
+20.22 owns.
+
+#### Remaining Work
+
+None. Every in-image observation belongs to Sprint 23.14.
+
+### Sprint 23.14: Native quality-tool publication [Active]
+
+**Status**: Active
+**Substrates**: linux-cpu
+**Contracts checked**: [code checks](../documents/engineering/code_check_doctrine.md), [base publisher](../documents/engineering/base_image.md).
+
+#### Objective
+
+Run the canonical authenticated native base build, local smoke, Docker CLI push, pull and digest-bound smoke for affected rolling tags.
+
+#### Deliverables
+
+For each affected architecture and flavor, record the native tool build, local compatibility smoke, Docker Hub digest after pull and second smoke against that digest.
+
+#### Validation
+
+Record each architecture, flavor, policy version and pulled digest. Demonstrate that the compatibility consumer exercises the shared rule. Record that the quality smoke steps ran as root and as uid 65534 and that each tool's ELF machine matched the image machine. A partial publication identifies the tags actually changed.
+
+Measured on 2026-12-16 on the native x86_64 desktop host: one invocation of the canonical command for the amd64
+architecture and both flavors, run sequentially so the source preflight ran once. The source preflight passed: ruff,
+black and mypy clean over the Python package; 463 Python tests at 100 percent coverage; the common quality release
+0.1.0.0 admitting 39 shipped inputs and 1,124 core inputs; eight formatter groups clean and three linter groups reporting
+no hints; and the core build and test suite with warnings as errors (6,323 of 6,323 in 2,835.82 s). Each flavor was then
+built cold from the current compatible upstream versions, passed the twelve-step compatibility smoke against the fresh
+local image, was pushed, was pulled back, and passed the eleven-step smoke against the pulled digest. The tags changed
+are basecontainer-cpu-amd64, now at docker.io/tuee22/hostbootstrap@sha256:7d324a5188a8b25dbd538321019243f02d3db3e1e90d331ae45958392e55c9c3,
+and basecontainer-cuda-amd64, now at docker.io/tuee22/hostbootstrap@sha256:135ea9d152ed4c2b46783226cc27ca02906343e27523f7cd039ee84ca3d8f344.
+No other tag was touched. The whole invocation took 2 h 26 min (15:43:25Z to 18:09:06Z).
+
+In each of the four smokes (local and pulled, for each flavor) the shipped quality release read 0.1.0.0 on x86_64; the
+step that starts the three quality tools as root and as uid 65534 and compares each tool's ELF machine with the image
+machine passed; the copied inputs verified against the source manifest and a changed byte was refused; the census
+admitted a clean consumer and refused a fresh source and a missing component; and the consumer's readability step
+passed a clean module, rejected a rule violation with a hard finding of rule READ003 and refused a missing policy, which
+is the compatibility consumer exercising the shared rule. The image's style tools are fourmolu 0.19.0.1 and hlint 3.11;
+the host preflight used fourmolu 0.19.0.1 and hlint 3.10. The demo's check-code route invokes them from the demo
+directory, fourmolu in check mode over app, src and test and hlint over app and src; run that way inside the published
+cpu base they reported no formatting difference and no hint (the same hlint over the demo's test directory reports ten
+more hints than hlint 3.10 does, which that route does not read).
+
+The publisher's formatter and linter gates, replayed earlier the same day over the working tree without Docker or Cabal
+work, passed ten of eleven groups and refused one core source: a comment layout in
+`core/hostbootstrap-core/test/CoverageManifest.hs` that Fourmolu rewrites. That file is an input of Phase 2's scope, so
+its repair expired Phase 2's evidence and is owed a Phase 2 evidence refresh (Sprint 2.14k). The committed formatter was
+applied to that one file later the same day, a change of comment placement only, and the same replay then passed all
+eleven groups (zero failed); the publication's own source preflight then ran them first and passed them.
+
+#### Remaining Work
+
+Qualify the arm64 rolling tag on a native arm64 host. The gate names the cpu flavor and the arm64 architecture, and the
+2026-12-11 row below recorded that leg at a different covers digest from the one measured now, so the canonical command
+for it is owed again where an arm64 machine exists, which this session does not have; an emulated build is not a
+substitute. Both amd64 flavors are qualified above.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, Docker 29.10.1, GHC 9.12.4, Cabal 3.16.1.0) ; `poetry run hostbootstrap base build-and-push --arch amd64 --sequential` (source preflight, then for the cpu and cuda flavors in turn the build, local compatibility smoke, push, pull, and smoke against the pulled digests docker.io/tuee22/hostbootstrap@sha256:7d324a5188a8b25dbd538321019243f02d3db3e1e90d331ae45958392e55c9c3 and docker.io/tuee22/hostbootstrap@sha256:135ea9d152ed4c2b46783226cc27ca02906343e27523f7cd039ee84ca3d8f344) ; pass ; covers d85ec9fe52c6ca1d8eefb9fbe7ebe9229ec0403d78c2d77f5771488292af818e
+**Gate evidence**: 2026-12-11 ; Apple M1 Max MacBook, native arm64 macOS 27.2 with a dedicated Colima profile (aarch64, 4 vCPUs, 14 GiB, 120 GiB) ; `DOCKER_CONTEXT=colima-hostbootstrap-publish poetry run hostbootstrap base build-and-push --flavor cpu --arch arm64` (source preflight, build, local compatibility smoke, push, pull, and smoke against the pulled digest `docker.io/tuee22/hostbootstrap@sha256:ca7afe64d03a86197db1b5bf9a391b647563a51361998c09793992658635a904`) ; pass ; covers c206ff55f86c8ae8f4b3551735b8b4c2fb4a231dc203061726fc043cd9349847
+
 ## Remaining Work
 
-None.
+- Sprint 23.14: Qualify the arm64 rolling tag on a native arm64 host; both amd64 flavors are qualified.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/build_and_run_model.md` — where publication sits relative to the host build.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the gate kinds this phase closes on and the run it records.
 - `documents/engineering/base_image.md` — the rebuild → republish → pull rule.
 - `documents/engineering/build_release.md` — the full publication pipeline.
 - `documents/engineering/warm_store.md` — broad population and graceful misses.
 - `documents/engineering/cabal_layout.md` — one project host and container.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § R, § V, and § FF name this phase as the owner of publication and the store.
 - `CLAUDE.md` and `AGENTS.md` state the rebuild → republish → pull rule for assistants.

@@ -1,0 +1,53 @@
+phase: 15
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: core
+    argv: [env, HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host, cabal, test, all, --test-show-details=direct]
+  - directory: quality/provider-frame
+    argv: [cabal, test, --offline, provider-frame-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.runtime dependency package.carried openers check every coordinate and the exclusive expiry
+  - provider-frame-controls:the foreign-frame assertion detects the compiled provider frame mutation
+mutations:
+  - accept-foreign-provider-frame
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/ProviderFrameIdentitySpec.hs
+  - quality/provider-frame/cabal.project
+  - quality/provider-frame/fixture
+  - quality/provider-frame/hostbootstrap-provider-frame-proof.cabal
+  - quality/provider-frame/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "library lifecycle-dependency-internal"
+    end: "library reverse-root-intent-internal"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      ProviderFrameIdentitySpec"
+    end: "      ModeAcquisitionSpec"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs
+    start: "withProviderRuntimeDependencyPackage ::"
+    end: "withClusterRuntimeDependencyPackage ::"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs
+    start: "{- | The successor-visible coordinates of one domain's package."
+    end: "{- | The full-package opener: every coordinate check is 'openCoordinates', and only"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs
+    start: "domainOf :: RuntimeDependencyPackage scope planId -> Text"
+    end: "frameText :: Text -> Text"
+  - path: core/hostbootstrap-core/test/LifecycleDependencySpec.hs
+    start: "import ProviderFrameIdentitySpec (carriedOpenersCheckEveryCoordinate)"
+    end: "import qualified SourceGuard"
+  - path: core/hostbootstrap-core/test/LifecycleDependencySpec.hs
+    start: "tests :: TestTree"
+    end: '        [ testCase "dependency probes retain a supplied kind and leave the compatibility bridge untagged" $ do'
+  - path: core/hostbootstrap-core/test/LifecycleDependencySpec.hs
+    start: "        , carriedOpenersCheckEveryCoordinate"
+    end: '        , testCase "every commitment and the exclusive expiry are checked before opening" $ do'
+oracles:
+  - quality/provider-frame/mutation.json

@@ -1,0 +1,9 @@
+{
+  "id": "accept-stale-record-version",
+  "source": "core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs",
+  "original_line": "            | protectedRecordVersion record == expected -> Right ()",
+  "replacement_line": "            | protectedRecordVersion record >= expected -> Right ()",
+  "case": "hostbootstrap-core.AuthoritySpec.the protected store.a write against a stale version is refused and changes nothing",
+  "expected_refusal": "expected: \"hbps1 2\\ntwo\"",
+  "observed_mutation": "but got: \"hbps1 3\\nthree\""
+}

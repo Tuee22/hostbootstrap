@@ -1,0 +1,8 @@
+{
+  "id": "disregard-selected-executable-identity",
+  "target": "hostbootstrap/bootstrap.py",
+  "before": "    if len({stem, package, executable}) != 1:\n",
+  "after": "    if len({stem, package}) != 1:\n",
+  "selector": "tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap",
+  "assertion": "native bootstrap started before project identity was admitted"
+}

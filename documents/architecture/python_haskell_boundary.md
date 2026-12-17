@@ -79,7 +79,7 @@ actions in the project binary — and a Python addition must be justified by the
 
 ## One way to run a command
 
-[process.py](../../hostbootstrap/process.py) is the only module in the bootstrapper that launches a
+`hostbootstrap/process.py` is the only module in the bootstrapper that launches a
 subprocess, in two shapes: an asynchronous runner that streams and captures a long build's output, and
 a synchronous probe for the short host questions asked before any event loop exists. The probe names the
 child's stdio disposition with a closed value rather than with a pair of booleans.

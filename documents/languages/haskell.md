@@ -13,27 +13,29 @@ The base image ships a **single pinned GHC**, the corresponding current recommen
 Cabal store built by that compiler.
 
 The version is one family constant with three governing spellings: `GHC_VERSION` in
-[`hostbootstrap/bootstrap.py`](../../hostbootstrap/bootstrap.py), which the host bootstrapper installs
+`hostbootstrap/bootstrap.py`, which the host bootstrapper installs
 and the base image build receives as a build argument; `with-compiler:` in
-[`core/cabal.project`](../../core/cabal.project); and the worked demo's guest-bootstrap literal
-`PinnedToolchain "9.12.4"` in [`demo/src/HostBootstrapDemo/Commands.hs`](../../demo/src/HostBootstrapDemo/Commands.hs)
+`core/cabal.project`; and the worked demo's guest-bootstrap literal
+`PinnedToolchain "9.12.4"` in `demo/src/HostBootstrapDemo/Commands.hs`
 (the core `PinnedToolchain` type carries no version of its own).
 The first is the source, the other two cannot read it, and a Python test
 (`test_one_ghc_version_governs_host_and_image`) asserts the first two agree with the image build argument, and the demo's
 `CommandsSpec` case "the guest-bootstrap toolchain pin is the core compiler pin" asserts the third. Two further copies, the
-`tested-with` fields of [`hostbootstrap-core.cabal`](../../core/hostbootstrap-core/hostbootstrap-core.cabal)
-and [`hostbootstrap-demo.cabal`](../../demo/hostbootstrap-demo.cabal), are package metadata that selects
+`tested-with` fields of `core/hostbootstrap-core/hostbootstrap-core.cabal`
+and `demo/hostbootstrap-demo.cabal`, are package metadata that selects
 nothing; the demo's `CommandsSpec` case "the guest compiler pin agrees with every readable spelling of the family pin"
 asserts both, together with the demo's own `cabal.project` compiler. See
 [engineering/cabal_layout.md](../engineering/cabal_layout.md#ghc-pin).
 
+The [Haskell quality standard](../engineering/haskell_quality.md) owns coding and structural policy.
+
 ## Warm store
 
-[`core/warm-deps/`](../../core/warm-deps/) declares the shared
+`core/warm-deps` declares the shared
 dependency set. The base image builds it with a plain `cabal build all`; tests, benchmarks, shared
 libraries, and `-O2` come from the `tests: True`, `benchmarks: True`, `shared: True`, and
 `optimization: 2` settings in
-[`core/warm-deps/warm-store.config`](../../core/warm-deps/warm-store.config), which the warm-store
+`core/warm-deps/warm-store.config`, which the warm-store
 project imports, not from command-line flags. Those top-level settings reach only the two manifest
 packages; the cached dependencies build with Cabal's per-package defaults (see
 [population inputs](../engineering/warm_store.md#population-inputs)). Downstream projects use their ordinary
@@ -58,8 +60,8 @@ directory.
 
 The base publisher's repository source gate — the pre-build gate `base build` and
 `base build-and-push` run on the maintainer's host through `_style_gates` in
-[`hostbootstrap/cli.py`](../../hostbootstrap/cli.py) — runs both before any Docker build, against the
-committed [`fourmolu.yaml`](../../fourmolu.yaml) and [`.hlint.yaml`](../../.hlint.yaml). The four-command
+`hostbootstrap/cli.py` — runs both before any Docker build, against the
+committed `fourmolu.yaml` and `.hlint.yaml`. The four-command
 host static gate runs neither. `fourmolu.yaml` writes out every formatter setting, so a change in
 fourmolu's defaults does not change the formatting; `.hlint.yaml` keeps hlint's default rule set and
 declines named hint families, so a hint a later hlint release adds can fail the gate. Neither tool's

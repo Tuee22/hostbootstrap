@@ -61,6 +61,7 @@ import HostBootstrap.Build (
     readBuildChannel,
     verifyBuildInvocation,
  )
+import HostBootstrap.CLI.CodeCheck (CheckRoute, runCheckRoute)
 import HostBootstrap.Chain (
     renderChainPreview,
  )
@@ -83,6 +84,16 @@ import HostBootstrap.Command.LifecycleEntry (
     withRootProjectReverseLifecycleEntry,
     withRootProjectUpLifecycleEntry,
  )
+import HostBootstrap.Command.Selection (
+    admitRun,
+    mkRunRequest,
+    planVariants,
+    renderRunPlan,
+    renderRunRefusal,
+    renderRunVerdict,
+    runVerdict,
+    verdictFails,
+ )
 import HostBootstrap.Config.Class (
     AssemblyRequest (..),
     ConfigAssembly,
@@ -94,6 +105,7 @@ import HostBootstrap.Config.Class (
     TestCfg (..),
     decodeProjectCodecFile,
     decodeProjectCodecWithSettings,
+    mkGateId,
     projectCodecSchemaText,
     projectCodecSpecDigest,
  )
@@ -117,7 +129,6 @@ import HostBootstrap.Config.Schema (
     validatedConfigDigest,
     validatedConfigValue,
     withAssembledHarnessConfig,
-    withSiblingValidatedProjectConfigContext,
     withSiblingValidatedProjectConfigRoot,
  )
 import qualified HostBootstrap.Config.Vocab as V
@@ -153,17 +164,14 @@ import HostBootstrap.Harness (
     ConfigVariant (..),
     LifecycleFailure (..),
     SafetyRefusal (..),
-    TestMatrixError (..),
     TestSuite,
     allCasesSelector,
-    allPassed,
-    caseIdText,
+    mkVariantId,
     parseCaseSelector,
     refusedObservationMarker,
     reportCard,
     runSuiteSelection,
     safetyRefusalMarker,
-    selectTestMatrix,
     selectedVariantCaseIds,
     selectedVariantDraft,
     testDataRoot,
@@ -363,7 +371,7 @@ coreCommands ::
     String ->
     [ConfigArtifact] ->
     TestSuite ->
-    IO () ->
+    CheckRoute ->
     [ConfigInput] ->
     ( forall scope.
       AssemblyRequest projectId tcfg (TestVariant tcfg) scope ->
@@ -372,19 +380,20 @@ coreCommands ::
     (InitArgs -> IO (cfg (V.Production projectId))) ->
     (InitArgs -> tcfg) ->
     [Mod CommandFields (IO ())]
-coreCommands project finalizedSpec testCodec progName projectArtifacts suite checkCode assemblyInputs assemble initBuilder testInit =
+coreCommands project finalizedSpec testCodec progName projectArtifacts suite checkRoute assemblyInputs assemble initBuilder testInit =
     withFinalizedProjectSpecParts finalizedSpec $ \cfgCodec services _scopePlanBuilder ->
         [ contextCommand @cfg @(V.Production projectId) cfgCodec progName projectArtifacts initBuilder
         , projectCommandGroup project finalizedSpec progName initBuilder
         , testCommand @projectId @cfg @tcfg cfgCodec project finalizedSpec testCodec progName suite assemblyInputs assemble testInit
         , serviceCommandGroup cfgCodec progName services initBuilder
-        , checkCodeCommand @cfg @(V.Production projectId) cfgCodec progName checkCode
+        , checkCodeCommand @cfg @(V.Production projectId) cfgCodec progName checkRoute
         ]
 
 {- | The @test@ verb: a two-subcommand surface (@init@ and @run@). @test run@
 selects over the project's case matrix and prints the report card — @test run
-all@ runs the whole matrix; @test run \<case\>@ runs the single case with that id
-(an unknown id fails fast, listing the valid ids). The bare binary reaches this
+\<case\>@ runs the single case with that id (an unknown id fails fast, listing
+the valid ids), and @test run --gate \<gate\> all@ runs the whole matrix only under
+a declared phase gate. The bare binary reaches this
 through the explicit bare entrypoint; a project supplies its non-empty matrix and
 seams as the 'TestSuite' threaded through 'HostBootstrap.CLI.runHostBootstrapCLI'.
 
@@ -465,8 +474,8 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
         command
             "run"
             ( info
-                (runTestRun <$> caseArg)
-                (progDesc ("Run one compiled test case, or `" ++ allCasesSelector ++ "` for the whole matrix (needs <project>.test.dhall)"))
+                (runTestRequest <$> caseArg <*> optional gateOption <*> optional variantOption)
+                (progDesc ("Run one compiled test case, or `" ++ allCasesSelector ++ "` for the whole matrix under a declared phase gate (needs <project>.test.dhall)"))
             )
     {- The selector's vocabulary is the compiled case registry, so the surface
     text names a case. It said @SUITE@, which described a grouping the typed
@@ -478,8 +487,25 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
         argument
             (eitherReader (either (Left . show) Right . parseCaseSelector . T.pack))
             ( metavar "CASE-ID"
-                <> help ("test case to run, or `" ++ allCasesSelector ++ "` for every compiled case")
+                <> help ("test case to run, or `" ++ allCasesSelector ++ "` for every compiled case (with --gate)")
             )
+    gateOption =
+        option
+            (eitherReader (either (Left . show) Right . mkGateId . T.pack))
+            ( long "gate"
+                <> metavar "GATE-ID"
+                <> help "phase gate that authorizes the whole matrix (declared by the project)"
+            )
+    variantOption =
+        option
+            (eitherReader (either (Left . show) Right . mkVariantId . T.pack))
+            ( long "variant"
+                <> metavar "VARIANT-ID"
+                <> help "run only this variant's row of the selected case"
+            )
+    -- Stage one of admission reads argv alone, before the root gate or any file.
+    runTestRequest selector gate variant =
+        either (die . renderRunRefusal) runTestRun (mkRunRequest selector gate variant)
     -- @test init@ writes the project's test config from defaults (no flags, no
     -- pre-existing project config required): the project's 'psTestInit'
     -- interprets the same defaultless 'InitArgs' the harness uses.
@@ -527,11 +553,10 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                 (projectTestMatrix (testSuiteCaseIds suite) tc)
         when (testMatrixCaseIds matrix /= testSuiteCaseIds suite) $
             die "test run: project test-matrix projection did not preserve the executable Haskell case registry"
-        selected <-
-            either
-                (die . selectionError matrix)
-                pure
-                (selectTestMatrix selector matrix)
+        -- Stage two of admission: the declared gates meet the compiled matrix, and the plan prints first.
+        let declarations = projectFullSelections (testSuiteCaseIds suite) tc
+        admittedPlan <- either (die . renderRunRefusal) pure (admitRun selector declarations matrix)
+        mapM_ putStrLn (renderRunPlan admittedPlan)
         -- Exclusive run ownership is taken by the protected-store bracket, not
         -- by a bare lock directory: an interrupted run leaves a classifiable
         -- lease the next run's sweep resolves or names for recovery.
@@ -910,7 +935,7 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
                             ownershipRoot
                             (SiblingDirectory siblingDirectory)
                             (DataParent (canonicalProjectRootPath ownershipRoot </> testDataRoot))
-                runSuiteSelection (durableDataPath (canonicalProjectRootPath ownershipRoot)) ownership suite (map variantFor selected)
+                runSuiteSelection (durableDataPath (canonicalProjectRootPath ownershipRoot)) ownership suite (map variantFor (planVariants admittedPlan))
         outcome <-
             either
                 (die . ("test run: invalid project root: " ++) . show)
@@ -920,21 +945,14 @@ testCommand codec project productionSpec testCodec progName suite assemblyInputs
             Left err -> die err
             Right report -> do
                 putStr (reportCard report)
-                unless (allPassed report) (die "test: one or more cases failed")
+                let verdict = runVerdict admittedPlan report
+                (if verdictFails verdict then die else putStrLn) (renderRunVerdict verdict)
     removeGeneratedConfig ownedRoot ownedPayload = do
         removed <- releaseOwnedRunConfig ownedRoot ownedPayload
         -- A release conflict is cleanup, not a broken variant: leave the origin
         -- record standing so the ownership finalizer's reclaim reports it as
         -- 'HarnessGeneratedConfigCleanupFailed' instead of raising out of the body.
         either (hPutStrLn stderr . ("test run: generated config left in place: " ++)) pure removed
-    selectionError matrix err =
-        case err of
-            UnknownSelectedCase cid ->
-                "unknown test case "
-                    ++ show (T.unpack (caseIdText cid))
-                    ++ "; available: "
-                    ++ intercalate ", " (map (T.unpack . caseIdText) (testMatrixCaseIds matrix) ++ [allCasesSelector])
-            _ -> "test run: invalid test-matrix selection: " ++ show err
 
 {- | The defaultless @init@ flag bundle the @test init@ / harness path uses: no
 output/source-root/role overrides, so the project's builder supplies all
@@ -955,29 +973,29 @@ defaultInitArgs =
         , existingOutput = RefuseExistingOutput
         }
 
-{- | The @check-code@ verb: the fail-fast image-build quality gate. Its body is
-supplied by the project spec (or by the explicit bare-core entrypoint).
+{- | The @check-code@ verb: the fail-fast image-build quality gate. After admission
+it interprets one 'CheckRoute' at the root it admitted: the common check, then the project's extension.
 -}
 checkCodeCommand ::
     forall cfg configScope specDigest.
     (KnownScopeKind configScope, ProjectCfg cfg) =>
     ProjectCodec configScope specDigest cfg ->
     String ->
-    IO () ->
+    CheckRoute ->
     Mod CommandFields (IO ())
-checkCodeCommand codec progName checkCode =
+checkCodeCommand codec progName route =
     command
         "check-code"
         ( info
             (pure authenticatedGate)
-            (progDesc "Run the project's fail-fast code-check gate (project-defined body)")
+            (progDesc "Run the mandatory common code check, then the project's additive checks")
         )
   where
     authenticatedGate =
-        withSiblingValidatedProjectConfigContext codec (T.pack progName) Context.CheckCodeCommand [] $ \_wire validated ctx ->
+        withSiblingValidatedProjectConfigRoot codec (T.pack progName) Context.CheckCodeCommand [] $ \_wire validated ctx root ->
             if Context.contextKind ctx == Context.ImageBuildContainer
                 then runAuthenticated validated ctx
-                else checkCode
+                else runCheckRoute route (canonicalProjectRootPath root)
 
     runAuthenticated ::
         forall configId.
@@ -985,6 +1003,7 @@ checkCodeCommand codec progName checkCode =
         Context.BinaryContext ->
         IO ()
     runAuthenticated validated ctx = do
+        let signedRoot = T.unpack (Context.sourceRoot ctx)
         executable <- getExecutablePath
         verification <- installedBuildVerificationKey "/run/secrets/hostbootstrap-build-verification"
         channel <- readBuildChannel "/run/secrets/hostbootstrap-build-channel"
@@ -1008,12 +1027,12 @@ checkCodeCommand codec progName checkCode =
                 (buildSpecDigestFromText (projectCodecSpecDigest codec))
                 (buildConfigDigestFromText (validatedConfigDigest validated))
                 (coordinatorDigestFromText coordinator)
-                (buildSourceRootFromFilePath (T.unpack (Context.sourceRoot ctx)))
+                (buildSourceRootFromFilePath signedRoot)
                 (builderPathFromFilePath executable)
                 delivered
                 ( \frame authority -> do
                     admitted <- authorizeCheckCode frame authority
-                    either (die . buildErrorMessage) (const checkCode) admitted
+                    either (die . buildErrorMessage) (const (runCheckRoute route signedRoot)) admitted
                 )
         either (die . buildErrorMessage) pure verified
 
@@ -1753,13 +1772,17 @@ projectCommandGroup project finalizedSpec progName initBuilder =
                 profiledAction
             )
 
-    -- Only a genuinely new store or an exactly retained unbound retry may
-    -- enter the fresh branch.  Every corruption, immutable-snapshot conflict,
-    -- wrong mode, missing lease, terminal state, or store failure stays fatal.
+    -- Only a genuinely new store, an exactly retained unbound retry, or a
+    -- durable reverse-root refusal may enter the fresh branch.  The refusal
+    -- enters it so that Production root admission decides: that admission
+    -- accepts only the lease a settled Down retained and refuses every
+    -- in-flight row before any write.  Every corruption, immutable-snapshot
+    -- conflict, wrong mode, missing lease, or store failure stays fatal.
     startsFreshProductionInvocation :: SnapshotError -> Bool
     startsFreshProductionInvocation failure = case failure of
         SnapshotVerificationError (ModeWrongMode "production" "absent") -> True
         SnapshotVerificationError (ModeLeaseNotBindable "production" "unbound") -> True
+        SnapshotVerificationError ModeReverseRootInProgress -> True
         _ -> False
 
     -- \| Run one already bound exact Production @up@ invocation.

@@ -3,18 +3,12 @@
 **Status**: Active
 **Depends on**: Phase 24 (the worked demo)
 **Substrates**: windows
-**Gate**: repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test run all`
+**Gate**: repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test run --gate windows-wsl2 all`
 reporting a complete pass of the configured matrix on a native Windows host, followed by the
 terminal ownership and WSL wall audit
+Require the independently observed Windows 11/WSL2 browser/variant/backend roster and final cleanup.
 **Gate kind**: deferred
-**Gate evidence**: 2026-10-22 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 Home
-10.0.26300.9457, AMD Ryzen 7 5700G, 63.87 GiB, RTX 3090 driver 617.42, CUDA 13.3,
-WSL 2.7.10.0, GHC 9.12.4, Cabal 3.16.1.0, Poetry 2.4.1, repository-venv Python 3.14.7 ;
-repository Python bootstrapper `poetry run hostbootstrap run --project-root demo test run all`,
-launched through the WMI durable runner, followed by the terminal ownership and WSL wall audit
-and `wsl.exe --shutdown` after verified wall restoration ; pass ;
-covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
-**Evidence covers**: `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml`
+**Evidence covers**: `quality/scopes/28.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/playwright/routed.ts` `demo/quality` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml`
 
 > **Purpose**: Confirm the Windows-only native host-wall backend and CUDA worker against a native Windows
 > host, exercise WSL2 as the Windows realization of the universal `linux-cpu` substrate, and confirm the
@@ -80,7 +74,7 @@ declared substrate. This phase's gate is the live `10/10` demo run and the Windo
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/Wsl2.hs`,
 `core/hostbootstrap-core/test/Wsl2Spec.hs`
 **Substrates**: windows
-**Docs to update**: `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -122,7 +116,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs`
 **Substrates**: windows
-**Docs to update**: `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -176,7 +170,7 @@ None.
 **Status**: Done
 **Implementation**: the whole tree
 **Substrates**: windows
-**Docs to update**: `documents/engineering/durable_windows_runs.md`,
+**Contracts checked**: `documents/engineering/durable_windows_runs.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -185,7 +179,7 @@ Confirm the current build on this substrate.
 
 #### Deliverables
 
-- From a pristine host, run `test init` then `hostbootstrap run -- test run all` and record `10/10 passed`.
+- From a pristine host, run `test init` then `hostbootstrap run -- test run --gate windows-wsl2 all` and record `10/10 passed`.
 - Audit the same end state the other acceptance phases audit, plus: the host wall restored to its prior body and
   the distro removed.
 - The gate is launched out of the agent harness's process tree using the durable-run mechanism and polled by its
@@ -213,7 +207,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: windows
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -294,7 +288,7 @@ None. This run confirms the Windows-only wall, ownership, and accelerator behavi
 **Status**: Active
 **Implementation**: none — this sprint records a run
 **Substrates**: windows
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -936,7 +930,7 @@ covers cb608a90e5ca585ddd064cfc69010e02283159d44c926bda4b273a8bb8f3e10b
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: windows
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1067,7 +1061,7 @@ None.
 **Status**: Planned
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
 **Substrates**: windows
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -1112,7 +1106,7 @@ four-command host static gate passes, and the native Windows matrix of Sprint 28
 
 **Status**: Planned
 **Substrates**: windows
-**Docs to update**: `documents/engineering/wsl2.md`, `documents/engineering/testing.md`,
+**Contracts checked**: `documents/engineering/wsl2.md`, `documents/engineering/testing.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -1152,6 +1146,41 @@ no-reinstallation/no-mutation observations, exact command, date, duration and au
 - Include its actual result in the final Windows gate evidence after all baseline phases settle.
 
 
+### Sprint 28.9: Platform journey evidence [Planned]
+
+**Status**: Planned
+**Substrates**: windows
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [web service testing](../documents/engineering/web_service_testing.md).
+
+#### Objective
+
+Admit the exact engine, variant and backend receipts for Windows 11/WSL2 and its declared CUDA path from the unmodified release candidate.
+
+#### Deliverables
+
+A Windows 11 run with WSL2 placement and the declared CUDA observations, required browser results and observed cleanup tied to this candidate.
+
+#### Validation
+
+Run the phase’s existing full matrix and platform-specific obligations. Match every applicable Chromium, Firefox and WebKit journey to an actual terminal result, real backend/refusal, tool identity and observed cleanup. A CPU-only or wrong-host receipt cannot close the hardware obligation.
+
+#### Remaining Work
+
+Record the real platform campaign and reconcile the complete routed journey roster.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-10-22 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 Home
+10.0.26300.9457, AMD Ryzen 7 5700G, 63.87 GiB, RTX 3090 driver 617.42, CUDA 13.3,
+WSL 2.7.10.0, GHC 9.12.4, Cabal 3.16.1.0, Poetry 2.4.1, repository-venv Python 3.14.7 ;
+repository Python bootstrapper `poetry run hostbootstrap run --project-root demo test run all`,
+launched through the WMI durable runner, followed by the terminal ownership and WSL wall audit
+and `wsl.exe --shutdown` after verified wall restoration ; pass ;
+covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
+
 ## Remaining Work
 
 - Sprint 28.5: run and record the demo daemon's kill-and-restart on the Win32 kernel (daemon kill and
@@ -1163,17 +1192,19 @@ no-reinstallation/no-mutation observations, exact command, date, duration and au
   included in Sprint 28.5's final Windows gate.
 
 
+- Sprint 28.9: Record the real platform campaign and reconcile the complete routed journey roster.
+
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/build_and_run_model.md` — Windows classification and the provider dispatch.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the gate kinds this phase closes on and the run it records.
 - `documents/engineering/wsl2.md` — the provider, the wall, and the restore ordering.
 - `documents/engineering/durable_windows_runs.md` — why a long gate must leave the harness process tree.
 - `documents/engineering/accelerator_daemon.md` — the CUDA-on-Windows worker and its placement.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `CLAUDE.md` and `AGENTS.md` state the durable-run requirement for assistants on Windows.
 - `documents/operations/demo_runbook.md` — the Windows sequence.

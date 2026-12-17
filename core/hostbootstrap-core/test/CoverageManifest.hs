@@ -28,12 +28,8 @@ module CoverageManifest (tests) where
 import BuildAuthoritySpec (buildPosixFilesSupported, buildUnpairedNameSupported)
 import CLISpec (readOnlyRecordsSupported)
 import ColimaSpec (colimaLiveAvailable, contextNamespaceSupported, directoryReleaseSupported)
-import ConditionalCase (conditionalAction, readConditionalCompletions)
-import Control.Exception (IOException, try)
-import Control.Monad (forM_)
 import CordonSpec (nativeCapacitySupported, windowsCapacitySupported)
-import Data.List (intercalate, isPrefixOf)
-import qualified Data.Map.Strict as Map
+import CoverageCheck (ConditionalFamily (..), coverageTests)
 import HandoffSpec (siblingConfigSymlinksSupported, windowsChildGroupObservationSupported)
 import HostBootstrap.Ownership.Posix (posixOwnershipSupported)
 import HostBootstrap.Ownership.Row (hostOwnershipSupported)
@@ -45,28 +41,7 @@ import OwnershipPosixSpec (foreignManifestOwnerSupported)
 import ProjectPlanSpec (surrogateDirectorySupported)
 import ProviderAliasSpec (localGuestAliasSupported)
 import System.Info (os)
-import Test.Tasty (DependencyType (AllFinish), TestName, TestTree, after, testGroup)
-import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
-import Test.Tasty.Runners (TreeFold (foldGroup, foldSingle), foldTestTree, trivialFold)
-
-{- | One family whose subject is a platform row.
-
-'familyCases' is the family's size on /every/ gate host, which is the whole
-point: it is a property of the suite, so the check is the same everywhere and a
-host that drops a case fails rather than reports a smaller total.
--}
-data ConditionalFamily = ConditionalFamily
-    { familyPath :: [TestName]
-    -- ^ Group path from the root of the assembled suite.
-    , familyCases :: Int
-    -- ^ Every case in the family, on every gate host.
-    , familyRowCases :: Int
-    -- ^ How many of those drive the platform row rather than a pure value.
-    , familyRowHolds :: Bool
-    -- ^ Whether this gate host can hold the row's obligations.
-    , familyReason :: String
-    -- ^ Why the row cannot be held where it cannot.
-    }
+import Test.Tasty (TestName, TestTree)
 
 {- | The families whose subject a gate host may not have.
 
@@ -88,6 +63,20 @@ and described commands, so it holds on every gate host and is counted normally.
 -}
 manifest :: [ConditionalFamily]
 manifest =
+    concat
+        [ cliRecoveryAndClusterFamilies
+        , [hostWallFamily ["WslGlobalWallHostSpec", "apply over an absent origin"] 5 5]
+        , providerAndProcessFamilies
+        , hostWallFamilies
+        , posixOwnershipFamilies "OwnershipPosixSpec" posixFileRows
+        , posixOwnershipFamilies "ColimaSpec" colimaNamespaceRows
+        , [foreignOwnerFamily]
+        , windowsOwnershipFamilies
+        , aliasAndWindowsWallFamilies
+        ]
+
+cliRecoveryAndClusterFamilies :: [ConditionalFamily]
+cliRecoveryAndClusterFamilies =
     [ ConditionalFamily
         { familyPath = ["CLISpec", "operator refusal precedes lifecycle work"]
         , familyCases = 3
@@ -99,24 +88,23 @@ manifest =
         { familyPath = ["recovery-interruption", "native Production migration"]
         , familyCases = 1
         , familyRowCases = 1
-        , familyRowHolds = os == "linux"
+        , familyRowHolds = linuxHost
         , familyReason = "the interrupted Production migration fixture uses Linux dynamic symbol interposition"
         }
     , ConditionalFamily
         { familyPath = ["recovery-interruption", "native Production migration resources"]
         , familyCases = 1
         , familyRowCases = 1
-        , familyRowHolds = os == "linux" && posixOwnershipSupported
+        , familyRowHolds = linuxPosixRow
         , familyReason = "the migration-interruption fixture checks owned resources on the Linux POSIX row"
         }
     , ConditionalFamily
         { familyPath = ["ClusterShippedSpec", "the far-frame observation"]
         , familyCases = 2
         , familyRowCases = 2
-        , familyRowHolds = os /= "mingw32"
+        , familyRowHolds = nonWindowsHost
         , familyReason =
-            "the far-frame request wire carries only an absolute POSIX state path, and no path is both POSIX-absolute and absolute under the native Windows rule;"
-                ++ " the Windows rows assert the far side's actual native absolute-path refusal"
+            "the far-frame request wire carries only an absolute POSIX state path, and no path is both POSIX-absolute and absolute under the native Windows rule; the Windows rows assert the far side's actual native absolute-path refusal"
         }
     , ConditionalFamily
         { familyPath = ["ColimaSpec"]
@@ -132,15 +120,17 @@ manifest =
         , familyRowHolds = colimaLiveAvailable
         , familyReason = "the opt-in lane requires a requested native Apple Silicon host with Colima installed"
         }
-    , hostWallFamily ["WslGlobalWallHostSpec", "apply over an absent origin"] 5 5
-    , ConditionalFamily
+    ]
+
+providerAndProcessFamilies :: [ConditionalFamily]
+providerAndProcessFamilies =
+    [ ConditionalFamily
         { familyPath = ["ColimaSpec", "native fixture resolution result"]
         , familyCases = 2
         , familyRowCases = 2
         , familyRowHolds = posixOwnershipSupported
         , familyReason =
-            "the native fixture walker needs POSIX file identities, owner/mode policy and symbolic links;"
-                ++ " Windows asserts its actual apple-silicon-required result rather than manufacturing a ready toolchain"
+            "the native fixture walker needs POSIX file identities, owner/mode policy and symbolic links; Windows asserts its actual apple-silicon-required result rather than manufacturing a ready toolchain"
         }
     , ConditionalFamily
         { familyPath = ["ColimaSpec", "native fixture backed owned settlement"]
@@ -148,8 +138,7 @@ manifest =
         , familyRowCases = 13
         , familyRowHolds = posixOwnershipSupported
         , familyReason =
-            "the static join takes the actual opaque ready result of the POSIX native fixture walker;"
-                ++ " Windows checks the actual native unsupported result without manufacturing ready authority"
+            "the static join takes the actual opaque ready result of the POSIX native fixture walker; Windows checks the actual native unsupported result without manufacturing ready authority"
         }
     , ConditionalFamily
         { familyPath = ["ColimaSpec", "native resolver install policy"]
@@ -185,8 +174,7 @@ manifest =
         , familyRowCases = 2
         , familyRowHolds = siblingConfigSymlinksSupported
         , familyReason =
-            "actual symlink creation on the running binary's filesystem may refuse permission or support;"
-                ++ " both cases assert that exact creation observation while control and cleanup failures fail"
+            "actual symlink creation on the running binary's filesystem may refuse permission or support; both cases assert that exact creation observation while control and cleanup failures fail"
         }
     , ConditionalFamily
         { familyPath = ["BuildAuthoritySpec", "POSIX native source files"]
@@ -194,8 +182,7 @@ manifest =
         , familyRowCases = 3
         , familyRowHolds = buildPosixFilesSupported
         , familyReason =
-            "raw-byte fixture names and FIFO creation need native POSIX filesystem primitives;"
-                ++ " other hosts observe the existing POSIX row's typed unsupported result"
+            "raw-byte fixture names and FIFO creation need native POSIX filesystem primitives; other hosts observe the existing POSIX row's typed unsupported result"
         }
     , ConditionalFamily
         { familyPath = ["BuildAuthoritySpec", "Windows unpaired source names"]
@@ -203,8 +190,7 @@ manifest =
         , familyRowCases = 1
         , familyRowHolds = buildUnpairedNameSupported
         , familyReason =
-            "the actual shared native UTF-16 filename probe may refuse InvalidArgument;"
-                ++ " control, enumeration and cleanup failures remain test failures"
+            "the actual shared native UTF-16 filename probe may refuse InvalidArgument; control, enumeration and cleanup failures remain test failures"
         }
     , ConditionalFamily
         { familyPath = ["indexed project-plan foundation", "canonical filesystem root encoding"]
@@ -212,8 +198,7 @@ manifest =
         , familyRowCases = 1
         , familyRowHolds = surrogateDirectorySupported
         , familyReason =
-            "the actual createDirectory probe may refuse a lone-surrogate filename;"
-                ++ " DEVELOPMENT_PLAN/rationale.md#a-root-encoder-is-tested-through-a-real-filesystem-root"
+            "the actual createDirectory probe may refuse a lone-surrogate filename; DEVELOPMENT_PLAN/rationale.md#a-root-encoder-is-tested-through-a-real-filesystem-root"
         }
     , ConditionalFamily
         { familyPath = ["LiftSpec", "shared shell quoting boundary"]
@@ -256,8 +241,7 @@ manifest =
         , familyRowCases = 5
         , familyRowHolds = windowsChildGroupObservationSupported
         , familyReason =
-            "native Windows kernel process-handle observations need Windows;"
-                ++ " other hosts assert the test-owned unsupported observation and local transaction/platform boundaries"
+            "native Windows kernel process-handle observations need Windows; other hosts assert the test-owned unsupported observation and local transaction/platform boundaries"
         }
     , ConditionalFamily
         { familyPath = ["EffectSpec", "scoped POSIX child groups"]
@@ -265,8 +249,7 @@ manifest =
         , familyRowCases = 4
         , familyRowHolds = posixOwnershipSupported
         , familyReason =
-            "captured POSIX process-group observations need native POSIX signal primitives;"
-                ++ " Windows asserts the existing unavailable POSIX observation result"
+            "captured POSIX process-group observations need native POSIX signal primitives; Windows asserts the existing unavailable POSIX observation result"
         }
     , ConditionalFamily
         { familyPath = ["EffectSpec", "bounded POSIX behavior"]
@@ -278,17 +261,18 @@ manifest =
     , ConditionalFamily
         { familyPath = ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"]
         , familyCases = 49
-        , familyRowCases = 46
+        , -- The root-only provider cycle and two provider probe cases always run.
+          -- The nested interruption records its own platform row below.
+          familyRowCases = 45
         , familyRowHolds = posixOwnershipSupported
         , familyReason =
-            "local guest execution needs the POSIX row and its canonical path grammar;"
-                ++ " the native receiver also refuses a different guest-root snapshot"
+            "local guest execution needs the POSIX row and its canonical path grammar; the native receiver also refuses a different guest-root snapshot"
         }
     , ConditionalFamily
         { familyPath = ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)", "root-settlement-interruption"]
         , familyCases = 1
         , familyRowCases = 1
-        , familyRowHolds = os == "linux" && posixOwnershipSupported
+        , familyRowHolds = linuxPosixRow
         , familyReason = "the publication interceptor requires Linux and the POSIX ownership row; other hosts assert its unavailability"
         }
     , ConditionalFamily
@@ -302,53 +286,76 @@ manifest =
         { familyPath = ["recovery-interruption", "harness-closing-writes"]
         , familyCases = 3
         , familyRowCases = 3
-        , familyRowHolds = os == "linux" && posixOwnershipSupported
+        , familyRowHolds = linuxPosixRow
         , familyReason = "the Harness Closing publication interceptor requires Linux and the POSIX ownership row"
         }
     , ConditionalFamily
         { familyPath = ["recovery-interruption", "destroy-terminal-write"]
         , familyCases = 1
         , familyRowCases = 1
-        , familyRowHolds = os == "linux" && posixOwnershipSupported
+        , familyRowHolds = linuxPosixRow
         , familyReason = "the terminal lease interceptor requires Linux and the POSIX ownership row"
         }
     , ConditionalFamily
         { familyPath = ["recovery-interruption", "recovered-release-writes"]
         , familyCases = 4
         , familyRowCases = 4
-        , familyRowHolds = os == "linux" && posixOwnershipSupported
+        , familyRowHolds = linuxPosixRow
         , familyReason = "the release publication interceptor requires Linux and the POSIX ownership row"
         }
-    , hostWallFamily ["WslGlobalWallHostSpec", "apply over a present origin"] 4 4
+    ]
+
+hostWallFamilies :: [ConditionalFamily]
+hostWallFamilies =
+    [ hostWallFamily ["WslGlobalWallHostSpec", "apply over a present origin"] 4 4
     , hostWallFamily ["WslGlobalWallHostSpec", "ownership refusals"] 17 16
     , hostWallFamily ["WslGlobalWallHostSpec", "crash resume"] 19 19
     , hostWallFamily ["WslGlobalWallHostSpec", "the durable record codec"] 11 2
-    , -- Both rows keep their complete declared families on every gate host.
-      -- POSIX adds FIFO, mode-bit and cross-mount checks; Windows adds native
-      -- junction and ACL checks. Each unavailable row asserts its own refusal.
-      ownershipRowFamily ["OwnershipPosixSpec", "identity"] 6 6
-    , ownershipRowFamily ["OwnershipPosixSpec", "creation and publication"] 8 8
-    , ownershipRowFamily ["OwnershipPosixSpec", "the exclusive open"] 5 5
-    , ownershipRowFamily ["OwnershipPosixSpec", "removal and durability"] 4 4
-    , ownershipRowFamily ["OwnershipPosixSpec", "manifest walk"] 10 9
-    , ownershipRowFamily ["OwnershipPosixSpec", "raw manifest bytes"] 7 5
-    , ownershipRowFamily ["OwnershipPosixSpec", "manifest remainder"] 10 9
-    , ownershipRowFamily ["OwnershipPosixSpec", "parent traversal"] 4 4
-    , ownershipRowFamily ["OwnershipPosixSpec", "parent settlement"] 7 7
-    , ownershipRowFamily ["ColimaSpec", "namespace admission"] 3 1
-    , ownershipRowFamily ["ColimaSpec", "context parents"] 8 7
-    , ConditionalFamily
+    ]
+
+-- Both rows keep their complete declared families on every gate host.
+-- POSIX adds FIFO, mode-bit and cross-mount checks; Windows adds native
+-- junction and ACL checks. Each unavailable row asserts its own refusal.
+posixFileRows :: [(TestName, Int, Int)]
+posixFileRows =
+    [ ("identity", 6, 6)
+    , ("creation and publication", 8, 8)
+    , ("the exclusive open", 5, 5)
+    , ("removal and durability", 4, 4)
+    , ("manifest walk", 10, 9)
+    , ("raw manifest bytes", 7, 5)
+    , ("manifest remainder", 10, 9)
+    , ("parent traversal", 4, 4)
+    , ("parent settlement", 7, 7)
+    ]
+
+colimaNamespaceRows :: [(TestName, Int, Int)]
+colimaNamespaceRows =
+    [ ("namespace admission", 3, 1)
+    , ("context parents", 8, 7)
+    ]
+
+foreignOwnerFamily :: ConditionalFamily
+foreignOwnerFamily =
+    ConditionalFamily
         { familyPath = ["OwnershipPosixSpec", "foreign manifest owner"]
         , familyCases = 1
         , familyRowCases = 1
         , familyRowHolds = foreignManifestOwnerSupported
         , familyReason = "the foreign-owner fixture needs a POSIX effective user that can change a file's owner"
         }
-    , ownershipWindowsRowFamily ["OwnershipWindowsSpec", "identity"] 7 7
+
+windowsOwnershipFamilies :: [ConditionalFamily]
+windowsOwnershipFamilies =
+    [ ownershipWindowsRowFamily ["OwnershipWindowsSpec", "identity"] 7 7
     , ownershipWindowsRowFamily ["OwnershipWindowsSpec", "creation and publication"] 6 6
     , ownershipWindowsRowFamily ["OwnershipWindowsSpec", "the exclusive open"] 6 6
     , ownershipWindowsRowFamily ["OwnershipWindowsSpec", "removal"] 5 5
-    , ConditionalFamily
+    ]
+
+aliasAndWindowsWallFamilies :: [ConditionalFamily]
+aliasAndWindowsWallFamilies =
+    [ ConditionalFamily
         { familyPath = ["ProviderAliasSpec", "the shipped guest alias ownership row"]
         , familyCases = 21
         , familyRowCases = 21
@@ -386,139 +393,48 @@ manifest =
             "the Windows entry points require profile admission and the native LockFileEx/FILE_ID_INFO row"
         }
     ]
-  where
-    ownershipRowFamily path cases rowCases =
-        ConditionalFamily
-            { familyPath = path
-            , familyCases = cases
-            , familyRowCases = rowCases
-            , familyRowHolds = posixOwnershipSupported
-            , familyReason =
-                "the POSIX ownership row needs lstat identity, O_NOFOLLOW opens,"
-                    ++ " fcntl record locks, and link(2)"
-            }
 
-    ownershipWindowsRowFamily path cases rowCases =
-        ConditionalFamily
-            { familyPath = path
-            , familyCases = cases
-            , familyRowCases = rowCases
-            , familyRowHolds = windowsOwnershipSupported
-            , familyReason =
-                "the Windows ownership row needs GetFileInformationByHandle identity,"
-                    ++ " LockFileEx byte-range locks, and CreateHardLinkW"
-            }
+posixOwnershipFamilies :: TestName -> [(TestName, Int, Int)] -> [ConditionalFamily]
+posixOwnershipFamilies group = map $ \(name, cases, rowCases) ->
+    ConditionalFamily
+        { familyPath = [group, name]
+        , familyCases = cases
+        , familyRowCases = rowCases
+        , familyRowHolds = posixOwnershipSupported
+        , familyReason =
+            "the POSIX ownership row needs lstat identity, O_NOFOLLOW opens, fcntl record locks, and link(2)"
+        }
 
-    hostWallFamily path cases rowCases =
-        ConditionalFamily
-            { familyPath = path
-            , familyCases = cases
-            , familyRowCases = rowCases
-            , familyRowHolds = hostOwnershipSupported
-            , familyReason =
-                "the running host's ownership row supplies stable identities, exclusive opens, no-replace links and parent sync"
-            }
+ownershipWindowsRowFamily :: [TestName] -> Int -> Int -> ConditionalFamily
+ownershipWindowsRowFamily path cases rowCases =
+    ConditionalFamily
+        { familyPath = path
+        , familyCases = cases
+        , familyRowCases = rowCases
+        , familyRowHolds = windowsOwnershipSupported
+        , familyReason =
+            "the Windows ownership row needs GetFileInformationByHandle identity, LockFileEx byte-range locks, and CreateHardLinkW"
+        }
 
-{- | Check the assembled suite against the manifest, and report what ran.
+hostWallFamily :: [TestName] -> Int -> Int -> ConditionalFamily
+hostWallFamily path cases rowCases =
+    ConditionalFamily
+        { familyPath = path
+        , familyCases = cases
+        , familyRowCases = rowCases
+        , familyRowHolds = hostOwnershipSupported
+        , familyReason =
+            "the running host's ownership row supplies stable identities, exclusive opens, no-replace links and parent sync"
+        }
 
-The argument is the suite's own top-level groups, so the paths this compares
-are the paths the runner prints. Each row becomes one case whose /name/ carries
-the report, which is what makes the gate output the record rather than a
-side-channel nobody reads.
--}
+linuxHost :: Bool
+linuxHost = os == "linux"
+
+linuxPosixRow :: Bool
+linuxPosixRow = linuxHost && posixOwnershipSupported
+
+nonWindowsHost :: Bool
+nonWindowsHost = os /= "mingw32"
+
 tests :: [TestTree] -> TestTree
-tests suite =
-    testGroup
-        "CoverageManifest"
-        ( map declared manifest
-            ++ [ testCase "branch comparisons reject missing, opposite, and excess completions" $ do
-                    branchMatches True 2 (2, 0) @?= True
-                    branchMatches False 2 (0, 2) @?= True
-                    forM_ [(0, 0), (1, 0), (0, 2), (2, 1), (3, 0)] $ \counts ->
-                        branchMatches True 2 counts @?= False
-                    forM_ [(0, 0), (0, 1), (2, 0), (1, 2), (0, 3)] $ \counts ->
-                        branchMatches False 2 counts @?= False
-               , testCase "only callbacks returning successfully record their selected branch" $ do
-                    let family = ["ConditionalCase callback checks"]
-                    conditionalAction family True (pure ()) (assertFailure "wrong branch")
-                    conditionalAction family False (assertFailure "wrong branch") (pure ())
-                    failed <- try (conditionalAction family True (ioError (userError "callback failed")) (pure ())) :: IO (Either IOException ())
-                    either (const (pure ())) (const (assertFailure "the callback exception escaped detection")) failed
-                    observed <- readConditionalCompletions
-                    Map.lookup family observed @?= Just (1, 1)
-               , after AllFinish "$0 !~ /CoverageManifest/" $
-                    testCase "every conditional family ran the branch its row declares" $ do
-                        observed <- readConditionalCompletions
-                        forM_ manifest $ \family -> do
-                            let counts = Map.findWithDefault (0, 0) (familyPath family) observed
-                            putStrLn (renderPath (familyPath family) ++ ": observed row/refusal completions " ++ show counts)
-                            if branchMatches (familyRowHolds family) (familyRowCases family) counts
-                                then pure ()
-                                else assertFailure (renderPath (familyPath family) ++ " completed row/refusal branches " ++ show counts ++ "; expected " ++ show (expectedBranches (familyRowHolds family) (familyRowCases family)))
-               ]
-        )
-  where
-    paths = concatMap leafPaths suite
-
-    declared family =
-        testCase (report family) $ do
-            let observed = length (filter (familyPath family `isPrefixOf`) paths)
-            if observed == familyCases family
-                then pure ()
-                else
-                    assertFailure
-                        ( renderPath (familyPath family)
-                            ++ " carries "
-                            ++ show observed
-                            ++ " cases on this gate host and the manifest declares "
-                            ++ show (familyCases family)
-                            ++ ": a case whose subject is unavailable asserts the refusal"
-                            ++ " its row declares rather than disappearing"
-                        )
-
-{- | The expectation the gate names for one family.
-
-The final manifest case separately reports the observed successful completions
-and compares them with this declaration.
--}
-report :: ConditionalFamily -> TestName
-report family
-    | familyRowHolds family =
-        renderPath (familyPath family)
-            ++ ": "
-            ++ show (familyCases family)
-            ++ " cases, "
-            ++ show (familyRowCases family)
-            ++ " expected to exercise the row against this gate host's kernel"
-    | otherwise =
-        renderPath (familyPath family)
-            ++ ": "
-            ++ show (familyCases family)
-            ++ " cases, "
-            ++ show (familyRowCases family)
-            ++ " expected to assert the row's declared refusal on this gate host ("
-            ++ familyReason family
-            ++ ")"
-
-renderPath :: [TestName] -> String
-renderPath = intercalate " / "
-
-expectedBranches :: Bool -> Int -> (Int, Int)
-expectedBranches True count = (count, 0)
-expectedBranches False count = (0, count)
-
-branchMatches :: Bool -> Int -> (Int, Int) -> Bool
-branchMatches holds count observed = observed == expectedBranches holds count
-
-{- | Every leaf case in a tree, as its path from that tree's root.
-
-Only the structure is folded, so no test is run and no resource is acquired.
--}
-leafPaths :: TestTree -> [[TestName]]
-leafPaths =
-    foldTestTree
-        trivialFold
-            { foldSingle = \_options name _test -> [[name]]
-            , foldGroup = \_options name children -> map (name :) (concat children)
-            }
-        mempty
+tests = coverageTests manifest

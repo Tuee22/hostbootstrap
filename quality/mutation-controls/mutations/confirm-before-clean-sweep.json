@@ -1,0 +1,11 @@
+{
+  "id": "confirm-before-clean-sweep",
+  "owner": "a whole confirmation is chosen only after every case has passed, so an outstanding case is run before the sweep is confirmed",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Harness/Resume.hs",
+  "original_line": "        | Just ready <- named startable -> ResumeUnrun ready",
+  "replacement_line": "        | Just _ <- named startable -> ConfirmFull",
+  "target": "test:resume-oracle",
+  "case": "hostbootstrap-core.ResumeOracle.no confirmation is chosen while a case is outstanding",
+  "expected_refusal": "expected: ResumeUnrun (CaseKey \"hostbootstrap-core.Suite.five\" :| [])",
+  "observed_mutation": "but got: ConfirmFull"
+}

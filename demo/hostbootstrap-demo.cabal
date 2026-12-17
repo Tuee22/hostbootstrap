@@ -16,6 +16,30 @@ license: MIT
 author: hostbootstrap contributors
 maintainer: hostbootstrap contributors
 build-type: Simple
+-- Every non-Haskell input the sources and the image build read. The source
+-- inventory binds exactly these files, with the Haskell modules, to the staged
+-- manifest, so a file in one of the input directories that no line here names
+-- would reach the image unaudited; the quality route suite refuses that.
+extra-source-files:
+  cabal.project
+  hie.yaml
+  kind.yaml
+  nvkind-in-cluster.yaml
+  chart/Chart.yaml
+  chart/values.yaml
+  chart/templates/*.yaml
+  docker/Dockerfile
+  docker/wsl2-daemon.json
+  web/spago.yaml
+  web/src/*.purs
+  web/src/*.js
+  playwright/package.json
+  playwright/*.ts
+  playwright/tests/*.ts
+  quality/scopes/*.txt
+  test/compile-fail/*.hs
+  test/golden/journeys/*.json
+  test/mutations/*.tsv
 tested-with: GHC ==9.12.4
 
 common warnings
@@ -41,6 +65,8 @@ executable hostbootstrap-demo
       HostBootstrapDemo.ClusterConfig
       HostBootstrapDemo.Config
       HostBootstrapDemo.Container
+      HostBootstrapDemo.Journeys
+      HostBootstrapDemo.Quality
       HostBootstrapDemo.Web.Api
       HostBootstrapDemo.Web.Server
       HostBootstrapDemo.Web.Bridge
@@ -61,6 +87,7 @@ executable hostbootstrap-demo
     , stm
     , text
     , temporary
+    , transformers
     , wai
     , wai-websockets
     , warp
@@ -80,7 +107,13 @@ test-suite hostbootstrap-demo-test
       CommandsSpec
       ClusterConfigSpec
       ConfigSpec
+      GovernanceSpec
+      JourneySpec
+      NestedLayout
       PackageSpec
+      QualityRouteSpec
+      RootSelection
+      RootSelectionSpec
       SourceGuard
       WebServerSpec
       HostBootstrapDemo.Accelerator
@@ -90,6 +123,8 @@ test-suite hostbootstrap-demo-test
       HostBootstrapDemo.ClusterConfig
       HostBootstrapDemo.Config
       HostBootstrapDemo.Container
+      HostBootstrapDemo.Journeys
+      HostBootstrapDemo.Quality
       HostBootstrapDemo.Web.Api
       HostBootstrapDemo.Web.Bridge
       HostBootstrapDemo.Web.Server
@@ -97,11 +132,14 @@ test-suite hostbootstrap-demo-test
       aeson
     , base >=4.18 && <5
     , bytestring
+    , containers
     , cryptonite
     , dhall
     , directory
     , filepath
     , hostbootstrap-core
+    , hostbootstrap-quality
+    , hostbootstrap-quality:source-inventory
     , http-types
     , network
     , optparse-applicative
@@ -112,6 +150,7 @@ test-suite hostbootstrap-demo-test
     , tasty-hunit
     , text
     , temporary
+    , transformers
     , wai
     , wai-websockets
     , warp

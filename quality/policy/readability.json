@@ -1,0 +1,17 @@
+{
+  "policy_version": 1,
+  "metric_version": 1,
+  "threshold_version": 1,
+  "rules": {
+    "READ001": {"metric": "inline_expression_nodes", "warning_above": 30, "error_above": 60},
+    "READ002": {"metric": "computation_depth", "warning_above": 3, "error_above": 5},
+    "READ003": {"metric": "inline_decision_depth", "warning_above": 2, "error_above": 3},
+    "READ004": {"metric": "callback_body_nodes", "warning_above": 12, "error_above": 24},
+    "READ005": {"metric": "pipeline_stages", "warning_above": 4, "error_above": 7},
+    "READ006": {"metric": "substantial_nested_callbacks", "warning_above": null, "error_above": null},
+    "READ007": {"metric": "substantial_inline_arguments", "warning_above": null, "error_above": null},
+    "READ008": {"metric": "nonoverlapping_clone_occurrences", "warning_above": null, "error_above": null},
+    "READ009": {"metric": "mixed_pipeline_classes", "warning_above": null, "error_above": null},
+    "READ010": {"metric": "helpers_behind_small_body", "warning_above": null, "error_above": null}
+  }
+}

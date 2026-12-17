@@ -3,17 +3,11 @@
 **Status**: Active
 **Depends on**: Phase 24 (the worked demo)
 **Substrates**: nvidia
-**Gate**: repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test run all`
-reporting `10/10 passed` on a native Linux host with an NVIDIA GPU, followed by the terminal ownership audit
+**Gate**: repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test run --gate nvidia-gpu all`
+reporting every required case passed on a native Linux host with an NVIDIA GPU, followed by the terminal ownership audit
+Require the independently observed native Ubuntu/NVIDIA browser/variant/backend roster and final cleanup.
 **Gate kind**: deferred
-**Gate evidence**: 2026-10-21 ; `matt-caledon-desktop`, native x86_64 Ubuntu 24.04.5 LTS,
-Linux 7.0.0-38-generic, NVIDIA GeForce RTX 3090 on driver 595.99.02, Docker 29.9.0,
-GHC 9.12.4, Cabal 3.16.1.0, Poetry 1.8.2, repository-venv Python 3.12.3 ;
-repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test init` then
-`poetry run hostbootstrap run --project-root demo test run all` reporting `10/10 passed`,
-followed by the terminal ownership audit and ambient-state audit ; pass ;
-covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
-**Evidence covers**: `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml`
+**Evidence covers**: `quality/scopes/27.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/playwright/routed.ts` `demo/quality` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml`
 
 > **Purpose**: Add the GPU realizations — the accelerator-capable cluster driver and the CUDA worker — and
 > confirm the whole build on that substrate.
@@ -71,7 +65,7 @@ are structured refusals") and `ProviderReconcileSpec` ("a Direct stop refusal mi
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/Cuda.hs`,
 `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
 **Substrates**: nvidia
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -145,7 +139,7 @@ None.
 **Implementation**: `demo/src/HostBootstrapDemo/Accelerator/`, `demo/src/HostBootstrapDemo/Accelerator.hs`,
 `demo/src/HostBootstrapDemo/Commands.hs`
 **Substrates**: nvidia
-**Docs to update**: `documents/engineering/accelerator_daemon.md`
+**Contracts checked**: `documents/engineering/accelerator_daemon.md`
 
 #### Objective
 
@@ -168,7 +162,7 @@ Build and run the CUDA worker in the cluster.
 
 Dated live evidence: `e2e-tabs` passed on both variants, asserting through the browser on the GPU lane the
 daemon-returned sum, the backend, and the presence of a 16-hex artifact identity
-(`demo/playwright/tests/demo.spec.ts`, `#add-artifact` matching `/^[0-9a-f]{16}$/`).
+(the browser spec of that run, `#add-artifact` matching `/^[0-9a-f]{16}$/`).
 
 #### Remaining Work
 
@@ -179,7 +173,7 @@ None.
 **Status**: Done
 **Implementation**: the whole tree
 **Substrates**: nvidia
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -187,7 +181,7 @@ Confirm the current build on this substrate.
 
 #### Deliverables
 
-- From a pristine host, run `test init` then `hostbootstrap run -- test run all` and record `10/10 passed`.
+- From a pristine host, run `test init` then `hostbootstrap run -- test run --gate nvidia-gpu all` and record `10/10 passed`.
 - Audit the same end state the other acceptance phases audit: leases closed, no surviving mode/config/data-root
   records, the generated sibling config gone, the durable root intact, and every provider frame removed.
 - Confirm the one-GPU request was honoured rather than silently scheduled without a device.
@@ -224,7 +218,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: nvidia
-**Docs to update**: `documents/engineering/testing.md`, `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -362,7 +356,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: nvidia
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -410,12 +404,12 @@ two durations are the before-and-after of that pin, and the near-parity is expla
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: nvidia
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
 The documentation-reconciliation phase added drift checks to
-`core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, which is under this phase's
+`quality/src/HostBootstrap/Quality/Documentation.hs`, which is under this phase's
 `**Evidence covers**`. The recorded run therefore names a tree that no longer exists, and § G names that
 as the expected state for an acceptance phase between runs rather than as an unclosed phase. The claim
 is re-established by running the gate again on an NVIDIA Linux host, not by re-recording a digest over a
@@ -468,7 +462,7 @@ evidence, because the recursive lifecycle command's pre-descent repair landed un
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: nvidia
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -527,7 +521,7 @@ The three durations are within 4% of each other, which is the useful thing they 
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: nvidia
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -600,7 +594,7 @@ None.
 **Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs` `demo/docker/wsl2-daemon.json`
 **Substrates**: nvidia
-**Docs to update**: `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -678,7 +672,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: nvidia
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -881,7 +875,7 @@ None.
 **Status**: Active
 **Implementation**: none — this sprint records a run
 **Substrates**: nvidia
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -898,7 +892,7 @@ expire the recorded acceptance under § C; the dated evidence retains the source
 #### Validation
 
 Run the repository Python bootstrapper's `poetry run hostbootstrap run --project-root demo test init`,
-then the phase's declared `poetry run hostbootstrap run --project-root demo test run all` on a native
+then the phase's declared `poetry run hostbootstrap run --project-root demo test run --gate nvidia-gpu all` on a native
 Linux host with an NVIDIA GPU, followed by the terminal ownership audit. Record the actual results and
 the digest measured over this phase's `**Evidence covers**` paths. This sprint has no current-tree run.
 
@@ -907,20 +901,57 @@ the digest measured over this phase's `**Evidence covers**` paths. This sprint h
 - Run the complete declared native Linux/NVIDIA gate and terminal ownership audit.
 - Record its dated evidence and measured covers digest before marking the sprint and phase `Done`.
 
+### Sprint 27.12: Platform journey evidence [Planned]
+
+**Status**: Planned
+**Substrates**: nvidia
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [web service testing](../documents/engineering/web_service_testing.md).
+
+#### Objective
+
+Admit the exact engine, variant and backend receipts for native Ubuntu/NVIDIA from the unmodified release candidate.
+
+#### Deliverables
+
+A native Ubuntu run with NVIDIA device and backend identity, required browser results and observed cleanup tied to this candidate.
+
+#### Validation
+
+Run the phase’s existing full matrix and platform-specific obligations. Match every applicable Chromium, Firefox and WebKit journey to an actual terminal result, real backend/refusal, tool identity and observed cleanup. A CPU-only or wrong-host receipt cannot close the hardware obligation.
+
+#### Remaining Work
+
+Record the real platform campaign and reconcile the complete routed journey roster.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-10-21 ; `matt-caledon-desktop`, native x86_64 Ubuntu 24.04.5 LTS,
+Linux 7.0.0-38-generic, NVIDIA GeForce RTX 3090 on driver 595.99.02, Docker 29.9.0,
+GHC 9.12.4, Cabal 3.16.1.0, Poetry 1.8.2, repository-venv Python 3.12.3 ;
+repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test init` then
+`poetry run hostbootstrap run --project-root demo test run all` reporting `10/10 passed`,
+followed by the terminal ownership audit and ambient-state audit ; pass ;
+covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
+
 ## Remaining Work
 
 - Sprint 27.11: re-run the declared native Linux/NVIDIA acceptance and terminal ownership audit against
   the covered source tree, then record dated gate evidence with its measured digest.
 
+- Sprint 27.12: Record the real platform campaign and reconcile the complete routed journey roster.
+
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/build_and_run_model.md` — GPU classification and the driver selection.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the gate kinds this phase closes on and the run it records.
 - `documents/engineering/cluster_lifecycle.md` — the accelerator-capable cluster driver.
 - `documents/engineering/accelerator_daemon.md` — the CUDA worker and in-cluster placement.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `documents/operations/demo_runbook.md` — the GPU sequence and its device-request expectation.

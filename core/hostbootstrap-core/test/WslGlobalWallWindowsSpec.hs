@@ -100,12 +100,14 @@ expectRowRefusal = do
             assertFailure
                 ("expected the Windows row to refuse this restore, got " ++ show other)
 
+verifyWindowsRowDeclaration :: IO ()
+verifyWindowsRowDeclaration = windowsGlobalWallSupported @?= (os == "mingw32")
+
 tests :: TestTree
 tests =
     testGroup
         "WslGlobalWallWindowsSpec"
-        [ testCase "the row's own declaration agrees with the gate host" $
-            windowsGlobalWallSupported @?= (os == "mingw32")
+        [ testCase "the row's own declaration agrees with the gate host" verifyWindowsRowDeclaration
         , rowCase "an absent origin is published and restored to absence" $
             \profile -> do
                 wall <- request

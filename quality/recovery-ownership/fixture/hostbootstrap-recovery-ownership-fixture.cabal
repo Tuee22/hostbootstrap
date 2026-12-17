@@ -1,0 +1,44 @@
+cabal-version: 3.12
+name: hostbootstrap-recovery-ownership-fixture
+version: 0.1.0.0
+synopsis: Isolated interrupted run recovery ownership fixture
+license: MIT
+build-type: Simple
+tested-with: GHC ==9.12.4
+
+test-suite recovery-ownership-fixture
+  type: exitcode-stdio-1.0
+  hs-source-dirs: src, test
+  main-is: Spec.hs
+  other-modules:
+      HostBootstrap.Harness.GeneratedConfig
+      HostBootstrap.Ownership.Clause
+      HostBootstrap.Ownership.Internal
+      HostBootstrap.Ownership.Manifest
+      HostBootstrap.Ownership.Object
+      HostBootstrap.Ownership.Posix
+      HostBootstrap.Ownership.Primitive
+      HostBootstrap.Ownership.Row
+      HostBootstrap.Ownership.Tape
+      HostBootstrap.Ownership.Windows
+      HostBootstrap.Protected
+      HostBootstrap.Protected.Publication
+      InterruptedConfigRecoverySpec
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -Wpartial-fields -Werror
+  build-depends:
+      base >=4.18 && <5
+    , bytestring
+    , crypton <1.1
+    , directory
+    , filepath
+    , memory
+    , safe-exceptions
+    , tasty
+    , tasty-hunit
+    , temporary
+    , text
+  if !os(windows)
+    build-depends: unix
+  if os(windows)
+    build-depends: Win32

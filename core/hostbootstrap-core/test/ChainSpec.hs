@@ -2133,7 +2133,8 @@ chainProjectSpec root steps =
                 CLI.addForwardChildPlan Fixture.refusingForwardChildPlan $
                     CLI.projectSpec
                         chainSuite
-                        (pure ())
+                        Fixture.fixtureCommonQuality
+                        (CLI.projectActionExtension (pure ()))
                         []
                         Fixture.testConfigCodec
                         (const (Fixture.defaultTestConfig (Fixture.Resources 1 "1GiB" "1GiB")))

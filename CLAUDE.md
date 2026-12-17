@@ -22,9 +22,12 @@ Staging, committing, and pushing are reserved for the human user. An assistant m
 read-only Git commands (`git status`, `git diff`, `git log`, `git blame`), and propose commit
 messages or PR descriptions in chat — but it must not perform the staging or commit itself.
 
-"Pushing" here means `git push`. Building and publishing the base container images to Docker Hub is a
-separate registry operation, not a git operation, and assistants perform it as required (see the base-image
-section below).
+Assistants may build Docker images and run containers for hostbootstrap development and testing.
+When a development or test gate requires publication, use the Docker CLI to push the required image
+to Docker Hub. The canonical base publisher below invokes `docker build`, `docker push` and `docker pull`.
+This is standing authority. If the Docker CLI is logged out of Docker Hub, or Docker Hub refuses the
+login as missing or expired, **stop development and ask the user to run `docker login`**. Resume after
+the user logs in. Never request, print, copy or write the credential. The git-history boundary above applies.
 
 If a workflow step appears to require a commit (for example, a CI check that runs against `HEAD`
 rather than the working tree), stop and ask the user to perform the commit. Do not work around the
@@ -131,6 +134,11 @@ Two things that will bite otherwise:
 lists shapes still standing that the architecture does not want, each with the phase that deletes it.
 It schedules nothing on its own; the deleting phase's own sprints do that.
 
+Run the complete suite only when the working phase explicitly declares it. After a failure, rerun
+only failing case IDs, then cases left unrun. After a clean sweep, confirm once on the final candidate.
+Record the actual validation in the phase and rerun the fast documentation checks. Updating evidence
+does not reopen governance. See the [validation standard](documents/engineering/gate_evidence.md).
+
 ## Development commands
 
 ### Haskell core
@@ -167,7 +175,7 @@ It schedules nothing on its own; the deleting phase's own sprints do that.
 ## Running tests on Windows
 
 The fast suites need no durable launcher on any platform. The **host static gate** is these four
-commands, each run from the repository root; run them foreground and iterate normally, on Windows as
+commands, each run from the repository root; run them in the foreground when that gate is due, on Windows as
 elsewhere:
 
 ```bash

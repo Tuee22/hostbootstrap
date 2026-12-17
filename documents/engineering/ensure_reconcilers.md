@@ -593,7 +593,7 @@ context-free reconciler in a scripted seam. That remains a library call, not a s
   controls retain original spelling and pin-before-home diagnostics without importing step constructors.
   Alternate-path cases check each role's exact rendering positions. Public-only record-update and
   step-construction fixtures, plus the exact export inventory, guard the sealed boundary. The
-  [binary-role transposition fixture](../../core/hostbootstrap-core/test/compile-fail/TransposeGuestBinaryRoles.hs)
+  binary-role transposition fixture (`core/hostbootstrap-core/test/compile-fail/TransposeGuestBinaryRoles.hs`)
   builds admitted values for every role and rejects both swapped built/installed argument positions
   for their role mismatches. These static controls do not establish installation or readiness in a live guest.
 - `ColimaSpec` covers the prepared Colima adapter.

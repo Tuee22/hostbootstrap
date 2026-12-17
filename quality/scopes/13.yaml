@@ -1,0 +1,47 @@
+phase: 13
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/handoff-admission
+    argv: [cabal, test, --offline, handoff-admission-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.HandoffSpec.the signed handoff protocol.a payload swapped after signing fails its bound digest
+  - handoff-admission-controls:the swapped-payload assertion detects the compiled handoff admission mutation
+mutations:
+  - accept-swapped-handoff-payload
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/HandoffPayloadAdmissionSpec.hs
+  - quality/handoff-admission/cabal.project
+  - quality/handoff-admission/fixture
+  - quality/handoff-admission/hostbootstrap-handoff-admission-proof.cabal
+  - quality/handoff-admission/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HandoffSpec"
+    end: "      OwnershipObjectSpec"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs
+    start: "-- Offer, challenge, grant"
+    end: "-- | Opaque verified wire with a rank-2 local @recoveryWireId@."
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs
+    start: "{- | An opaque witness that exact config bytes were authenticated under a"
+    end: "{- | The run named by a rendered Harness root-scope capsule: exactly seven frames whose kind"
+  - path: core/hostbootstrap-core/test/HandoffSpec.hs
+    start: "import HandoffPayloadAdmissionSpec (payloadSwapRefused)"
+    end: "import qualified HostBootstrap.Activation as Activation"
+  - path: core/hostbootstrap-core/test/HandoffSpec.hs
+    start: "    , payloadSwapRefused (withHandoff 7 ProjectUp)"
+    end: "    , testCase \"a substituted well-formed token refuses its bound commitment\" $"
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/CoerceHandoffOpaqueRoles.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceVerifiedHandoffBroker.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceVerifiedHandoffScope.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeHandoffOpaqueAuthorities.hs
+  - core/hostbootstrap-core/test/compile-fail/SignHandoffWithoutRootStore.hs
+  - quality/handoff-admission/mutation.json

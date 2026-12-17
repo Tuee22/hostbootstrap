@@ -1,0 +1,52 @@
+phase: 3
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/host-path
+    argv: [cabal, test, --offline, host-path-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.HostToolSpec.AbsExe.relative path rejected
+  - host-path-controls:the relative-path assertion detects the compiled admission mutation
+mutations:
+  - accept-relative-host-executable
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Effect/Interpreter.hs
+  - core/hostbootstrap-core/internal/effect-command/HostBootstrap/Effect/Vocabulary.hs
+  - core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/ChildGroup.hs
+  - core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Quote.hs
+  - core/hostbootstrap-core/internal/effect/HostBootstrap/Effect/Run.hs
+  - core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/HostConfig.hs
+  - core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/HostTool.hs
+  - core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectRoot.hs
+  - core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Substrate.hs
+  - core/hostbootstrap-core/src/HostBootstrap/Detached.hs
+  - core/hostbootstrap-core/test/DetachedSpec.hs
+  - core/hostbootstrap-core/test/EffectSpec.hs
+  - core/hostbootstrap-core/test/HostToolAdmissionSpec.hs
+  - core/hostbootstrap-core/test/HostToolSpec.hs
+  - core/hostbootstrap-core/test/ProjectRootSpec.hs
+  - core/hostbootstrap-core/test/SubstrateSpec.hs
+  - documents/engineering/durable_windows_runs.md
+  - quality/host-path/cabal.project
+  - quality/host-path/fixture
+  - quality/host-path/hostbootstrap-host-path-proof.cabal
+  - quality/host-path/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "library effect-internal"
+    end: "library capacity-internal"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "test-suite hostbootstrap-core-test"
+    end: "      Expect"
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/CrossScopeProjectRoot.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeDetachedLaunch.hs
+  - core/hostbootstrap-core/test/compile-fail/RelabelAbsExe.hs
+  - quality/host-path/mutation.json

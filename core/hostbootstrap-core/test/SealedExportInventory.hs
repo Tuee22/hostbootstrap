@@ -57,7 +57,11 @@ pinnedExportLists =
         ( "HostBootstrap.CLI"
         , "ProjectSpec, ProjectSpecBuilder, ProjectSpecError (..), projectSpec, addArtifacts, "
             <> "addAssemblyInputs, addSteps, addServices, addForwardChildPlan, ParentFrameId (..), ChildFrameId (..), finalizeProjectSpec, "
-            <> "projectServiceVariantNames, projectArtifactNames, projectStepPlan, runHostBootstrapCLI, "
+            <> "projectServiceVariantNames, projectArtifactNames, projectStepPlan, CommonQualitySelection (..), "
+            <> "CommonQualityError (..), currentCommonQualityRelease, CheckExtension, projectActionExtension, "
+            <> "ExtensionFailure (..), ExtensionResult (..), runCheckExtension, CommonFinding (..), CommonResult (..), "
+            <> "CheckVerdict (..), combineChecks, checkVerdictExitCode, renderCheckVerdict, projectCheckVerdict, "
+            <> "runProjectChecks, runHostBootstrapCLI, "
             <> "runBareHostBootstrapCLI, interpretFrameTransaction, interpretProjectFrameTransaction,"
         )
     ,
@@ -204,7 +208,8 @@ pinnedExportLists =
         )
     ,
         ( "HostBootstrap.Config.Class"
-        , "ProjectCfg (..), TestCfg (..), ExistingOutputPolicy (..), InitArgs (..), AssemblyRequest (..), "
+        , "ProjectCfg (..), TestCfg (..), GateId, gateIdText, mkGateId, FullSelection, fullGate, fullRoster, fullPrerequisites, fullCost, FullSelectionError (..), mkFullSelection, "
+            <> "ExistingOutputPolicy (..), InitArgs (..), AssemblyRequest (..), "
             <> "ConfigAssembly, ConfigInput, configInput, configInputPath, pureConfigAssembly, failConfigAssembly, "
             <> "readConfigInput, runConfigAssembly, ProjectCodec, withProjectCodec, withMappedProjectCodec, "
             <> "withFinalizedProjectCodec, projectCodecLabel, projectCodecSchemaText, projectCodecSpecDigest, "
@@ -229,7 +234,7 @@ pinnedExportLists =
             <> "TestConfigReplacement (..), TestConfigWriteOutcome (..), installTestConfig, configRoleNames, "
             <> "parseConfigRole, renderConfigRole, writeProjectConfigFile, ConfigPublishOutcome (..), publishScopedProjectConfigFile, "
             <> "renderScopedProjectConfigBytes, withSiblingProjectConfigContext, "
-            <> "withSiblingValidatedProjectConfigContext, withSiblingValidatedProjectConfigRoot, VerifiedConfigWire, "
+            <> "withSiblingValidatedProjectConfigRoot, VerifiedConfigWire, "
             <> "verifiedConfigDigest, ValidatedConfig, validatedConfigSpecDigest, validatedConfigDigest, "
             <> "validatedConfigValue, withValidatedConfig, ConfigWireAdmissionError (..), "
             <> "configWireAdmissionErrorMessage, withAuthenticatedConfigWire, VerifiedConfigHandoff, "
@@ -414,6 +419,24 @@ pinnedExportLists =
             <> "acquireOwnedRunConfig, releaseOwnedRunConfig, SiblingDirectory (..), DataParent (..), testDataGeneration, protectedProjectRunOwnership, "
             <> "protectedProjectRunOwnershipWithRecovery, RecoveredResourceExecutor, protectedRunOwnership, "
             <> "harnessAuthorityStoreDirectory,"
+        )
+    ,
+        ( "HostBootstrap.Harness.Mutation.Run"
+        , "ExecutorEnv (..), Candidate (..), OpenCandidate, openCandidate, exerciseCandidate, closeCandidate, runMutation,"
+        )
+    ,
+        ( "HostBootstrap.Harness.Evidence.Store"
+        , "EvidenceStore, openEvidenceStore, evidenceStoreTag, evidenceProtectedStore, StoreFault (..), publishEntry, "
+            <> "readAttempt, listAttempts, claimCase, ClaimOutcome (..), holdAttempt, attemptLiveness,"
+        )
+    ,
+        ( "HostBootstrap.Harness.Evidence.Supervise"
+        , "Dispatch (..), SuperviseFault (..), measureIdentity, superviseAttempt, reclaimDeadAttempts, loadSweepView,"
+        )
+    ,
+        ( "HostBootstrap.Harness.Supervised"
+        , "StepBounds (..), StepResult (..), runStep, allowedEnvironment, OwnedWorkspace, WorkspaceFault (..), "
+            <> "openWorkspace, workspaceRoot, closeWorkspace, recoverWorkspace, freshHexId,"
         )
     ,
         ( "HostBootstrap.Recovery.Provider"

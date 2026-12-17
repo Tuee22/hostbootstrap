@@ -145,6 +145,7 @@ library ownership-internal
     , crypton <1.1
     , directory
     , filepath
+    , hostbootstrap-quality
     , memory
     , safe-exceptions
     , text
@@ -315,6 +316,7 @@ library network-scope-internal
   visibility: private
   hs-source-dirs: internal/network-scope
   exposed-modules:
+      HostBootstrap.Network.Reachability
       HostBootstrap.Network.Scope
   build-depends:
       base >=4.18 && <5
@@ -594,6 +596,8 @@ library
       HostBootstrap.Registry
       HostBootstrap.RegistryPlan
       HostBootstrap.Registry.Deployment
+      HostBootstrap.Service.Routed
+      HostBootstrap.Service.Routed.Wire
       HostBootstrap.DockerDaemon
       HostBootstrap.Cluster.Lifecycle
       HostBootstrap.Cluster.Budget
@@ -605,14 +609,24 @@ library
       HostBootstrap.Harness.GeneratedConfig
       HostBootstrap.Ownership.Shipped
       HostBootstrap.Harness.Ownership
+      HostBootstrap.Harness.Evidence
+      HostBootstrap.Harness.Evidence.Store
+      HostBootstrap.Harness.Evidence.Supervise
+      HostBootstrap.Harness.Mutation
+      HostBootstrap.Harness.Mutation.Run
+      HostBootstrap.Harness.Resume
+      HostBootstrap.Harness.Supervised
       HostBootstrap.DocValidator
       HostBootstrap.Recovery.Provider
   other-modules:
       HostBootstrap.CLI.Bare
+      HostBootstrap.CLI.CodeCheck
+      HostBootstrap.CLI.CommandLine
       HostBootstrap.Cluster.Backend.Internal
       HostBootstrap.Command.Child
       HostBootstrap.Command.Child.Reverse
       HostBootstrap.Command.LifecycleEntry
+      HostBootstrap.Command.Selection
       HostBootstrap.Cluster.Budget.Internal
       HostBootstrap.Cluster.Observation.Internal
       HostBootstrap.Cluster.Workload
@@ -632,6 +646,7 @@ library
     , dhall
     , file-io
     , filepath
+    , hostbootstrap-quality
     , hostbootstrap-core:authority-internal
     , hostbootstrap-core:capacity-internal
     , hostbootstrap-core:chain-entry-internal
@@ -743,6 +758,8 @@ test-suite hostbootstrap-core-test
   other-modules:
       HostBootstrap.CLI.Bare
       Expect
+      HostBootstrap.Command.Selection
+      CoverageCheck
       CoverageManifest
       ConditionalCase
       Fixture
@@ -752,15 +769,20 @@ test-suite hostbootstrap-core-test
       SourceGuard
       SealedExportInventory
       AuthoritySpec
+      ProtectedStoreWriteSpec
+      InstalledIdentityAdmissionSpec
       PortabilitySpec
       HandoffSpec
+      HandoffPayloadAdmissionSpec
       OwnershipObjectSpec
       OwnershipManifestSpec
       OwnershipSpec
+      ReservationReleaseSpec
       OwnershipPosixSpec
       OwnershipWindowsSpec
       OwnershipShippedSpec
       SessionSpec
+      JournalRevisionAdmissionSpec
       BuildAuthoritySpec
       ActivationSpec
       BudgetSpec
@@ -770,17 +792,21 @@ test-suite hostbootstrap-core-test
       RecoveryInterruptionSpec
       RecursiveLifecycleSpec
       ReconcileSpec
+      JournalCommitGraphSpec
       CLISpec
       CompileFailSpec
       DetachedSpec
       SubstrateSpec
+      HostToolAdmissionSpec
       HostToolSpec
       EnsureSpec
+      IdempotentEnsureSpec
       GuestBootstrapSpec
       SchemaSpec
       SpecIndexSpec
       DhallGenSpec
       EffectSpec
+      BudgetCapacityLimitSpec
       CordonSpec
       ProviderSpec
       ProviderAliasSpec
@@ -793,6 +819,7 @@ test-suite hostbootstrap-core-test
       ClusterWorkloadSpec
       ClusterCommandSpec
       ClusterReportSpec
+      ClusterReleaseIdentitySpec
       ClusterResumeSpec
       ClusterOwnershipSpec
       FakeCluster
@@ -800,13 +827,19 @@ test-suite hostbootstrap-core-test
       ExposureRelaySpec
       ClusterShippedSpec
       DataRootSpec
+      InterruptedConfigRecoverySpec
       GeneratedConfigSpec
       ProjectRootSpec
       ProjectPlanSpec
       ContextSpec
       LifecycleSpec
       LifecycleDependencySpec
+      ProviderFrameIdentitySpec
+      ModeAcquisitionSpec
       HarnessSpec
+      MutationExecutionSpec
+      RunEvidenceSpec
+      ResumeSelectionSpec
       IncusSpec
       IdentityInstallSpec
       PrivateFile
@@ -819,15 +852,20 @@ test-suite hostbootstrap-core-test
       WslGlobalWallWindowsSpec
       LiftContextSpec
       LiftSpec
+      ProjectNodeIdentitySpec
       StepSpec
       ChainSpec
+      CheckCodeSpec
       ColimaSpec
       RegistrySpec
+      EndpointScopeAdmissionSpec
       RegistryPlanSpec
       RoleLifecycleSpec
       ServiceProgramSpec
+      RoutedServiceContractSpec
+      RoutedServiceSpec
+      ReverseTraversalOrderSpec
       TeardownSpec
-      DocValidatorSpec
   build-depends:
       base >=4.18 && <5
     , aeson
@@ -840,6 +878,7 @@ test-suite hostbootstrap-core-test
     , file-io
     , filepath
     , hostbootstrap-core
+    , hostbootstrap-quality:governance-fixtures
     , hostbootstrap-core:authority-internal
     , hostbootstrap-core:capacity-internal
     , hostbootstrap-core:chain-entry-internal
@@ -863,6 +902,7 @@ test-suite hostbootstrap-core-test
     , hostbootstrap-core:provider-start-internal
     , hostbootstrap-core:effect-internal
     , hostbootstrap-core:network-port-internal
+    , hostbootstrap-core:network-scope-internal
     , hostbootstrap-core:ownership-internal
     , hostbootstrap-core:readiness-internal
     , network

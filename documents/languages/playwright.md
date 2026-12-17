@@ -6,7 +6,7 @@
 
 > **Purpose**: Document the Playwright browsers and runtime the base image ships.
 
-This page documents what the base image ships for Playwright.
+The [web service standard](../engineering/web_service_testing.md) owns the required journey coverage and verdict.
 
 The base image installs Playwright globally and runs
 `playwright install --with-deps chromium firefox webkit`, so the three
@@ -68,3 +68,22 @@ browsers.
 The demo e2e path resolves Playwright from the project image, which carries the
 base image's global installation: it does not pull `mcr.microsoft.com/playwright:*`,
 does not run `npm install`, and does not use `npx` during validation.
+
+The routed service fixture under `quality/routed-service/playwright` uses the same runtime and carries no
+Node project of its own. Its client container starts from the base image with that directory mounted read-only,
+`NODE_PATH` set as above, `BASE_URL` naming the service by its network alias on the run's private network, the run
+and deployment identities in the environment and `playwright` as the entrypoint, so `test --list --reporter=json`
+discovers every case without starting a browser and `test --reporter=json` runs them. Its `playwright.config.ts`
+declares the three engine projects and a `request` project that uses the request client and no browser, and pins
+`workers: 1`, `retries: 0`, forbid-only and the JSON reporter. Its `routed.ts` is the only way a spec declares a
+case: it titles the case with its journey and variant, attaches a run-bound token header to every request the
+page, the context or the request client makes, and prints one terminal observation line at teardown. The
+Haskell contract in the [web service standard](../engineering/web_service_testing.md) decodes the stock JSON
+report and reconciles those observations with the service's own request journal.
+
+A second configuration, `quality/routed-service/playwright/playwright.controls.config.ts`, keeps every pin and the
+request project but points the three engine projects at
+`quality/routed-service/playwright/controls/mocked-create-note.spec.ts`. That spec answers every browser request with
+a fulfilled route, forges the deployment header and passes the same three interface assertions, under the same case
+titles, so discovery admits the same cases. It exists so the live proof can show that a browser which never reached the
+service is refused, and it is never part of the ordinary run.

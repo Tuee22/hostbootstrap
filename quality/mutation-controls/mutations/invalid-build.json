@@ -1,0 +1,11 @@
+{
+  "id": "invalid-build",
+  "owner": "the fixture subject compiles under the package warning policy",
+  "source": "quality/mutation-controls/fixture/src/Subject.hs",
+  "original_line": "increment x = x + 1",
+  "replacement_line": "increment x = x +",
+  "target": "test:mutation-fixture",
+  "case": "hostbootstrap-core.MutationFixture.the designated case",
+  "expected_refusal": "expected: 42",
+  "observed_mutation": "but got: 40"
+}

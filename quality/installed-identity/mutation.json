@@ -1,0 +1,9 @@
+{
+  "id": "accept-mismatched-installed-identity",
+  "source": "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Authority.hs",
+  "original_line": "        if installedProjectName project /= invoked",
+  "replacement_line": "        if installedProjectName project /= installedProjectName project",
+  "case": "hostbootstrap-core.AuthoritySpec.root and command authority.installed identity refuses a different declared project",
+  "expected_refusal": "expected: []",
+  "observed_mutation": "but got: [\"declared-project\"]"
+}

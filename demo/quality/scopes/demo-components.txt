@@ -1,0 +1,2 @@
+exe:hostbootstrap-demo
+test:hostbootstrap-demo-test

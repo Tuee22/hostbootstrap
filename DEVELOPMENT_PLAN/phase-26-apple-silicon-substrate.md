@@ -3,19 +3,11 @@
 **Status**: Active
 **Depends on**: Phase 24 (the worked demo)
 **Substrates**: apple-silicon
-**Gate**: repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test run all`
-reporting `10/10 passed` on an Apple Silicon host, plus a focused live exact-plan direct-Colima adapter lane
+**Gate**: repository Python-bootstrapper `poetry run hostbootstrap run --project-root demo test run --gate apple-silicon all`
+reporting every required case passed on an Apple Silicon host, plus a focused live exact-plan direct-Colima adapter lane
+Require the independently observed Apple browser/variant/backend roster and final cleanup.
 **Gate kind**: deferred
-**Gate evidence**: 2026-10-20 ; `MacBookPro`, native arm64 macOS 26.6.2 (build 25G83),
-Apple M1 Max, 64 GiB memory, Lima 2.1.2, Colima 0.10.3, GHC 9.12.4, Cabal 3.16.1.0,
-Python 3.14.3, Poetry 2.3.2 ; repository Python-bootstrapper
-`poetry run hostbootstrap run --project-root demo test run all` from the repository root
-reporting `10/10 passed`, plus
-`HOSTBOOTSTRAP_COLIMA_LIVE=1 cabal test hostbootstrap-core-test --test-options='--pattern Colima' --test-show-details=direct`
-from `core/` reporting `33/33 passed`, followed by terminal ownership, Production-data
-preservation, ambient-state, and source-digest audits ; pass ;
-covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
-**Evidence covers**: `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml`
+**Evidence covers**: `quality/scopes/26.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/playwright/routed.ts` `demo/quality` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `fourmolu.yaml` `.hlint.yaml`
 
 > **Purpose**: Add the Apple-only Metal accelerator realization, exercise Lima/Colima as the Apple-host
 > realization of universal `linux-cpu`, and confirm the additional Apple behavior.
@@ -89,7 +81,7 @@ trip to the same machine.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Lima.hs`,
 `core/hostbootstrap-core/test/LimaSpec.hs`
 **Substrates**: apple-silicon
-**Docs to update**: `documents/engineering/lima.md`
+**Contracts checked**: `documents/engineering/lima.md`
 
 #### Objective
 
@@ -132,7 +124,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ensure/AppleMetal.hs`,
 `demo/src/HostBootstrapDemo/Accelerator/`
 **Substrates**: apple-silicon
-**Docs to update**: `documents/engineering/accelerator_daemon.md`
+**Contracts checked**: `documents/engineering/accelerator_daemon.md`
 
 #### Objective
 
@@ -166,7 +158,7 @@ None.
 `core/hostbootstrap-core/internal/colima-backend/HostBootstrap/Ensure/Colima/Backend/Resolver/Native.hs`
 and `core/hostbootstrap-core/internal/colima-ownership/HostBootstrap/Ensure/Colima/Ownership.hs`
 **Substrates**: apple-silicon
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -175,7 +167,7 @@ Confirm the current build on this substrate.
 #### Deliverables
 
 - From a pristine host — no durable root, no build directory, no VM instance, no protected store — run
-  `test init` then `hostbootstrap run -- test run all` and record `10/10 passed`.
+  `test init` then `hostbootstrap run -- test run --gate apple-silicon all` and record `10/10 passed`.
 - Audit the end state: both run leases closed, no mode, config, or data-root record left, the generated sibling
   config gone, the per-run data directory empty with its parent preserved, the durable root intact, and the VM
   removed.
@@ -223,7 +215,7 @@ are complete.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: apple-silicon
-**Docs to update**: `documents/engineering/testing.md`, `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -300,7 +292,7 @@ None. Both live lanes, the terminal audit, and the matching evidence measurement
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: apple-silicon
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -385,7 +377,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: apple-silicon
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -517,7 +509,7 @@ None. Both live lanes, the terminal audit, and the matching evidence measurement
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: apple-silicon
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -761,7 +753,7 @@ None.
 **Status**: Active
 **Implementation**: none — this sprint records a run
 **Substrates**: apple-silicon
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -806,22 +798,63 @@ variant's daemon dialed alongside that variant's `e2e-tabs` arithmetic result.
   terminal and digest audits, and record the gate-evidence row, including the host accelerator listener's
   runtime-assigned loopback port each variant's daemon dialed.
 
+### Sprint 26.9: Platform journey evidence [Planned]
+
+**Status**: Planned
+**Substrates**: apple-silicon
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [web service testing](../documents/engineering/web_service_testing.md).
+
+#### Objective
+
+Admit the exact engine, variant and backend receipts for Apple Silicon/Metal from the unmodified release candidate.
+
+#### Deliverables
+
+A real Apple Silicon run with Metal backend identity, required browser results and observed cleanup tied to this candidate.
+
+#### Validation
+
+Run the phase’s existing full matrix and platform-specific obligations. Match every applicable Chromium, Firefox and WebKit journey to an actual terminal result, real backend/refusal, tool identity and observed cleanup. A CPU-only or wrong-host receipt cannot close the hardware obligation.
+
+#### Remaining Work
+
+Record the real platform campaign and reconcile the complete routed journey roster.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-10-20 ; `MacBookPro`, native arm64 macOS 26.6.2 (build 25G83),
+Apple M1 Max, 64 GiB memory, Lima 2.1.2, Colima 0.10.3, GHC 9.12.4, Cabal 3.16.1.0,
+Python 3.14.3, Poetry 2.3.2 ; repository Python-bootstrapper
+`poetry run hostbootstrap run --project-root demo test run all` from the repository root
+reporting `10/10 passed`, plus
+`HOSTBOOTSTRAP_COLIMA_LIVE=1 cabal test hostbootstrap-core-test --test-options='--pattern Colima' --test-show-details=direct`
+from `core/` reporting `33/33 passed`, followed by terminal ownership, Production-data
+preservation, ambient-state, and source-digest audits ; pass ;
+covers ecf6b4522ebbd983f3f702fe6b95e14c7d1c3843811b7fb0c781b3a5a094d0e7
+
 ## Remaining Work
 
 - Sprint 26.8: the live kill-and-restart of the host accelerator daemon on Darwin (daemon killed, launcher
   killed), resolved by the next `project up`, plus the declared gate re-run recording the host accelerator
   listener's runtime-assigned loopback port, at the next Apple Silicon visit.
 
+- Sprint 26.9: Record the real platform campaign and reconcile the complete routed journey roster. The campaign runs from the macOS
+  host: from inside an aarch64 Lima guest the linux-cpu realization is an Incus VM and that guest has no nested virtualization, so a
+  2026-12-11 attempt there refused with “ensure kvm: /dev/kvm not found”.
+
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/build_and_run_model.md` — the Apple realization's place in the provider dispatch.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the gate kinds this phase closes on and the run it records.
 - `documents/engineering/lima.md` — the Lima provider lifecycle.
 - `documents/engineering/accelerator_daemon.md` — the Metal worker and host-native placement.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `documents/operations/demo_runbook.md` — the Apple sequence, the duration envelope, and the pristine-host
   precondition.

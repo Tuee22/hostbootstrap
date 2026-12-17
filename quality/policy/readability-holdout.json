@@ -1,0 +1,8 @@
+[
+  {"id":"applicative-fields","outcome":"accepted","review":"An applicative field table owns one constructor and eight obvious field reads.","source":"subject = Ticket <$> ticketId row <*> title row <*> rank row <*> owner row <*> state row <*> due row <*> tags row <*> notes row"},
+  {"id":"moderate-nested-argument","outcome":"borderline","rule":"READ002","level":"Warning","review":"One short extraction may help, but the entire operation is still understandable.","source":"subject = emit (format (select (decode input)))"},
+  {"id":"nested-statement-predicate","outcome":"rejected","rule":"READ003","level":"Hard","review":"A separate statement budget still holds decisions inside the predicate.","source":"subject = do { value <- load; if (if p then (if q then (if r then yes else no) else no) else no) then emit value else skip }"},
+  {"id":"named-resource-operation","outcome":"accepted","review":"The resource name and operation name expose the lifetime and its purpose.","source":"subject = withResource inspect\n  where inspect item = do { a <- readItem item; verify a; emit a; pure a }"},
+  {"id":"alpha-rename-callbacks","outcome":"accepted","rule":"READ008","level":"Advisory","review":"Same-scope callbacks that differ only in their parameter use the same operation.","source":"subject = pair (\\left -> prepare left config a b c) (\\right -> prepare right config a b c)"},
+  {"id":"mixed-family-pipeline","outcome":"accepted","rule":"READ009","level":"Advisory","review":"Grouping distinguishes the contextual transition from pure composition.","source":"import Control.Monad ((>=>))\nsubject = acquire >=> (transform . select)"}
+]

@@ -3,6 +3,7 @@
 
 module CordonSpec (tests, nativeCapacitySupported, windowsCapacitySupported) where
 
+import BudgetCapacityLimitSpec (cpuOverCapacityRefused)
 import ConditionalCase (conditionalCase)
 import Data.Int (Int64)
 import Data.List (isInfixOf, isPrefixOf, nub, sort)
@@ -229,7 +230,12 @@ foundationCases =
                 all ((`notElem` SourceGuard.haskellTokens source) . show) (["-Command", "-NoProfile"] :: [String])
             SourceGuard.countHaskellIdentifier "PowerShell" source @?= 0
             SourceGuard.countHaskellIdentifier "runCaptured" source @?= 0
-    , testCase "foundation import scanner covers every supported import decoration" $ do
+    ]
+        ++ foundationSourceReaderCases
+
+foundationSourceReaderCases :: [TestTree]
+foundationSourceReaderCases =
+    [ testCase "foundation import scanner covers every supported import decoration" $ do
         let sample =
                 Text.unlines
                     [ "-- import HostBootstrap.Commented"
@@ -353,8 +359,7 @@ verifyCases :: [TestTree]
 verifyCases =
     [ testCase "within capacity passes (reserve-free — the in-VM slice check)" $
         verifyBudget budget (HostCapacity 8 (16 * gib) (100 * gib)) @?= Right ()
-    , testCase "cpu over capacity fails naming cpu" $
-        leftHas "cpu" (verifyBudget budget (HostCapacity 2 (16 * gib) (100 * gib)))
+    , cpuOverCapacityRefused
     , testCase "memory over capacity fails naming memory" $
         leftHas "memory" (verifyBudget budget (HostCapacity 8 (4 * gib) (100 * gib)))
     , testCase "storage over capacity fails naming storage" $

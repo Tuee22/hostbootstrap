@@ -1,0 +1,37 @@
+cabal-version: 3.12
+name: hostbootstrap-idempotent-ensure-fixture
+version: 0.1.0.0
+synopsis: Isolated idempotent ensure reconciliation fixture
+license: MIT
+build-type: Simple
+tested-with: GHC ==9.12.4
+
+test-suite idempotent-ensure-fixture
+  type: exitcode-stdio-1.0
+  hs-source-dirs: src, test
+  main-is: Spec.hs
+  other-modules:
+      HostBootstrap.Effect.Interpreter
+      HostBootstrap.Effect.Run
+      HostBootstrap.Effect.Vocabulary
+      HostBootstrap.Ensure
+      HostBootstrap.HostConfig
+      HostBootstrap.HostTool
+      HostBootstrap.Substrate
+      IdempotentEnsureSpec
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -Wpartial-fields -Werror
+  build-depends:
+      base >=4.18 && <5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+    , process
+    , safe-exceptions
+    , tasty
+    , tasty-hunit
+    , temporary
+    , text
+  if !os(windows)
+    build-depends: unix

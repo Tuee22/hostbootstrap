@@ -1,0 +1,28 @@
+core/hostbootstrap-core/app/Main.hs
+core/hostbootstrap-core/src/HostBootstrap/CLI/CommandLine.hs
+core/hostbootstrap-core/src/HostBootstrap/CLI.hs	runHostBootstrapCLI
+core/hostbootstrap-core/src/HostBootstrap/CLI.hs	runBareHostBootstrapCLI
+core/hostbootstrap-core/test/ClusterBackendSpec.hs	verifyBackendCapabilityData
+core/hostbootstrap-core/test/CompileFailSpec.hs	hiddenProcessOwnerCase
+core/hostbootstrap-core/test/CordonSpec.hs	foundationSourceReaderCases
+core/hostbootstrap-core/test/CordonSpec.hs	hostbootstrapImports
+core/hostbootstrap-core/test/CordonSpec.hs	mainLibraryExposedModules
+core/hostbootstrap-core/test/CoverageCheck.hs
+core/hostbootstrap-core/test/CoverageManifest.hs
+core/hostbootstrap-core/test/Expect.hs
+core/hostbootstrap-core/test/PlatformPath.hs
+core/hostbootstrap-core/test/PortabilitySpec.hs
+core/hostbootstrap-core/test/ProviderAliasSpec.hs	kernelCase
+core/hostbootstrap-core/test/SourceGuard.hs
+core/hostbootstrap-core/test/Spec.hs	fixFileCreationMask
+core/hostbootstrap-core/test/Spec.hs	main
+core/hostbootstrap-core/test/Spec.hs	runRegisteredSuite
+core/hostbootstrap-core/test/SpecIndexSpec.hs	verifySourceGuardSyntax
+core/hostbootstrap-core/test/SpecIndexSpec.hs	withPackageSourceRoot
+core/hostbootstrap-core/test/SpecIndexSpec.hs	readProductionSources
+core/hostbootstrap-core/test/SpecIndexSpec.hs	readPublicModuleExports
+core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs	rowCase
+core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs	expectRowRefusal
+core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs	rowCase
+core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs	expectRowRefusal
+core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs	verifyWindowsRowDeclaration

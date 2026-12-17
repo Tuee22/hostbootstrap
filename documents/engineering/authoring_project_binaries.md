@@ -28,6 +28,11 @@
 - **Frame** on this page is the topology sense of the [glossary](../README.md#glossary): one process's
   place in the lift stack (the metal host orchestrator, the VM, the project container).
 
+The current builder requires a versioned common quality selection and accepts a project code-check action only as an
+additive extension (`projectActionExtension` adapts an existing action). The adopted [quality contract](code_check_doctrine.md#common-quality-component)
+runs the shared checks unconditionally, and the command phase owns that dispatch. A project supplies its local
+standards, roots, supported services, mutations and additional language checks.
+
 ## Steps
 
 1. **Define the root config and budget.** The project binary owns `<project>.dhall`: the resource budget,
@@ -94,7 +99,8 @@
    row uses `projectStep` directly with `PreserveOnReverse`. Build the opaque spec through
    `ProjectSpecBuilder`:
 
-   - `projectSpec` starts the builder from the non-empty `TestSuite`, the `check-code` action, the
+   - `projectSpec` starts the builder from the non-empty `TestSuite`, the required `CommonQualitySelection`, the
+     `check-code` extension (`projectActionExtension` adapts an existing `IO ()` action), the
      `ConfigArtifact` delta, the test-config codec, the `test init` builder, and the restricted assembler;
    - `addSteps` appends each ordered step fragment;
    - `addServices` appends each typed service registry (the service stream; finalization refuses duplicate
@@ -111,7 +117,9 @@
      demo's projector is `demoForwardChildPlan`.
 
    `finalizeProjectSpec` returns `Left MissingStepPlan` without a step fragment, `Left MissingForwardChildPlan`
-   without a projector, and `Left DuplicateForwardChildPlan` when `addForwardChildPlan` ran more than once.
+   without a projector, `Left DuplicateForwardChildPlan` when `addForwardChildPlan` ran more than once, and
+   `Left (InvalidCommonQuality ...)` when the common quality selection names an unknown policy release or no
+   safe, distinct required source roots.
    The internal finalized runtime view derives its Production or Harness scope tag from the codec's scope
    index; callers do not supply a separate scope tag.
    It also checks the test suite, unique case identities, artifacts, assembly inputs and services.
@@ -141,7 +149,7 @@
    [`HostBootstrap.Lift`](../architecture/hostbootstrap_core_library.md) and
    [composition_methodology § Single Representation](../architecture/composition_methodology.md#single-representation-the-chain-is-the-representation).
 5. **Supply the test suite.** Provide a `TestSuite`/`Case` matrix (the test stream); the intended
-   operator entry is `test run <case-id>|all` from the root frame, gated on an existing
+   operator entry is `test run <case-id>` or `test run --gate <gate-id> all` from the root frame, gated on an existing
    `<project>.test.dhall` and refusing a pre-existing foreign `<project>.dhall`. Entry validates the root
    restriction before effects. A suite may declare more than one config variant; for each, the harness **generates**
    the run's `<project>.dhall` functionally via the Harness request of the same restricted `psAssemble`,
@@ -258,7 +266,7 @@ inputs to dispatch.
 entry verifies the root-selected catalog edge and grant before effects. Harness retains and interprets its
 exact plan through the same boundaries, and demo profile/root consumers use exact-plan projection. The read-only `context` introspection
 (`inspect`/`path`/`show`/`schema`/`render`, where `inspect` renders the lift composition with the current
-frame marked), and the `test init` / `test run <case-id>|all` split are implemented. Current live
+frame marked), and the `test init` / `test run <case-id>` / `test run --gate <gate-id> all` split are implemented. Current live
 validation and closure belong in the development plan. The surface is fixed —
 `project` / `test` / `service` / `context` / `check-code` — so the demo
 adds no verbs: it contributes internal typed `web`/`accelerator` role definitions through `addServices`
@@ -277,7 +285,7 @@ in that cluster's frame. The demo follows that contract: its `main` passes every
 provider in its own `ensure-vm-provider` project row and calls `runEnsure` for Docker, CUDA, Apple Metal,
 and Windows CUDA inside the direct lane's composite actions and the host accelerator daemon's worker
 build. The forward-representation doctrine holds:
-`demoChainFor substrate` produces one forward plan definition, and `test run all` admits that definition
+`demoChainFor substrate` produces one forward plan definition, and `test run --gate <gate-id> all` admits that definition
 under an exact Harness scope and drives the hidden fixed root-Up entry into the common current-frame Chain rather than standing up a
 separate per-case deployment graph.
 

@@ -1,12 +1,16 @@
 # Phase 22 — Service runtime
 
-**Status**: Active
+**Status**: Done
 **Depends on**: Phase 20 (`test` and `context` command semantics), Phase 21 (composition and network algebra)
 **Substrates**: linux-cpu
-**Gate**: `cabal test all` from `core/`, plus a live `service run` on linux-cpu
+**Gate**: `cabal test all` from `core/`, plus a live `service run` from `core/` on linux-cpu
+and `cabal test --offline routed-service-controls --test-show-details=direct` from `quality/routed-service/` to qualify the
+uncovered-route and dropped-engine assertions on the isolated prefix.
+Also qualify the service-owned routed Playwright fixture and exact expected/collected/completed inventory on a deployed route with
+`HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1 cabal test --offline routed-service-live --test-show-details=direct` from `quality/routed-service/`.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested) and the live `service run` through the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec --hide-successes'` from guest `core/` (145 cases) ; pass ; covers f3645c4849cf60f825b18802c92d0b42295e2dc8af0cd003b47c3142464147e6
-**Evidence covers**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Activation.hs` `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, Docker 29.10.1) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and the live `service run` through the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec'` from guest `core/` (168 cases in 100.98 s) and `cabal test --offline routed-service-controls --test-show-details=direct` (1 of 1 in 23.55 s) and `HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1 cabal test --offline routed-service-live --test-show-details=direct` (2 of 2 in 45.26 s over the republished cpu base image with Playwright 1.66.0) from `quality/routed-service/` ; pass ; covers fdcf6d31453897d804123af6ee30190ddf1f66d86510a07cdadb541c4798dcdb
+**Evidence covers**: `quality/scopes/22.yaml` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Activation.hs` `core/hostbootstrap-core/src/HostBootstrap/Command.hs` `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 
 > **Purpose**: Make a project's long-running workload a service variant, selected by a signed activation and
 > reached through one fixed command, driven by the role phase machine.
@@ -31,7 +35,7 @@ exclusive-lease transfer barrier.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
 
@@ -58,7 +62,7 @@ sprint also pins the whole top-level verb list against the parser both entrypoin
   The exported `coreCommandNames` names that same list, and the suite holds it against the parser's own
   rendered command list rather than against a copy of the constant.
 
-#### Validation
+#### Acceptance cases
 
 `CLISpec` covers a positional variant argument refused by the parser and `service run verifies activation and
 dispatches exactly its signed program variant`, which runs the actual command under `withArgs` against a signed,
@@ -104,7 +108,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -148,7 +152,7 @@ and no demo handler uses `writeDurable`, `call`, or `work` — are the
   role wire that is not UTF-8, and a duplicated identity are each refused by name.
 - The registry-selected action enters the role machine as its serve step, narrowed to an effect-indexed program.
 
-#### Validation
+#### Acceptance cases
 
 `ActivationSpec`'s signed narrowed-role execution and `CLISpec`'s `service run` dispatch case cover the
 single-match selection and the immutable payload; the selection refusals listed in Deliverables need the cases
@@ -259,7 +263,7 @@ and the registry ownership guard prevents the removed aliases and constructors f
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`,
 `core/hostbootstrap-core/test/ActivationSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -278,7 +282,7 @@ Enter the service through the activation package rather than beside it.
 - This sprint changes only the three declared production core modules. It does not edit `HostBootstrapDemo.Commands` or own
   Helm/chart mutation; the worked-demo phase joins these activation semantics to exact cluster readiness.
 
-#### Validation
+#### Acceptance cases
 
 `ActivationSpec` and `RoleLifecycleSpec` cover the signing, the measurement comparison, and the refusal. The
 aggregate gate and live concurrent-role confirmation pass: web and accelerator independently enter Serve from
@@ -397,7 +401,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -429,7 +433,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -470,7 +474,7 @@ reconciliation phase.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -498,7 +502,7 @@ or backend IO failure a typed `ServiceProgramError` rather than an escaping exce
   member is `Left (ServiceEffectFailed (EffectFailure <that family> <detail>))`, so `ServiceProgramError` is the
   only way a program fails, as its Haddock states.
 
-#### Validation
+#### Acceptance cases
 
 `ServiceProgramSpec`: a program for service `web` writes through `writeDurable` and the bytes are at exactly
 `<durable root>/web/<segments>` on disk; a stale temporary left beside an existing record does not change what
@@ -540,7 +544,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -557,7 +561,7 @@ exclusive generation lease even when its ceiling would permit one.
   requirement (an `EffectAuthorization` carries none); `engineServe` receives the same authorization rather
   than minting its own.
 
-#### Validation
+#### Acceptance cases
 
 `ActivationSpec`: a signed narrowed-role execution whose declared row is outside the signed ceiling refuses
 with `ServiceRuntimeRole` and records no `prereq` event; a role declaring only `NetworkListen` under a ceiling
@@ -592,7 +596,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -614,7 +618,7 @@ reading its members.
 - `withInstalledServiceActivation` reads `expected.manifest`, checks the directory name against its SHA-256, and
   only then reads the other members, as the `ServiceActivationRevision` Haddock states.
 
-#### Validation
+#### Acceptance cases
 
 `ActivationSpec`: a relayed install with a grant from another key refuses and leaves `root` absent; both digest
 mismatch refusals leave `root` absent (`doesDirectoryExist root` is `False`), not only return the named reason;
@@ -656,7 +660,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Class.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Config/Class/Internal.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
 
@@ -673,7 +677,7 @@ the registry actually belongs to.
   codec; its callers in `HostBootstrap.ProjectPlan.Construct.Internal`, the tests, and the demo drop the argument.
 - `serviceRoleSchemaFamilies` renders one family, named for the registry's scope kind, and its Haddock says so.
 
-#### Validation
+#### Acceptance cases
 
 `CLISpec`: `service registries compose additively across layers` and the `service schema` golden show exactly one
 family heading for a Production registry. A harness-scoped finalization yields role wires whose envelope carries
@@ -707,7 +711,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -762,7 +766,7 @@ The full host static gate passed: `core/` 5,853 tests in 2,447 s, `demo/` 178 pl
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -827,7 +831,7 @@ the parent reads from the store without the child.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -868,7 +872,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -902,7 +906,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service.hs`
 **Substrates**: none
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`
 
 #### Objective
 
@@ -944,7 +948,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -979,7 +983,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1015,7 +1019,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Service/Program.hs`,
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/RoleLifecycle.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1051,7 +1055,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -1083,7 +1087,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -1112,7 +1116,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -1139,7 +1143,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -1170,7 +1174,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1195,7 +1199,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1220,7 +1224,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1239,18 +1243,19 @@ On 2026-12-11 the core sources were brought back to the committed style contract
 
 None.
 
-### Sprint 22.25: Refresh evidence after the installed root config change [Active]
+### Sprint 22.25: Refresh evidence after the installed root config change [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/dhall_generation.md`
+**Contracts checked**: `documents/architecture/dhall_generation.md`
 
 #### Objective
 
 Re-run the declared gate against the covered source that changed when the root `project init` began recording the
 installed config's project root ([rationale](rationale.md#the-installed-root-config-records-its-project-root)):
-`core/hostbootstrap-core/src/HostBootstrap/Command.hs`.
+`core/hostbootstrap-core/src/HostBootstrap/Command.hs`. The declared gate also names the routed service proof under
+`quality/routed-service`, its compiled controls and its opt-in live lane, so the same run records those legs.
 
 #### Deliverables
 
@@ -1258,25 +1263,159 @@ installed config's project root ([rationale](rationale.md#the-installed-root-con
 
 #### Validation
 
-Not yet run.
+On 2026-12-16 the declared gate was re-run over the covered source the sprint names, `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, in the state it now holds: the root `project init` recording the installed config's project root, and the admission change of Sprint 24.110 that lets a fresh `project up` start when a durable reverse-root refusal stands, so that Production root admission accepts only the lease a settled `down` retained.
+
+In the dedicated x86_64 Ubuntu 24.04.5 CPU guest the unfiltered `cabal test all` from `core/` passed all 6323 cases in 5,021.94 seconds of test time with the soft open-file limit at 1,048,576. The live `service run` leg ran as the focused `CLISpec` group with `--test-options='--pattern <spec>'` and the progress display and the colour switched off, and passed 168 cases in 100.98 seconds, among them “service run verifies activation and dispatches exactly its signed program variant” and “service run refuses an empty Kubernetes UID before revision files”.
+
+On the native desktop, `cabal test --offline routed-service-controls --test-show-details=direct` from `quality/routed-service/` passed 1 of 1 in 23.55 seconds over the covered source, qualifying the uncovered-route and dropped-engine assertions on the isolated prefix. The opt-in lane, `HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1 cabal test --offline routed-service-live --test-show-details=direct` from the same directory, then passed 2 of 2 cases in 45.26 seconds (deploy 17.21, observe 11.38, missing-result control 6.09, mock control 9.92, cleanup 0.65) over the base image as Sprint 23.14 republished it: the cpu flavor's rolling tag, which the publisher pushed, pulled back and validated as docker.io/tuee22/hostbootstrap@sha256:7d324a5188a8b25dbd538321019243f02d3db3e1e90d331ae45958392e55c9c3, and in which the lane read Playwright 1.66.0 where the base of the earlier run carried 1.65.2. The service image was sha256:6a5b23d788540992e0421e33b5123cc0156f985736ac1256f2a80f90a7e82456, the run id r1797442523 and the deployment 2322008a56cf. Chromium, Firefox and WebKit each issued 2 receipts and the request client 3, nine receipt files in all (481 to 1,618 bytes). The missing-result control refused with exactly the two uncollected Firefox cases, and the mock control refused with the declared effects not observed, the first being the Chromium ascii case's GET / answered 200. Before teardown the four labelled listings held the service container, network, volume and image; after it all four were empty. The decoders therefore read this Playwright reporter's output over 1.66.0 as they had over 1.65.2, and the five goldens under `core/hostbootstrap-core/test/golden/routed-service` remain those recorded from 1.65.2.
+
+Earlier on the same day the lane had run on the build host over the source of Sprints 22.26 and 22.27 and the published base image tuee22/hostbootstrap@sha256:a70297895c59d479cb9cdd74450bbdc499217d4e1b2e545cef45c2c315e5b18f (rolling tag basecontainer-cpu-amd64, Playwright 1.65.2), passing 2 of 2 cases in 44.01 seconds with the run id r1797404172, the deployment eefc4183e34e and no port published by the service. Over the source before the review repairs it had passed 2 of 2 in 254.88 seconds, which included the 15 GB base pull and the first image build, and the five goldens were recorded from that topology (run cap1, deployment 3a9be6a8a17f).
+
+The documentation gate passed at both roots and the recorded covers digest of every Done phase was re-measured and matched.
 
 #### Remaining Work
 
-Run the gate once the covered sources stop changing.
+None.
+
+### Sprint 22.26: Routed service coverage contract [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Service/Routed.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Service/Routed`, `core/hostbootstrap-core/test/RoutedServiceContractSpec.hs`,
+`core/hostbootstrap-core/test/RoutedServiceSpec.hs`, `core/hostbootstrap-core/test/golden/routed-service`,
+`core/hostbootstrap-core/test/compile-fail/ForgeRoutedPlanAndReceipt.hs`,
+`core/hostbootstrap-core/test/compile-fail/UpdateRoutedReceipt.hs`, `quality/routed-service/cabal.project`,
+`quality/routed-service/inventory.json`, `quality/routed-service/playwright`, `quality/routed-service/service`,
+`quality/routed-service/fixture`,
+`quality/routed-service/test`, `quality/routed-service/mutations.json`,
+`quality/routed-service/hostbootstrap-routed-service-proof.cabal`, `quality/scopes/22.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [web service testing](../documents/engineering/web_service_testing.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md).
+
+#### Objective
+
+Register service routes, actors, journeys, variants and required engines. Bind a Playwright terminal observation to every selected row.
+
+#### Deliverables
+
+- `HostBootstrap.Service.Routed` and `HostBootstrap.Service.Routed.Wire`, two exposed modules of the main library
+  that make up one contract. A service-owned map of public surfaces, actors, journeys, variants and required
+  assertions; the engines a journey needs follow from its kind, and every covered surface needs a journey of its own
+  kind that declares a request on its route. `admitPlan` checks that map against discovery and the routes the service
+  reports serving before any browser starts, and `closeRun` reconciles the plan, the runner's report and the
+  service's own journal into one `Receipt` per case or refuses with every reason at once. `Plan` and `Receipt` are
+  abstract, and the wire module decodes the stock JSON reporter output, the journal, the stored notes and the
+  inventory file.
+- The service-owned inventory and a minimal fixture service with its Dockerfile, independent of the worked demo. The
+  service writes its own request journal and stored notes, so no claim a client makes is evidence.
+- The client project: a pinned configuration (one worker, no retries, forbid-only, the JSON reporter, a project per
+  browser engine and a request-client project), the one helper through which a spec declares a case and records its
+  terminal observation, and the specs for the fixture.
+- Goldens: the stock reporter's list and run output and the fixture service's journal, stored notes and route list.
+  All five files are the real tools' own output, recorded from the deployed topology on 2026-12-16 (Playwright 1.65.2
+  over Chromium, Firefox and WebKit, and the request client).
+- `RoutedServiceSpec` with its admission, closure, wire and fixture groups, `RoutedServiceContractSpec`, and two
+  compile-fail fixtures that refuse forging a `Plan` or a `Receipt`, one by constructor and one by record update.
+- The compiled controls `routed-service-controls`, which rebuild the isolated contract under one-line source changes
+  and require the uncovered-route and dropped-engine cases to fail.
+- The phase manifest, the Gate leg for the controls and the governed documents.
+
+#### Validation
+
+On 2026-12-16 on linux-cpu (native x86_64 Ubuntu 24.04.5, GHC 9.12.4), over the landed tree in a scratch copy, the 48
+`RoutedServiceSpec` cases (15 admission, 21 closure, 9 wire, 3 fixture, including the two `RoutedServiceContractSpec`
+cases) passed in 0.14 seconds over the recorded goldens, with the 616 cases of the compile-fail, export-pin,
+portability, effect, specification-index and coverage-declaration groups (148.32 seconds) and the governed
+documentation case (46.41 seconds). Both compile-fail fixtures (`ForgeRoutedPlanAndReceipt.hs` by constructor and
+`UpdateRoutedReceipt.hs` by record update) are refused. `cabal test --offline routed-service-controls
+--test-show-details=direct` from `quality/routed-service/` passed in 22.24 seconds with both registered mutations,
+`admit-route-without-journey` and `admit-missing-engine-result`, exposed by the same assertions. The review's sweep of
+88 one-line mutants of the contract and its decoders killed 83; the survivors are one no-op control and two order
+and marker nits. The five goldens are recordings of the deployed topology (run cap1, deployment 3a9be6a8a17f;
+Playwright 1.65.2 over Chromium, Firefox, WebKit and the request client): the fixture service image was built from the
+published base image, ran on a private labelled network publishing no port, the stock reporter's list and run commands
+ran from a client container, and the service's journal, stored notes and route list were read back; every
+container, network, volume and image labelled for the recording was removed afterwards. The literals that pin them (35
+journal hits, the per-engine counts and the identity) were rechecked against them by the passing cases. Size is
+classified as the standards allow: the cap applies to what ships, `Routed.hs` and `Wire.hs` measure 282 and 131
+significant lines (413 in two modules), the fixture service (93) is a proof fixture counted separately, the 21 types
+are one contract's vocabulary and the specs are outside the cap.
+
+#### Remaining Work
+
+None.
+
+### Sprint 22.27: Routed service proof [Done]
+
+**Status**: Done
+**Implementation**: `quality/routed-service/live`, `quality/routed-service/playwright/controls`,
+`quality/routed-service/playwright/playwright.controls.config.ts`,
+`quality/routed-service/hostbootstrap-routed-service-proof.cabal`, `quality/scopes/22.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [web service testing](../documents/engineering/web_service_testing.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md).
+
+#### Objective
+
+Exercise the owned service through its deployed public route and collect independent browser and request-client results.
+
+#### Deliverables
+
+- The live supervisor, the test suite `routed-service-live` of the isolated proof package. Asked for with
+  `HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE=1` on a Linux host with a Docker daemon, it builds the fixture service image from
+  the published base image, runs the service on a private labelled network that publishes no port, and reaches it only
+  as `routed-service:8080` from client containers started from the same image. Unset it reports that it was not
+  requested and passes; any other value fails. It imports the contract from the core source tree and edits no core
+  source. The fixture stays independent of the worked demo.
+- Admission before any browser starts: the runner's own listing and the routes the service reports serving are checked
+  against the service-owned inventory. Chromium, Firefox, WebKit and the request client then run all nine cases once,
+  and the service's own journal and stored notes, read back through a separate read-only container, close the run into
+  one receipt per required case, each written as a JSON file the supervisor builds from the receipt's fields into its
+  own temporary directory.
+- The missing-result control: a run whose Firefox projects are not executed is refused with exactly the two uncollected
+  Firefox cases and issues no receipt.
+- The mock control: the controls configuration and the spec under `quality/routed-service/playwright/controls` answer
+  every browser request locally, forge the deployment header and pass all three interface assertions; closure refuses
+  exactly the declared requests and stored notes of the six browser cases and leaves the three request cases untouched.
+- The cleanup observation: before teardown the containers, network, volume and image labelled for the run are listed,
+  and after it all four listings are empty; a run that fails part way tears down by label too.
+- The `routed-service-live` stanza of the proof package, the manifest's inputs, commands and cases, the Gate leg and
+  the governed documents.
+
+#### Validation
+
+On 2026-12-16 on linux-cpu, over the landed tree in a scratch copy, the live suite built under the proof package's
+warning policy; with the variable unset it printed that the lane was not requested and both cases passed in 0.01
+seconds, and with the value 0 and with an empty value both cases failed with “HOSTBOOTSTRAP_ROUTED_SERVICE_LIVE must
+be unset or 1” naming the value. The controls configuration and its spec are present under
+`quality/routed-service/playwright/controls`, and the routed controls pass as Sprint 22.26 records. The lane's own
+observation on the deployed topology is Sprint 22.25's record, never this sprint's.
+
+#### Remaining Work
+
+None. The lane's live observation is recorded by Sprint 22.25.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-12-11 ; Apple M1 Max macOS host (Darwin 27.2) running a dedicated aarch64 Ubuntu 24.04 Lima VZ guest with Linux 6.8.0-117-generic, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3 and Kind 0.33.0 ; `cabal test all --test-show-details=direct` from guest `core/` (6071 of 6071 cases in 1,238 s, the `provider-live` component passing with its live provider run not requested) and the live `service run` through the guest's `cabal test hostbootstrap-core:test:hostbootstrap-core-test --test-options='--pattern CLISpec --hide-successes'` from guest `core/` (145 cases) ; pass ; covers f3645c4849cf60f825b18802c92d0b42295e2dc8af0cd003b47c3142464147e6
 
 ## Remaining Work
 
-Sprint 22.25: the declared gate re-run over the changed command source.
+None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/hostbootstrap_core_library.md` — the fixed `service` surface.
 - `documents/architecture/composition_methodology.md` — role adoption at `service run`.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the gate kinds this phase closes on and the run it records.
 - `documents/engineering/accelerator_daemon.md` — daemon startup ordering and teardown expectations.
+- `documents/engineering/web_service_testing.md` — the routed coverage contract and the reusable proof's status.
+- `documents/languages/playwright.md` — the fixture's client invocation and the case-declaring helper.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § AA names this phase as the owner of the service runtime.

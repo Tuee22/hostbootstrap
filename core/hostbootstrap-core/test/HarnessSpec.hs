@@ -2793,7 +2793,7 @@ representationCases =
             (not (T.null fromHarness) && ending `T.isInfixOf` fromHarness)
         mapM_
             require
-            [ "selectTestMatrix selector matrix"
+            [ "admitRun selector declarations matrix"
             , "ScopedConfigVariant"
             , "withHarnessFinalizedProjectSpec"
             , "withHarnessLifecycleProfile"
@@ -2826,7 +2826,7 @@ representationCases =
         T.count "withProjectPlan profile runRoot validated drafts" normalized @?= 1
         assertBool
             "test selection must precede exact plan construction"
-            (appearsBefore "selectTestMatrix selector matrix" "withProjectPlan profile runRoot validated drafts" normalized)
+            (appearsBefore "admitRun selector declarations matrix" "withProjectPlan profile runRoot validated drafts" normalized)
         assertBool
             "the generated config must exist before exact lifecycle interpretation"
             (appearsBefore "acquireOwnedRunConfig" "useLifecycle authority (renderScopedProjectConfigBytes harnessCodec (validatedConfigValue validated)) (restartingHarnessLifecycle forwardAction restartAction finalReverseAction)" normalized)

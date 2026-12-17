@@ -1,0 +1,32 @@
+phase: 16
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: .
+    argv: [hostbootstrap, test, run, cluster-live]
+  - directory: quality/cluster-ownership
+    argv: [cabal, test, --offline, cluster-ownership-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.cluster resumption.release resumption.release preserves replacement identity refusal under either listing
+  - cluster-ownership-controls:the replaced-node assertion detects the compiled cluster release mutation
+mutations:
+  - admit-foreign-cluster-identity-for-deletion
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Report.hs
+  - core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Resume.hs
+  - core/hostbootstrap-core/test/ClusterReleaseIdentitySpec.hs
+  - core/hostbootstrap-core/test/ClusterResumeSpec.hs
+  - quality/cluster-ownership/cabal.project
+  - quality/cluster-ownership/fixture
+  - quality/cluster-ownership/hostbootstrap-cluster-ownership-proof.cabal
+  - quality/cluster-ownership/test
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/ImportClusterOwnership.hs
+  - quality/cluster-ownership/mutation.json

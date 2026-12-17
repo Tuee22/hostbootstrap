@@ -1,0 +1,56 @@
+[
+  {
+    "id": "census-fresh-source",
+    "target": "quality/source-app/Main.hs",
+    "before": "    unless (null omitted) (die (unlines (map (\"source has no owning component: \" ++) omitted)))\n",
+    "after": "    unless (null omitted || True) (die (unlines (map (\"source has no owning component: \" ++) omitted)))\n",
+    "build": "cabal build exe:hostbootstrap-source-quality",
+    "selector": "compatibility-smoke:census control, fresh source and missing component",
+    "assertion": "test \"${rc}\" -eq 1 fails: the inventory exits 0 for src/Fresh.hs, a source no component owns"
+  },
+  {
+    "id": "census-missing-component",
+    "target": "quality/source-app/Main.hs",
+    "before": "    unless (null failures) (die (unlines failures))\n",
+    "after": "    unless (null failures || True) (die (unlines failures))\n",
+    "build": "cabal build exe:hostbootstrap-source-quality",
+    "selector": "compatibility-smoke:census control, fresh source and missing component",
+    "assertion": "test \"${rc}\" -eq 1 fails: the inventory exits 0 for a roster naming exe:consumer-tool"
+  },
+  {
+    "id": "tampered-copied-input",
+    "target": "quality/source/HostBootstrap/Quality/Artifacts.hs",
+    "before": "            Right (Just bytes) | sha256Hex bytes == digest -> Right bytes\n",
+    "after": "            Right (Just bytes) -> Right bytes\n",
+    "build": "cabal build exe:hostbootstrap-source-quality",
+    "selector": "compatibility-smoke:copied inputs verify against the source manifest",
+    "assertion": "test \"${rc}\" -eq 1 fails: verify prints Verified N copied inputs for the copy with one changed byte"
+  },
+  {
+    "id": "stale-policy-release",
+    "target": "quality/src/HostBootstrap/Quality/Policy.hs",
+    "before": "| release /= policyVersion]\n",
+    "after": "| False]\n",
+    "build": "cabal build exe:hostbootstrap-quality",
+    "selector": "compatibility-smoke:shipped release control and stale release",
+    "assertion": "the output of docs lacks unknown policy release 0.0.0.0; expected followed by the shipped release, so the case statement prints the output and exits 1"
+  },
+  {
+    "id": "readability-rule-violation",
+    "target": "quality/parser/HostBootstrap/Quality/Metrics.hs",
+    "before": "            Decision{} -> 1\n",
+    "after": "            Decision{} -> 0\n",
+    "build": "cabal build exe:hostbootstrap-readability with the flag +source-analysis",
+    "selector": "compatibility-smoke:readability control, failing rule and missing policy",
+    "assertion": "test \"${rc}\" -eq 1 fails: the calibrated sample exits 0 although it breaks the rule READ003"
+  },
+  {
+    "id": "policy-catalog-missing",
+    "target": "quality/readability-app/Main.hs",
+    "before": "            Left problem -> failureReport (show problem)\n",
+    "after": "            Left _problem -> (mempty, Report \"clean\" (Coverage [] [] []) [])\n",
+    "build": "cabal build exe:hostbootstrap-readability with the flag +source-analysis",
+    "selector": "compatibility-smoke:readability control, failing rule and missing policy",
+    "assertion": "test \"${rc}\" -eq 2 fails: a missing catalog is reported as a clean run"
+  }
+]

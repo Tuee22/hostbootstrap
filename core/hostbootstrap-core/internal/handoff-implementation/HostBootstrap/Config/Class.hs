@@ -23,6 +23,16 @@ defaults live (core ships none).
 module HostBootstrap.Config.Class (
     ProjectCfg (..),
     TestCfg (..),
+    GateId,
+    gateIdText,
+    mkGateId,
+    FullSelection,
+    fullGate,
+    fullRoster,
+    fullPrerequisites,
+    fullCost,
+    FullSelectionError (..),
+    mkFullSelection,
     ExistingOutputPolicy (..),
     InitArgs (..),
     AssemblyRequest (..),
@@ -48,10 +58,14 @@ module HostBootstrap.Config.Class (
 )
 where
 
-import Control.Monad (ap)
+import Control.Monad (ap, when)
+import Data.Bifunctor (first)
 import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import Data.Kind (Type)
+import Data.List (nub, (\\))
+import Data.List.NonEmpty (NonEmpty)
+import qualified Data.List.NonEmpty as NE
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -85,7 +99,7 @@ import HostBootstrap.Dhall.Gen (
     renderValue,
  )
 import HostBootstrap.Dhall.Hoist (NamedUnion)
-import HostBootstrap.Harness (CaseId, TestMatrix, TestMatrixError, VariantDraft, emptyTestMatrix)
+import HostBootstrap.Harness (CaseId, IdentifierError, TestMatrix, TestMatrixError, VariantDraft, caseIdText, emptyTestMatrix, mkCaseId)
 import Numeric (showHex)
 import Numeric.Natural (Natural)
 import System.IO.Error (tryIOError)
@@ -139,6 +153,68 @@ class ProjectCfg (cfg :: Type -> Type) where
     cfgResourceEnvelope :: cfg scope -> Maybe Context.ResourceEnvelope
     cfgResourceEnvelope _ = Nothing
 
+{- | A reviewed phase-gate identity: the case-id grammar, so a gate is typed on a command line and printed without quoting.
+
+A gate is named after the phase it authorizes (never a number) and validated like a 'CaseId'.
+-}
+newtype GateId = GateId Text
+    deriving (Eq, Ord)
+
+instance Show GateId where
+    show (GateId value) = show value
+
+mkGateId :: Text -> Either IdentifierError GateId
+mkGateId raw = GateId . caseIdText <$> mkCaseId raw
+
+gateIdText :: GateId -> Text
+gateIdText (GateId value) = value
+
+{- | One reviewed full selection: the gate that authorizes the whole matrix, the roster that gate
+expects in the order the registry runs it, the prerequisites an operator must have in place, and the
+cost of the run. The roster is written separately, never derived from the compiled registry, so a
+drifting registry is refused rather than silently re-declared. The constructor stays private.
+-}
+data FullSelection = FullSelection GateId (NonEmpty CaseId) [Text] Text
+    deriving (Eq, Show)
+
+-- | The gate that authorizes this selection.
+fullGate :: FullSelection -> GateId
+fullGate (FullSelection gate _ _ _) = gate
+
+-- | The reviewed cases, in the order the registry runs them.
+fullRoster :: FullSelection -> NonEmpty CaseId
+fullRoster (FullSelection _ roster _ _) = roster
+
+-- | What an operator must have in place before the run, as declared text.
+fullPrerequisites :: FullSelection -> [Text]
+fullPrerequisites (FullSelection _ _ prerequisites _) = prerequisites
+
+-- | What the run costs, as declared text.
+fullCost :: FullSelection -> Text
+fullCost (FullSelection _ _ _ cost) = cost
+
+-- | Why a declared full selection is not admissible.
+data FullSelectionError
+    = InvalidGate IdentifierError
+    | EmptyRoster
+    | InvalidRosterCase IdentifierError
+    | DuplicateRosterCase CaseId
+    | BlankCost
+    deriving (Eq, Show)
+
+-- | Validate one full selection: gate, roster, then cost; the first failure is reported.
+mkFullSelection :: Text -> [Text] -> [Text] -> Text -> Either FullSelectionError FullSelection
+mkFullSelection gate roster prerequisites cost = do
+    gateId <- first InvalidGate (mkGateId gate)
+    declared <- maybe (Left EmptyRoster) Right (NE.nonEmpty roster)
+    cases <- traverse (first InvalidRosterCase . mkCaseId) declared
+    let identities = NE.toList cases
+    case identities \\ nub identities of
+        repeated : _ -> Left (DuplicateRosterCase repeated)
+        [] -> Right ()
+    when (T.null (T.strip cost)) (Left BlankCost)
+    pure (FullSelection gateId cases prerequisites cost)
+
 {- | A project's typed test-config projection. The associated payload remains
 pure data inside an opaque validated 'TestMatrix'; project-config generation is
 kept in 'HostBootstrap.CLI.ProjectSpec', outside the draft.
@@ -146,6 +222,14 @@ kept in 'HostBootstrap.CLI.ProjectSpec', outside the draft.
 class TestCfg tcfg where
     type TestVariant tcfg
     projectTestMatrix :: [CaseId] -> tcfg -> Either TestMatrixError (TestMatrix (TestVariant tcfg))
+
+    {- | The phase gates that authorize the whole matrix, each with a roster, prerequisites and
+    cost written as literals in the project's source: a roster derived from the registered ids
+    or from the test config would compare the registry with itself. The default declares none,
+    so a project that says nothing authorizes no aggregate run.
+    -}
+    projectFullSelections :: [CaseId] -> tcfg -> Either FullSelectionError [FullSelection]
+    projectFullSelections _ _ = Right []
 
 {- | The explicit bare-core exception: it has no project cases or variants.
 Real project entrypoints reject an empty 'TestSuite' before dispatch.

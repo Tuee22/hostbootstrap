@@ -1,0 +1,166 @@
+phase: 23
+release: "0.1.0.0"
+commands:
+  - directory: .
+    argv: [poetry, run, python, -m, hostbootstrap.check_code]
+  - directory: .
+    argv: [poetry, run, python, -m, hostbootstrap.test_all]
+  - directory: quality
+    argv: [cabal, run, -v0, hostbootstrap-source-quality, --, inventory, --root, .., --package, quality/hostbootstrap-quality.cabal, --components, quality/scopes/quality-components.txt, --flag, +governance-controls, --flag, +strict-warnings, --flag, +source-analysis]
+  - directory: quality
+    argv: [cabal, run, -v0, hostbootstrap-source-quality, --, inventory, --root, .., --package, core/hostbootstrap-core/hostbootstrap-core.cabal, --components, quality/scopes/core-components.txt]
+  - directory: .
+    argv: [poetry, run, hostbootstrap, base, build-and-push, --flavor, cpu, --arch, amd64]
+  - directory: .
+    argv: [poetry, run, hostbootstrap, base, build-and-push, --flavor, cuda, --arch, amd64]
+  - directory: .
+    argv: [poetry, run, hostbootstrap, base, build-and-push, --flavor, cpu, --arch, arm64]
+cases:
+  - "tests/python_floor/test_source_census.py::test_inventory_command_is_the_reviewed_argv"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_reads_a_path_to_digest_object"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[not-json]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[array]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[empty]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[absolute]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[parent-segment]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[backslash]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[drive-letter]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[empty-segment]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[empty-key]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[short-digest]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[long-digest]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[uppercase-digest]"
+  - "tests/python_floor/test_source_census.py::test_parse_manifest_refuses_each_malformed_shape[non-string-digest]"
+  - "tests/python_floor/test_source_census.py::test_admit_reads_the_release_from_the_hash_checked_cabal_file"
+  - "tests/python_floor/test_source_census.py::test_admit_refuses_a_cabal_file_that_drifted_or_is_unlisted"
+  - "tests/python_floor/test_source_census.py::test_admit_refuses_a_missing_or_disagreeing_release[cabal]"
+  - "tests/python_floor/test_source_census.py::test_admit_refuses_a_missing_or_disagreeing_release[profile]"
+  - "tests/python_floor/test_source_census.py::test_admit_refuses_a_missing_or_disagreeing_release[disagree]"
+  - "tests/python_floor/test_source_census.py::test_admit_refuses_a_missing_or_disagreeing_release[both-absent]"
+  - "tests/python_floor/test_source_census.py::test_admit_reads_the_profile_release_only_from_a_top_level_release_key[prerelease-first]"
+  - "tests/python_floor/test_source_census.py::test_admit_reads_the_profile_release_only_from_a_top_level_release_key[nested-first]"
+  - "tests/python_floor/test_source_census.py::test_admit_validates_the_core_inventory_as_strictly_as_the_quality_inventory[not-json]"
+  - "tests/python_floor/test_source_census.py::test_admit_validates_the_core_inventory_as_strictly_as_the_quality_inventory[uppercase-digest]"
+  - "tests/python_floor/test_source_census.py::test_tool_output_returns_the_standard_output_of_a_successful_run"
+  - "tests/python_floor/test_source_census.py::test_tool_output_refuses_each_failed_outcome[status]"
+  - "tests/python_floor/test_source_census.py::test_tool_output_refuses_each_failed_outcome[absent]"
+  - "tests/python_floor/test_source_census.py::test_tool_output_refuses_each_failed_outcome[deadline]"
+  - "tests/python_floor/test_source_census.py::test_audit_runs_both_selections_from_the_quality_directory"
+  - "tests/python_floor/test_source_census.py::test_audit_refuses_an_unreadable_profile"
+  - "tests/python_floor/test_source_census.py::test_read_audited_refuses_a_directory_in_place_of_a_file"
+  - "tests/python_floor/test_source_census.py::test_audit_stops_at_the_first_failed_inventory"
+  - "tests/python_floor/test_source_census.py::test_style_groups_follow_the_census_roots_and_named_exclusions"
+  - "tests/python_floor/test_source_census.py::test_a_stale_exclusion_is_refused"
+  - "tests/python_floor/test_source_census.py::test_a_census_with_no_haskell_sources_is_refused"
+  - "tests/python_floor/test_source_census.py::test_a_source_outside_a_package_subdirectory_is_refused[outside-the-package]"
+  - "tests/python_floor/test_source_census.py::test_a_source_outside_a_package_subdirectory_is_refused[other-package]"
+  - "tests/python_floor/test_source_census.py::test_a_source_outside_a_package_subdirectory_is_refused[no-root-below-the-package]"
+  - "tests/python_floor/test_source_census.py::test_a_root_with_every_source_excluded_keeps_its_lint_scope"
+  - "tests/python_floor/test_source_census.py::test_stage_release_copies_exactly_the_audited_files_and_the_manifest"
+  - "tests/python_floor/test_source_census.py::test_stage_release_refuses_drift_and_leaves_nothing_behind[changed]"
+  - "tests/python_floor/test_source_census.py::test_stage_release_refuses_drift_and_leaves_nothing_behind[missing]"
+  - "tests/python_floor/test_source_census.py::test_stage_release_replaces_a_leftover_directory"
+  - "tests/python_floor/test_source_census.py::test_stage_release_refuses_a_leftover_it_cannot_remove"
+  - "tests/python_floor/test_source_census.py::test_stage_release_leaves_nothing_behind_when_interrupted"
+  - "tests/python_floor/test_source_census.py::test_staged_removes_the_directory_after_success_and_after_failure"
+  - "tests/python_floor/test_source_census.py::test_staged_never_lets_a_failed_removal_mask_the_docker_result"
+  - "tests/python_floor/test_source_census.py::test_staged_refuses_before_the_docker_work_when_the_audit_drifted"
+  - "tests/python_floor/test_source_census.py::test_a_refusal_names_its_kind"
+  - "tests/python_floor/test_cli.py::test_quality_gates_run_the_python_and_core_commands"
+  - "tests/python_floor/test_cli.py::test_style_gates_enumerate_sources_and_skip_the_modules_fourmolu_cannot_read"
+  - "tests/python_floor/test_cli.py::test_style_gates_run_before_the_cabal_legs"
+  - "tests/python_floor/test_cli.py::test_the_publication_preflight_is_independent_of_an_unrelated_consumer"
+  - "tests/python_floor/test_cli.py::test_formatter_argv_is_chunked_under_the_windows_budget"
+  - "tests/python_floor/test_cli.py::test_quality_gate_nonzero_raises_before_docker"
+  - "tests/python_floor/test_cli.py::test_quality_gate_that_cannot_be_launched_raises_before_docker"
+  - "tests/python_floor/test_cli.py::test_quality_gates_reject_non_authorized_repo_root"
+  - "tests/python_floor/test_cli.py::test_the_census_runs_after_the_python_gates_and_before_any_style_or_cabal_gate"
+  - "tests/python_floor/test_cli.py::test_a_census_refusal_stops_before_style_and_cabal_gates[audit]"
+  - "tests/python_floor/test_cli.py::test_a_census_refusal_stops_before_style_and_cabal_gates[stale-exclusion]"
+  - "tests/python_floor/test_cli.py::test_a_census_refusal_stops_before_style_and_cabal_gates[no-style-sources]"
+  - "tests/python_floor/test_cli.py::test_base_commands_stage_the_audited_release_around_the_docker_work[build-False]"
+  - "tests/python_floor/test_cli.py::test_base_commands_stage_the_audited_release_around_the_docker_work[build-True]"
+  - "tests/python_floor/test_cli.py::test_base_commands_stage_the_audited_release_around_the_docker_work[build-and-push-False]"
+  - "tests/python_floor/test_cli.py::test_base_commands_stage_the_audited_release_around_the_docker_work[build-and-push-True]"
+  - "tests/python_floor/test_cli.py::test_a_drifted_audit_refuses_before_any_docker_build[build]"
+  - "tests/python_floor/test_cli.py::test_a_drifted_audit_refuses_before_any_docker_build[build-and-push]"
+  - "tests/test_haskell_source_guards.py::test_unlinted_roots_are_exactly_the_cabal_test_roots"
+  - "tests/test_haskell_source_guards.py::test_named_formatter_exclusions_exist_in_the_core_tree"
+  - "tests/test_haskell_source_guards.py::test_publisher_selections_are_the_reviewed_scope_commands"
+  - "tests/test_haskell_source_guards.py::test_smoke_diagnostics_are_spelled_by_the_shared_tools"
+  - "tests/test_haskell_source_guards.py::test_every_registered_mutation_has_a_record_naming_a_real_preimage"
+  - "tests/test_base_image.py::test_core_warm_manifest_lists_every_direct_non_boot_dependency"
+  - "tests/test_base_image.py::test_demo_path_check_refuses_a_segment_spelling"
+  - "tests/test_base_image.py::test_quality_release_layers_follow_the_compiler_and_precede_the_style_tools"
+  - "tests/test_base_image.py::test_quality_release_is_copied_only_from_the_staged_audit"
+  - "tests/test_base_image.py::test_quality_release_block_pins_its_build_decisions"
+  - "tests/test_base_image.py::test_dockerignore_matcher_follows_the_context_root_anchoring"
+  - "tests/test_base_image.py::test_staged_release_path_is_git_ignored_and_reaches_the_build_context"
+  - "tests/test_base_image.py::test_smoke_probes_pair_each_failure_with_a_control_and_assert_status_and_text"
+  - "tests/test_base_image.py::test_smoke_probes_expect_one_exit_status_and_one_diagnostic_each"
+  - "tests/test_base_image.py::test_smoke_tools_start_as_root_and_as_the_other_uid_and_match_the_machine"
+  - "tests/test_base_image.py::test_smoke_probes_prepare_their_subject_before_refusing_it"
+  - "tests/test_base_image.py::test_smoke_failing_rule_is_the_calibrated_holdout_sample"
+  - "tests/test_base_image.py::test_smoke_runs_quality_probes_before_the_derived_consumer_plan"
+  - "compatibility-smoke:tools start as root and as uid 65534 and match the image machine"
+  - "compatibility-smoke:copied inputs verify against the source manifest"
+  - "compatibility-smoke:census control, fresh source and missing component"
+  - "compatibility-smoke:readability control, failing rule and missing policy"
+  - "compatibility-smoke:shipped release control and stale release"
+  - "base-publication:release in preflight and in both smokes"
+mutations:
+  - admit-an-empty-core-census
+  - census-fresh-source
+  - census-missing-component
+  - readability-rule-violation
+  - policy-catalog-missing
+  - stale-policy-release
+  - tampered-copied-input
+tools:
+  - [python, "3.12.3"]
+  - [poetry, "1.8.2"]
+  - [ruff, "0.17.7"]
+  - [black, "25.12.0"]
+  - [mypy, "1.20.2"]
+  - [pytest, "8.4.2"]
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+  - [ghc-lib-parser, "9.12.3.20251228"]
+  - [ghc-lib-parser-ex, "9.12.0.0"]
+  - [docker, "29.10.1"]
+  - [fourmolu, "0.19.0.1"]
+  - [hlint, "3.10"]
+inputs:
+  - tests/test_base_image.py
+  - quality/hostbootstrap-quality.cabal
+  - quality/scopes/quality-components.txt
+  - quality/scopes/core-components.txt
+  - quality/app
+  - quality/core-prefix
+  - quality/parser
+  - quality/parser-test
+  - quality/policy
+  - quality/readability-app
+  - quality/source
+  - quality/source-app
+  - quality/source-test
+  - quality/src
+  - quality/test
+  - quality/test-support
+oracles:
+  - tests/source_census_mutation.json
+  - tests/quality_tool_mutations.json
+  - tests/python_floor/test_source_census.py
+fragments:
+  - path: tests/test_haskell_source_guards.py
+    start: "def _test_stanza_source_roots(cabal_text: str) -> set[str]:"
+    end: "@pytest.mark.parametrize(\"function\", _HOST_PROCESS_FUNCTIONS)"
+  - path: tests/python_floor/test_cli.py
+    start: "_SHA = \"a\" * 64"
+    end: "    (\"stderr\", \"needle\"),"
+  - path: tests/python_floor/test_cli.py
+    start: "def test_quality_gates_run_the_python_and_core_commands("
+    end: "def test_native_architecture_requires_request_host_and_engine_match("
+  - path: tests/python_floor/test_cli.py
+    start: "def test_formatter_argv_is_chunked_under_the_windows_budget("
+    end: "def test_concurrent_flavors_interleave_and_sequential_flavors_finish_in_order("

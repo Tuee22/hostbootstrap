@@ -487,6 +487,16 @@ tests =
                     Text.lines <$> TextIO.readFile (root </> "reverse-attempts") >>= (@?= first <> first)
                     runPublicProcess root False "up" >>= (@?= ExitSuccess)
                     runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                    Text.lines <$> TextIO.readFile (root </> "reverse-attempts") >>= (@?= concat (replicate 3 first))
+                    -- A down retains the run for the destroy that may continue it, and an up after that down rebinds it.
+                    runPublicProcess root False "up" >>= (@?= ExitSuccess)
+                    runPublicProcess root False "down" >>= (@?= ExitSuccess)
+                    Text.lines <$> TextIO.readFile (root </> "reverse-attempts") >>= (@?= concat (replicate 4 first))
+                    runPublicProcess root False "up" >>= (@?= ExitSuccess)
+                    runPublicProcess root False "down" >>= (@?= ExitSuccess)
+                    Text.lines <$> TextIO.readFile (root </> "reverse-attempts") >>= (@?= concat (replicate 5 first))
+                    runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                    Text.lines <$> TextIO.readFile (root </> "reverse-attempts") >>= (@?= concat (replicate 6 first))
         , testCase "failed up preserves its failure and admits exact reverse recovery" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironment True $ \root _ -> do
@@ -658,6 +668,7 @@ tests =
         , testCase "a released prerequisite refuses the next grant and failed-Up cleanup refuses the foreign release" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironmentNamed "hostbootstrap-recursive-managed-kind-stale" False False $ \root _ -> do
+                    -- DEVELOPMENT_PLAN/rationale.md#a-reverse-child-reports-a-refusal-made-before-its-effect
                     executable <- fixtureExecutable root
                     childEnvironment <- recursiveFixtureEnvironment root False False
                     finished <- timeout 60000000 $
@@ -676,15 +687,32 @@ tests =
                     -- rather than meeting the forward session still open.
                     assertBool ("failed-Up cleanup did not run: " <> details) ("failed-Up cleanup" `isInfixOf` diagnostic)
                     assertBool ("the refused frame left its session open: " <> details) (not ("is still open" `isInfixOf` diagnostic))
-                    -- Cleanup must not release what an outside writer released; it refuses
-                    -- before reversing anything and leaves that record exactly as written.
+                    -- Cleanup must not release what an outside writer released: it refuses that
+                    -- node before its effect and leaves the record exactly as written. The failed
+                    -- node blocks only its parent, so the sibling nobody released is reversed.
                     assertBool ("cleanup released a foreign-released cluster: " <> details) ("release predecessor is not owned" `isInfixOf` diagnostic)
-                    attempts @?= []
+                    attempts @?= ["container"]
                     keyText <- TextIO.readFile (root </> "cluster-released")
                     rows <- fixtureAuthorityImage root executable
                     case lookup keyText rows of
                         Just (Just (_, bytes)) -> assertBool "the released cluster record changed" (frameWire "released" `ByteStringChar8.isInfixOf` bytes)
                         other -> assertFailure ("the released cluster record disappeared: " <> show (fmap (fmap fst) other))
+                    -- The child reports the refusal it made before its effect, so the root
+                    -- settles the operation it had already prepared instead of leaving it unknown.
+                    let unknownOperations image =
+                            [ key
+                            | (key, Just (_, bytes)) <- image
+                            , "op." `Text.isPrefixOf` key
+                            , "EffectOutcomeUnknown" `ByteStringChar8.isInfixOf` bytes
+                            ]
+                    assertBool ("the refused cleanup left operations unknown: " <> show (unknownOperations rows)) (null (unknownOperations rows))
+                    assertRecordedChildOperations root "StepObservedTerminal" ["core.deploy-kind"]
+                    -- The next verb retries the refused node. A destroy meets the record already
+                    -- released, which has no transition left, and settles it.
+                    runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                    afterDestroy <- fixtureAuthorityImage root executable
+                    assertBool ("the destroy left operations unknown: " <> show (unknownOperations afterDestroy)) (null (unknownOperations afterDestroy))
+                    assertRecordedChildOperations root "Released" ["core.deploy-kind"]
         , testCase "a routed cluster cleanup releases its root lease after backend refusal" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironmentNamed "hostbootstrap-recursive-managed-kind" False False $ \root _ -> do
@@ -737,6 +765,14 @@ tests =
                     assertProvider "owned"
                     runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
                     assertProvider "released"
+                -- A down keeps the provider recorded owned, and an up after that down records it owned again.
+                runPublicProcess root False "up" >>= (@?= ExitSuccess)
+                runPublicProcess root False "down" >>= (@?= ExitSuccess)
+                assertProvider "owned"
+                runPublicProcess root False "up" >>= (@?= ExitSuccess)
+                assertProvider "owned"
+                runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+                assertProvider "released"
         , testCase "a recorded cluster exposure is re-observed through a local frame child" $
             withLocalGuestFrame ["RecursiveLifecycleSpec (root/VM/container process-transport fixture)"] $
                 withFixtureEnvironmentNamed "hostbootstrap-recursive-managed-kind-native-reverse" False False $ \root _ -> do
@@ -1158,20 +1194,20 @@ runLifecycleRoot verb = do
         "harness" -> do
             withCurrentDirectory root $ do
                 withArgs ["test", "init", "--replace"] $ CLI.runHostBootstrapCLI (Text.unpack project) spec
-                withArgs ["test", "run", "all"] $ CLI.runHostBootstrapCLI (Text.unpack project) spec
+                withArgs Fixture.fixtureFullRunArgs $ CLI.runHostBootstrapCLI (Text.unpack project) spec
         "abandon-harness" ->
             withCurrentDirectory root $ do
                 let abandoned = fixtureSpecWith (abandonedFixtureSuite root) root failContainer failCleanup
                 withArgs ["test", "init", "--replace"] $ CLI.runHostBootstrapCLI (Text.unpack project) abandoned
-                withArgs ["test", "run", "all"] $ CLI.runHostBootstrapCLI (Text.unpack project) abandoned
+                withArgs Fixture.fixtureFullRunArgs $ CLI.runHostBootstrapCLI (Text.unpack project) abandoned
         "recover-harness" ->
-            withCurrentDirectory root $ withArgs ["test", "run", "all"] $
+            withCurrentDirectory root $ withArgs Fixture.fixtureFullRunArgs $
                 CLI.runHostBootstrapCLI (Text.unpack project) (recoveredFixtureSuccessorSpec root)
         "recover-harness-reinit" ->
             withCurrentDirectory root $ do
                 let successor = recoveredFixtureSuccessorSpec root
                 withArgs ["test", "init", "--replace"] $ CLI.runHostBootstrapCLI (Text.unpack project) successor
-                withArgs ["test", "run", "all"] $ CLI.runHostBootstrapCLI (Text.unpack project) successor
+                withArgs Fixture.fixtureFullRunArgs $ CLI.runHostBootstrapCLI (Text.unpack project) successor
         _ ->
             withArgs ["project", verb] $
                 CLI.runHostBootstrapCLI (Text.unpack project) spec
@@ -1656,6 +1692,38 @@ registryDownThenDestroy name =
             assertReleased
             mutations <- drop released <$> FakeCluster.recordedClusterMutations nativeRoot
             assertBool ("destroy deleted the released cluster again: " <> show mutations) (not (any ("delete" `isPrefixOf`) mutations))
+            registryRebindAfterDown "hostbootstrap-recursive-managed-registry-rebind-native-reverse"
+
+{- | @down@ releases the container frame's records and the retained cluster; the
+@up@ that follows rebinds the run the @down@ retained and records the registry
+again at a later generation, and the @destroy@ after it settles that run. The
+caller holds the local guest frame.
+-}
+registryRebindAfterDown :: String -> IO ()
+registryRebindAfterDown name =
+    withFixtureEnvironmentNamed name False False $ \root _ -> do
+        executable <- fixtureExecutable root
+        let stateDirectory = fixtureRegistryStateDirectory (Text.unpack (normalizeExecutableIdentity executable)) root
+            assertRegistry generation disposition = do
+                records <- filter (frameWire "project:deploy-registry" `ByteStringChar8.isInfixOf`) . map snd <$> recoveredFixtureResources root executable
+                let coordinate = frameWire "project:deploy-registry" <> frameWire (ByteStringChar8.pack (show (generation :: Int)))
+                assertBool ("the registry record is not " <> show (disposition, generation) <> ": " <> show records) $
+                    case records of
+                        [bytes] -> coordinate `ByteStringChar8.isInfixOf` bytes && frameWire disposition `ByteStringChar8.isSuffixOf` bytes
+                        _ -> False
+        createDirectoryIfMissing True stateDirectory
+        writeFile (stateDirectory </> "cluster.kubeconfig") "fixture\n"
+        writeFile (root </> "registry-generation") "1"
+        runPublicProcess root False "up" >>= (@?= ExitSuccess)
+        assertRegistry 1 "owned"
+        _ <- seedNativeClusterExposure root
+        runPublicProcess root False "down" >>= (@?= ExitSuccess)
+        assertRegistry 1 "released"
+        writeFile (root </> "registry-generation") "2"
+        runPublicProcess root False "up" >>= (@?= ExitSuccess)
+        assertRegistry 2 "owned"
+        runPublicProcess root False "destroy" >>= (@?= ExitSuccess)
+        assertRegistry 2 "released"
 
 -- | The fixture whose container frame holds a hosted registry record.
 registryFixture :: FilePath -> Bool
@@ -2273,7 +2341,7 @@ fixtureSpecWith suite fixtureRoot failContainer failCleanup =
         CLI.finalizeProjectSpec $
             CLI.addSteps (\_ config -> fixtureSteps fixtureRoot failContainer failCleanup config) $
                 CLI.addForwardChildPlan (projectChild fixtureRoot failContainer failCleanup) $
-                    CLI.projectSpec suite (pure ()) [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble fixtureRoot)
+                    CLI.projectSpec suite Fixture.fixtureCommonQuality (CLI.projectActionExtension (pure ())) [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble fixtureRoot)
 
 projectChild :: FilePath -> Bool -> Bool -> Fixture.ProjectConfig scope -> CLI.ParentFrameId -> CLI.ChildFrameId -> LiftContext -> Either String (FilePath, Fixture.ProjectConfig scope, StepPlan)
 projectChild fixtureRoot failContainer failCleanup parent _parent (CLI.ChildFrameId child) _route = do
@@ -2855,7 +2923,7 @@ recoveredFixtureSuccessorSpec root =
         CLI.finalizeProjectSpec $
             CLI.addSteps (\_ _ -> [contextInitStep "fresh successor" (StepFrame "host-orchestrator-0" "Host") (const (pure StepChanged))]) $
                 CLI.addForwardChildPlan (projectChild root False False) $
-                    CLI.projectSpec passingSuite (pure ()) [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble root)
+                    CLI.projectSpec passingSuite Fixture.fixtureCommonQuality (CLI.projectActionExtension (pure ())) [] Fixture.testConfigCodec fixtureTestInit (fixtureAssemble root)
 
 killLiveHarness :: FilePath -> IO ()
 #if defined(mingw32_HOST_OS)

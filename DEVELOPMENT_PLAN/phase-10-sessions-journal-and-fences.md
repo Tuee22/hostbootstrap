@@ -4,9 +4,11 @@
 **Depends on**: Phase 9 (lifecycle modes and run leases)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-10-29 ; native x86_64 Windows 11, DESKTOP-R6BTBVS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-29 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container through WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+and `cabal test --offline journal-revision-controls --test-show-details=direct` from `quality/journal-revision/` to
+qualify the journal revision admission assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline journal-revision-controls --test-show-details=direct` from `quality/journal-revision/` ; pass ; covers aab32f6e25e67648b317350071579ef0e1afe6cb7e04ffbc415175aa8403a6e4
+**Evidence covers**: `quality/scopes/10.yaml`
 
 > **Purpose**: Give an invocation a versioned session inside a single-writer project journal, and give a
 > crashed invocation a durable fence that stops its old permits from being mistaken for live ones.
@@ -41,7 +43,7 @@ survives a second crash.
 `core/hostbootstrap-core/test/compile-fail/CoerceOperationAdvanceScope.hs`,
 `core/hostbootstrap-core/test/compile-fail/CoerceOperationAdvancePlan.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -116,7 +118,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
@@ -176,7 +178,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeReleasedIntentOrigin.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/harness_workflow.md`, `documents/architecture/unrepresentable_state.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
@@ -265,7 +267,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/CoerceOldPermitsFencedScope.hs`,
 `core/hostbootstrap-core/test/compile-fail/CoerceOldPermitsFencedPlan.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`
 
@@ -359,7 +361,7 @@ None.
 `core/hostbootstrap-core/test/SessionSpec.hs`,
 `core/hostbootstrap-core/test/SourceGuard.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/harness_workflow.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`, `DEVELOPMENT_PLAN/rationale.md`
 
@@ -450,7 +452,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -543,7 +545,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -670,7 +672,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/CoerceVerifiedAllSessionsClosedScope.hs`,
 `core/hostbootstrap-core/test/compile-fail/CoerceVerifiedAllSessionsClosedPlan.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`
 
@@ -791,7 +793,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Lifecycle/Session/Testing.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/engineering/testing.md`
 
 #### Objective
@@ -924,7 +926,7 @@ None.
 `core/hostbootstrap-core/test/PortabilitySpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ForgeTransactionPermitFromDescriptor.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/engineering/testing.md`
 
 #### Objective
@@ -1049,7 +1051,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1116,7 +1118,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`
 **Substrates**: none
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`,
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -1189,7 +1191,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportTransactionRunnerFromTestingUnit.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/unrepresentable_state.md`,
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`,
 `documents/architecture/lifecycle_state_model.md`, `documents/engineering/testing.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
@@ -1327,19 +1329,78 @@ its declared not-requested result; no live-provider or non-baseline hardware acc
 
 None.
 
+### Sprint 10.14: Journal revision admission mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/JournalRevisionAdmissionSpec.hs`, `core/hostbootstrap-core/test/SessionSpec.hs`,
+`quality/journal-revision/mutation.json`, `quality/journal-revision/test/Main.hs`, `quality/scopes/10.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which a stale journal revision can advance the session to one exact case in SessionSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same retained-permit case. The mutation catalog identifies the
+transaction source line that reads the revision out of a coordinator permit, the exact replacement that reports
+one constant revision so every presented permit matches the live coordinator, the case path and the observed
+failure expected from the variant. The session layer's revalidation and the transaction coordinator both compare
+permits through that accessor and each refuses a stale permit with the identical error, so the accessor is the
+one line whose change a stale open can observe. The independent assertion compares the coordinator record file
+the store left on disk after the refused open with the literal bytes the third committed transition published,
+so the observation does not pass through the permit accessors or the store's own decoder. The isolated prefix
+compiles the session layer's complete import closure from the checkout and edits only the transaction module.
+
+#### Validation
+
+On the unmodified candidate prove that the durable session retains the winning revision. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline journal-revision-controls --test-show-details=direct` from `quality/journal-revision/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.SessionSpec.the project journal.a retained older permit cannot advance the journal a second time”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: "hbps1 7\ntransaction-v1\tidle\t3"” and the observed “but got: "hbps1 9\ntransaction-v1\tidle\t4"”. The qualification passed in
+253.74 seconds and removed its temporary prefix.
+
+The original journal transaction source had SHA-256
+171a671ae912cd1f3272108239c78c7bf40d5b8420f58bf4134906a8d0cd3fb9.
+The scratch variant had SHA-256
+1db317e75dd3f9e0554eb88f5297655050bcbf698f704fe98305c3af3b9bb9d5.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, Phase 8 and Phase 9 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
+3865.84 seconds, run once in a build copy of the checkout that held every isolated-proof file landed for Phases 7 to 18 and 21 and the same covered-scope digest for this phase.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-10-29 ; native x86_64 Windows 11, DESKTOP-R6BTBVS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-29 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container through WSL2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/lifecycle_state_model.md` — the journal, sessions, fences, and the total classifier.
 - `documents/architecture/unrepresentable_state.md` — the testing unit's data facade and hidden runner boundary.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the interruption matrix built from durable values, and what
   in-process coverage cannot reach.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § EE names this phase as the owner of the session/fence protocol.

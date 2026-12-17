@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# Native-architecture hostbootstrap base. Its inputs fall in three classes:
+# Native-architecture hostbootstrap base. Its inputs fall in four classes:
 #
 #   resolved on the host by hostbootstrap/base_image.py for each build: Go, Node,
 #   PureScript, kind, kubectl, Helm, the MinIO client, Pulumi, the AWS CLI URL
@@ -8,7 +8,9 @@
 #   rolling at `docker build` time inside this file: nvkind `@latest`, Cabal
 #   `recommended`, unversioned `fourmolu` and `hlint`, npm globals, Playwright
 #   browsers, pip and Poetry, and Rust `stable`;
-#   pinned: GHC through `GHC_VERSION` and LLVM through `LLVM_MAJOR`.
+#   pinned: GHC through `GHC_VERSION` and LLVM through `LLVM_MAJOR`;
+#   shipped: the common quality release, copied from the publisher's audited source and
+#   verified, not resolved.
 
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
@@ -233,6 +235,44 @@ RUN set -eux; \
     v="$(ghc --numeric-version)"; \
     test "$v" = "${GHC_VERSION}"; \
     cabal --numeric-version
+
+# common quality release: begin
+# The shared quality package ships at one immutable release: the publisher's audited source, copied verbatim with its
+# manifest from a tree that carries no Git metadata. The verifier is built alone and first, and must accept every
+# copied byte before the other two tools are built. `cabal install` would build every executable of the package
+# from its source distribution, so the tools are built with `cabal build` and copied from `cabal list-bin`.
+# The staged directory exists only while `hostbootstrap base build` or `build-and-push` runs; a bare
+# `docker build` stops at the COPY below.
+ENV BASECONTAINER_QUALITY_ROOT=/opt/basecontainer/quality
+
+COPY docker/build/quality-release/ ${BASECONTAINER_QUALITY_ROOT}/
+
+RUN set -eux; \
+    mkdir -p "${HASKELL_STYLE_TOOLS_DIR}"; \
+    chmod -R a+rX "${BASECONTAINER_QUALITY_ROOT}"; \
+    cd "${BASECONTAINER_QUALITY_ROOT}"; \
+    printf '%s\n' \
+      'packages: quality/hostbootstrap-quality.cabal' \
+      'package hostbootstrap-quality' \
+      '  flags: +source-analysis' \
+      > cabal.project; \
+    cabal update; \
+    GHCRTS="${GHC_RTS_OPTS}" cabal build -j${CABAL_BUILD_JOBS} exe:hostbootstrap-source-quality; \
+    install -m 0755 "$(cabal list-bin exe:hostbootstrap-source-quality)" "${HASKELL_STYLE_TOOLS_DIR}/hostbootstrap-source-quality"; \
+    hostbootstrap-source-quality verify --root "${BASECONTAINER_QUALITY_ROOT}" < "${BASECONTAINER_QUALITY_ROOT}/source-manifest.json"
+
+RUN set -eux; \
+    cd "${BASECONTAINER_QUALITY_ROOT}"; \
+    GHCRTS="${GHC_RTS_OPTS}" cabal build -j${CABAL_BUILD_JOBS} exe:hostbootstrap-quality exe:hostbootstrap-readability; \
+    for tool in hostbootstrap-quality hostbootstrap-readability; do \
+      install -m 0755 "$(cabal list-bin "exe:${tool}")" "${HASKELL_STYLE_TOOLS_DIR}/${tool}"; \
+    done; \
+    for tool in hostbootstrap-source-quality hostbootstrap-quality hostbootstrap-readability; do \
+      ln -sf "${HASKELL_STYLE_TOOLS_DIR}/${tool}" "/usr/local/bin/${tool}"; \
+    done; \
+    rm -rf "${BASECONTAINER_QUALITY_ROOT}/dist-newstyle" "${BASECONTAINER_QUALITY_ROOT}/cabal.project"; \
+    hostbootstrap-readability --help >/dev/null
+# common quality release: end
 
 RUN set -eux; \
     mkdir -p "${HASKELL_STYLE_TOOLS_DIR}"; \

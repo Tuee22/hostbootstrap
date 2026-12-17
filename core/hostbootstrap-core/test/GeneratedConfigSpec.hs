@@ -58,6 +58,7 @@ import HostBootstrap.Ownership.Primitive (
  )
 import HostBootstrap.Ownership.Row (ownershipRowForHost)
 import HostBootstrap.Protected
+import InterruptedConfigRecoverySpec (foreignBytesRefused)
 import System.Directory (doesFileExist, listDirectory, removeFile, renameFile)
 import System.FilePath (takeDirectory, (</>))
 import System.IO.Temp (withSystemTempDirectory)
@@ -306,28 +307,7 @@ tests =
                     settled @?= Right Nothing
                     staged <- doesFileExist staging
                     assertBool "the staging object is withdrawn" (not staged)
-            , testCase "a kill in that window over foreign bytes is refused, not adopted" $
-                withOwnership $ \session key path -> do
-                    _ <-
-                        expectRight
-                            =<< compareAndSwapProtectedRecord
-                                session
-                                key
-                                ExpectAbsent
-                                ( renderOriginRecord
-                                    ( originRecord
-                                        (OwnedFile (payloadDigest (mkPayload payload)))
-                                        OriginAbsent
-                                    )
-                                )
-                    ByteString.writeFile path "-- a stranger's config\n"
-                    before <- readRecordBytes session key
-                    refused <- recoverGeneratedConfig row session key path
-                    expectConflict "recovering over foreign bytes" refused
-                    survived <- ByteString.readFile path
-                    survived @?= "-- a stranger's config\n"
-                    after <- readRecordBytes session key
-                    after @?= before
+            , foreignBytesRefused
             , testCase "a kill after the identity binding restores absence too" $
                 withOwnership $ \session key path -> do
                     _ <- expectRight =<< acquireGeneratedConfig row session key path payload

@@ -190,6 +190,7 @@ import HostBootstrap.Substrate (
     Substrate (..),
     SubstrateName (LinuxCpu),
  )
+import JournalRevisionAdmissionSpec (retainedOlderPermitRefused)
 import qualified PrepareFixture
 import qualified SourceGuard
 import System.Directory (
@@ -2586,30 +2587,7 @@ journalTests =
                     "the journal version advanced"
                     (projectPermitVersion next > projectPermitVersion permit)
                 pure (Right ())
-    , testCase "a retained older permit cannot advance the journal a second time" $
-        withStore $ \store -> do
-            (old, live) <-
-                expect
-                    =<< inEntry
-                        store
-                        ( \s -> do
-                            permit <- expect' =<< openProjectJournal s plan
-                            withEpoch s $ \epoch -> do
-                                (sess, afterOpen) <- expect' =<< openOperationSession s epoch plan "session-a" permit
-                                afterClose <- expect' =<< closeOperationSession s sess afterOpen
-                                pure (Right (permit, afterClose))
-                        )
-            manifest <- expect =<< inEntry store (\s -> observeManifest s)
-            [(sessionIdText (manifestSessionId member), manifestSessionIsOpen member) | member <- observedManifestSessions manifest]
-                @?= [("session-a", False)]
-            before <- protectedImage store
-            again <- inEntry store $ \s -> withEpoch s $ \epoch ->
-                (() <$) <$> openOperationSession s epoch plan "session-b" old
-            again @?= Left (SessionStaleProjectPermit (projectPermitVersion old))
-            protectedImage store >>= (@?= before)
-            -- With no older Open session, the actual successor still admits work.
-            runEntry store $ \s -> withEpoch s $ \epoch ->
-                (() <$) <$> openOperationSession s epoch plan "session-b" live
+    , retainedOlderPermitRefused withEpoch
     , testCase "a session open wins against a close presented the same permit" $
         withStore $ \store -> do
             (old, successor) <-

@@ -10,7 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from hostbootstrap import bootstrap
+from click.testing import CliRunner
+from hostbootstrap import bootstrap, cli
 from hostbootstrap import substrate as substrate_module
 from hostbootstrap.substrate import Arch, Substrate, SubstrateName
 
@@ -110,6 +111,34 @@ def test_discover_project_rejects_every_identity_mismatch(tmp_path: Path, conten
 
     with pytest.raises(bootstrap.ProjectDiscoveryError, match="identity mismatch"):
         bootstrap.discover_project(tmp_path)
+
+
+def test_run_refuses_selected_executable_mismatch_before_bootstrap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "demo.cabal").write_text(
+        "name: demo\n\nexecutable other\n  main-is: Main.hs\n", encoding="utf-8"
+    )
+    (tmp_path / "spare.cabal").write_text(
+        "name: spare\n\nexecutable spare\n  main-is: Main.hs\n", encoding="utf-8"
+    )
+    reached_bootstrap = False
+
+    async def record_unexpected_bootstrap(*_args: object, **_kwargs: object) -> None:
+        nonlocal reached_bootstrap
+        reached_bootstrap = True
+
+    monkeypatch.setattr(bootstrap, "bootstrap", record_unexpected_bootstrap)
+    result = CliRunner().invoke(
+        cli.main, ["run", "--project-root", str(tmp_path), "--cabal-file", "demo.cabal", "version"]
+    )
+
+    assert not reached_bootstrap, "native bootstrap started before project identity was admitted"
+    assert result.exit_code == 1
+    assert result.output == (
+        "Error: project identity mismatch before build: Cabal file stem='demo', "
+        "package name='demo', executable='other'; all three must agree\n"
+    )
 
 
 def test_discover_project_rejects_missing_executable_stanza(tmp_path: Path) -> None:

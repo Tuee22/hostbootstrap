@@ -27,7 +27,7 @@ artifacts on a bare Windows host — is described separately under
 For a `basecontainer-cuda-<arch>` build, `base build` (and `base build-and-push`) queries Docker Hub's `nvidia/cuda` tags and selects
 the tag with the highest `X.Y.Z` version among those named exactly `X.Y.Z-cudnn-devel-ubuntu24.04` whose
 manifest publishes the requested native architecture (`resolve_cuda_base_image` in
-[`hostbootstrap/base_image.py`](../../hostbootstrap/base_image.py)). Those two tests are the whole selection
+`hostbootstrap/base_image.py`). Those two tests are the whole selection
 rule. Neither the selection nor the publication's compatibility smoke, which runs no GPU code, checks the
 CUDA version against any host's NVIDIA driver, so a CUDA release that needs a newer driver than a GPU host
 carries surfaces only when a CUDA workload runs on that host.

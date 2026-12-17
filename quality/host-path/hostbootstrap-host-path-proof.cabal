@@ -1,0 +1,31 @@
+cabal-version: 3.12
+name: hostbootstrap-host-path-proof
+version: 0.1.0.0
+synopsis: Host executable path admission qualification
+license: MIT
+build-type: Simple
+tested-with: GHC ==9.12.4
+extra-source-files:
+    mutation.json
+    fixture/cabal.project
+    fixture/hostbootstrap-host-path-fixture.cabal
+    fixture/Spec.hs
+
+test-suite host-path-controls
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Werror
+  build-depends:
+      aeson
+    , base >=4.18 && <5
+    , bytestring
+    , directory
+    , filepath
+    , hostbootstrap-quality
+    , process
+    , tasty
+    , tasty-hunit
+    , temporary
+    , text

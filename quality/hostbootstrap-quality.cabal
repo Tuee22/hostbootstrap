@@ -1,0 +1,271 @@
+cabal-version: 3.12
+name: hostbootstrap-quality
+version: 0.1.0.0
+synopsis: Documentation and development-plan validation for hostbootstrap projects
+description:
+  Validate a project's authored documentation, phase plan and policy
+  profile without building the product. The package includes the common
+  standards, the rule catalog and the qualification fixtures.
+category: Development
+license: MIT
+maintainer: hostbootstrap contributors
+build-type: Simple
+tested-with: GHC ==9.12.4
+data-files:
+    policy/control-inventory.tsv
+    policy/documentation.md
+    policy/development_plan.md
+    policy/example-consumer.yaml
+    policy/readability.json
+    policy/readability-calibration.json
+    policy/readability-holdout.json
+    core-prefix/cases.txt
+    core-prefix/fixture/hostbootstrap-core.cabal
+    core-prefix/fixture/Spec.hs
+
+flag governance-controls
+  description: Include the standalone governance qualification suite
+  default: False
+  manual: True
+
+flag strict-warnings
+  description: Treat compiler warnings as errors in development workspaces
+  default: False
+  manual: True
+
+flag source-analysis
+  description: Include the separately selected GHC parser and readability checks
+  default: False
+  manual: True
+
+common warnings
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -Wpartial-fields
+  if flag(strict-warnings)
+    ghc-options: -Werror
+
+library
+  import: warnings
+  hs-source-dirs: src
+  exposed-modules:
+      HostBootstrap.Quality.Digest
+      HostBootstrap.Quality.Documentation
+      HostBootstrap.Quality.GateScope
+      HostBootstrap.Quality.Policy
+  other-modules:
+      HostBootstrap.Quality.Markdown
+      Paths_hostbootstrap_quality
+  autogen-modules: Paths_hostbootstrap_quality
+  build-depends:
+      aeson >=2 && <3
+    , base >=4.18 && <5
+    , bytestring <0.13
+    , commonmark >=0.2.6 && <0.4
+    , commonmark-extensions >=0.2.3 && <0.3
+    , containers <0.9
+    , crypton <1.1
+    , deepseq <1.6
+    , directory <1.4
+    , filepath <1.6
+    , memory <0.19
+    , network-uri >=2.6.4 && <2.7
+    , safe-exceptions <0.2
+    , tagsoup >=0.14 && <0.15
+    , text <2.2
+    , yaml >=0.11 && <0.12
+
+executable hostbootstrap-quality
+  import: warnings
+  hs-source-dirs: app
+  main-is: Main.hs
+  build-depends:
+      base >=4.18 && <5
+    , directory
+    , hostbootstrap-quality
+
+library source-inventory
+  import: warnings
+  visibility: public
+  hs-source-dirs: source
+  exposed-modules:
+      HostBootstrap.Quality.Artifacts
+      HostBootstrap.Quality.Components
+  build-depends:
+      aeson >=2 && <3
+    , base >=4.18 && <5
+    , bytestring <0.13
+    , Cabal >=3.14 && <3.15
+    , containers <0.9
+    , directory <1.4
+    , filepath <1.6
+    , hostbootstrap-quality
+    , process <1.7
+    , text <2.2
+
+executable hostbootstrap-source-quality
+  import: warnings
+  hs-source-dirs: source-app
+  main-is: Main.hs
+  build-depends:
+      aeson >=2 && <3
+    , base >=4.18 && <5
+    , bytestring <0.13
+    , containers <0.9
+    , filepath <1.6
+    , hostbootstrap-quality
+    , hostbootstrap-quality:source-inventory
+    , optparse-applicative <0.20
+    , text <2.2
+
+test-suite source-inventory-controls
+  import: warnings
+  type: exitcode-stdio-1.0
+  hs-source-dirs: source-test
+  main-is: Main.hs
+  build-depends:
+      base >=4.18 && <5
+    , bytestring
+    , Cabal >=3.14 && <3.15
+    , containers
+    , directory
+    , filepath
+    , hostbootstrap-quality:source-inventory
+    , process
+    , tasty
+    , tasty-hunit
+    , temporary
+
+test-suite core-prefix-controls
+  import: warnings
+  type: exitcode-stdio-1.0
+  hs-source-dirs: core-prefix
+  main-is: Main.hs
+  build-depends:
+      base >=4.18 && <5
+    , bytestring
+    , directory
+    , filepath
+    , hostbootstrap-quality
+    , process
+    , tasty
+    , tasty-hunit
+    , temporary
+    , text
+
+library source-parser
+  import: warnings
+  visibility: public
+  hs-source-dirs: parser
+  exposed-modules:
+      HostBootstrap.Quality.Expressions
+      HostBootstrap.Quality.Metrics
+      HostBootstrap.Quality.ReadabilityPolicy
+      HostBootstrap.Quality.Report
+      HostBootstrap.Quality.SourceParser
+  if flag(source-analysis)
+    build-depends:
+        ghc-lib-parser ==9.12.3.20251228
+      , ghc-lib-parser-ex ==9.12.0.0
+  else
+    buildable: False
+  build-depends:
+      aeson >=2 && <3
+    , base >=4.18 && <5
+    , bytestring <0.13
+    , Cabal >=3.14 && <3.15
+    , containers <0.9
+    , filepath <1.6
+    , hostbootstrap-quality
+    , hostbootstrap-quality:source-inventory
+    , process <1.7
+    , safe-exceptions <0.2
+    , text <2.2
+    , time <1.16
+
+test-suite source-parser-controls
+  import: warnings
+  type: exitcode-stdio-1.0
+  hs-source-dirs: parser-test
+  main-is: Main.hs
+  other-modules: AdvisorySpec, CalibrationSpec, MetricsSpec, Paths_hostbootstrap_quality, PipelineSpec, PolicySpec
+  autogen-modules: Paths_hostbootstrap_quality
+  if !flag(source-analysis)
+    buildable: False
+  build-depends:
+      aeson >=2 && <3
+    , base >=4.18 && <5
+    , bytestring
+    , Cabal >=3.14 && <3.15
+    , directory
+    , filepath
+    , hostbootstrap-quality
+    , hostbootstrap-quality:source-inventory
+    , hostbootstrap-quality:source-parser
+    , process
+    , tasty
+    , tasty-hunit
+    , temporary
+    , text
+    , time
+  build-tool-depends: hostbootstrap-quality:hostbootstrap-readability
+
+executable hostbootstrap-readability
+  import: warnings
+  hs-source-dirs: readability-app
+  main-is: Main.hs
+  if !flag(source-analysis)
+    buildable: False
+  build-depends:
+      base >=4.18 && <5
+    , bytestring <0.13
+    , Cabal >=3.14 && <3.15
+    , containers <0.9
+    , filepath <1.6
+    , hostbootstrap-quality
+    , hostbootstrap-quality:source-inventory
+    , hostbootstrap-quality:source-parser
+    , optparse-applicative <0.20
+    , safe-exceptions <0.2
+    , text <2.2
+    , time <1.16
+
+library governance-fixtures
+  import: warnings
+  visibility: public
+  hs-source-dirs: test-support
+  exposed-modules: DocValidatorSpec
+  build-depends:
+      base >=4.18 && <5
+    , bytestring
+    , directory
+    , filepath
+    , hostbootstrap-quality
+    , tasty <1.6
+    , tasty-hunit <0.11
+    , temporary <1.4
+    , text
+
+test-suite governance-controls
+  import: warnings
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  other-modules:
+      Paths_hostbootstrap_quality
+      QualificationSpec
+      ScopeSpec
+  autogen-modules: Paths_hostbootstrap_quality
+  if !flag(governance-controls)
+    buildable: False
+  build-depends:
+      base >=4.18 && <5
+    , bytestring
+    , directory
+    , filepath
+    , hostbootstrap-quality
+    , hostbootstrap-quality:governance-fixtures
+    , process
+    , tasty
+    , tasty-hunit
+    , temporary
+    , text

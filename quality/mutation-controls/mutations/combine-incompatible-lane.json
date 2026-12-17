@@ -1,0 +1,11 @@
+{
+  "id": "combine-incompatible-lane",
+  "owner": "a receipt recorded for another lane is set aside, so one lane's passes never stand for another's in a selection",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Harness/Resume.hs",
+  "original_line": "        [ (FieldLane, idLane identity /= idLane fresh)",
+  "replacement_line": "        [ (FieldLane, False)",
+  "target": "test:resume-oracle",
+  "case": "hostbootstrap-core.ResumeOracle.receipts of another lane are set aside and never combined",
+  "expected_refusal": "expected: ResumeUnrun (CaseKey \"hostbootstrap-core.Suite.one\" :| [",
+  "observed_mutation": "but got: ConfirmFull"
+}

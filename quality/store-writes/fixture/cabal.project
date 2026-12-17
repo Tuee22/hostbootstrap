@@ -1,0 +1,3 @@
+packages: hostbootstrap-store-writes-fixture.cabal
+with-compiler: ghc-9.12.4
+optimization: 2

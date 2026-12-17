@@ -40,6 +40,8 @@ Then, for each selected flavor, it:
 9. resolves the pulled repository digest as an identifier for this workflow;
 10. cold-builds `docker/compatibility-smoke.Dockerfile` against that exact digest.
 
+Both compatibility smokes observe the shared quality release the image ships and print the same release line.
+
 Buildx, emulation, and multi-architecture manifest lists are outside this workflow.
 
 ## Source preflight
@@ -49,16 +51,25 @@ Before any build or push:
 ```text
 Python code check
 Python tests (hostbootstrap.test_all, including its coverage threshold)
-Haskell formatter over core Cabal source roots, including provider-live
-Haskell linter over core library and application sources
+common quality tool build
+source census over the shared quality package and the core package
+Haskell formatter over the audited core source roots, including provider-live
+Haskell linter over the audited core library and application roots
 core Cabal build/test with -Werror
 ```
 
+The census builds nothing beyond the verifier and runs before any style or Cabal leg. It asks the shared
+inventory for every authored input of both packages, admits the shared quality release only when the package's
+Cabal version equals the release the repository's profile names, and refuses a source no component owns, a named
+formatter exclusion that no longer exists, a core census with no Haskell source, and an input whose bytes changed
+since the audit. The style legs then read the audited roots, and the audited quality files with their manifest are
+staged under the Git-ignored `docker/build/quality-release/` for the Docker build alone and removed afterwards.
+
 The style legs run before the Cabal legs, so a style regression fails in seconds rather than after a
-full build, and each names the root it read. The formatter roots, linter roots, and named CPP exclusions
-are canonical in
+full build, and each names the root it read. The audited census supplies the formatter and linter roots, and the
+named CPP exclusions are canonical in
 [where the style tools run](code_check_doctrine.md#where-the-style-tools-run). Both legs read the
-committed [`fourmolu.yaml`](../../fourmolu.yaml) and [`.hlint.yaml`](../../.hlint.yaml), which fix the
+committed `fourmolu.yaml` and `.hlint.yaml`, which fix the
 tools' configurable options and so remove option drift. They do not fix the tools: `fourmolu` and
 `hlint` are unpinned, and a tool upgrade that changes formatting or adds a default hint can still change
 the verdict with no repository change; see
@@ -73,11 +84,15 @@ checks run under the worked-demo gate.
 
 ## Current Status
 
-The publisher schedules only core jobs before a Docker build: the Python checks and tests, the core Fourmolu and
-HLint gates, and the core Cabal build and tests. No publisher test or path guard reads a consumer's files.
+The publisher schedules only core and shared-quality jobs before a Docker build: the Python checks and tests, the
+shared-tool build and source census, the core Fourmolu and HLint gates, and the core Cabal build and tests. No
+publisher test or path guard reads a consumer's files.
 The [base-image and warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md) owns that
 preflight and the boundary fixture. The [worked-demo phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns
 the consumer's own checks.
+
+The published base tags carry the shared quality release only after the native quality-tool publication sprint of the
+[base-image and warm-store phase](../../DEVELOPMENT_PLAN/phase-23-base-image-and-warm-store.md) republishes them.
 
 ## Authenticated derived-image gates
 

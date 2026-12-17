@@ -359,7 +359,7 @@ refuse. See [binary context](../architecture/binary_context_config.md),
 - `DhallGenSpec` (core) rejects a mismatched decoder/encoder pair before decode or side effects, proves an
   artifact's schema and rendering come from one witness, compares every `Core.dhall` type with its admitted
   codec, and checks byte-identical render → decode → re-render for representative values.
-- Compile-fail [UpdateConfigArtifactSchema](../../core/hostbootstrap-core/test/compile-fail/UpdateConfigArtifactSchema.hs)
+- Compile-fail UpdateConfigArtifactSchema (`core/hostbootstrap-core/test/compile-fail/UpdateConfigArtifactSchema.hs`)
   imports the real `schemaText` reader and rejects replacing the schema of an actual `coreArtifacts` member
   by record update.
 - `SchemaSpec` (core) decodes valid project-local configs, refuses malformed and wrong-typed fields with

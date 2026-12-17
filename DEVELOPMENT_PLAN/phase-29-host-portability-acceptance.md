@@ -7,41 +7,9 @@
 [host static gate (§ JJ)](development_plan_standards.md#jj-host-portable-static-gate-and-test-harness) — passing
 host-native on a Windows gate host, a macOS gate host, an x86_64 Linux gate host, and an arm64 Linux gate
 host, each recorded with its own dated evidence
+Also run the standalone documentation and structural tools natively on Windows 11, macOS, x86_64 Ubuntu and arm64 Ubuntu against the final source and policy identity.
 **Gate kind**: deferred
-**Gate evidence**: 2026-10-20 ; `MacBookPro`, native arm64 macOS 26.6.2 (build 25G83),
-Apple M1 Max, 64 GiB memory, GHC 9.12.4, Cabal 3.16.1.0, Poetry 2.3.2,
-repository-venv Python 3.14.3 ; `cabal build all` and plain `cabal test all` from `core/`,
-`cabal build all -j1`, plain `cabal test all`, and
-`cabal test hostbootstrap-demo-test --test-show-details=direct --test-options=--hide-successes`
-from `demo/`, `poetry run python -m hostbootstrap.check_code` and
-`poetry run python -m hostbootstrap.test_all` from the repository root ; pass ;
-covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
-**Gate evidence**: 2026-10-20 ; `hostbootstrap-portability-arm64-20261020-335fac`, aarch64 Ubuntu
-24.04.5 LTS container, Linux 6.8.0-100-generic, carried by `MacBookPro` through Colima,
-capped at 4 CPUs and 10 GiB memory with no swap, GHC 9.12.4, Cabal 3.16.1.0, Python 3.12.3,
-Poetry 2.5.1 ; `cabal build all -j1` and
-`cabal test all -j1 --test-show-details=direct --test-options=--hide-successes` from `core/`,
-`cabal build all -j1`, `cabal test all -j1 --test-show-details=direct --test-options=--hide-successes`,
-and `cabal test hostbootstrap-demo-test -j1 --test-show-details=direct --test-options=--hide-successes`
-from `demo/`, `poetry run python -m hostbootstrap.check_code` and
-`poetry run python -m hostbootstrap.test_all` from the repository root,
-inheriting `CABAL_DIR=/opt/cache/cabal` ; pass ;
-covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
-**Gate evidence**: 2026-10-21 ; `matt-caledon-desktop`, native x86_64 Ubuntu 24.04.5 LTS,
-Linux 7.0.0-38-generic, GHC 9.12.4, Cabal 3.16.1.0, Poetry 1.8.2,
-repository-venv Python 3.12.3 ; `cabal build all` and plain `cabal test all` from `core/`,
-`cabal build all` and plain `cabal test all` from `demo/`,
-`poetry run python -m hostbootstrap.check_code` and
-`poetry run python -m hostbootstrap.test_all` from the repository root ; pass ;
-covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
-**Gate evidence**: 2026-10-22 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 Home
-10.0.26300.9457, AMD Ryzen 7 5700G, 63.87 GiB, GHC 9.12.4, Cabal 3.16.1.0,
-Poetry 2.4.1, repository-venv Python 3.14.7 ; `cabal build all` from `core/`,
-`cabal test all --test-show-details=direct --test-options=--hide-successes` from both
-`core/` and `demo/`, `poetry run python -m hostbootstrap.check_code` and
-`poetry run python -m hostbootstrap.test_all` from the repository root ; pass ;
-covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
-**Evidence covers**: `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/dhall` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `tests` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/playwright.config.ts` `demo/kind.yaml` `demo/nvkind-in-cluster.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore`
+**Evidence covers**: `quality/scopes/29.yaml` `core/hostbootstrap-core/src` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/app` `core/hostbootstrap-core/test` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/dhall` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/cabal.project` `hostbootstrap` `tests` `pyproject.toml` `demo/src` `demo/app` `demo/test` `demo/hostbootstrap-demo.cabal` `demo/cabal.project` `demo/docker` `demo/chart` `demo/playwright/playwright.config.ts` `demo/kind.yaml` `demo/nvkind-in-cluster.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `.dockerignore` `demo/README.md` `demo/AGENTS.md` `demo/CLAUDE.md` `demo/documents` `demo/quality` `demo/DEVELOPMENT_PLAN/00-overview.md` `demo/DEVELOPMENT_PLAN/development_plan_standards.md` `demo/DEVELOPMENT_PLAN/system-components.md`
 
 > **Purpose**: Confirm on real machines that the sources § N builds host-native everywhere do in fact build
 > and self-test on every supported gate host family.
@@ -115,7 +83,7 @@ other (§ II).
 **Status**: Done
 **Implementation**: none — this sprint changes no source
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -168,7 +136,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint changes no source
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -213,7 +181,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint changes no source
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -263,7 +231,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -368,7 +336,7 @@ four and requires fresh coverage from each.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1089,7 +1057,7 @@ None.
 **Status**: Active
 **Implementation**: none — this sprint records a run
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1126,20 +1094,91 @@ replacement gate or a passing native-host result.
 - Review the generated test-program quarantine in Windows Security before the native Windows
   runtime gate. The interrupted focused attempt is not passing evidence; the complete phase
   gate still has to run after the final covered-source changes.
+- Hold the suite to each host's default open-file limit. On 2026-12-15 the first complete `cabal test all` from
+  `core/` in the x86_64 Ubuntu 24.04.5 CPU guest, whose soft limit is the Ubuntu default of 1,024, failed 95 of
+  6,123 cases with “Too many open files”. The same suite passed all 6,123 with the soft limit at 1,048,576, and a
+  sampler of the test process saw 15 to 20 descriptors at rest and a high-water of 790, because about 430 uses of
+  the lazy readFile in 52 core and demo test sources keep their descriptors until a major collection. Replace
+  them with strict reads and record each gate host's run at that host's default limit. Editing those test
+  sources expires every Done phase whose scope lists them (§ C), so the sweep follows the lower phases' closure
+  and its evidence refresh is owed in the same change.
 - Record each actual dated result and measured covers digest before marking the sprint and phase `Done`.
+
+### Sprint 29.7: Native quality acceptance [Planned]
+
+**Status**: Planned
+**Substrates**: none (static)
+**Contracts checked**: [code checks](../documents/engineering/code_check_doctrine.md), [platform testing](../documents/engineering/testing.md).
+
+#### Objective
+
+Build and run the documentation and AST tools as ordinary native processes on native macOS, Windows 11, x86_64 Ubuntu and arm64 Ubuntu.
+
+#### Deliverables
+
+One host-native quality-tool receipt for each supported gate host. Each records the actual compiler, source selection, platform branches, checker and policy identity.
+
+#### Validation
+
+Run the four-leg static gate on each outer host. Verify source inventory, UTF-8, case/path handling, required CPP coverage, tool/policy identity and retained warnings. Missing or foreign-host evidence keeps that host outstanding.
+
+#### Remaining Work
+
+Qualify the final unchanged source and common tooling on each named native host.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-10-20 ; `MacBookPro`, native arm64 macOS 26.6.2 (build 25G83),
+Apple M1 Max, 64 GiB memory, GHC 9.12.4, Cabal 3.16.1.0, Poetry 2.3.2,
+repository-venv Python 3.14.3 ; `cabal build all` and plain `cabal test all` from `core/`,
+`cabal build all -j1`, plain `cabal test all`, and
+`cabal test hostbootstrap-demo-test --test-show-details=direct --test-options=--hide-successes`
+from `demo/`, `poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` from the repository root ; pass ;
+covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
+**Gate evidence**: 2026-10-20 ; `hostbootstrap-portability-arm64-20261020-335fac`, aarch64 Ubuntu
+24.04.5 LTS container, Linux 6.8.0-100-generic, carried by `MacBookPro` through Colima,
+capped at 4 CPUs and 10 GiB memory with no swap, GHC 9.12.4, Cabal 3.16.1.0, Python 3.12.3,
+Poetry 2.5.1 ; `cabal build all -j1` and
+`cabal test all -j1 --test-show-details=direct --test-options=--hide-successes` from `core/`,
+`cabal build all -j1`, `cabal test all -j1 --test-show-details=direct --test-options=--hide-successes`,
+and `cabal test hostbootstrap-demo-test -j1 --test-show-details=direct --test-options=--hide-successes`
+from `demo/`, `poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` from the repository root,
+inheriting `CABAL_DIR=/opt/cache/cabal` ; pass ;
+covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
+**Gate evidence**: 2026-10-21 ; `matt-caledon-desktop`, native x86_64 Ubuntu 24.04.5 LTS,
+Linux 7.0.0-38-generic, GHC 9.12.4, Cabal 3.16.1.0, Poetry 1.8.2,
+repository-venv Python 3.12.3 ; `cabal build all` and plain `cabal test all` from `core/`,
+`cabal build all` and plain `cabal test all` from `demo/`,
+`poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` from the repository root ; pass ;
+covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
+**Gate evidence**: 2026-10-22 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 Home
+10.0.26300.9457, AMD Ryzen 7 5700G, 63.87 GiB, GHC 9.12.4, Cabal 3.16.1.0,
+Poetry 2.4.1, repository-venv Python 3.14.7 ; `cabal build all` from `core/`,
+`cabal test all --test-show-details=direct --test-options=--hide-successes` from both
+`core/` and `demo/`, `poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` from the repository root ; pass ;
+covers b53b1dffdc3ba5a75abfe5c000f1a6766e3dda0328ad34f40ed62fb290314328
 
 ## Remaining Work
 
 - Sprint 29.6: re-run the complete declared gate on all four gate hosts and record each host's dated
   evidence against its measured covered-source digest.
 
+- Sprint 29.7: Qualify the final unchanged source and common tooling on each named native host.
+
 ## Documentation Requirements
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the gate-host term, the five harness rules, and where the dated
   cross-family evidence lives.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `DEVELOPMENT_PLAN/README.md` records the dated runs against this phase rather than repeating them in each
   baseline phase.
 - `development_plan_standards.md` § JJ names this phase as the owner of cross-family confirmation.

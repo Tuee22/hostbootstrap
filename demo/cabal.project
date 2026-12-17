@@ -8,6 +8,7 @@
 packages:
   hostbootstrap-demo.cabal
   ../core/hostbootstrap-core/hostbootstrap-core.cabal
+  ../quality/hostbootstrap-quality.cabal
 
 -- The pinned compiler, as in ../core/cabal.project: the Python bootstrapper builds this project
 -- with whatever `cabal` resolves, so a host whose default GHC is newer would otherwise fail to solve.
@@ -26,3 +27,6 @@ package *
 
 package hostbootstrap-core
   build-info: True
+
+package hostbootstrap-quality
+  flags: +strict-warnings

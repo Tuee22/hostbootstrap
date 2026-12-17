@@ -1,0 +1,11 @@
+lib
+lib:source-inventory
+lib:source-parser
+lib:governance-fixtures
+exe:hostbootstrap-quality
+exe:hostbootstrap-readability
+exe:hostbootstrap-source-quality
+test:governance-controls
+test:core-prefix-controls
+test:source-inventory-controls
+test:source-parser-controls

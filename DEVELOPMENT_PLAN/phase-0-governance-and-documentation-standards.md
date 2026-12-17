@@ -3,21 +3,34 @@
 **Status**: Done
 **Depends on**: nothing
 **Substrates**: none (static)
-**Gate**: `DocValidatorSpec` inside `cabal test all` from `core/`
+**Gate**: From the standalone quality workspace run `cabal run hostbootstrap-quality -- docs --root <foundation-root>`
+and `cabal test governance-controls`. The controls validate a clean governance prefix, a consumer-shaped
+fixture, a broken later component, the documentation predicate mutation and evidence updates (Sprints 0.7–0.10).
 **Gate kind**: self-verifying
-**Gate evidence**: 2026-11-05 ; hostbootstrap-linux, Ubuntu 24.04.5 x86_64 under WSL2, UID 1000, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-14 ; matt-caledon-desktop, native Ubuntu 24.04.5 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal run hostbootstrap-quality -- docs --root /home/matt/hostbootstrap` and `cabal test governance-controls --test-show-details=direct` from `quality/` ; pass ; covers in-gate
 
 > **Purpose**: Establish the metadata standard, the plan tree, and the machine-checked documentation
 > validator that every later phase is judged against.
 
 ## Phase Objective
 
-Before application code is written, fix how the repository describes itself: one metadata block on every governed
+Before application code is written, deliver the complete foundation suite specified in the documentation standard: one metadata block on every governed
 document, one authoritative plan tree, one taxonomy for `documents/`, and one validator that fails the
 build when a document drifts from the standard. Governance precedes construction because a standard that
 is not enforced is a preference.
 
-The governance prefix includes a minimal Cabal workspace and test runner for the documentation validator.
+The governance prefix includes its own minimal Cabal project and complete documentation runner. The target
+package is hostbootstrap-quality in `quality/`, with its own Cabal project. From that workspace run
+both steps below against the candidate. The controls exercise the prefix and independent consumer:
+
+```text
+cabal run hostbootstrap-quality -- docs --root <foundation-root>
+cabal test governance-controls
+```
+
+The implementation citations below locate the current checks in this checkout. The standalone package owns the same rules in the construction prefix.
+The suite covers the real authored tree, a clean prefix, the broken-later-component control and the governance
+predicate mutant. It requires neither a product compilation nor the later general mutation scheduler.
 It can read the plan tree while future implementation is still declared `Planned`. Project entrypoints,
 other library components, and consumer tests join the workspace only when their own phases build them.
 
@@ -28,7 +41,7 @@ other library components, and consumer tests join the workspace only when their 
 **Status**: Done
 **Implementation**: `documents/documentation_standards.md`
 **Substrates**: none
-**Docs to update**: `documents/documentation_standards.md`, `documents/README.md`
+**Contracts checked**: `documents/documentation_standards.md`, `documents/README.md`
 
 #### Objective
 
@@ -44,11 +57,8 @@ Give every governed document one machine-checkable header.
 #### Validation
 
 `DocValidatorSpec` runs `checkGovernedMeta` over every Markdown file under `documents/` in the live
-repository. The check reads presence, not order: the first non-empty line is a `# Title`, the
-`**Status**:`, `**Supersedes**:` and `**Referenced by**:` lines and the `> **Purpose**:` blockquote each
-appear somewhere in the file, and the file does not open with a `---` YAML fence. The stated order of the
-block is a property of the governed documents themselves, which `documents/documentation_standards.md`
-records as outside the check's scope.
+repository. It checks the opening title, the ordered metadata fields, their values, the purpose and the
+absence of YAML front matter. The governance controls exercise the accepted and refused forms.
 
 #### Remaining Work
 
@@ -61,7 +71,7 @@ None. The YAML front-matter refusal's negative fixture is Sprint 0.3's.
 `DEVELOPMENT_PLAN/00-overview.md`, `DEVELOPMENT_PLAN/system-components.md`,
 `DEVELOPMENT_PLAN/rationale.md`
 **Substrates**: none
-**Docs to update**: `DEVELOPMENT_PLAN/development_plan_standards.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/development_plan_standards.md`
 
 #### Objective
 
@@ -89,11 +99,11 @@ None.
 ### Sprint 0.3: The documentation validator [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
-`core/hostbootstrap-core/test/DocValidatorSpec.hs`, `core/cabal.project`,
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/test-support/DocValidatorSpec.hs`, `core/cabal.project`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/Spec.hs`
 **Substrates**: none
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
@@ -135,11 +145,11 @@ None.
 ### Sprint 0.4: The doctrine checks a green build can hide [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
-`core/hostbootstrap-core/test/DocValidatorSpec.hs`,
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/test-support/DocValidatorSpec.hs`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`
 **Substrates**: none
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
@@ -155,7 +165,10 @@ correct and orders wrong fails the build rather than passing it.
 - `checkRemainingWorkOrdering`: no `Remaining Work` section cites a higher-numbered phase. This is § A's
   rule where it is actually broken — "this closes when phase 15 lands" is the forbidden claim in prose,
   and the `Depends on` field never sees it. The scope is the precision: a forward link in
-  `## Phase Objective` or `#### Validation`
+  `## Phase Objective` or `#### Validation` may describe a later consumer. It never makes that consumer
+  a prerequisite of the earlier gate.
+
+#### Validation
 
 DocValidatorSpec's existing negative fixture proves the doctrine guards and their scoped absences.
 Its ledger rows with no deleting-phase link remain exact refusals.
@@ -208,10 +221,10 @@ None.
 
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Digest.hs`,
-`core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
-`core/hostbootstrap-core/test/DocValidatorSpec.hs`
+`quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/test-support/DocValidatorSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
@@ -247,8 +260,7 @@ Matching evidence passes; changing one source byte reports the recorded and newl
 The permission probe compares the real kernel's listing result with the digest result and restores
 permissions with `bracket`.
 
-"SHA-256 and wire framing match known-answer vectors" (digestVectorCase) pins the empty and `abc"
-SHA-256 digests and the eight-byte big-endian length prefix of "frameWire "ab"`.
+"SHA-256 and wire framing match known-answer vectors" (digestVectorCase) pins the SHA-256 digests of the empty string and “abc”, and the eight-byte big-endian length prefix for a two-byte payload.
 
 On 2026-10-26, plain `cabal test all` from `core/` passed all 2,550 core cases on native x86_64
 Windows 11 (`DESKTOP-R6BTBVS`), GHC 9.12.4 and Cabal 3.16.1.0. Both new cases passed. This Windows
@@ -264,7 +276,7 @@ None.
 **Status**: Done
 **Implementation**: `.gitattributes`
 **Substrates**: none
-**Docs to update**: `CLAUDE.md`, `AGENTS.md`
+**Contracts checked**: `CLAUDE.md`, `AGENTS.md`
 
 #### Objective
 
@@ -304,19 +316,196 @@ locale obligation is unchanged.
 
 None.
 
+### Sprint 0.7: Standalone governance package [Done]
+
+**Status**: Done
+**Implementation**: `quality/cabal.project`, `quality/hostbootstrap-quality.cabal`,
+`quality/app/Main.hs`, `quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/src/HostBootstrap/Quality/Digest.hs`, `quality/test/Main.hs`,
+`quality/test-support/DocValidatorSpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [documentation standard](../documents/documentation_standards.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Build the quality package with its own Cabal project, explicit project-root argument and independently installable documentation component. Separate portable Markdown/plan rules from foundation source adapters.
+
+#### Deliverables
+
+A Cabal library, docs executable and governance-controls test component in the standalone quality workspace. Both entries accept an explicit checkout root and work offline on a prepared toolchain.
+
+#### Validation
+
+On 2026-12-14, native Ubuntu 24.04.5 x86_64 on matt-caledon-desktop with GHC 9.12.4 and Cabal
+3.16.1.0 ran the standalone docs command against the authored checkout. An offline build in a
+temporary prefix also passed the same command with only the quality workspace and governance files.
+
+The governance-controls sweep passed 39 cases and found two missing linked configuration files in
+the prefix fixture. After both files were included, the exact “the authored foundation and clean
+prefix agree” case passed in 30.53 seconds, including its unbuildable-later-component control.
+The same sweep passed “a consumer prefix ignores an unbuildable later component” and “a missing
+root is refused with a useful diagnostic”. The temporary checkouts were removed. The core ownership
+component also built successfully against the shared digest library.
+
+#### Remaining Work
+
+None.
+
+### Sprint 0.8: Policy release and authored project scopes [Done]
+
+**Status**: Done
+**Implementation**: `quality/profile.yaml`, `quality/policy/`, `quality/hostbootstrap-quality.cabal`,
+`quality/src/HostBootstrap/Quality/Policy.hs`, `quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/test/Main.hs`
+**Substrates**: none (static)
+**Contracts checked**: [documentation standard](../documents/documentation_standards.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Package the two standards, schema, rule IDs and controls under one immutable release. Provide a foundation profile, bounded target claims and local strengthening.
+
+#### Deliverables
+
+A closed policy schema, one authoritative version declaration, packaged standards, a foundation profile and an example consumer profile that adds a local rule.
+
+#### Validation
+
+On 2026-12-14, the standalone documentation command passed offline against the foundation on
+Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0. The exact clean-prefix case passed, including
+the bad later package. The eight selected consumer and project-profile cases passed offline. They
+include refusal of an unknown release, an unknown rule, a weakening key, an empty topic ID, a missing
+owner and a duplicate key. The control also observed the consumer's additive rule refusing a missing
+validation section. Cabal's package check reported no errors or warnings.
+
+#### Remaining Work
+
+None.
+
+### Sprint 0.8a: Markdown and governed metadata [Done]
+
+**Status**: Done
+**Implementation**: `quality/src/HostBootstrap/Quality/Markdown.hs`,
+`quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [documentation standard](../documents/documentation_standards.md).
+
+#### Objective
+
+Validate rendered Markdown references and heading anchors and enforce governed metadata values.
+
+#### Deliverables
+
+CommonMark link and heading discovery, a rule for duplicate-heading anchors, and metadata checks
+that enforce the defined status vocabulary.
+
+#### Validation
+
+On 2026-12-14 on Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0, three selected
+governance-controls cases passed offline in 62.21 seconds. They compared the authored foundation with
+the clean and broken-later-component prefixes, accepted a CommonMark reference to a duplicate
+heading in a GFM table, refused the missing anchor and wrong-case path, and checked the opening
+metadata's value and field order. The first attempt was stopped while repeatedly parsing link targets
+under a noncanonical root. The passing run canonicalized the root and reused the parsed pages.
+
+#### Remaining Work
+
+None.
+
+### Sprint 0.9: Closure fields and gate identity [Done]
+
+**Status**: Done
+**Implementation**: `quality/src/HostBootstrap/Quality/GateScope.hs`,
+`quality/src/HostBootstrap/Quality/Digest.hs`, `quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/test/ScopeSpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [documentation standard](../documents/documentation_standards.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Classify the normative plan, typed closure fields and implementation claims separately. Verify the complete suite and normalize only declared progress fields for semantic gate identity.
+
+#### Deliverables
+
+A parser for phase input manifests and a canonical serialization of gate selectors, policy, ownership and oracles. Hash the resolved source bytes. Validate status transitions and receipts independently of this projection.
+
+#### Validation
+
+On 2026-12-14 on Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0, all eight selected
+identity and digest cases passed offline. “Closure records preserve candidate identity” exercised
+changes to status, sprint evidence, remaining work and the status table. The scoped controls
+expired evidence on selector, oracle and untracked-source edits, refused a different owner,
+checked malformed Active evidence, and distinguished canonical YAML fields from formatting.
+The fixtures ran with no product build or live receipts. The first sweep found that the title
+ended the phase-header projection before its progress fields, and the exact failing case passed
+after the projection started the body at a level-two or deeper heading.
+
+#### Remaining Work
+
+None.
+
+### Sprint 0.10: Documentation adequacy and release qualification [Done]
+
+**Status**: Done
+**Implementation**: `quality/policy/control-inventory.tsv`, `quality/test/QualificationSpec.hs`,
+`quality/test-support/DocValidatorSpec.hs`, `quality/app/Main.hs`,
+`quality/src/HostBootstrap/Quality/Documentation.hs`
+**Substrates**: none (static)
+**Contracts checked**: [documentation standard](../documents/documentation_standards.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Ship one accepting and one deliberately broken fixture per mechanical rule and a bounded governance-local means of testing one compiled mutation.
+
+#### Deliverables
+
+A rule-to-fixture inventory and one reproducible, buildable mutation of the dependency check, with an oracle that distinguishes that mutation from a broken toolchain.
+The release also exposes its scope measurement through the standalone command so phase owners can
+measure their inputs before and after exercising a gate.
+
+#### Validation
+
+On 2026-12-14 on matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and
+Cabal 3.16.1.0, both declared gate legs passed on quality policy 0.1.0.0. All 60 governance controls
+passed in 129.71 seconds. The inventory resolved every rule's accepting and refusing case.
+The dependency control passed on the healthy executable. A scratch build that changed the
+forward-dependency predicate produced a different executable and failed the designated
+`plan.dependency-order` assertion, with one executed case and one expected failure. The scratch
+candidates and prefix fixtures were removed.
+
+The same host replayed the standalone documentation gate after the shared-source controls and the core
+fixture were added to the workspace. All 62 governance controls passed in 117.34 seconds, including
+the isolated foundation and the compiled forward-dependency mutation.
+
+The original run's quality package sources and project profile had the path-framed SHA-256
+367903cf5d05f072e003a959d16aa7d4198b5c9b0d96b80c22f5d45a3f9121a2. The standalone source
+distribution also built and installed offline with a prepared store, and the installed command
+passed the foundation documentation check. The inherited core documentation conformance entry
+passed against the checkout.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows record earlier commands and the scope they exercised.
+
+**Gate evidence**: 2026-11-05 ; hostbootstrap-linux, Ubuntu 24.04.5 x86_64 under WSL2, UID 1000, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
-- `documents/README.md` — the taxonomy index and canonical-home map.
+**Architecture contracts:**
+- The complete `documents/` tree, its taxonomy and canonical-home map, including the release, migration,
+  source policy, service journeys, native platform contracts, operational guidance and evidence standard.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/documentation_standards.md` — the metadata block, taxonomy, and validator contract.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `README.md`, `AGENTS.md`, and `CLAUDE.md` point at the canonical governance homes.
 - `DEVELOPMENT_PLAN/README.md` and `00-overview.md` defer doctrine to
   [development_plan_standards.md](development_plan_standards.md).

@@ -1,0 +1,4 @@
+packages: hostbootstrap-mutation-oracle.cabal
+with-compiler: ghc-9.12.4
+optimization: False
+jobs: 1

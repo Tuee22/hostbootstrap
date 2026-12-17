@@ -17,6 +17,7 @@ module RegistryPlanSpec (tests) where
 import ClusterBackendSpec (withRuntimeExposure)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import EndpointScopeAdmissionSpec (foreignEndpointScopesRefused)
 import HostBootstrap.Cluster.Backend (
     ResolvedExposure,
     ResolvedExposureSet,
@@ -67,20 +68,7 @@ reachabilityCases :: [TestTree]
 reachabilityCases =
     [ testCase "a host-local client cannot reach a cluster-only endpoint" $
         reachableFrom HostLocal ClusterOnly @?= False
-    , testCase "every supported pair is reachable and every other pair is not" $ do
-        let scopes = [HostLocal, VmLocal, ClusterOnly]
-            permitted =
-                [ (client, endpoint)
-                | client <- scopes
-                , endpoint <- scopes
-                , reachableFrom client endpoint
-                ]
-        permitted
-            @?= [ (HostLocal, HostLocal)
-                , (VmLocal, VmLocal)
-                , (VmLocal, ClusterOnly)
-                , (ClusterOnly, ClusterOnly)
-                ]
+    , foreignEndpointScopesRefused
     , testCase "decideReachability agrees with reachableFrom for all nine pairs and reports each witness's pair" $ do
         let scopes = [HostLocal, VmLocal, ClusterOnly]
         mapM_

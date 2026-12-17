@@ -429,7 +429,7 @@ then removes only that exact identity. Crash retries recover each durable state 
 exact-looking pathname.
 
 The worked demo adopts this route in its `copy-source` node through `runExactVmShare` in
-[HostBootstrapDemo.Commands](../../demo/src/HostBootstrapDemo/Commands.hs). It prepares and settles the
+HostBootstrapDemo.Commands (`demo/src/HostBootstrapDemo/Commands.hs`). It prepares and settles the
 exact provider share, keeps the managed provider and share authorities inside
 `withProviderShareSettlement`, and derives a fresh provider capability. `discoverStrongAliasBackend`
 narrows that capability for `reconcileNodeGuestAlias`. Mount validation and alias settlement complete

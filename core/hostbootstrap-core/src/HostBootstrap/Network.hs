@@ -2,7 +2,6 @@
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE KindSignatures #-}
 {-# LANGUAGE OverloadedStrings #-}
-{-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RoleAnnotations #-}
 {-# LANGUAGE StandaloneDeriving #-}
 
@@ -75,7 +74,6 @@ module HostBootstrap.Network (
 where
 
 import Data.Char (isDigit, isSpace)
-import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import HostBootstrap.Cluster.Backend (
@@ -91,6 +89,13 @@ import HostBootstrap.Cluster.Backend (
     resolvedExposureService,
  )
 import HostBootstrap.Network.Port (Port, mkPort, portNumber)
+import HostBootstrap.Network.Reachability (
+    Reachability (..),
+    decideReachability,
+    reachabilityClientScope,
+    reachabilityEndpointScope,
+    reachableFrom,
+ )
 import HostBootstrap.Network.Scope (NetworkScope (..), ScopeName (..), scopeNameOf)
 
 data NetworkError
@@ -174,67 +179,6 @@ vmLocalClient = NetworkClient VmLocalName
 -- | A client inside the cluster network (a pod).
 clusterOnlyClient :: NetworkClient 'ClusterOnly
 clusterOnlyClient = NetworkClient ClusterOnlyName
-
-{- | The closed relation "a client in @client@ can reach an endpoint in
-@endpoint@".
-
-Every legal pair is a constructor and there are no others: 'HostReachesHost',
-'VmReachesVm', 'VmReachesCluster', and 'ClusterReachesCluster'. The five absent
-pairs are the point of the module: host to cluster, host to VM, VM to host,
-cluster to host, and cluster to VM are all unreachable. In particular there is no
-@HostReachesCluster@, because a host-local client genuinely cannot resolve an
-in-cluster Service name, and no constructor lets a cluster client reach a
-host-local endpoint.
--}
-data Reachability (client :: NetworkScope) (endpoint :: NetworkScope) where
-    HostReachesHost :: Reachability 'HostLocal 'HostLocal
-    VmReachesVm :: Reachability 'VmLocal 'VmLocal
-    VmReachesCluster :: Reachability 'VmLocal 'ClusterOnly
-    ClusterReachesCluster :: Reachability 'ClusterOnly 'ClusterOnly
-
-deriving instance Eq (Reachability client endpoint)
-
-deriving instance Show (Reachability client endpoint)
-
-reachabilityClientScope :: Reachability client endpoint -> NetworkScope
-reachabilityClientScope HostReachesHost = HostLocal
-reachabilityClientScope VmReachesVm = VmLocal
-reachabilityClientScope VmReachesCluster = VmLocal
-reachabilityClientScope ClusterReachesCluster = ClusterOnly
-
-reachabilityEndpointScope :: Reachability client endpoint -> NetworkScope
-reachabilityEndpointScope HostReachesHost = HostLocal
-reachabilityEndpointScope VmReachesVm = VmLocal
-reachabilityEndpointScope VmReachesCluster = ClusterOnly
-reachabilityEndpointScope ClusterReachesCluster = ClusterOnly
-
-{- | The decision behind the relation: a witness for each of the four legal pairs and
-'Nothing' for the five absent ones. All nine clauses are written out with no
-wildcard, so adding a scope is a compile error here rather than a silent
-'Nothing'.
--}
-decideReachability :: ScopeName client -> ScopeName endpoint -> Maybe (Reachability client endpoint)
-decideReachability HostLocalName HostLocalName = Just HostReachesHost
-decideReachability HostLocalName VmLocalName = Nothing
-decideReachability HostLocalName ClusterOnlyName = Nothing
-decideReachability VmLocalName HostLocalName = Nothing
-decideReachability VmLocalName VmLocalName = Just VmReachesVm
-decideReachability VmLocalName ClusterOnlyName = Just VmReachesCluster
-decideReachability ClusterOnlyName HostLocalName = Nothing
-decideReachability ClusterOnlyName VmLocalName = Nothing
-decideReachability ClusterOnlyName ClusterOnlyName = Just ClusterReachesCluster
-
-{- | The term-level view of the same relation, for rendering and diagnostics.
-It is defined through 'decideReachability', so the two views cannot drift.
--}
-reachableFrom :: NetworkScope -> NetworkScope -> Bool
-reachableFrom client endpoint =
-    withScopeName client $ \c -> withScopeName endpoint $ \e -> isJust (decideReachability c e)
-
-withScopeName :: NetworkScope -> (forall scope. ScopeName scope -> result) -> result
-withScopeName HostLocal use = use HostLocalName
-withScopeName VmLocal use = use VmLocalName
-withScopeName ClusterOnly use = use ClusterOnlyName
 
 {- | A published endpoint plus the port it is published on. An exposure is how a
 scope is *made* reachable; it does not by itself grant reachability from another

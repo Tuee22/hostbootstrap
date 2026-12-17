@@ -1,0 +1,4 @@
+packages: hostbootstrap-prepared-preconditions-fixture.cabal
+with-compiler: ghc-9.12.4
+optimization: 0
+jobs: 1

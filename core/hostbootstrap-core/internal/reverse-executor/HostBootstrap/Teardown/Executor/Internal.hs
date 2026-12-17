@@ -64,6 +64,7 @@ import HostBootstrap.Teardown (
     openTeardownForest,
     renderTeardownObservations,
     settleDescentWork,
+    teardownErrorMessage,
     teardownForestOutstanding,
     teardownObservationsFromWire,
     teardownPlan,
@@ -155,7 +156,14 @@ failedUpExpectedOperations raw = do
 wordBytes :: Word64 -> ByteString
 wordBytes = LazyByteString.toStrict . Builder.toLazyByteString . Builder.word64BE
 
--- | Run only the exact local work named by one verified Prepared response.
+{- | Run only the exact local work named by one verified Prepared response.
+
+Every outcome the node could report must first render through the child's own
+observation wrapper. A refusal made at that point precedes the effect, and the
+root has already journaled the node, so it is reported as an observed failure
+and the effect does not run. A raised refusal would leave that node unknown.
+The refusal is raised only when no failure row can carry it.
+-}
 runStorelessReversePreparedKernel ::
     HostConfig ->
     (PreparedGate -> LocalWork scope planId frame verb -> IO TeardownOutcome) ->
@@ -188,16 +196,18 @@ runStorelessReversePreparedKernel host runCoreManaged wrapObservation forest gat
         | localWorkKey local /= operation =
             pure (Left (refusal "the Prepared response names another reverse operation"))
         | otherwise = case traverse check templates of
-            Left failure -> pure (Left failure)
+            Left failure -> case check (TeardownFailed placeholder) of
+                Right () -> pure (observe local (TeardownFailed (teardownErrorMessage failure)))
+                Left _ -> pure (Left failure)
             Right _ -> do
                 attempted <- tryAny $ case localWorkRun local of
                     Nothing -> runCoreManaged gate local
                     Just run -> run host (localWorkAction local)
-                let outcome = either (TeardownFailed . displayException) id attempted
-                pure $ do
-                    normalized <- normalizeReverseOutcome operation wrapObservation outcome
-                    observation <- renderTeardownObservations [(operation, normalized)]
-                    Right (attemptLocalWork local normalized, observation)
+                pure (observe local (either (TeardownFailed . displayException) id attempted))
+    observe local outcome = do
+        normalized <- normalizeReverseOutcome operation wrapObservation outcome
+        observation <- renderTeardownObservations [(operation, normalized)]
+        Right (attemptLocalWork local normalized, observation)
     refusal = TeardownReverseDescentRefused
     templates = [TeardownReleased, TeardownForeignRetained placeholder, TeardownRefused placeholder, TeardownFailed placeholder]
     check template = do

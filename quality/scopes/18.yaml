@@ -1,0 +1,39 @@
+phase: 18
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/recovery-ownership
+    argv: [cabal, test, --offline, recovery-ownership-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.GeneratedConfigSpec.recovery — the recorded origin is the authority.a kill in that window over foreign bytes is refused, not adopted
+  - recovery-ownership-controls:the foreign-bytes assertion detects the compiled generated-config recovery mutation
+mutations:
+  - adopt-foreign-config-on-recovery
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/InterruptedConfigRecoverySpec.hs
+  - quality/recovery-ownership/cabal.project
+  - quality/recovery-ownership/fixture
+  - quality/recovery-ownership/hostbootstrap-recovery-ownership-proof.cabal
+  - quality/recovery-ownership/test
+fragments:
+  - path: core/hostbootstrap-core/src/HostBootstrap/Harness/GeneratedConfig.hs
+    start: "{- | What recovery restored for an abandoned run's generated config.  Recovery"
+    end: "-- | The one refusal for a record under this owner's key that is not this owner's."
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      InterruptedConfigRecoverySpec"
+    end: "      GeneratedConfigSpec"
+  - path: core/hostbootstrap-core/test/GeneratedConfigSpec.hs
+    start: "import InterruptedConfigRecoverySpec (foreignBytesRefused)"
+    end: "import System.Directory (doesFileExist, listDirectory, removeFile, renameFile)"
+  - path: core/hostbootstrap-core/test/GeneratedConfigSpec.hs
+    start: '            "recovery — the recorded origin is the authority"'
+    end: "-- | The production row for this host, which is what the bracket itself selects."
+oracles:
+  - quality/recovery-ownership/mutation.json

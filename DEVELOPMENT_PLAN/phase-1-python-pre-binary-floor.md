@@ -5,12 +5,16 @@
 **Substrates**: linux-cpu
 **Gate**: `poetry run python -m hostbootstrap.check_code --floor` and
 `poetry run python -m hostbootstrap.test_all tests/python_floor` from the repository root
+Also qualify the native selection mutation with
+`poetry run python -m hostbootstrap.test_all tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap`
+on the original and isolated mutated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-12 ; native x86_64 Ubuntu 24.04 desktop (Linux 7.0.0-44-generic), Python 3.12.3 with the Poetry environment installed in a Python-only checkout (no `core/` and no `demo/`) ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` from the repository root ; pass ; covers 844ac11cdd5a0e1181bf2a81b79c80b63bdc7f311f9f85081128dfee59c53e7c
-**Evidence covers**: `hostbootstrap/__init__.py` `hostbootstrap/bootstrap.py` `hostbootstrap/check_code.py`
-`hostbootstrap/cli.py` `hostbootstrap/prereqs.py` `hostbootstrap/process.py` `hostbootstrap/resources.py`
-`hostbootstrap/self_update.py` `hostbootstrap/substrate.py` `hostbootstrap/test_all.py`
-`tests/python_floor` `tests/conftest.py` `pyproject.toml`
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 linux-cpu, Python 3.12.3, Poetry 1.8.2 ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap` from the isolated prefix roots ; pass ; covers 2bc503438a3d38893f2bb6ec2b62d027754066f2aa14c4954bfb73a62b678bcb
+**Evidence covers**: `quality/scopes/1.yaml` `hostbootstrap/__init__.py` `hostbootstrap/base_image.py`
+`hostbootstrap/bootstrap.py` `hostbootstrap/check_code.py` `hostbootstrap/cli.py` `hostbootstrap/docker_ops.py`
+`hostbootstrap/prereqs.py` `hostbootstrap/process.py` `hostbootstrap/resources.py`
+`hostbootstrap/self_update.py` `hostbootstrap/source_census.py` `hostbootstrap/substrate.py`
+`hostbootstrap/test_all.py` `tests/python_floor` `tests/conftest.py` `pyproject.toml`
 
 > **Purpose**: Assert the irreducible host floor, prepare the native Haskell toolchain, build the project
 > binary host-native, and hand control to it.
@@ -35,7 +39,7 @@ when their implementation exists.
 **Implementation**: `hostbootstrap/prereqs.py`, `hostbootstrap/substrate.py`,
 `hostbootstrap/resources.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/python_haskell_boundary.md`
+**Contracts checked**: `documents/architecture/python_haskell_boundary.md`
 
 #### Objective
 
@@ -87,7 +91,7 @@ None.
 **Status**: Done
 **Implementation**: `hostbootstrap/bootstrap.py`, `hostbootstrap/process.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/python_haskell_boundary.md`
+**Contracts checked**: `documents/architecture/python_haskell_boundary.md`
 
 #### Objective
 
@@ -150,7 +154,7 @@ None.
 **Implementation**: `hostbootstrap/cli.py`, `hostbootstrap/base_image.py`,
 `hostbootstrap/docker_ops.py`, `hostbootstrap/self_update.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/base_image.md`, `documents/engineering/build_release.md`
+**Contracts checked**: `documents/engineering/base_image.md`, `documents/engineering/build_release.md`
 
 #### Objective
 
@@ -224,7 +228,7 @@ None.
 **Status**: Done
 **Implementation**: `hostbootstrap/check_code.py`, `hostbootstrap/test_all.py`, `pyproject.toml`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -342,7 +346,7 @@ None.
 **Implementation**: `hostbootstrap/substrate.py`, `hostbootstrap/base_image.py`, `hostbootstrap/docker_ops.py`,
 `hostbootstrap/prereqs.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/python_haskell_boundary.md`
+**Contracts checked**: `documents/architecture/python_haskell_boundary.md`
 
 #### Objective
 
@@ -379,7 +383,7 @@ None.
 **Status**: Done
 **Implementation**: `hostbootstrap/process.py`, `hostbootstrap/prereqs.py`, `hostbootstrap/self_update.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/python_haskell_boundary.md`
+**Contracts checked**: `documents/architecture/python_haskell_boundary.md`
 
 #### Objective
 
@@ -428,7 +432,7 @@ None.
 **Status**: Done
 **Implementation**: `hostbootstrap/substrate.py`, `hostbootstrap/bootstrap.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/python_haskell_boundary.md`
+**Contracts checked**: `documents/architecture/python_haskell_boundary.md`
 
 #### Objective
 
@@ -459,7 +463,7 @@ None.
 **Status**: Done
 **Implementation**: `hostbootstrap/self_update.py`, `hostbootstrap/cli.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/self_update.md`
+**Contracts checked**: `documents/engineering/self_update.md`
 
 #### Objective
 
@@ -508,7 +512,7 @@ None.
 **Implementation**: `hostbootstrap/check_code.py`, `tests/python_floor`, `tests/conftest.py`,
 `tests/test_haskell_source_guards.py`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -553,7 +557,7 @@ None.
 **Status**: Done
 **Implementation**: `hostbootstrap/cli.py`, `tests/python_floor/test_cli.py`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/languages/python.md`
+**Contracts checked**: `documents/languages/python.md`
 
 #### Objective
 
@@ -593,7 +597,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -616,22 +620,121 @@ Earlier full-checkout Python gate evidence, recorded before the proof was scoped
 
 None.
 
+### Sprint 1.13: Native project selection mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `hostbootstrap/check_code.py`, `tests/python_floor/test_bootstrap.py`,
+`tests/python_floor/native_selection_mutation.json`, `quality/scopes/1.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which the selected Cabal executable and package identity disagree to one exact case in tests/python_floor/test_bootstrap.py.
+
+#### Deliverables
+
+A registered source variant, stable case selection and independent assertion for this phase. The
+floor check and evidence cover the Python base-command modules the floor CLI imports. The floor
+suite exercises those commands with Python fixtures.
+
+#### Validation
+
+On 2026-12-14 on native Ubuntu 24.04.5 x86_64 with Python 3.12.3 and Poetry 1.8.2, Ruff, Black and
+strict mypy passed over all 12 floor modules. The exact floor selection passed all 323 cases in
+1.63 seconds from the Python prefix without the core or demo. The first sweep reported 35
+maintainer-command failures because the isolated checkout lacked its Git directory. After
+initializing the checkout metadata, all 35 exact case IDs passed before the final full sweep.
+
+In `tests/python_floor/test_bootstrap.py`, “test_run_refuses_selected_executable_mismatch_before_bootstrap”
+passed on the unmodified candidate. The registered variant installed its own Poetry environment,
+compiled with Python's bytecode compiler and loaded the changed source from the isolated checkout.
+It failed the single selected case at “native bootstrap started before project identity was admitted”.
+The target file SHA-256 values were b936f37d060fd779a3d8174d6b1afe03fd2634cbfce9dbf4498302484b3cb291
+for the baseline and 564b5ed82ca4da0b282092edcba0f68b28e0506f051f00f310747742491bfa5c for the variant.
+The mutant checkout was removed. The authored inventory recorded the 323 selected IDs, and both
+the working tree and the prefix measured the same phase identity.
+
+#### Remaining Work
+
+None.
+
+### Sprint 1.14: Re-run the phase gate after the publisher census [Done]
+
+**Status**: Done
+**Implementation**: none; this sprint reruns the phase's declared gate
+**Substrates**: linux-cpu
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
+
+#### Objective
+
+Restore the completion evidence that Sprint 23.13 expired by adding `hostbootstrap/source_census.py` and
+`tests/python_floor/test_source_census.py` and by editing `hostbootstrap/cli.py`, `hostbootstrap/check_code.py`
+and `tests/python_floor/test_cli.py`, paths in this phase's `**Evidence covers**` set. This is evidence expiry
+under § C, not a design-error reopening.
+
+#### Deliverables
+
+- Run the declared gate: `poetry run python -m hostbootstrap.check_code --floor` and
+  `poetry run python -m hostbootstrap.test_all tests/python_floor` from the repository root, then the native
+  selection mutation on the original and the isolated mutated prefix.
+- Re-record `**Gate evidence**` with the new `**Evidence covers**` digest and set the phase `Done`.
+
+#### Validation
+
+On 2026-12-15 on native Ubuntu 24.04.5 x86_64 (matt-caledon-desktop) with Python 3.12.3 and Poetry 1.8.2, after
+Sprint 23.13 landed, the declared gate ran from two isolated Python-only prefixes staged from the working tree. Each
+prefix held `hostbootstrap/`, `tests/`, `pyproject.toml`, `poetry.lock`, `poetry.toml`, this phase's scope manifest and
+document, the shared profile and the two standards the digest reads, an initialized checkout metadata directory and its
+own copy of the repository's Poetry environment with the editable install pointed at the prefix. Neither held `core/`
+or `demo/`.
+
+`poetry run python -m hostbootstrap.check_code --floor` passed Ruff, Black and strict mypy over all 13 floor modules in
+4.2 seconds; the thirteenth module is `hostbootstrap/source_census.py`. `poetry run python -m hostbootstrap.test_all
+tests/python_floor` passed all 383 cases in 1.72 seconds, 50 of them in the new `tests/python_floor/test_source_census.py`.
+A first staging that linked the repository's environment into the prefix instead of copying it failed 41 floor cases,
+because the maintainer-command authority requires the interpreter to live inside the checkout. That was a defect of the
+staging, not of the sources; the copied environment passed every case.
+
+The registered variant `disregard-selected-executable-identity` ran on the original and on an isolated mutated prefix.
+`poetry run python -m hostbootstrap.test_all tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap`
+passed on the original prefix (1 case in 0.07 seconds) and failed alone on the mutated prefix at “native bootstrap
+started before project identity was admitted”. The target `hostbootstrap/bootstrap.py` measured SHA-256 b936f37d060fd779a3d8174d6b1afe03fd2634cbfce9dbf4498302484b3cb291 for
+the baseline and 564b5ed82ca4da0b282092edcba0f68b28e0506f051f00f310747742491bfa5c for the variant, the values Sprint 1.13 recorded, so the mutation target did not change.
+
+The Phase 1 covers digest measured 2bc503438a3d38893f2bb6ec2b62d027754066f2aa14c4954bfb73a62b678bcb in the working tree and in the original prefix, and
+f243ec48d8c87bf560b76e2f8b28684102ad5035d254cd4ece2377851cdb13c8 in the mutated prefix. In the working tree `poetry run python -m hostbootstrap.check_code` passed over 13
+files and `poetry run python -m hostbootstrap.test_all` passed 463 tests at 100% statement and branch coverage over 1,700
+statements and 478 branches.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time.
+
+**Gate evidence**: 2026-12-14 ; matt-caledon-desktop, native Ubuntu 24.04.5 x86_64 linux-cpu, Python 3.12.3, Poetry 1.8.2 ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor/test_bootstrap.py::test_run_refuses_selected_executable_mismatch_before_bootstrap` from the isolated prefix roots ; pass ; covers 227c296390b89e8e5ad4f74d66024727a086d75c258466416faf1a2203544ba7
+
+**Gate evidence**: 2026-12-12 ; native x86_64 Ubuntu 24.04 desktop (Linux 7.0.0-44-generic), Python 3.12.3 with the Poetry environment installed in a Python-only checkout (no `core/` and no `demo/`) ; `poetry run python -m hostbootstrap.check_code --floor` and `poetry run python -m hostbootstrap.test_all tests/python_floor` from the repository root ; pass ; covers 844ac11cdd5a0e1181bf2a81b79c80b63bdc7f311f9f85081128dfee59c53e7c
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/python_haskell_boundary.md` — the ownership boundary between the two halves,
   and the host-native build and invocation of the project binary.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the Python gate and the one supported suite entry point.
 - `documents/engineering/build_release.md` — the base-image publish workflow and its pre-publish gates.
 - `documents/engineering/base_image.md` — the operator publication command.
 - `documents/engineering/self_update.md` — the pipx update surface and its freshness check.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - root `README.md` describes the two-language architecture and links to the boundary document.
 - `CLAUDE.md` and `AGENTS.md` name the canonical development commands.

@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-module CompileFailSpec (tests, assertNativeLinkNoReplacePreservesDestination, withPrivateBudgetKernel, withPrivateRouteKernel, withPrivateEntryKernel) where
+module CompileFailSpec (tests, assertNativeLinkNoReplacePreservesDestination, withPrivateBudgetKernel, withPrivateRouteKernel, withPrivateEntryKernel, withPublicConsumer) where
 
 import Control.Exception (onException)
 import Control.Monad (forM, forM_, unless)
@@ -154,6 +154,13 @@ representationCompileFailCases rejectsWith =
         )
     ]
 
+-- The private process owner has one import refusal across every platform row.
+hiddenProcessOwnerCase :: (FilePath -> NonEmpty String -> result) -> result
+hiddenProcessOwnerCase rejectsWith =
+    rejectsWith
+        "ImportHandoffProcess.hs"
+        ("Could not load module 'HostBootstrap.Handoff.Process'. it is a hidden module" :| [])
+
 {- | Every registered fixture, each with the diagnostic it expects.
 
 There is one combinator and it takes an expectation, so a fixture cannot be
@@ -172,6 +179,20 @@ compileFailCases rejectsWith =
         "SwapForwardChildProjectorFrames.hs"
         ("Couldn't match expected type 'ParentFrameId' with actual type 'ChildFrameId'" :| [])
     , rejectsWith
+        "ForgeFullSelectionRecord.hs"
+        ("Illegal term-level use of the type constructor 'FullSelection'" :| [])
+    , rejectsWith
+        "ImportRunPlanKernel.hs"
+        ("Could not load module 'HostBootstrap.Command.Selection'. it is a hidden module" :| [])
+    , rejectsWith
+        "ImportCheckRouteProducer.hs"
+        ("Module 'HostBootstrap.CLI' does not export 'psCheckCode'" :| [])
+    , rejectsWith
+        "SwapCheckExtensionForCommonQuality.hs"
+        ( "Couldn't match expected type 'CommonQualitySelection' with actual type 'CheckExtension'"
+            :| ["Couldn't match expected type 'CheckExtension' with actual type 'CommonQualitySelection'"]
+        )
+    , rejectsWith
         "ImportProtectedPublication.hs"
         ("Could not load module 'HostBootstrap.Protected.Publication'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:ownership-internal'" :| [])
     , rejectsWith
@@ -181,10 +202,28 @@ compileFailCases rejectsWith =
         "ImportClusterOwnership.hs"
         ("Could not load module 'HostBootstrap.Cluster.Ownership'. It is a member of the hidden package 'hostbootstrap-core-0.1.0.0:cluster-ownership-internal'" :| [])
     , rejectsWith
+        "ForgeRoutedPlanAndReceipt.hs"
+        ( "Illegal term-level use of the type constructor 'Plan'"
+            :| ["Illegal term-level use of the type constructor 'Receipt'"]
+        )
+    , rejectsWith "UpdateRoutedReceipt.hs" ("Not in scope: record field 'receiptToken'" :| [])
+    , rejectsWith
         "ForgeWallReceiptAndAuthority.hs"
         ( "Illegal term-level use of the type constructor 'WallReceipt'"
             :| ["Illegal term-level use of the type constructor 'WallAuthority'"]
         )
+    , rejectsWith
+        "ForgeAdmittedAttempt.hs"
+        ("Illegal term-level use of the type constructor 'AdmittedAttempt'" :| [])
+    , rejectsWith
+        "ForgeAdmittedAttemptByUpdate.hs"
+        ("Not in scope: record field 'admittedScope'" :| [])
+    , rejectsWith
+        "ForgeFullRunVerdict.hs"
+        ("Illegal term-level use of the type constructor 'FullRunVerdict'" :| [])
+    , rejectsWith
+        "ForgeSweepView.hs"
+        ("Illegal term-level use of the type constructor 'SweepView'" :| [])
     , rejectsWith
         "ImportRawHostWallLocation.hs"
         ( "Module 'HostBootstrap.Wsl2.GlobalWall.Host' does not export 'openHostWallLocation'"
@@ -432,14 +471,7 @@ compileFailCases rejectsWith =
     , rejectsWith
         "ImportHandoffProcessRoute.hs"
         (("Could not load module 'HostBootstrap.Handoff.Process.Route'. it is a hidden module") :| [])
-    , -- The lifecycle process owner is a platform row, and a row is built on
-      -- every gate host and refuses where it cannot apply (§ JJ). It is
-      -- therefore unreachable from a public importer for the same reason
-      -- everywhere — the package builds it privately — and the fixture expects
-      -- one diagnostic rather than one per host.
-      rejectsWith
-        "ImportHandoffProcess.hs"
-        (("Could not load module 'HostBootstrap.Handoff.Process'. it is a hidden module") :| [])
+    , hiddenProcessOwnerCase rejectsWith
     , rejectsWith
         "RenderLifecycleProcessRouteArgv.hs"
         (("Module 'HostBootstrap.Lift' does not export 'sanitizedLaunch'") :| ["Module 'HostBootstrap.Lift' does not export 'withLifecycleProcessRouteLaunchKernel'"])
@@ -3496,6 +3528,38 @@ withPrivateRouteKernel = withPrivateMainKernel "HostBootstrap.Handoff.Process.Ro
 
 withPrivateEntryKernel :: String -> (IO FilePath -> TestTree) -> TestTree
 withPrivateEntryKernel = withPrivateMainKernel "HostBootstrap.Command.LifecycleEntry"
+
+-- Compile and link one Main source against only the public surface of the main
+-- library, so the program is a consumer of it rather than a unit of it. It is
+-- built once per use and its temporary directory is removed afterwards.
+withPublicConsumer :: String -> (IO FilePath -> TestTree) -> TestTree
+withPublicConsumer source use =
+    withResource build cleanup (\getProgram -> use (snd <$> getProgram))
+  where
+    build = do
+        PublicCompiler compiler publicArguments <- resolveCompilerPaths >>= resolvePublicCompiler
+        parent <- getTemporaryDirectory >>= canonicalizePath
+        directory <- createTempDirectory parent "hostbootstrap-public-consumer"
+        let executable = directory </> "public-consumer.exe"
+            path = directory </> "PublicConsumer.hs"
+            outputs = concatMap (\flag -> [flag, directory]) ["-outputdir", "-odir", "-hidir", "-hiedir", "-stubdir", "-tmpdir"]
+            arguments =
+                filter (/= "-fno-code") publicArguments
+                    <> ["--make", "-main-is", "Main", "-o", executable]
+                    <> outputs
+                    <> [path]
+        ByteString.writeFile path (TextEncoding.encodeUtf8 (Text.pack source))
+        (compiled, output, diagnostic) <- readProcessWithExitCode compiler arguments "" `onException` cleanup (directory, executable)
+        unless (compiled == ExitSuccess) (cleanup (directory, executable))
+        assertEqual ("the public consumer failed to compile:\n" <> output <> diagnostic) ExitSuccess compiled
+        pure (directory, executable)
+    cleanup (directory, _) = do
+        actual <- canonicalizePath directory
+        parent <- getTemporaryDirectory >>= canonicalizePath
+        unless
+            (equalFilePath (takeDirectory actual) parent && "hostbootstrap-public-consumer" `isPrefixOf` takeFileName actual)
+            (fail "public consumer cleanup escaped its exact temporary parent")
+        removeDirectoryRecursive actual
 
 withPrivateMainKernel :: String -> String -> (IO FilePath -> TestTree) -> TestTree
 withPrivateMainKernel requiredModule source use =

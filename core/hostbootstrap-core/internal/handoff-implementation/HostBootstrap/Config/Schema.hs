@@ -44,7 +44,6 @@ module HostBootstrap.Config.Schema (
     publishScopedProjectConfigFile,
     renderScopedProjectConfigBytes,
     withSiblingProjectConfigContext,
-    withSiblingValidatedProjectConfigContext,
     withSiblingValidatedProjectConfigRoot,
     VerifiedConfigWire,
     verifiedConfigDigest,
@@ -876,36 +875,6 @@ withSiblingProjectConfigContext ::
 withSiblingProjectConfigContext codec projectName cls caps action = do
     withSiblingProjectConfigRoot codec projectName cls caps $ \cfg cfgCtx _ ->
         action cfg cfgCtx
-
-{- | Load the sibling once, apply the normal runtime/root gate, then
-canonically render/re-decode it through the same finalized codec. The callback
-receives fresh wire/config identities and cannot let a raw config bypass
-verification.
--}
-withSiblingValidatedProjectConfigContext ::
-    forall cfg configScope specDigest result.
-    (KnownScopeKind configScope, ProjectCfg cfg) =>
-    ProjectCodec configScope specDigest cfg ->
-    Text ->
-    Context.CommandClass ->
-    [Context.Capability] ->
-    ( forall configDigest configId.
-      VerifiedConfigWire configScope configDigest configId ->
-      ValidatedConfig
-        configScope
-        specDigest
-        configId
-        (cfg configScope) ->
-      BinaryContext ->
-      IO result
-    ) ->
-    IO result
-withSiblingValidatedProjectConfigContext codec projectName cls caps action =
-    withSiblingProjectConfigRoot codec projectName cls caps $ \cfg cfgCtx _ -> do
-        admitted <-
-            withValidatedConfig codec cfg $ \wire validated ->
-                action wire validated cfgCtx
-        either (die . ("project config verification failed: " ++)) pure admitted
 
 {- | Read the sibling **once**, apply the runtime/root gate, and admit the exact
 snapshot through the same finalized codec — yielding the verified wire, the

@@ -1,0 +1,60 @@
+# The demo's own governance profile.
+#
+# The common documentation release reads this file at the root of this directory, so the demo's
+# documents and plan validate here, with no demo binary, no service and no checkout around it.
+# Every path is relative to the demo root. The overlay is additive: it names the release it was
+# written against, the document categories, the source it governs, the eight governed topics and
+# the one local rule that strengthens the common release.
+release: "0.1.0.0"
+taxonomy: [architecture, engineering, operations]
+broad_categories: [architecture]
+contract_heading: Demo-Specific Contracts
+source:
+  corpus: [src, app, test, web/src]
+  drift: [src, app, test]
+  production: [src]
+  haskell_tests: [test]
+  python_tests: []
+  cabal: [hostbootstrap-demo.cabal]
+topics:
+  - id: architecture
+    contract: documents/architecture/demo_service.md
+    owner: DEVELOPMENT_PLAN/phase-2-cluster-service-and-journeys.md
+    prerequisites: [development-plan]
+    acceptance: The service contract names the demo's components, its extension streams and the boundary that keeps the command surface fixed.
+  - id: public-behavior
+    contract: documents/architecture/demo_service.md
+    owner: DEVELOPMENT_PLAN/phase-2-cluster-service-and-journeys.md
+    prerequisites: [architecture]
+    acceptance: The service contract lists each public route and the private accelerator route with the observation that proves it.
+  - id: recovery
+    contract: documents/architecture/demo_service.md
+    owner: DEVELOPMENT_PLAN/phase-2-cluster-service-and-journeys.md
+    prerequisites: [architecture]
+    acceptance: The service contract states which state survives a restart and the journey that reads it back.
+  - id: operations
+    contract: documents/operations/demo_operations.md
+    owner: DEVELOPMENT_PLAN/phase-2-cluster-service-and-journeys.md
+    prerequisites: [public-behavior]
+    acceptance: The operations page lists the operator commands in order and what each one leaves behind.
+  - id: platforms
+    contract: documents/engineering/demo_quality.md
+    owner: DEVELOPMENT_PLAN/phase-1-package-and-source-gate.md
+    prerequisites: [testing]
+    acceptance: The quality contract names where each gate runs and what it holds.
+  - id: source-policy
+    contract: documents/engineering/demo_quality.md
+    owner: DEVELOPMENT_PLAN/phase-1-package-and-source-gate.md
+    prerequisites: [development-plan]
+    acceptance: The quality contract names the authored source roots and the warning policy that holds them.
+  - id: testing
+    contract: documents/engineering/demo_quality.md
+    owner: DEVELOPMENT_PLAN/phase-1-package-and-source-gate.md
+    prerequisites: [source-policy]
+    acceptance: The quality contract pairs each healthy input with a controlled bad one and names the case that asserts the finding.
+  - id: development-plan
+    contract: DEVELOPMENT_PLAN/development_plan_standards.md
+    owner: DEVELOPMENT_PLAN/phase-0-local-governance.md
+    prerequisites: []
+    acceptance: The local plan validates offline at the demo root with the common checker.
+local_rules: [local.require-validation-section]

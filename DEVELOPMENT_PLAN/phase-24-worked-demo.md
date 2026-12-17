@@ -8,28 +8,11 @@ recursive lifecycle command), Phase 22 (service-runtime activation and `service 
 **Gate**: demo source style checks under § R, `cabal build all` and `cabal test hostbootstrap-demo-test`
 from `demo/`, the complete host static gate (§ JJ), and live
 `hostbootstrap run -- project up`, `hostbootstrap run -- project down`,
-`hostbootstrap run -- project destroy`, and `hostbootstrap run -- test run all` reporting `10/10 passed`
+`hostbootstrap run -- project destroy`, and `hostbootstrap run -- test run --gate worked-demo all` reporting every required case passed
 inside the universal `linux-cpu` realization on any supported outer host
+Also validate the independently selected demo docs and code gate, generated-output hygiene, approved mutation and full browser journey receipts after test init.
 **Gate kind**: deferred
-**Gate evidence**: 2026-10-20 ; `MacBookPro`, native arm64 macOS 26.6.2 (build 25G83),
-Apple M1 Max, 64 GiB memory, GHC 9.12.4, Cabal 3.16.1.0, Poetry 2.3.2, Python 3.14.3,
-live universal `linux-cpu` realized through native VZ/aarch64 Lima 2.1.2 guests ;
-`cabal build all` and `cabal test all` from `core/`,
-`cabal build all -j1`, `cabal test all`, and
-`cabal test hostbootstrap-demo-test --test-show-details=direct --test-options=--hide-successes`
-from `demo/`, `poetry run python -m hostbootstrap.check_code` and
-`poetry run python -m hostbootstrap.test_all` from the repository root,
-plus repository Python-bootstrapper
-`poetry run hostbootstrap run --project-root demo project init`,
-`poetry run hostbootstrap run --project-root demo project up`,
-`poetry run hostbootstrap run --project-root demo project down`,
-`poetry run hostbootstrap run --project-root demo project destroy`,
-`poetry run hostbootstrap run --project-root demo test init`, and
-`poetry run hostbootstrap run --project-root demo test run all`
-reporting `10/10 passed`, followed by terminal ownership,
-Production-data preservation, ambient-state, and covered-source audits ;
-pass ; covers 0b27634921cf2e486ef70fcefcc27943206f30197760b685a60ec81d247f80e7
-**Evidence covers**: `.dockerignore` `.hlint.yaml` `core/cabal.project` `core/hostbootstrap-core/app` `core/hostbootstrap-core/dhall` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/src` `core/hostbootstrap-core/test` `demo/app` `demo/cabal.project` `demo/chart` `demo/docker` `demo/hostbootstrap-demo.cabal` `demo/kind.yaml` `demo/nvkind-in-cluster.yaml` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/tests` `demo/src` `demo/test` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `fourmolu.yaml` `hostbootstrap` `pyproject.toml` `tests`
+**Evidence covers**: `quality/scopes/24.yaml` `.dockerignore` `.hlint.yaml` `core/cabal.project` `core/hostbootstrap-core/app` `core/hostbootstrap-core/dhall` `core/hostbootstrap-core/hostbootstrap-core.cabal` `core/hostbootstrap-core/internal` `core/hostbootstrap-core/provider-live` `core/hostbootstrap-core/src` `core/hostbootstrap-core/test` `demo/AGENTS.md` `demo/CLAUDE.md` `demo/DEVELOPMENT_PLAN/00-overview.md` `demo/DEVELOPMENT_PLAN/development_plan_standards.md` `demo/DEVELOPMENT_PLAN/system-components.md` `demo/README.md` `demo/app` `demo/cabal.project` `demo/chart` `demo/docker` `demo/documents` `demo/hostbootstrap-demo.cabal` `demo/kind.yaml` `demo/nvkind-in-cluster.yaml` `demo/playwright/package.json` `demo/playwright/playwright.config.ts` `demo/playwright/routed.ts` `demo/playwright/tests` `demo/quality` `demo/src` `demo/test` `demo/web/spago.yaml` `demo/web/src/Main.purs` `demo/web/src/index.js` `fourmolu.yaml` `hostbootstrap` `pyproject.toml` `quality/policy/readability.json` `tests`
 
 > **Purpose**: Be the real consumer that proves the library composes — a complete application with its own
 > plan, config vocabulary, test component, and service variants.
@@ -58,7 +41,7 @@ host-static recursive lifecycle command completed by Phase 17. The
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/src/HostBootstrapDemo/Config.hs`,
 `demo/test/CommandsSpec.hs`, `demo/test/ConfigSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -121,7 +104,7 @@ None.
 **Production modules**: none (test driver only)
 **Sprint budget**: no production Haskell or new type contract; one driver entry and one runtime assertion.
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/development_plan_standards.md`,
+**Contracts checked**: `DEVELOPMENT_PLAN/development_plan_standards.md`,
 `documents/engineering/testing.md`,
 `documents/languages/haskell.md`
 
@@ -184,7 +167,7 @@ None.
 `demo/test/CommandsSpec.hs`
 **Production budget**: at most 400 changed nonempty production lines across at most three modules; one named contract/type or one caller adoption
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -277,7 +260,7 @@ None.
 **Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Config.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -323,7 +306,7 @@ None.
 **Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -366,7 +349,7 @@ None.
 **Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -408,7 +391,7 @@ None.
 **Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -439,7 +422,7 @@ None.
 **Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -477,7 +460,7 @@ None.
 **Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/durable_state.md`, `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -508,7 +491,7 @@ None.
 **Implementation**: `demo/src/HostBootstrapDemo/Web/`, `demo/src/HostBootstrapDemo/Container.hs`,
 `demo/src/HostBootstrapDemo/Accelerator/`, `demo/chart/`, `demo/web/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`,
+**Contracts checked**: `documents/operations/demo_runbook.md`,
 `documents/engineering/accelerator_daemon.md`
 
 #### Objective
@@ -579,7 +562,7 @@ None.
 `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/ConfigSpec.hs`, `demo/test/CommandsSpec.hs`,
 `demo/playwright/playwright.config.ts`, `demo/playwright/package.json`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`, `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -643,7 +626,7 @@ None.
 **Sprint budget**: no new named contract and no lifecycle call-site adoption; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -721,7 +704,7 @@ None.
 **Sprint budget**: one new named type, `ProviderResourceDeclaration`, and no call-site adoption; at most 400
 production Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/engineering/resource_budgeting.md`, `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -806,7 +789,7 @@ None.
 **Sprint budget**: one new named type, `PlanExecutionPackage`, and no call-site adoption; at most 400 production
 Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/generic_project_model.md`
 
 #### Objective
@@ -853,7 +836,7 @@ implemented. Together with Sprint 24.6a, the complete core host-static gate pass
 **Production modules**: `HostBootstrap.Lifecycle.FrameExecutor`, `HostBootstrap.Command.Child` (2; cap 3)
 **Sprint budget**: no new named type; at most 200 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -889,7 +872,7 @@ compile-fail, and governed-document tests passed; the complete core host-static 
 **Sprint budget**: no new named contract and no lifecycle call-site adoption; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -946,7 +929,7 @@ None.
 **Sprint budget**: one new named type, `RuntimeDependencyPackage`, and no call-site adoption; at most 400
 production Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/binary_context_config.md`
 
 #### Objective
@@ -1026,7 +1009,7 @@ None.
 **Sprint budget**: no new named contract and no consumer call-site adoption; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -1088,7 +1071,7 @@ this producer introduces no promotion or consumer path.
 **Sprint budget**: no new named contract and no call-site adoption; at most 300 production Haskell lines.
 Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -1145,7 +1128,7 @@ None.
 **Sprint budget**: no new named contract and no project call-site adoption; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -1226,7 +1209,7 @@ and each exact mismatch and expiry refusal for both carried openers. All passed.
 **Sprint budget**: no new named contract and no project call-site adoption; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -1269,7 +1252,7 @@ below 400 production lines.
 **Sprint budget**: one VM provider call-site adoption and no new named contract; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`,
+**Contracts checked**: `documents/operations/demo_runbook.md`,
 `documents/architecture/composition_methodology.md`
 
 #### Objective
@@ -1323,7 +1306,7 @@ checks and all 231 Python tests also passed.
 **Sprint budget**: one Direct provider call-site adoption and no new named contract; at most 400 production
 Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`,
+**Contracts checked**: `documents/operations/demo_runbook.md`,
 `documents/architecture/composition_methodology.md`
 
 #### Objective
@@ -1381,7 +1364,7 @@ None.
 **Sprint budget**: one copy-source share call-site adoption and no new named contract; at most 400 production
 Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`,
+**Contracts checked**: `documents/operations/demo_runbook.md`,
 `documents/architecture/composition_methodology.md`
 
 #### Objective
@@ -1454,7 +1437,7 @@ None.
 **Sprint budget**: one guest-alias call-site adoption and no new named contract; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`,
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -1513,7 +1496,7 @@ None.
 **Sprint budget**: no new named contract and no call-site adoption; at most 400 production Haskell lines. Split
 before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -1581,7 +1564,7 @@ None.
 **Sprint budget**: no new named contract and no call-site adoption; at most 400 production Haskell lines. Split
 before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -1654,7 +1637,7 @@ three did not list
 **Sprint budget**: one Process-owned service installation and no new named contract; at most 400 production
 Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/composition_methodology.md`
 
 #### Objective
@@ -1758,7 +1741,7 @@ its dated evidence), so the three-module cap did not hold for that correction an
 **Sprint budget**: one authenticated child-descent call-site adoption and no new named contract; at most 400
 production Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/composition_methodology.md`
 
 #### Objective
@@ -1914,7 +1897,7 @@ None.
 **Sprint budget**: no new named contract and no lifecycle call-site adoption; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`,
+**Contracts checked**: `documents/architecture/network_reachability.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -1989,7 +1972,7 @@ None.
 **Sprint budget**: one new named type, `PlanOwnedClusterConfig`, and no call-site adoption; at most 400
 production Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/generic_project_model.md`
 
 #### Objective
@@ -2051,7 +2034,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Config` (1; cap 3)
 **Sprint budget**: one instance and its spec case; no new named type and no call-site adoption.
 **Substrates**: linux-cpu
-**Docs to update**: none; no public surface or doctrine changes.
+**Contracts checked**: none; no public surface or doctrine changes.
 
 #### Objective
 
@@ -2094,7 +2077,7 @@ None.
 **Sprint budget**: no new named contract and no project call-site adoption; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`,
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -2154,7 +2137,7 @@ adaptation only
 **Sprint budget**: no new named contract and no project call-site adoption; at most 400 production Haskell
 lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -2245,7 +2228,7 @@ None.
 **Sprint budget**: one cluster lifecycle call-site adoption and no new named contract; at most 400 production
 Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`,
+**Contracts checked**: `documents/operations/demo_runbook.md`,
 `documents/architecture/composition_methodology.md`
 
 #### Objective
@@ -2310,7 +2293,7 @@ demo gates passed 2,428/2,428 and 142/142 under `--ghc-options=-Werror`.
 **Sprint budget**: one new named type, `ChartWorkloadResource`, and no call-site adoption; at most 400 production
 Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -2382,7 +2365,7 @@ None.
 **Sprint budget**: no new named contract and no call-site adoption; at most 400 production Haskell lines. Split
 before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
@@ -2435,7 +2418,7 @@ None.
 **Sprint budget**: no new named contract and no call-site adoption; at most 400 production Haskell lines. Split
 before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
@@ -2499,7 +2482,7 @@ metadata is not a production module)
 **Sprint budget**: one new named type, `PreparedChartWorkload`, and no call-site adoption; at most 400 production
 Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
@@ -2575,7 +2558,7 @@ None.
 **Production modules**: `HostBootstrap.Cluster.Workload`, `HostBootstrap.Cluster.Backend` (2; cap 3)
 **Sprint budget**: no new named type and no call-site adoption; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
@@ -2645,7 +2628,7 @@ package opener, and readiness reconstruction through each owner's fixed entry, a
 contract.
 **Sprint budget**: no new named contract and no call-site adoption; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -2715,7 +2698,7 @@ child execution, service installation, and chart preparation rather than introdu
 **Sprint budget**: one activated chart/workload call-site adoption and no new named contract. The existing
 boundary modules are changed only at their fixed entry/fold; no generic signer or activation carrier is added.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`,
+**Contracts checked**: `documents/operations/demo_runbook.md`,
 `documents/architecture/composition_methodology.md`
 
 #### Objective
@@ -2800,7 +2783,7 @@ None.
 **Sprint budget**: one reverse-command call-site adoption and no new named contract; at most 400 production
 Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -2852,7 +2835,7 @@ successful release.
 **Sprint budget**: one demo projector call-site adoption and no new named contract; at most 400 production
 Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/binary_context_config.md`,
+**Contracts checked**: `documents/architecture/binary_context_config.md`,
 `documents/architecture/composition_methodology.md`, `documents/architecture/generic_project_model.md`,
 `documents/architecture/hostbootstrap_core_library.md`, `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
@@ -2919,7 +2902,7 @@ None.
 **Sprint budget**: the VM and Direct image-build call-site adoption and no new named contract; at most 400
 production Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/build_release.md`,
+**Contracts checked**: `documents/engineering/build_release.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -2999,7 +2982,7 @@ None.
 **Sprint budget**: no new named contract, no call-site adoption, and zero production Haskell lines; this is the
 separate live-substrate confirmation of the preceding host-static changes.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`,
+**Contracts checked**: `documents/operations/demo_runbook.md`,
 `documents/engineering/testing.md`, `documents/architecture/composition_methodology.md`
 
 #### Objective
@@ -3065,7 +3048,7 @@ allocation proof.
 `core/hostbootstrap-core/test/GuestBootstrapSpec.hs`,
 `demo/test/CommandsSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -3159,7 +3142,7 @@ unchanged. Root-only `project destroy` then deleted the provider while preservin
 **Sprint budget**: no new named type and no lifecycle call-site adoption; at most 400 production Haskell
 lines. The existing chart declaration gains one exact canonical field.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -3201,7 +3184,7 @@ authorization and created its immutable activation revision before Helm entered 
 **Sprint budget**: no new named type and one activation-signing call-site correction; at most 200 production
 Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -3259,7 +3242,7 @@ None.
 **Sprint budget**: no new named type and one cluster-config call-site adoption; at most 200 production Haskell
 lines. The existing owned guest alias becomes the canonical Docker-daemon mount source.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -3328,7 +3311,7 @@ None.
 **Sprint budget**: no new named contract and one backend command correction; at most 100 production Haskell
 lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -3382,7 +3365,7 @@ None.
 **Sprint budget**: no new named type and one standalone declaration field; at most 240 production Haskell
 lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`,
+**Contracts checked**: `documents/architecture/composition_methodology.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
@@ -3432,7 +3415,7 @@ None.
 **Sprint budget**: one opaque exposure-observation result and one read-only frame transaction; at most 400
 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/composition_methodology.md`
 
 #### Objective
@@ -3501,7 +3484,7 @@ None.
 **Sprint budget**: no new named contract and one additional activation call-site adoption; at most 300
 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/accelerator_daemon.md`,
+**Contracts checked**: `documents/engineering/accelerator_daemon.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -3575,7 +3558,7 @@ None.
 **Sprint budget**: no new named contract and one assertion-policy adoption; at most 120 production Haskell
 lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`,
+**Contracts checked**: `documents/architecture/harness_workflow.md`,
 `documents/engineering/testing.md`, `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -3634,7 +3617,7 @@ None. The complete live `linux-cpu` confirmation is owned by Sprint 24.50.
 **Production modules**: `HostBootstrapDemo.Commands` (1; cap 3); the Dockerfile is the one build call-site adoption
 **Sprint budget**: no new named contract; one Dockerfile build/runtime-artifact correction.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/derived_dockerfile.md`,
+**Contracts checked**: `documents/engineering/derived_dockerfile.md`,
 `documents/engineering/derived_project_standards.md`, `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -3713,7 +3696,7 @@ None.
 **Sprint budget**: no new named contract and one authenticated reverse-child call-site adoption; at most 120
 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/engineering/testing.md`,
+**Contracts checked**: `documents/architecture/harness_workflow.md`, `documents/engineering/testing.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -3789,7 +3772,7 @@ None.
 **Production modules**: none (0; cap 3)
 **Sprint budget**: no new named contract, no call-site adoption, and zero production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`, `documents/engineering/testing.md`,
+**Contracts checked**: `documents/architecture/harness_workflow.md`, `documents/engineering/testing.md`,
 `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -3834,7 +3817,7 @@ operator-owned `hostbootstrap-demo.test.dhall` remained. The post-run gates pass
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -3934,7 +3917,7 @@ ownership audit, and the matching source measurement.
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`,
 `core/hostbootstrap-core/test/EffectSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`, `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`, `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -4013,7 +3996,7 @@ None.
 `demo/test/CommandsSpec.hs`, `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/HostTool.hs`,
 `core/hostbootstrap-core/test/HostToolSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/derived_project_standards.md`
+**Contracts checked**: `documents/engineering/derived_project_standards.md`
 
 #### Objective
 
@@ -4069,7 +4052,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -4234,16 +4217,16 @@ The post-closure `DocValidatorSpec` check passes 11/11 in 2.66 seconds.
 
 None.
 
-### Sprint 24.46: The consumer's provider opens on every lane it stops [Active]
+### Sprint 24.46: The consumer's provider opens on every lane it stops [Done]
 
-**Status**: Active
+**Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
 **Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrap.Command` (2; cap 3)
 **Sprint budget**: the reachability and stop branches of an action this consumer already receives; at most
 120 production Haskell lines and no new type.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -4336,11 +4319,11 @@ In `demo/src/HostBootstrapDemo/Commands.hs`, `demoProviderReverse`'s `ReachFrame
 running-member probe, Lima's `statusVMArgs` listing) and `demoProviderStopOutcome` returns `TeardownFailed` when the
 frame still runs. `substrateExists` decides through the pure `providerExistenceDecision`, which maps a non-zero exit
 that `wslReportsNoInstalledDistributions` recognises to absent and keeps every other non-zero exit a refusal.
-`cabal test hostbootstrap-demo-test` passed 289/289, including the new `CommandsSpec` cases `WSL2 reachability
-re-acquires the wall and cordon before it starts the distribution`, `Lima reachability starts the instance with no
+`cabal test hostbootstrap-demo-test` passed 289/289, including the new `CommandsSpec` cases “WSL2 reachability
+re-acquires the wall and cordon before it starts the distribution”, `Lima reachability starts the instance with no
 wall or cordon`, `a provider stop is released only when the post-stop probe sees the frame stopped`, and `the
 provider existence probe reports an absent distribution on a host with no distribution`. The two live runs below
-were not run in this session, so the sprint stays Active.
+were not run in that session, so the sprint stayed Active until the 2026-12-16 sequence below.
 
 **2026-12-10 — refusal before acquisition run live; two close defects repaired.** Host: x86_64 Ubuntu 24.04
 desktop, Linux 7.0.0-44-generic, NVIDIA RTX 3090, GHC 9.12.4. This host classifies as `linux-gpu`, so the demo
@@ -4385,12 +4368,6 @@ unchanged. No provider instance existed to take a guest command; commands were n
 changed fingerprint, which `incus image info` attributes to the daemon's auto-update at guest start (uploaded 12:06
 UTC, last used 2026-12-08). The guest retains the built demo, its closed protected store, and the venv.
 
-#### Remaining Work
-
-- Live, Incus lane on a native `linux-cpu` host: run Production `project up`, `project down`, and
-  `project destroy` on the current tree and record `project destroy` starting the provider through its
-  retained record and settling every retained child.
-
 2026-12-14, linux-cpu guest: the first Production `project up` after a plain `project init` refused "context source
 root mismatch (expected \".../demo\", got \".\")", so the documented gate sequence could not start. The root
 `project init` now records the installed config's project root
@@ -4426,12 +4403,12 @@ and passed after it, over two cycles.
 Open finding (2026-12-14): a `project up` directly after a successful `project down` refuses
 `ModeReverseRootInProgress`. `down` leaves the Production lease bound for the `destroy` that may continue it, and fresh
 `up` rebinds only a closed lease. No gate step or sprint deliverable runs that order. It also means no Production route
-observes the restarted-daemon successor of Sprint 24.101 without an intervening `destroy`.
+observes the restarted-daemon successor of Sprint 24.101 without an intervening `destroy`. Sprint 24.110 owns this.
 
 Open finding (2026-12-14): a reverse refused after its operation was prepared leaves that operation
 `EffectOutcomeUnknown`, and no verb recovers it. Retrying `project destroy` with the repaired binary over the store
 the refused run left answered "operation project:deploy-registry is at unrecognised phase EffectOutcomeUnknown". The
-guest's demo state was saved and reset before the next run.
+guest's demo state was saved and reset before the next run. Sprint 24.111 owns this.
 
 2026-12-14, the same sequence over the current tree: `init` exited 0 (17:30:17 to 17:33:56 UTC), `up` exited 0 (to
 19:14:52), `down` exited 0 (to 19:15:13) and `destroy` exited 0 (to 19:16:03). After `destroy` the instance was gone,
@@ -4442,6 +4419,45 @@ started (20:46:35, limited to 5 CPU, 9 GiB memory and 18 GiB memory plus swap), 
 share and guest-alias records were `owned` again. That is not a completed run: run `project up` to exit 0 and the
 closing `project destroy`, from a guest whose demo state has been reset.
 
+2026-12-16, the sequence over the tree after the shared-publisher change: `project init --force` exited 0 (04:28:27 UTC)
+and `project up` ran about 57 minutes through the nested VM's bootstrap (guest floor, toolchain, bootstrapper, the
+in-VM project build and the Docker install), then exited 1 at 05:25:34 UTC at the project-container image build. Its
+Docker build refused at the Dockerfile's copy of the quality tree: that path was not in the build context, because
+neither stager (`runAuthenticatedDirectImageBuild`, `withAuthenticatedVmBuildSecrets`) copied it beside the core and demo
+trees, although the core package now depends on the quality package and `demo/cabal.project` lists it. Sprint 24.101
+records the repair of both stagers and the case that pins every Dockerfile copy to a staged path. The nested VM was left
+running with its daemon and provider records `owned`. Over the repaired tree, `project init --force` exited 0 and a
+repeated `project up` over that state refused after three seconds with “invocation command-051c6971… has already been
+consumed”: a forward reservation is single-use and the failed `up` held it. `project destroy` then exited 1 after six
+seconds. It started the running VM to reach its retained children, the VM's Docker had no `hostbootstrap-demo:local`
+because the build that failed is the one that makes it, the child's handoff ended with “truncated message (expected 8
+bytes, saw 0)”, and the reverse listed the steps that never ran as unsettled work: the accelerator daemon, port
+exposure, chart, image push, registry, object store, kind cluster, context and source-copy nodes. That is the refusal the
+Windows and WSL2 run above met, and its recovery was the same: the guest's demo state was saved to a tarball in the
+guest and reset, and the sequence restarted from a clean state (`project init --force` 05:35:26 UTC).
+
+2026-12-16, the repaired tree's sequence then completed in the same guest. `project init --force` exited 0 (05:35:26 to
+05:35:30 UTC) and `project up` exited 0 (to 07:26:30 UTC, 1 hour 51 minutes): the nested VM's bootstrap, the in-VM
+project build, the Docker install, the project-container image build over the repaired stagers (its in-image
+`check-code` and warning-clean build passed), the object store, registry, image push, port exposure and the in-cluster
+accelerator daemon. A second `project up` exited 0 in three seconds and wrote no record (63 records before and after).
+`project down` exited 0 in 18 seconds, stopping the VM through its retained ownership record, with the registry and
+cluster records `released` and the provider, share, alias and Docker daemon records `owned`. `project destroy` then
+exited 0 in 43 seconds (07:27:10 to 07:27:53 UTC): it started `hostbootstrap-demo-vm` so its retained children could
+be reached and deleted it through its retained ownership record, leaving the alias, provider, share, registry and
+cluster records `released` and the daemon record `owned`, as on 2026-12-14. A `project up` from that state exited 0
+(07:27:53 to 09:18:12 UTC, 1 hour 50 minutes) with all six records `owned` and the VM running; its one kind node, read
+at 09:10:56 UTC, was limited to 5 CPU, 9 GiB memory and 18 GiB memory plus swap, in a VM of 6 CPUs and about 9.7 GiB
+without swap. The closing `project destroy` exited 0 in 24 seconds (to 09:18:36 UTC) with the same five records
+`released` and the daemon record `owned`, and the guest then listed no instance, no Docker container and no kind
+cluster. The Incus-lane confirmation of the current tree that this sprint owed is met: `project destroy` reports that
+it started the provider and settles every retained child. The two open findings above stay open in the phase's
+Remaining Work: this sequence ran no `project up` directly after a `project down`, and no reverse was refused part way.
+
+#### Remaining Work
+
+None.
+
 ### Sprint 24.47: Revalidate the worked demo after shared guest setup changes [Done]
 
 **Status**: Done
@@ -4449,7 +4465,7 @@ closing `project destroy`, from a guest whose demo state has been reset.
 `demo/docker/wsl2-daemon.json`, `demo/test/` — the shared guest setup, the WSL2 Docker daemon configuration,
 and S3 store image changed during live revalidation
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -4898,7 +4914,7 @@ None.
 **Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -4957,7 +4973,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`, `documents/engineering/wsl2.md`,
+**Contracts checked**: `documents/engineering/testing.md`, `documents/engineering/wsl2.md`,
 `documents/architecture/durable_state.md`, `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -5119,7 +5135,7 @@ None.
 **Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/languages/haskell.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/languages/haskell.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -5153,7 +5169,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Posix.hs`,
 `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Row.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/languages/haskell.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/languages/haskell.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -5189,7 +5205,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`, `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -5657,13 +5673,13 @@ None.
 **Status**: Done
 **Implementation**: `demo/src/HostBootstrapDemo/Web/Server.hs`, `demo/src/HostBootstrapDemo/Web/Api.hs`,
 `demo/src/HostBootstrapDemo/Config.hs`, `demo/test/WebServerSpec.hs`, `demo/test/ConfigSpec.hs`,
-`demo/web/src/Main.purs`, `demo/playwright/tests/demo.spec.ts`
+`demo/web/src/Main.purs`, `demo/playwright/tests/browser.spec.ts`
 **Production modules**: `HostBootstrapDemo.Web.Server`, `HostBootstrapDemo.Web.Api`, `HostBootstrapDemo.Config`
 (3; cap 3)
 **Sprint budget**: no new named contract beyond the two port-role newtypes; at most 400 production Haskell lines.
 Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/accelerator_daemon.md`, `documents/engineering/derived_dockerfile.md`
+**Contracts checked**: `documents/engineering/accelerator_daemon.md`, `documents/engineering/derived_dockerfile.md`
 
 #### Objective
 
@@ -5713,7 +5729,7 @@ None.
 **Sprint budget**: no new named contract; at most 400 production Haskell lines. Split by call-site group
 (case assertions; VM readiness and share probes) if the estimate exceeds the cap.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -5784,7 +5800,7 @@ None.
 **Sprint budget**: no new named contract; at most 400 production Haskell lines. Split by call-site group
 (image build and verification; published-base resolution) if the estimate exceeds the cap.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`, `documents/engineering/registry_credentials.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`, `documents/engineering/registry_credentials.md`
 
 #### Objective
 
@@ -5871,7 +5887,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Config` (2; cap 3)
 **Sprint budget**: no new named contract; at most 300 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -5918,6 +5934,8 @@ answer parsing the sprint called parseBlobRouteAnswer is `blobRouteObservation`,
 `core/hostbootstrap-core/test/RegistryPlanSpec.hs`. The commit-restart loop runs through live `curl`, so it is covered by the live
 demo leg rather than a unit case.
 
+On 2026-12-15 `cabal test --offline hostbootstrap-demo-test` from `demo/` passed 350 of 350 cases in 27.21 seconds under `-Werror` in a lane copy of the tree. The case "the object-store authority is minted once and the plan and the announced authority both read that mint" scans every Haskell source under `demo/src` and requires the literal `"object-store.default.svc:9000"` on exactly one line, in the mint `demoObjectStoreEndpoint`; requires `registryPlanFromExposure`, the producer `deploy-registry` and `push-image` build every plan through, and `objectStoreClusterEndpoint`, the authority `deploy-object-store` announces, to read that mint and to carry no `clusterOnlyEndpoint` call of their own; and pins `endpointAuthority demoObjectStoreEndpoint` to `objectStoreClusterEndpoint`. The sprint asked for the announced authority to be derived from the registry plan itself, which the step that announces it cannot do: `deploy-object-store` runs before the registry Service exists, so no registry exposure and therefore no plan is in scope there, and the exposure a plan is built from is sealed, so the demo suite cannot forge one. Both producers therefore read the one value every plan's store is built from; the plan producer is checked at its source and the announced authority by value. Three scratch mutants of a lane copy of `Commands.hs` each died at that case: a second `clusterOnlyEndpoint` mint in `objectStoreClusterEndpoint` (two source lines carried the literal), the one mint's authority changed to port 9001 (no line carried the pinned literal, and the existing pin of `objectStoreClusterEndpoint` failed as well), and a registry plan producer assembling its own store (the producer no longer read the mint). The lane copy was restored byte for byte afterwards.
+
 #### Remaining Work
 
 None.
@@ -5929,7 +5947,7 @@ None.
 `demo/src/HostBootstrapDemo/Accelerator.hs`
 **Production modules**: none, unless a test seam requires an export (at most 40 lines)
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -5988,7 +6006,7 @@ None.
 `demo/src/HostBootstrapDemo/Web/Server.hs`
 **Production modules**: none, unless a test seam requires an event-counter export (at most 40 lines)
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -6035,7 +6053,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
 **Sprint budget**: pure extractions only; at most 150 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`, `documents/languages/haskell.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/languages/haskell.md`
 
 #### Objective
 
@@ -6080,7 +6098,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
 **Sprint budget**: pure extractions and one typed teardown refusal; at most 150 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -6151,7 +6169,7 @@ and no module gains a second contract.
 **Sprint budget**: one new named contract, `PlanBinding`, and no call-site adoption beyond the three producer
 calls; at most 200 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -6232,7 +6250,7 @@ None.
 **Sprint budget**: one new named contract, `CarriedRuntimeDependencyPackage`, and no call-site adoption; at most
 300 production Haskell lines. Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/binary_context_config.md`
 
 #### Objective
@@ -6316,7 +6334,7 @@ None.
 **Sprint budget**: one new named contract, the `ChartWorkloadDeclaration` record with its role newtypes, and
 one demo call-site adoption; at most 300 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -6390,7 +6408,7 @@ None.
 `HostBootstrap.Lifecycle.Dependency.Internal` (3; cap 3)
 **Sprint budget**: no new named contract; at most 300 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -6464,7 +6482,7 @@ reader has a consumer)
 **Sprint budget**: no new named contract; at most 300 production Haskell lines. If `HostBootstrap.Chain`'s
 `mintSettledCarriedResource` call site needs more than an argument wrap, split it into its own sprint.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -6548,7 +6566,7 @@ witness needs the budget kernel, the execution, and both demo call sites at once
 **Sprint budget**: one new named contract, the `ChartWorkloadBinding` witness, and one demo call-site adoption;
 at most 300 production Haskell lines. The execution projection and the plan-free identity kernels took about 450.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/generic_project_model.md`,
+**Contracts checked**: `documents/architecture/generic_project_model.md`,
 `documents/engineering/resource_budgeting.md`
 
 #### Objective
@@ -6616,7 +6634,7 @@ None.
 this sprint first named were split into Sprints 24.86, 24.87, and 24.88 ([the rationale](rationale.md)) because they need a
 core service-engine change and the accelerator role's redesign.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -6661,7 +6679,7 @@ None.
 **Implementation**: `demo/cabal.project`, `demo/test/CommandsSpec.hs`
 **Production modules**: none
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cabal_layout.md`
+**Contracts checked**: `documents/engineering/cabal_layout.md`
 
 #### Objective
 
@@ -6708,7 +6726,7 @@ overhead the Bare route needs, recorded in [the rationale](rationale.md#a-provid
 **Sprint budget**: no new named contract and one demo call-site adoption; at most 300 production Haskell lines.
 Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`, `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`, `documents/engineering/cluster_lifecycle.md`,
 `documents/engineering/schema.md`
 
 #### Objective
@@ -6805,7 +6823,7 @@ None.
 **Sprint budget**: no new named contract and one demo call-site adoption; at most 400 production Haskell lines.
 Split before implementation if either cap would be exceeded.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`, `documents/engineering/resource_budgeting.md`
+**Contracts checked**: `documents/engineering/wsl2.md`, `documents/engineering/resource_budgeting.md`
 
 #### Objective
 
@@ -6920,7 +6938,7 @@ Closing this needs a core decision first: how a recovered teardown acquires a re
 **Sprint budget**: no new named contract; at most 400 production Haskell lines. Split by consumer group
 (forward cluster consumers; teardown and mount consumers) if the estimate exceeds the cap.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`, `documents/engineering/cluster_lifecycle.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/engineering/cluster_lifecycle.md`,
 `documents/architecture/harness_workflow.md`, `documents/architecture/build_and_run_model.md`
 
 #### Objective
@@ -7032,7 +7050,7 @@ None.
 [Sprint 24.84](#sprint-2484-the-in-vm-docker-daemon-is-a-planned-resource-and-the-image-build-consumes-its-ready-done)
 because it declares a new plan node and splits the guest bootstrap.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -7090,7 +7108,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Commands`, `Main` (2; cap 3)
 **Sprint budget**: no new named contract; at most 200 production Haskell lines, most of them deletions.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`,
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`,
 `documents/engineering/authoring_project_binaries.md`, `documents/operations/demo_runbook.md`
 
 #### Objective
@@ -7149,7 +7167,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
 **Sprint budget**: no new named contract; at most 300 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/network_reachability.md`,
+**Contracts checked**: `documents/architecture/network_reachability.md`,
 `documents/engineering/in_cluster_registry.md`
 
 #### Objective
@@ -7219,7 +7237,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Config`, `HostBootstrapDemo.ClusterConfig` (3; cap 3)
 **Sprint budget**: no new named contract; at most 200 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/dhall_topology.md`, `documents/engineering/config_generation.md`
+**Contracts checked**: `documents/engineering/dhall_topology.md`, `documents/engineering/config_generation.md`
 
 #### Objective
 
@@ -7276,7 +7294,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Identity/Install.hs`,
 `core/hostbootstrap-core/test/IdentityInstallSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/binary_context_config.md`
+**Contracts checked**: `documents/architecture/binary_context_config.md`
 
 #### Objective
 
@@ -7362,7 +7380,7 @@ build identity" asserts `.build.key` is still absent. `AuthoritySpec` passed 417
 **Sprint budget**: two pure functions replacing two private ones and no new behaviour; at most 60 production
 Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/harness_workflow.md`
+**Contracts checked**: `documents/architecture/harness_workflow.md`
 
 #### Objective
 
@@ -7404,7 +7422,7 @@ None.
 **Implementation**: `demo/src/HostBootstrapDemo/Config.hs`, `demo/src/HostBootstrapDemo/ClusterConfig.hs`,
 `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/ClusterConfigSpec.hs`, `demo/test/CommandsSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/accelerator_daemon.md`, `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/engineering/accelerator_daemon.md`, `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -7474,7 +7492,7 @@ None.
 `HostBootstrap.Command.Child.Reverse` (3; cap 3)
 **Sprint budget**: no new named contract; at most 60 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`, `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`, `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -7519,7 +7537,7 @@ None.
 **Sprint budget**: one new named contract (the Windows branch of the sealed detached launch, with pid-addressed
 identity and termination); at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/accelerator_daemon.md`,
+**Contracts checked**: `documents/engineering/accelerator_daemon.md`,
 `documents/architecture/unrepresentable_state.md`
 
 #### Objective
@@ -7622,7 +7640,7 @@ edits a path that Done deferred phases cover, that change also owes the evidence
 **Production modules**: `HostBootstrap.Effect`, `HostBootstrap.Effect.Quote` (2; cap 3)
 **Sprint budget**: no new named contract; deletions only in production Haskell.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -7692,7 +7710,7 @@ source was changed.
 **Status**: Active
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `demo/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cluster_lifecycle.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/cluster_lifecycle.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -7710,24 +7728,21 @@ Confirm the root-local prepared cluster and chart cleanup against an owned live 
 Run the declared live Linux substrate gate and the host static gate; use a dedicated owned cluster and the
 real provider tools, not executables substituted on `PATH`.
 
+2026-12-16 to 2026-12-17, on the dedicated linux-cpu guest (x86_64 Ubuntu 24.04.5 with nested KVM and Incus, 10 CPU, 23 GiB of memory and
+214 GiB of disk, so the declared 80 GiB storage budget fits), with the real Incus, Docker, Kind, Helm and kubectl and nothing substituted on
+`PATH`, over the landed checkout: `project down` released the cluster and the registry, left their records `released` and left no Kind
+cluster or container on the guest; the `project up` after it acquired both again and the second `project down` released them again;
+`project destroy` after that exited 0 in 45 seconds with every record `released` except the daemon's, which is preserved by design
+(Sprint 24.101 records the sequence). The declared gate, `test run --gate worked-demo all`, then passed 10 of 10 in 5 h 42 min and left the
+guest without a virtual machine, container or Kind cluster (Sprint 24.118 records it beside the host static gate legs over the same
+checkout).
+
 #### Remaining Work
 
-Finding 2026-12-04: `poetry run hostbootstrap run --project-root demo test init` on this host builds the demo binary with the host's default GHC, whose bundled `unix`, `time` and `template-haskell` conflict with `dhall` (`cabal` reports `fail (backjumping, conflict set: dhall, hostbootstrap-core, time, unix)`), so the live leg cannot start here without selecting the pinned GHC 9.12.4 as the Python bootstrapper's compiler. The host static gate passes only because it names `-w ghc-9.12.4` explicitly. Second finding 2026-12-04: after pinning `with-compiler: ghc-9.12.4` in `demo/cabal.project`, `test init` succeeds and
-`test run all` starts, then refuses at bring-up with `resource budget exceeds host capacity: storage wants 80 GiB, host has 29 GiB`
-(the host's `/` has 30 GiB free). All 12 cases report `BROKEN` or `REFUSED`, so the live Linux leg cannot be validated on this host: it
-needs a host with at least the declared 80 GiB of storage, or a recorded smaller budget. The same run reported `LEAKED?` for `teardown`
-and `mode close` after a bring-up refused before anything was acquired; Sprint 24.46 records the 2026-12-10
-reproduction and repair of both. The generated `demo/.build/hostbootstrap-demo.test.dhall` can be edited to a smaller `testResources.storage`, but this host's `/` is 97% full (30 GiB free) and shares Docker with another project's running container, so the base image pull, the kind node image and the demo builds could fill it; the live leg was not attempted on that budget. Run and record the live cases and the declared gate on a
-host with the storage, repairing any failures they reveal.
-
-Re-measured 2026-12-08, no live run attempted: this host's `/` now has 71 GiB free (92% used, 916 GiB), still below the
-declared 80 GiB storage budget, so `test run all` would again refuse at bring-up with the resource-budget error, and
-lowering `testResources.storage` would let the base pull, the Kind node image and the demo builds compete for a disk
-that also backs the unrelated projects' Docker container and Incus guest on this machine. The run needs a dedicated linux-cpu host or Incus guest with at least 80 GiB of free
-storage, the pinned GHC selected (the demo `cabal.project` already carries `with-compiler: ghc-9.12.4`), and the
-DOCKER-USER accept rules for the guest bridge that the cluster lifecycle phase records.
-
-Finding 2026-12-11: `poetry run hostbootstrap run --project-root demo test run all` (run `run-1c6d9c0c2fe2`) was attempted inside an aarch64 Ubuntu 24.04 Lima guest on the Apple M1 Max Mac and refused with `ensure kvm: /dev/kvm not found`: from a Linux host the `linux-cpu` realization is an Incus VM, and that guest has no nested virtualization. This is a limit of that route, not of the machine. The live leg has not been attempted from the macOS host, which realizes `linux-cpu` through a native VZ Lima guest (the route of the 2026-10-20 gate evidence) and has the 80 GiB of storage.
+Three behaviours have no live observation, and the foundation's cases cover them with fake tools only: that absent chart ownership is
+retained, that corrupt ownership is refused, and that a failed `project up` unwinds the cluster it reached without bypassing the prepared
+gate. A `project destroy` that repeats no completed release is observed as an end state, the cluster and registry records `released`
+before and after it, and not as the absence of a release step.
 
 ### Sprint 24.81: Demo source checks use the demo project [Done]
 
@@ -7735,7 +7750,7 @@ Finding 2026-12-11: `poetry run hostbootstrap run --project-root demo test run a
 **Implementation**: `demo/test/Spec.hs`, `demo/test/CommandsSpec.hs`, `demo/test/PackageSpec.hs`,
 `demo/test/SourceGuard.hs`, `demo/hostbootstrap-demo.cabal`, `demo/src/HostBootstrapDemo/Commands.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`, `documents/engineering/code_check_doctrine.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/engineering/code_check_doctrine.md`
 
 #### Objective
 
@@ -7783,7 +7798,7 @@ None.
 **Status**: Done
 **Implementation**: `demo/test/CommandsSpec.hs`, `demo/test/ConfigSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`, `documents/engineering/build_release.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/engineering/build_release.md`
 
 #### Objective
 
@@ -7838,7 +7853,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI/Bare.hs`, `demo/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`, `documents/engineering/cluster_lifecycle.md`
+**Contracts checked**: `documents/engineering/resource_budgeting.md`, `documents/engineering/cluster_lifecycle.md`
 
 #### Objective
 
@@ -7927,7 +7942,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -7990,7 +8005,7 @@ None.
 **Production modules**: `HostBootstrap.Registry.Deployment`, `HostBootstrap.Reconcile`, `HostBootstrap.Readiness` (3; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -8029,7 +8044,7 @@ None.
 **Production modules**: `HostBootstrap.Service.Internal`, `HostBootstrap.Service` (2; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: none
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -8079,7 +8094,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Web.Server` (2; cap 3)
 **Sprint budget**: no new named contract; at most 300 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/operations/demo_runbook.md`
+**Contracts checked**: `documents/operations/demo_runbook.md`
 
 #### Objective
 
@@ -8130,7 +8145,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Accelerator.Daemon` (2; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/accelerator_daemon.md`
+**Contracts checked**: `documents/engineering/accelerator_daemon.md`
 
 #### Objective
 
@@ -8190,7 +8205,7 @@ None.
 **Sprint budget**: no new named contract; at most 400 production Haskell lines. The WSL provider start this sprint first
 named is [Sprint 24.93](#sprint-2493-a-wsl-provider-start-settles-the-global-wall-through-the-provider-wall-reservation-planned).
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/resource_budgeting.md`, `documents/architecture/unrepresentable_state.md`
+**Contracts checked**: `documents/engineering/resource_budgeting.md`, `documents/architecture/unrepresentable_state.md`
 
 #### Objective
 
@@ -8222,7 +8237,7 @@ None.
 **Production modules**: none beyond those of Sprints 24.95 and 24.96 (0; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -8256,7 +8271,7 @@ None. The demo's `ensure-docker` and image-build adoption is
 **Production modules**: those of Sprints 24.94, 24.96, 24.98, 24.99 and 24.100 (this sprint adds none)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -8300,7 +8315,7 @@ None. The live matrix, its second `project up` and its destroy are owed by
 `HostBootstrapDemo.Config` (3; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/generic_project_model.md`
+**Contracts checked**: `documents/architecture/generic_project_model.md`
 
 #### Objective
 
@@ -8332,7 +8347,7 @@ None.
 **Sprint budget**: no new named contract; at most 400 production Haskell lines. Split before implementation if either cap
 would be exceeded.
 **Substrates**: windows
-**Docs to update**: `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -8385,7 +8400,7 @@ on its own hardware.
 **Production modules**: `HostBootstrap.Registry.Deployment` (1; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -8417,7 +8432,7 @@ None.
 **Production modules**: `HostBootstrap.DockerDaemon`, `HostBootstrap.Reconcile` (2; cap 3)
 **Sprint budget**: one new named contract, the daemon acquisition; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -8451,7 +8466,7 @@ None.
 (3; cap 3; `HostBootstrap.DockerDaemon` only re-exports the adapter name)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -8492,7 +8507,7 @@ None. The releases and the demo adoption stay in
 **Production modules**: `HostBootstrap.Lifecycle.Plan` (1; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: none
+**Contracts checked**: none
 
 #### Objective
 
@@ -8527,7 +8542,7 @@ None.
 `HostBootstrap.Command.Child` (3; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -8565,7 +8580,7 @@ run belongs to [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-
 admission in `HostBootstrap.Lifecycle.Mode` (3; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -8601,15 +8616,23 @@ cluster and registry records through the production acquisitions with a fixture 
 batch over a seeded registry record; it does not run a second forward on that path. No live cluster, registry or
 provider was used.
 
+2026-12-16, live, on the Incus lane (Sprint 24.46 records the sequence over the same tree and guest): the first
+`project up` acquired the registry in the VM chain and its `push-image` step pushed the image to the registry address
+the cluster step published, a second `project up` ran no step, `project down` and the later `project destroy` each left
+the registry record `released`, and the `project up` after `destroy` exited 0 with the record `owned` again before the
+closing `project destroy` released it. That is the first `project up` after a `destroy` in these records that reached an
+exit status.
+
 #### Remaining Work
 
-- On the Incus lane (2026-12-14, the runs Sprint 24.46 records) `project down` and `project destroy` left the registry
-  record `released`, a second `project up` in one VM ran no step, and the `project up` after `destroy` had the record
-  `owned` again when it was stopped. That `up` has no exit status. A migration with a registry record and the push
-  against the carried handle have no live observation, and no record here covers the other chain.
+- A Production migration over a store that holds a registry record from before this sprint has no live observation,
+  and no record here covers the Direct chain's registry
+  ([Sprint 24.103](#sprint-24103-the-direct-chains-registry-is-a-managed-record-done)).
 - The VM chains' release from the container's view of the cluster state
   ([Sprint 24.104](#sprint-24104-a-registry-release-reads-the-executing-frames-cluster-state-done)) has no live
-  observation.
+  observation that tells the change from its absence. The 2026-12-16 runs left the registry record `released` after
+  `project down` and after `project destroy`, as the 2026-12-14 runs did before that change, and the runs' output does not
+  show the Deployment's deletion.
 
 ### Sprint 24.100: A cluster release carries the records of what the cluster hosted [Done]
 
@@ -8622,7 +8645,7 @@ provider was used.
 `HostBootstrap.Command.LifecycleEntry` (3; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -8660,7 +8683,7 @@ None. The end-to-end run through the live service is owed by
 `HostBootstrap.Lifecycle.ResourceRecord` (3; cap 3)
 **Sprint budget**: one call-site adoption; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/readiness.md`, `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -8674,6 +8697,8 @@ handle, without `project destroy`, a repeated `project up` or recovery newly ref
 - The image build consumes `awaitManagedPlanReady` over the daemon report.
 - A Docker unit that was never active, which systemd reports with an empty start, reads as inactive.
 - The verifier of the complete record set passes over the preserved daemon's own record.
+- Both image-build context stagers copy every repository path the Dockerfile copies from the context, so the quality
+  package the core package depends on reaches the in-image build.
 
 #### Validation
 
@@ -8689,14 +8714,91 @@ replaces it". The full `hostbootstrap-core-test` run under `-Werror` on
 `linux-cpu` ran 6068 cases with two failures, both source pins over this work's new import and export; after the pins
 were updated a focused rerun of them, the documentation validator and the cases above passed 57 of 57. `cabal test hostbootstrap-demo-test` from `demo/` passed 344 of 344. No virtual machine or guest daemon was used.
 
+2026-12-16: both image-build context stagers (`runAuthenticatedDirectImageBuild` and `withAuthenticatedVmBuildSecrets`)
+copy the quality tree beside the core and demo trees, which the live image build of Sprint 24.46's sequence needed and
+refused without. `demo/test/CommandsSpec.hs`: "both build-context stagers carry every repository path the Dockerfile
+copies from the context" reads each copy instruction of `demo/docker/Dockerfile` that takes a path from the context and
+requires the two stagers to name it; with the VM stager's quality copy removed from a scratch copy it failed on “each of
+the two stagers must copy the tree the Dockerfile takes: quality”, and it passes with both. "the Direct derived build
+uses only the authenticated BuildKit channel" now orders the quality copy ahead of the style contract and the
+Dockerfile's quality line ahead of its demo line. `cabal test hostbootstrap-demo-test` from `demo/` passed 351 of 351 in
+15.93 seconds on a scratch copy of the tree, built under `-Werror`. The live image build over the repaired stagers is
+Sprint 24.46's.
+
+Live, on the Incus lane, in the runs Sprint 24.46 records. On 2026-12-14 the install node acquired the daemon in the
+provider guest, a second `project up` in the same VM wrote no record, and after `destroy` the next `up` republished the
+still-`owned` record for the daemon of the new VM. On 2026-12-16 the image build over the repaired stagers exited 0 with
+its in-image `check-code` and warning-clean build, a second `project up` wrote no record (63 records before and after),
+the daemon record stayed `owned` through `project down` and `project destroy`, and the `project up` after `destroy`
+exited 0 with it `owned`.
+
+The first live `up` after a `down`, 2026-12-16 on the linux-cpu guest over the republished cpu base (the nested VM
+`hostbootstrap-demo-vm`): `project init --force` exited 0, the first `project up` exited 0 in 1 h 51 min (it pulled the
+republished base inside the VM), `project down` exited 0 in 20 seconds, and the `project up` after it exited 1 five seconds
+in, at the provider node, with a conflict on `core:deploy-vm` whose remedy reads “inspect the provider origin and stable
+identity before retrying (inspect the instance's own owner claim)”: expected owner digest 090a218f…, observed 9b1e5a58….
+Both digests reproduce from the provider-origin owner text, which joins the plan digest, the resource key, the generation
+and the backend's semantic fingerprint. The retained VM carries the claim minted at generation 1 and the second `up`
+observed the VM at generation 2, with every other part equal. The demo passed the prepared gate's fence as the provider's
+generation, and the fence record of the plan had advanced from 1 to 2 while the `down` ran, because the lifecycle entry
+fences the permits of a session of the plan that is still open before it runs the next verb. The refusal is therefore not
+particular to this run: any `up` after a `down` observes a rotated fence. The core's own cases passed because their
+provider fixture carries no instance claim. The nested VM was left stopped under its original owner claim, and the guest's records
+hold the provider, the share, the guest alias and the daemon `owned` and the cluster and the registry `released`.
+Sprint 24.113 owns the correction, and this sprint the live observation over it.
+
+What followed the refusal, on the same day: the `project up` retried over the corrected build exited 1 within a minute
+with “invocation command-… has already been consumed”; a `project down` exited 1 after six seconds, because the VM
+the first `down` had stopped could not be entered (“Instance is not running”); with the VM started by hand a second
+`down` exited 1 after eleven seconds at “release predecessor is not owned”; and `project destroy` exited 1 after four
+seconds with “a durable reverse-root intent owns ordinary lifecycle admission”. The guest's demo state was saved to a
+tarball in the guest and reset, as the earlier recovery was, and the sequence restarted from `init`.
+
+2026-12-16 to 2026-12-17, the whole sequence over the landed checkout, on the same guest after a reset of its demo state, from a mirror of
+the checkout made after Sprint 24.118 landed (the mirror carries a copy of the repository's Git metadata, which the image build's source
+manifest requires), every command through `hostbootstrap run`: `project init --force` exited 0, the first `project up` exited 0 in
+1 h 48 min and left 63 records, `project down` exited 0 in 19 seconds (115 records), the `project up` after it exited 0 in 1 h 18 min
+(153 records), the second `project down` exited 0 in 24 seconds (205 records) and `project destroy` exited 0 in 45 seconds (254 records).
+The `up` after the `down` reconciled the retained VM at the provider node, where the 2026-12-16 run was refused, and raised no
+conflict. After the first `up`, after each `down` and after the `up` that followed the first `down`, the provider, its share, the guest
+alias and the daemon were `owned`; the cluster and registry were `owned` after each `up` and `released` after each `down`. After
+`destroy` the provider, share, guest alias, cluster and registry were `released` and the daemon `owned`, which is the preserved daemon
+record, and the guest held no virtual machine, container or Kind cluster. The daemon record carries the number 1797462424, the instant
+2026-12-16 23:07:04 UTC, 22 seconds after the VM booted again at 23:06:42 UTC when the `up` after the first `down` started it, so the
+record that `up` left is the restarted daemon's and not the first daemon's. Earlier attempts that day ended on the Ubuntu security
+archive (a 404, then a size mismatch of its package index reported as a mirror sync in progress) and on the guest checkout's missing Git
+metadata; each was followed by a reset of the demo state and a restart from `init`.
+
+2026-12-17, two further runs on the same guest over the same checkout, each from a reset of the demo state, provoked a refused
+`project up` after a completed `project down` by replacing the stopped VM's owner claim with another text. Each began with
+`project init --force`, a `project up` that exited 0 (1 h 20 min and 1 h 27 min) and a `project down` that exited 0 (17 and 14
+seconds), which left the VM stopped, the provider, share, guest alias and daemon `owned` and the cluster and registry `released`.
+The `project up` after the replacement exited 1 after five and three seconds at the provider node, with a conflict on
+`core:deploy-vm` whose expected owner digest 9b1e5a58… met the replacement text and whose remedy reads “inspect the provider origin
+and stable identity before retrying (inspect the instance's own owner claim)”. It acquired nothing: the VM stayed stopped, the six
+resource records kept their states, and the attempt left 8 records.
+
+The first of the two runs then followed the runbook's recovery. A `project down` with the claim still replaced exited 1 after four
+seconds because the stopped VM could not be entered (“Instance is not running”), and listed the plan's twelve nodes as unsettled
+work; that failure does not depend on the claim. With the claim restored, the VM started by hand and its agent answering, four more
+`project down` runs (one with the claim replaced again while the VM ran) each exited 1 in six to nine seconds with “reverse child:
+root refused NextNode: teardown: reverse descent refused: release predecessor is not owned”, the same twelve nodes unsettled and
+18 to 20 more records each (132, 152, 170, 188 and 206 in all), and the VM stayed running. `project destroy` exited 1 after three
+seconds each time it was tried, with “a durable reverse-root intent owns ordinary lifecycle admission”. A read of the store
+afterwards found the kind-cluster node's settlement `failed` with the refusal's text, that node's operation at
+`StepObservedTerminal` and no record at `EffectOutcomeUnknown`: the refusal was reported, the node stayed outstanding and each next
+verb offered it again, which is the live confirmation Sprint 24.111 owed. The refusal cannot clear, because the cluster's record has
+read `released` since the earlier `down`, and the guest's demo state had to be reset.
+
+The second run took the other way out of the same state. With the claim restored, `project destroy` as the first command after the
+refused `up` exited 0 in 43 seconds: it started the stopped VM to reach its retained children, deleted it through its retained
+ownership record, and left the provider, share, guest alias, cluster and registry `released`, the daemon `owned`, and no VM,
+container or Kind cluster. Before the replacement, a second `project down` on the project that was already down exited 0 after three
+seconds and wrote no record (115 records before and after).
+
 #### Remaining Work
 
-- Observed on the Incus lane (2026-12-14, the runs Sprint 24.46 records): the install node acquired the daemon in the
-  provider guest, a second `project up` in the same VM wrote no record, and after `destroy` the next `up` republished
-  the still-`owned` record for the daemon of the new VM.
-- A daemon restarted inside one VM has no live observation: the second `up` there runs no step, and `up` after `down`
-  is refused (Sprint 24.46's open finding). A guest whose clock gives a later daemon an earlier start would refuse the
-  successor; no run has observed one.
+- A guest whose clock gives a later daemon an earlier start would refuse the successor; no run has observed one.
 
 ### Sprint 24.102: A node's own released record is no grant prerequisite [Done]
 
@@ -8708,7 +8810,7 @@ were updated a focused rerun of them, the documentation validator and the cases 
 **Production modules**: `HostBootstrap.Command.LifecycleEntry`, `HostBootstrap.Lifecycle.Rooted` (2; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -8741,7 +8843,7 @@ None.
 **Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrap.Command.LifecycleEntry` (2; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -8783,7 +8885,7 @@ None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopt
 **Production modules**: `HostBootstrap.Cluster.Backend`, `HostBootstrap.Command.Child.Reverse` (2; cap 3)
 **Sprint budget**: no new named contract; at most 400 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -8819,9 +8921,934 @@ failure. `poetry run python -m hostbootstrap.check_code` passed and `poetry run 
 
 None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopts-the-managed-registry-record-active).
 
+### Sprint 24.105: Explicit consumer and outer-checkout roots [Done]
+
+**Status**: Done
+**Implementation**: `demo/test/RootSelection.hs`, `demo/test/NestedLayout.hs`, `demo/test/RootSelectionSpec.hs`,
+`demo/test/Spec.hs`, `demo/test/PackageSpec.hs`, `demo/test/CommandsSpec.hs`, `demo/hostbootstrap-demo.cabal`
+**Production modules**: none (0; cap 3)
+**Sprint budget**: one new named contract, the root selectors; no production Haskell.
+**Substrates**: linux-cpu
+**Contracts checked**: [worked demo](../documents/operations/demo_runbook.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md), [web service testing](../documents/engineering/web_service_testing.md).
+
+#### Objective
+
+A consumer that carries its own documentation and plan trees must not redirect a foundation inspection to itself, so the demo suite selects its own root and the outer checkout through two distinct, explicit selectors.
+
+#### Deliverables
+
+- A consumer-root selector and an outer-checkout selector, each producing its own type, chosen by the file that names the role and never by a walk toward documentation markers.
+- A regression fixture for the nested layout: a temporary outer checkout holding a consumer with its own documentation and plan trees, where nearest-marker selection lands on the consumer and the selectors do not.
+- The suite's inspections of itself take the consumer root; its reads of the foundation take the outer checkout.
+- An absence guard that refuses a demo source selecting a root by documentation markers or handing a relative literal that climbs out of its package to one of the filesystem readers it lists. The list is closed and stated as such.
+- Cases that hold each selector to the file that names its role, the canonical directory it yields however the path to it is spelled, and the private constructor of its type.
+
+#### Validation
+
+`RootSelectionSpec` under `cabal test hostbootstrap-demo-test` from `demo/`: "the consumer root is the package directory the suite runs in", "the outer checkout is the consumer's parent and holds the foundation package", "marker-only selection from a nested consumer lands on the consumer, and the selectors do not", "each selector refuses a directory that is not its root", "the outer checkout is the consumer's parent when that parent holds the foundation package, and only then", "a directory is selected by what it is, however its path is spelled", "a root is held only through its selector" and "no demo source selects a root by documentation markers or reads above its package by relative literal". With the suite registered and its own sites still on the marker walk, the last case failed on `linux-cpu` and named `demo/test/PackageSpec.hs` and `demo/test/Spec.hs` as marker selectors and ten parent-relative reads in `demo/test/CommandsSpec.hs`, while the four cases then registered before it passed. It passed once `PackageSpec`, the suite entry and six `CommandsSpec` cases took their roots from the selectors. The ledger row for the marker-only shape is deleted, and the last case is its absence guard.
+
+Each case was shown able to fail by one change, made and then restored: a wrong consumer marker failed the first, a wrong outer marker the second, selecting the outer checkout by documentation markers or leaving the nested fixture without trees of its own the third, and a consumer selector that also accepts a subdirectory the fourth. Selecting the outer checkout by the two documentation trees, or by walking up to the nearest directory that holds the foundation package, failed the fifth. A consumer selector that does not canonicalize its directory failed the sixth. A root constructor added to the export list, and the outer checkout declared as an alias of the consumer root, each failed the seventh. A marker call or a parent-relative read put back in a demo source, a guard that matches nothing, and a guard list without the file probe, the two directory listings or the two source scans each failed the last.
+
+`cabal build all` from `demo/` compiled warning-free under `-Werror` and `cabal test hostbootstrap-demo-test` passed 368 of 368 on `linux-cpu` with GHC 9.12.4. The six rebound cases, the "demo package" group, the Warp test component and the "root selection" group also passed in the demo directory as it stands, which carries a documentation tree and a plan tree of its own (27 of 27). The documentation gate and the governed-documentation case of `DocValidatorSpec` passed. No demo binary or service ran. On 2026-12-16 the same suite passed 369 of 369 over the landed tree in a scratch copy (the one added case is Sprint 24.101's build-context stager pin), and the "root selection" and "demo governance" groups passed 18 of 18.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.105a: Independent consumer governance [Done]
+
+**Status**: Done
+**Implementation**: `demo/test/GovernanceSpec.hs`, `demo/test/NestedLayout.hs`, `demo/README.md`, `demo/AGENTS.md`,
+`demo/CLAUDE.md`, `demo/documents`, `demo/DEVELOPMENT_PLAN`, `demo/quality/profile.yaml`, `demo/hostbootstrap-demo.cabal`
+**Production modules**: none (0; cap 3)
+**Sprint budget**: one call-site adoption, the common release at the demo root; no production Haskell.
+**Substrates**: linux-cpu
+**Contracts checked**: [worked demo](../documents/operations/demo_runbook.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md), [web service testing](../documents/engineering/web_service_testing.md).
+
+#### Objective
+
+Validate the complete demo documentation suite and its local plan through the common release at the demo root.
+
+#### Deliverables
+
+- The demo's entry documents at its root, `demo/README.md`, `demo/AGENTS.md` and `demo/CLAUDE.md`, the last equal to the second line for line once the audience words are mapped.
+- `demo/documents`: an index, a documentation standard that adopts the common release, and one architecture, one engineering and one operations page, the architecture page ending in a nonempty Validation section. A page links only to another governed file, so the governed prefix resolves when it stands alone.
+- `demo/DEVELOPMENT_PLAN`: the index with the sole status table, the local standard with its demo-specific contracts, the overview, the component inventory, the rationale, the deletion ledger and the ordered phases from zero, where local phase zero is Done on the evidence of its own gate and the later phases are Planned.
+- The demo's `quality/profile.yaml`, declaring the release, the taxonomy, the eight topics, the source scope and the additive Validation-section rule.
+- The suite's wiring: `hostbootstrap-quality` among the test suite's dependencies, and `GovernanceSpec` among its modules and in its entry, where the package conformance cases hold it.
+- `NestedLayout` additions that copy the governed tree into a nested layout or a fresh directory, and that edit or write a copied file as strict UTF-8 bytes, refusing an edit that does not find exactly the one place it names.
+- `GovernanceSpec`, nine controls, each built from a healthy copy and a controlled bad input: the live tree passes at the consumer root; the governed prefix validates alone beside an application that cannot build; a broken demo link, an overlay that drops the architecture broad category, an overlay with an unknown key and an overlay that enables a non-additive rule each fail at the demo owner while the outer checkout stays green; the local rule refuses an architecture page without its Validation section; the overlay keeps its strengthening and its declared scopes exist and are not empty; a link that leaves the consumer passes in place and fails in a relocated copy. A tenth case holds the refusal of an edit that does not find exactly one place.
+
+#### Validation
+
+`GovernanceSpec` under `cabal test hostbootstrap-demo-test` from `demo/`: "the demo's governed tree passes the common release at the consumer root", "the governed prefix validates alone in a clean workspace and ignores an unbuildable component", "a broken demo link fails at the demo owner and leaves the outer checkout green", "an overlay that drops the architecture broad category is refused at the demo owner", "an overlay with an unknown key is refused at the demo owner", "an overlay enabling a non-additive rule is refused at the demo owner", "the local Validation-section rule is enforced by the demo's overlay", "the demo's overlay keeps its strengthening and its declared scopes exist", "a link that leaves the consumer passes in place and fails in a relocated copy" and "an edit that does not find exactly one place refuses and leaves the file as it was". Every control that breaks an input first asserts that the unbroken copy of each root reports nothing, so a finding can only come from the edit. The standalone checker passed at the demo root through `cabal run hostbootstrap-quality -- docs --root ../demo` from `quality/`, with no demo binary, service or build, and at the repository root with the verdict it gave before the tree existed. The demo's own plan records that run and the governance group as the gate evidence of its first phase.
+
+Each case was shown able to fail by one change, made and then restored: a link to a missing page in the documents index failed the first, a link that resolves only beside the package description and an unreadable profile in the relocated copy failed the second, a second or a missing occurrence of the edited link failed the third, an edit that no longer drops the broad category, no longer adds a key and no longer lists a common rule failed the fourth, fifth and sixth, an overlay that stops enabling its additive rule failed the seventh and the eighth, a declared source root the demo does not hold failed the eighth, every declared source scope emptied failed the eighth, and a README beside the relocated copy failed the ninth. An edit helper that accepts a text it finds nowhere, and one that accepts a text it finds twice, each failed the tenth. Making the two roots one directory, leaving the stand-in checkout empty and leaving the profile out of the copy failed the controls that depend on them.
+
+`cabal build all` from `demo/` compiled warning-free under `-Werror` and `cabal test hostbootstrap-demo-test` passed 368 of 368 on `linux-cpu` with GHC 9.12.4. The documentation gate and the governed-documentation case of `DocValidatorSpec` passed. No demo binary or service ran. On 2026-12-16 the suite passed 369 of 369 over the landed tree in a scratch copy, the standalone documentation gate passed at the demo root and at the outer checkout, and the governed-documentation case passed.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.106: Consumer checks and generated outputs [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Quality.hs`, `demo/src/HostBootstrapDemo/Commands.hs`, `demo/app/Main.hs`,
+`demo/hostbootstrap-demo.cabal`, `demo/quality/scopes/demo-components.txt`, `demo/quality/scopes/demo-readability.txt`,
+`demo/test/QualityRouteSpec.hs`, `demo/test/Spec.hs`,
+`demo/test/CommandsSpec.hs`, `documents/engineering/code_check_doctrine.md`, `documents/engineering/derived_dockerfile.md`,
+`documents/operations/demo_runbook.md`, `demo/documents/engineering/demo_quality.md`
+**Production modules**: `HostBootstrapDemo.Quality`, `HostBootstrapDemo.Commands`, `Main` (3; cap 3)
+**Sprint budget**: one call-site adoption; at most 400 added production Haskell code lines (blank and comment lines not counted).
+**Substrates**: linux-cpu
+**Contracts checked**: [worked demo](../documents/operations/demo_runbook.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md), [web service testing](../documents/engineering/web_service_testing.md).
+
+#### Objective
+
+Adopt mandatory checks, register Haskell and web components, hold every Haskell input of the two components to the structural policy through one roster, and regenerate bridge, bundle and binary from authored inputs.
+
+#### Deliverables
+
+- A complete input inventory: `demo/hostbootstrap-demo.cabal` declares in `extra-source-files` every non-Haskell file the image build reads (the Cabal project and editor files, the cluster configuration, the chart, the Dockerfile and daemon configuration, the web package description, sources and script, the browser package files, configuration and tests, the roster files and the compile-fail fixtures), and `demo/quality/scopes/demo-components.txt` names the two components, the executable and the test suite.
+- Two rosters in `demo/quality/scopes/`: the components, and the readability roster, which names every Haskell input of the two components as a whole file and holds no Hard finding.
+- `HostBootstrapDemo.Quality`: the pure plan `demoQualityPlan` of five legs in order (the source audit, or its verification of a staged manifest when the context carries no Git metadata, then the formatter, the linter, the structural check over the readability roster and the warning-clean build), the audit mode that refuses when neither Git metadata nor a staged manifest exists, and `demoCheckCode`, which resolves every tool through the enumerated set before any leg runs and then runs the legs through
+  `runLegs`, which takes the capture as a parameter, stops at the first leg that cannot start or exits unsuccessfully and
+  names it.
+- The formatter, linter and build sequence removed from `HostBootstrapDemo.Commands`, and `demo/app/Main.hs` importing `demoCheckCode` from the new module and declaring the web and browser source roots beside `app`, `src` and `test` among the roots the shared check requires.
+- `stageSourceManifest` at both image staging sites through one `stageBuildContext`, which also stages the Haskell trees and
+  the style contract, writing the manifest the audit produced beside the demo sources before the authenticated source
+  digest is measured, so the image's own check verifies the copied bytes against the audited checkout.
+- `QualityRouteSpec`, twelve cases over real quality-package calls, temporary directories and a scripted leg runner: the plan
+  order, the exact argument vectors, the audit mode, the bridge header against the real writer, a missing component, the
+  generated-file refusals and the recognised output, the authored bytes the bridge leaves unchanged, the declared inputs,
+  the roster, the location of the check body, the stop at the first leg that exits unsuccessfully or cannot
+  start and the two staging sites.
+- The `CommandsSpec` pins that named the removed functions or the repeated staging lines, re-seated on the plan value, on
+  `HostBootstrapDemo.Quality` and on `stageBuildContext` with their titles kept, and a pin of the source roots the shared
+  check requires.
+- The controls a source-only workspace runs through the quality tools (a hard structural violation, a missing component, a generated file among the tracked sources, a missing required root and the authored bytes a build leaves unchanged), recorded with their status, host and wall time, and the documents that state the route.
+
+#### Validation
+
+On 2026-12-16 on native x86_64 Linux with GHC 9.12.4 and Cabal 3.16.1.0, offline and with warnings as errors: `cabal build all` from `demo/` exits 0 with no warning, and `cabal test hostbootstrap-demo-test` from `demo/` passes the whole suite, 405 of 405 in 21.59 seconds of test time, among them `QualityRouteSpec` 12 of 12 and the three `CommandsSpec` cases “the Direct derived build uses only the authenticated BuildKit channel”, “both build-context stagers carry every repository path the Dockerfile copies from the context” and “the demo registers its suite and test configuration through the harness seams”. The cases run the real quality-package calls over temporary directories, and the leg runner of `HostBootstrapDemo.Quality` over a scripted capture: a leg that exits unsuccessfully or cannot start ends the check, later legs are not run, and the refusal names the leg and its exit.
+
+Through the project binary's check-code verb, run from `demo/` after `project init` on a mirror of the landed tree that carries a read-only copy of the Git metadata, with fourmolu 0.19.0.1 and hlint 3.10 on the path, the healthy tree ran all five legs and exited 0 (729 seconds over a cold build directory): the source audit printed 13 authored inputs for the executable and 27 for the test suite, the formatter and the linter reported nothing, the structural check ran over the roster with no Hard finding, and the warning-clean build with tests and benchmarks enabled succeeded; a sha256 over every file of `demo/` outside the build directory was identical before and after. Three controls were then applied to the working tree, run and restored byte for byte (cmp): a formatting violation appended to `demo/src/HostBootstrapDemo/Journeys.hs` stopped the formatter leg (exit 100) and the verb exited 3 in 19 seconds; a hard structural violation appended to `demo/src/HostBootstrapDemo/Web/Api.hs`, formatted so that the formatter and linter stayed silent, failed the structural leg with the finding READ003 Hard, decision depth 4 against a hard limit of 3, and the verb exited 3 in 57 seconds; and a missing `demo/web/src` stopped the shared check with exit 2 before the extension ran, naming the required source root.
+
+Further controls of the same kind were run through the same verb on the candidate before the leg loop was made to take its capture as a parameter, and each was refused as designed: a renamed test suite failed the source audit with a missing and an unexpected component; the producer header prepended to the tracked `demo/web/src/Main.purs`, and a new hand-written module under `demo/web/src` that begins with it, each failed the audit with generated text outside its producer's output root; a checkout with neither Git metadata nor a staged manifest was refused; a staged manifest was verified and one appended byte in `demo/test/Spec.hs` was refused; and a missing formatter was refused before any leg ran. `QualityRouteSpec` holds the component, generated-file and audit-mode refusals on the landed tree, and the case “the check stops at the first leg that exits unsuccessfully or cannot start and names it” holds the leg loop.
+
+Twenty-two single mutations, each applied alone, rebuilt where Haskell changed, run and restored byte for byte (cmp), each failed the case that names it and for its own reason: the plan, the audit mode, the producer header, the roster, the declared inputs, the check body and the staging sites (eighteen), and then a leg whose failure is printed and not returned, the source roots the shared check requires, the staging of the manifest and the staging at the second site. The sprint added 222 production Haskell code lines (351 non-blank, 390 physical; 75 removed) over three modules against the cap of 400 added production Haskell code lines. fourmolu 0.19.0.1 and hlint 3.10 are clean over the changed modules. The readability roster measures 0 Hard findings. The documentation gate passes at the repository and `demo/` roots, the governed documentation case passes and the recorded covers digest of each of the 22 Done phases that records one is unchanged. Boundaries: the shared common action observes the required source roots and runs no shipped tool, so the audit and structural legs are the extension's until a core change runs them; the bundle's first regeneration from authored inputs and the image build's first check-code are observed by the closure campaign of Sprint 24.108.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.107: Demo browser and mutation evidence [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Journeys.hs`, `demo/src/HostBootstrapDemo/Web/Server.hs`,
+`demo/src/HostBootstrapDemo/Commands.hs`, `demo/hostbootstrap-demo.cabal`, `demo/quality/scopes/demo-readability.txt`,
+`demo/test/JourneySpec.hs`, `demo/test/Spec.hs`, `demo/test/CommandsSpec.hs`, `demo/test/WebServerSpec.hs`,
+`demo/test/golden/journeys/list-hello-world-daemon.json`, `demo/test/golden/journeys/list-hello-universe-daemon.json`,
+`demo/test/golden/journeys/list-hello-world-nolane.json`, `demo/test/golden/journeys/capture.json`,
+`demo/test/mutations/mutations.tsv`,
+`demo/playwright/playwright.config.ts`, `demo/playwright/routed.ts`, `demo/playwright/tests/browser.spec.ts`,
+`demo/playwright/tests/request.spec.ts`, `quality/scopes/24.yaml`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`,
+`documents/engineering/web_service_testing.md`, `documents/operations/demo_runbook.md`,
+`demo/documents/architecture/demo_service.md`, `demo/documents/operations/demo_operations.md`,
+`demo/DEVELOPMENT_PLAN/system-components.md`
+**Production modules**: `HostBootstrapDemo.Journeys`, `HostBootstrapDemo.Web.Server`, `HostBootstrapDemo.Commands`
+(3; cap 3)
+**Sprint budget**: one call-site adoption of the routed contract; at most 400 added production Haskell code lines (blank and comment lines not counted).
+**Substrates**: linux-cpu
+**Contracts checked**: [worked demo](../documents/operations/demo_runbook.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md), [web service testing](../documents/engineering/web_service_testing.md).
+
+#### Objective
+
+Register rendered Overview, Budget and Status contents, message variants, accelerator success/refusal, marker read/write/absent/method refusal and unknown routes.
+
+#### Deliverables
+
+- `HostBootstrapDemo.Journeys`, the roster authored apart from any run: seven surfaces and eleven journeys of one
+  message variant, five browsed (`overview-content`, `budget-content`, `status-content`, `tabs-navigation` and either
+  `accelerator-add` on a lane with a daemon or `accelerator-unavailable` on a lane with none) and six requested
+  (`accelerator-refusal`, `budget-api`, `bundle-served`, `marker-lifecycle`, `marker-method-refusal` and
+  `unknown-route`), each with its actor, variants, named assertions and declared effects. A variant implies 24 cases on
+  `linux-cpu`: the five browsed journeys on three engines and nine requested variants on the request client. The module
+  also holds the pure values the supervisor runs on: the runner's argument vector for listing and for running, the web
+  pods' log vector, the split of a log into journal lines, the stored-marker witness, the parse of the project binary's
+  digest, the served-message check and the receipt and refusal renderings.
+- The service's own witness in `HostBootstrapDemo.Web.Server`: a total `routeOf` from method and path to one of eight
+  routes (the marker route split by method, and one route for every other path), `demoServedRoutes` read from the same
+  type, and `servedApp`, which names the serving binary's digest in `x-routed-deployment` on every response and writes
+  one JSON line per request, with route, status, host, user agent, run token and deployment, to standard output before
+  the response is sent. The page's head names an empty icon, so a browser's own icon request is not an unmatched route.
+  The web role writes the served routes beside the marker before it reports ready, and measures its own executable.
+- The supervisor, `assertE2EInVM` through `closeE2E`, which takes the runner of one leaf command as a parameter, so the
+  whole closure runs without a cluster, and closes the case only through the routed contract: it measures the project
+  image's binary, refuses a service that answers another variant's message, removes the marker, reads the served routes,
+  admits the runner's own listing against the roster, runs the browsers, reads every web pod's log and the marker, and
+  closes the run with `closeRun`, which refuses a missing, foreign or unjournaled case whatever the runner's exit code.
+  A clean close prints one receipt per journey, variant and engine, the pure `e2eVerdict` fails the case with the
+  refusal and passes it only on a closure, and no zero exit maps to a pass.
+- The browser project: `playwright.config.ts` in the shape of the core fixture's (no retries, one worker, `forbidOnly`,
+  the JSON reporter and the projects `chromium`, `firefox`, `webkit` and `request`), `routed.ts` byte-identical to the
+  fixture, and `tests/browser.spec.ts` and `tests/request.spec.ts`, the browser and request journeys. Each body is one
+  routed test that reports its first response and names each assertion it executes: the heading, the configured
+  message, the budget line, the fit verdict, the pod line, the four tabs, the accelerator sum, backend and artifact or
+  the unavailable report, the marker absent, written and read, the refused methods and the unknown routes.
+- `JourneySpec`, twenty cases over the real service on a real socket and the real contract: the roster spelled out
+  apart from the code that builds it, the recorded listings admitted and each deviation of them refused by name, the
+  served routes equal to the declared surfaces, the journal, the deployment header of every response and the page's
+  empty icon, the budget contract in the group “BudgetContract”, the marker contract, the unknown routes, a complete
+  set of journeys closing into 24 receipts, the exit-zero refusals (another run, another deployment, a skipped
+  assertion, a missing result, an unstored marker, an undeclared request and a failed attempt), the supervisor's
+  helpers and source shape, the supervisor itself run against the real service with every command it sends to the
+  cluster answered from a script, in the group “E2ESupervisor” of six cases (a healthy run and its verdict, a non-zero
+  exit over a clean report, an unreadable stored marker, another variant's message, another binary's journal, and a
+  failing or unrunnable step), the wiring of the service's witness, the specs held against the recorded listings and
+  the runner's configuration, and the mutant catalog. The `CommandsSpec` pin of the runner's argument vectors is
+  re-seated on the new vectors with its title kept.
+- Three listings of `playwright test --list`, one per row and lane, from the published base image's Playwright, with no
+  cluster and no browser (`demo/test/golden/journeys/list-hello-world-daemon.json`, `list-hello-universe-daemon.json`
+  and `list-hello-world-nolane.json`), each of 24 cases: five for each browser project and nine for the request
+  project. `demo/test/golden/journeys/capture.json` records the Playwright version and the SHA-256 of the four browser
+  inputs the listings were recorded from, so a changed input fails the suite until the listings are recorded again.
+- The reviewed mutants in `demo/test/mutations/mutations.tsv`: `route-budget-renamed` renames the budget route's path
+  and `budget-cpu-lowered` lowers the declared cpu budget. Each is applied alone in an isolated copy outside the
+  working tree and is killed by the group “BudgetContract” at the assertions `GET /api/budget status` and `budget cpu`.
+- `quality/scopes/24.yaml`, naming the phase's commands, cases, mutants, tool pins, inputs and oracles; the runbook, the
+  web-service testing document and the consumer's service and operations documents state that a case closes only with
+  a receipt per journey, variant and engine; the ledger row for the exit-only assertion is deleted; and
+  `demo/playwright/routed.ts` joins this phase's evidence covers, with `demo/quality`, those of the three acceptance
+  phases that name the browser project.
+
+#### Validation
+
+On 2026-12-16 on native x86_64 Linux with GHC 9.12.4 and Cabal 3.16.1.0, offline and with warnings as errors: `cabal build all` from `demo/` exits 0 with no warning, and `cabal test hostbootstrap-demo-test` from `demo/` passes the whole suite, 405 of 405 in 21.59 seconds of test time, among them `JourneySpec` 20 of 20 (the group “BudgetContract” 1 of 1 and the group “E2ESupervisor” 6 of 6), `WebServerSpec` 17 of 17, `QualityRouteSpec` 12 of 12 and the argument-vector case of `CommandsSpec`, “the e2e and registry-restart probes are argument vectors with no shell”. The cases hold every input of the closure that a host with no cluster and no browser has. They start the real service on a loopback socket, drive it with a raw HTTP client and close the real routed contract over what it journaled and stored, so a service that journals nothing, names no deployment, serves a declared route under another method, gives its page no empty icon or answers before it journals fails them. The supervisor itself, `closeE2E` with `e2eVerdict`, runs against that service with every command it sends to the cluster answered from a script, so a supervisor that ignores the runner's exit code, leaves the stored marker unobserved, lets a stale variant through, drops a closure refusal or maps a refusal to a pass fails the group “E2ESupervisor”. A roster, a listing, a runner configuration or a browser spec that departs from the 24 triples of journey, variant and engine that the test enumerates for each row, or from the digests recorded in `demo/test/golden/journeys/capture.json`, fails the case that holds them.
+
+Each case was shown able to fail. Thirty single mutations of the sprint's first delivery and twenty more of its repair were applied one at a time to the working tree, rebuilt where Haskell changed, run against `JourneySpec`, the argument-vector case of `CommandsSpec`, `QualityRouteSpec` and `WebServerSpec`, and restored byte for byte (cmp); each was killed at the case that names it and for its own reason. Authored inputs: a recorded listing naming another variant or another worker count, a browser spec naming an assertion the roster does not, a request spec that drops or renames a variant or waits on a timer, a comment added to the copied fixture or to a browser input after the listings were recorded, one retry allowed, sixteen workers, parallel files, `forbidOnly` off or another reporter in the runner configuration, a request project that matches every spec, a mutant naming an assertion the suite does not hold, a mutant preimage that occurs twice, the mutant catalog no longer a declared Cabal input and the new module in no readability roster. Service: the marker write route spelled as another method, the other methods on the marker path falling to the unmatched route, any path under the bundle served as the bundle, the journal flushed on another handle or written after the response, another name for the deployment header, a constant in place of the binary's digest in two spellings, an empty routes file, the page no longer naming an empty icon, the refused methods advertising only GET, another body for the unmatched answer and a journal line with no run token. Roster and supervisor: a variant dropped from the unknown-route journey, another spelling of the receipt line, a stray unmatched request declared by the page journeys, a marker lifecycle that no longer claims to store, a pod log read from its last ten lines, the client container on the host network, an uppercase digest accepted, a served message of another variant accepted, a stored marker not compared with what a write stores, the refusal list cut at forty-one lines, a count of ignored log lines that includes the journal lines, a pass mapped from a zero exit, another node-modules path in the runner's arguments, and in the supervisor the runner's exit code never consulted, the stored marker never observed, a stale variant let through, every closure refusal dropped and a refusal mapped to a pass in two spellings. The changed request match, the dropped variant and the renamed variant were run once more with the three listings recorded again and their digests recomputed, so that only the independently authored roster could refuse them, and the contract refused each as an unexpected or a missing case.
+
+The two reviewed mutants of `demo/test/mutations/mutations.tsv` were each applied alone to an isolated copy of `core/`, `demo/` and `quality/` outside the working tree (a cold build of 468 s), built, run and reverted byte for byte: renaming the budget route's path was killed at the assertion “GET /api/budget status” (expected 200, got 404) in 10 s and lowering the declared cpu budget from 6 to 1 at “budget cpu” (expected 6, got 1) in 11 s; neither survived, failed to compile, timed out or failed at another assertion.
+
+The three listings of 24 cases each (the hello-world row with and without an accelerator lane and the hello-universe row) were recorded on 2026-12-16 from the listing output of Playwright 1.66.0 in the cpu base image that Sprint 23.14 republished, docker.io/tuee22/hostbootstrap@sha256:7d324a5188a8b25dbd538321019243f02d3db3e1e90d331ae45958392e55c9c3, with no cluster, service or browser, so that every spec was loaded and transpiled, and over the final bytes of the browser inputs whose digests the capture records. They replace listings recorded earlier the same day from Playwright 1.65.2 in the base image then published, which differed from them only in the reporter's shape (the browsers' user agents, the place of each screen field and an empty list of web servers on each project) and in the two timing fields. The demo's decoders, and the case that ties the listings to the capture's version and to the digests of the four browser inputs, admitted the new listings unchanged: `JourneySpec` passed 20 of 20 over them and the suite 405 of 405. fourmolu 0.19.0.1 and hlint 3.10 are clean over the changed modules, and the readability measurement of the owned roster exits 0 with no Hard finding. The documentation gate passes at the repository and `demo/` roots, the governed documentation case passes and the recorded covers digest of each of the 22 Done phases that records one is unchanged. The recount of the rest is 466 Hard measurements in 140 bindings (470 in 143 before). The three production modules grew by 376 added code lines (474 non-blank, 523 physical; 69 removed) against the cap of 400 added production Haskell code lines. Boundary: the supervisor's container calls, the TypeScript journeys in each engine, the equality of the pod's own executable digest with the image's copy and the first receipts per engine and per variant need a cluster and a browser, so the consumer closure campaign observes them, and it records the three listings again whenever the published base's Playwright differs from the one they carry.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.108: Consumer closure campaign [Planned]
+
+**Status**: Planned
+**Substrates**: linux-cpu
+**Contracts checked**: [worked demo](../documents/operations/demo_runbook.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md), [web service testing](../documents/engineering/web_service_testing.md).
+
+#### Objective
+
+Use the public bootstrapper for case repair, resume, the complete declared matrix, project lifecycle and cleanup on linux-cpu.
+
+#### Deliverables
+
+A complete linux-cpu campaign receipt on the final candidate, earlier failure-repair receipts, and observed deletion of every run-owned resource.
+
+#### Validation
+
+Run the demo docs, mandatory static gates and the configured matrix. Reconcile every required terminal identity, demonstrate failure-only selection, close on a fresh final candidate and record clean teardown.
+
+#### Remaining Work
+
+Run the gates that Sprint 24.109 declared, on the final candidate once every sprint that edits demo source has closed, and record the receipts. The campaign also owes what the closed sprints of this batch could not observe without a cluster and a browser: the supervisor's container calls, the equality of the pod's own executable digest with the image's copy, the image build's first check-code, and the first regeneration of the bridge, bundle and binary from authored inputs. It records the three browser listings and the capture's version again whenever the published base's Playwright differs from the 1.66.0 they carry.
+The first receipts per engine and per variant from the TypeScript journeys were printed by the interim run that Sprint 24.118 records.
+
+### Sprint 24.109: Declare the demo's phase gates [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Config.hs`, `demo/test/ConfigSpec.hs`, `demo/test/SourceGuard.hs`, `README.md`,
+`documents`, `demo/documents`, `demo/DEVELOPMENT_PLAN`
+**Production modules**: `HostBootstrapDemo.Config` (1; cap 3)
+**Sprint budget**: one call-site adoption, the demo's phase-gate declaration; at most 60 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [code checks](../documents/engineering/code_check_doctrine.md).
+
+#### Objective
+
+Make the demo's aggregate runnable under the phase-gate rule that the public `test run` now enforces: the whole matrix runs only under a declared gate. Until this sprint lands the demo declares no gate, so its aggregate and every documented command that runs it is refused, while its exact case selectors still run. The live aggregate under a declared gate belongs to the acceptance phases that name it. `documents/engineering/durable_windows_runs.md` (which re-owes the host-tools phase), `CLAUDE.md`, `AGENTS.md` and the user's Claude durable-run guard each name or match the aggregate command; they are decisions for the user, not edits this sprint makes.
+
+#### Deliverables
+
+- A `projectFullSelections` method in `demo/src/HostBootstrapDemo/Config.hs`, defined as `demoFullSelections`, declaring one `FullSelection` for each of four phase gates named after the phase that authorizes them, in this order: `worked-demo` (any supported outer host, through the universal `linux-cpu` realization), `apple-silicon` (a native Apple Silicon host), `nvidia-gpu` (a native Linux host with an NVIDIA GPU) and `windows-wsl2` (a native Windows host with WSL2).
+- Every gate carries the same roster, `pristine-bootstrap`, `web-build`, `e2e-tabs`, `registry-persistence` and `durable-readback`, written out beside the declaration in registry order and never derived from the case registry, so that a registry that gains, loses or reorders a case is refused by the public admission until the roster is reviewed. Each gate names its host and the operator test configuration that `test init` writes as its prerequisites, and states a cost that points at the dated durations recorded in the phase owning the gate instead of repeating a number. The two default variants make ten rows under every gate.
+- A group named DeclaredPhaseGates in `demo/test/ConfigSpec.hs` with four cases: the four gates in order; the roster equal to the registered case ids, with a dropped, reordered or extended roster differing from it and a duplicated id refused by the constructor; the roster spelled out in the source rather than derived from the registry; and prerequisites on every gate with a cost that repeats no number. The source reads go through a new `readUtf8` in `demo/test/SourceGuard.hs`, which decodes strictly as UTF-8 and names the path when it cannot.
+- `test run --gate <gate> all` in the gate and evidence commands of this phase and of the three acceptance phases, and in every document that still names the demo's ungated aggregate: `README.md`, `documents/README.md`, `documents/architecture/durable_state.md`, `documents/architecture/hostbootstrap_core_library.md`, `documents/engineering/authoring_project_binaries.md`, `documents/engineering/composition_patterns.md`, `documents/engineering/derived_dockerfile.md`, `documents/engineering/derived_project_standards.md`, `documents/engineering/dhall_topology.md`, `documents/engineering/testing.md`, `documents/operations/demo_runbook.md` and any governed document under `demo/` that names the aggregate.
+
+#### Validation
+
+On 2026-12-16 on native x86_64 Linux with GHC 9.12.4 and Cabal 3.16.1.0, offline and with warnings as errors: `cabal build all` from `demo/` exits 0 with no warning, and `cabal test hostbootstrap-demo-test` from `demo/` passes the whole suite, 405 of 405 in 21.59 seconds of test time. `ConfigSpec`, in the group “DeclaredPhaseGates”, holds the four cases of the deliverable: “the declared phase gates are four, in order”, “every declared phase gate roster equals the registered case ids in registry order”, “the declared phase gate roster is spelled out, not derived” and “each declared phase gate carries prerequisites and a cost”. Each case was shown able to fail: eleven single changes were made one at a time and restored byte for byte (cmp), and each failed the case that names it and for its own reason: the first two gates swapped, “web-build” and “e2e-tabs” swapped in the roster, a roster built from the registry argument, a roster built by splitting words, prerequisites emptied, the host prerequisite dropped, a blank cost, the empty default restored, a declaration that names the registry's own roster, a source read pointed at an executable (refused by name as invalid UTF-8) and a cost that repeats a number.
+
+Through the project binary on the landed tree, “test run all” exits 1 and says the whole matrix needs a declared phase gate; after “test init”, “test run all --gate no-such-gate” exits 1 and names the four declared gates, worked-demo, apple-silicon, nvidia-gpu and windows-wsl2; a gate beside one case exits 1 with “--gate authorizes only the whole matrix; drop it to run one case”; and a variant beside the whole matrix exits 1 with “--variant selects one row of one case and cannot be combined with the whole matrix”. No declared gate was run, because each acquires real infrastructure: the closure campaign of Sprint 24.108 and the acceptance phases own those runs. `documents/engineering/durable_windows_runs.md`, CLAUDE.md, AGENTS.md and the user's durable-run guard still name the older spelling and stay decisions for the user, as the objective says.
+
+The sprint added 29 production Haskell code lines (43 non-blank, 48 physical) in one module against the cap of 60. fourmolu 0.19.0.1 and hlint 3.10 are clean over the changed modules. The documentation gate passes at the repository and `demo/` roots, the governed documentation case passes and the recorded covers digest of each of the 22 Done phases that records one is unchanged.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.110: A fresh project up rebinds the run a project down retained [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/Command.hs`, `core/hostbootstrap-core/test/LifecycleSpec.hs`,
+`core/hostbootstrap-core/test/CLISpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`,
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`
+**Production modules**: `HostBootstrap.Lifecycle.Mode`, `HostBootstrap.Command` (2; cap 3)
+**Sprint budget**: one call-site adoption; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/durable_state.md`, `documents/architecture/lifecycle_state_model.md`,
+`documents/operations/demo_runbook.md`
+
+#### Objective
+
+A fresh `project up` after a settled `project down` rebinds the Production lease that Down retained. Run-lease admission
+accepts a bound lease for Up exactly when the intent row is a version-3 Down terminal that recorded that lease's exact
+version and bytes, deletes the terminal row under a fresh broker generation and rewrites the lease unbound
+([the rationale](rationale.md#a-fresh-up-rebinds-the-lease-a-terminal-down-retained)). An in-flight reverse intent, an
+Open run, a moved lease and a frozen or migrated lease keep refusing.
+
+#### Deliverables
+
+- Production run-lease admission admits a bound lease for Up exactly when the intent row is a version-3 Down terminal that
+  recorded that lease's version and bytes.
+- `project up` classifies a durable reverse-root refusal as a fresh invocation and leaves the in-flight decision to root
+  admission, which refuses every row that is not a terminal Down.
+- The reverse-root source pins count the new references.
+- The durable-state and lifecycle documents and the rationale state the rebinding.
+
+#### Validation
+
+Every run below was made on 2026-12-15 and 2026-12-16 on native x86_64 Ubuntu 24.04.5 LTS (Linux 7.0.0-44-generic) with
+GHC 9.12.4 and Cabal 3.16.1.0, offline and under `-Werror`. The primary cases are in-process over a real protected
+store. The fixture-process cases corroborate them, because they run compiled fixture executables.
+
+`core/hostbootstrap-core/test/LifecycleSpec.hs`: "a fresh Up rebinds the bound lease a terminal Down retained" builds the
+terminal Down with the real reverse-root kernel, enters `withProductionRoot` for Up once, and observes the lease unbound
+at an epoch above the Down's target, the intent row absent, the Production mode at the new epoch, the snapshot record
+unchanged and the project journal open. Under "a fresh Up refuses a bound lease that is not the lease the terminal Down
+recorded, leaving the store unchanged", the cases "the retained lease moved to another version" and "the lease at the
+recorded version holds other bytes" keep the `ModeLeaseNotBindable` refusal with no entry and an identical store image.
+Under "only a fresh Up rebinds the bound lease a terminal Down retained, and Down and Destroy keep their refusal", the
+cases "Down refuses the retained lease without changing any record" and "Destroy refuses the retained lease without
+changing any record" enter `withProductionRoot` for each reverse verb over that same store and observe the same refusal,
+no entry and an identical store image. The existing "a refused fresh Up preserves the existing Open bound run at its
+recorded epoch" and the frozen and migrated fresh-Up cases in `core/hostbootstrap-core/test/AuthoritySpec.hs` keep
+theirs.
+
+`core/hostbootstrap-core/test/CLISpec.hs`: "project up after project down rebinds the retained run and a later destroy
+still settles it" runs `up`, `down`, `up`, `down`, `destroy` through the public entry: two acquisitions, the intent row at
+version 3 after each `down` and absent while the second `up` stands, and version 6 with no Production mode left after the
+destroy. "project up after a failed project up and its project down rebinds the retained run" runs the operator's recovery
+from a failed `up` that the demo runbook describes: a step that fails once, `down`, a fresh `up` that rebinds the
+retained run, runs that step again and leaves no intent row, and a `destroy` that leaves no Production mode. "project up
+after a refused rearm leaves a store the next up and destroy settle" runs the second `up` over a changed project
+configuration. It refuses as a snapshot mismatch before any step, after the rearm has consumed the intent row and left
+the lease unbound at the new epoch; the `up` over the recorded configuration then succeeds, and the `destroy` after it
+settles the run at version 3 with the lease closed and no mode left, as any destroy that no `down` preceded does.
+"project up refuses while a Destroy Pending intent is retained, leaving the store unchanged" keeps the in-flight refusal.
+
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs` corroborates through separate root processes. "public down then
+destroy preserves the recursive source across separate root processes" continues with `up`, `down`, `up`, `down`,
+`destroy` and one more reverse pass per `down` and `destroy`. "a root provider is recorded released by destroy and recorded
+again by the next up" continues with `up`, `down`, `up`, `destroy`, the provider record owned after the `down` and after
+the rebinding `up` and released after the `destroy`. "a destroy after down finds its cluster and registry records already
+released" ends by running `up`, `down`, `up`, `destroy` in an environment of its own, the registry record owned at a later
+generation after the rebinding `up` and released after the `destroy`. These are steps appended to existing cases, not new
+cases: `core/hostbootstrap-core/test/CoverageManifest.hs` declares that family's size and is an input of Phase 2's
+evidence, so a new case would have expired it.
+
+`documents/architecture/durable_state.md` and `documents/architecture/lifecycle_state_model.md` state the rebinding, and
+`quality/test-support/DocValidatorSpec.hs`: "governed documentation conforms to the standard" passes with them.
+`documents/operations/demo_runbook.md` recovers a failed `up` with `project down` or `project destroy` and then a fresh
+`project up`, the sequence the failed-`up` case above runs, and its "Down and Destroy" section says nothing about `up`
+after `down`, so the runbook needs no edit.
+
+Red first, on the production code before the change, with the process scenarios still separate cases: "a fresh Up rebinds
+the bound lease a terminal Down retained" failed with `ModeLeaseNotBindable "production" "bound"`; "project up after
+project down rebinds the retained run and a later destroy still settles it" failed at its second `up` with "project
+snapshot: SnapshotVerificationError ModeReverseRootInProgress"; the three process scenarios failed with the same refusal;
+the two refusal cases, the Open-run case and the Destroy Pending case passed before and after. Six mutants were each
+applied alone to the scratch copy, rebuilt, run against the final cases and restored byte for byte. The run set was the
+eleven cases above, the Open-run case, the frozen and migrated fresh-Up cases and the Destroy Pending case, 15 in all.
+Making the new admission arm always refuse failed 7 of them: the kernel rebind case, the three CLI cases that run `up`
+after `down` and the three process cases, while the other eight kept passing. Dropping the classifier alternative in
+`Command.hs` failed 6: the three CLI cases and the three process cases with the message above, while the five kernel cases
+passed. Admitting every bound lease failed 3: both refusal cases and the Open-run case. Comparing only the recorded lease
+version failed "the lease at the recorded version holds other bytes" alone, and comparing only the recorded lease bytes
+failed "the retained lease moved to another version" alone. Dropping the verb guard of the new admission arm, which lets
+Down and Destroy rearm the retained lease, failed "Down refuses the retained lease without changing any record" and
+"Destroy refuses the retained lease without changing any record" and no other case of the whole `LifecycleSpec` and
+`AuthoritySpec` groups or of the four `CLISpec` cases above.
+
+`core/hostbootstrap-core/test/ProjectPlanSpec.hs`: "reverse-root substrate is nominal, canonical, Down/Destroy-only, and
+sealed" reports the counts its pins hold, 8 for `ReverseRootDownTerminal`, 15 for `decodeReverseRootIntent` and 13 for
+`reverseRootIntentKey`; "Production commands admit exactly one fresh or recovered plan identity" passes. The whole
+`hostbootstrap-core-test` suite under `-Werror` passed 6129 of 6129 cases in 3879 seconds on a shared host, including the
+conditional-family completion check at 45 row completions for the process fixture family; that run preceded the two verb
+cases and the failed-`up` case above. One selection of `hostbootstrap-core-test` over the final sources passed 1285 of
+1285 cases in 352 seconds: the whole `LifecycleSpec`, `AuthoritySpec`, `CLISpec`, `TeardownSpec`, `HandoffSpec`,
+`PortabilitySpec`, `SpecIndexSpec` and `ProjectPlanSpec` groups, the coverage manifest without its whole-suite completion
+check, and the four process cases of `RecursiveLifecycleSpec` that run `up`, `down` and failed-`up` cleanup.
+`cabal test hostbootstrap-demo-test` from `demo/` passed 350 of 350, and `cabal build` under `-Werror` passed in `core/`
+(all targets) and `demo/`. Each Done phase's declared evidence digest, phases 1 to 18 and 21, matches its recorded value.
+The Python code check (`ruff`, `black`, `mypy`) passed under the repository's virtual environment and no Python file
+changed. No virtual machine, provider or live guest was used.
+
+Final gate. On 2026-12-16 the unfiltered `cabal test all` from `core/` in the dedicated x86_64 Ubuntu 24.04.5 CPU guest (Linux 6.8.0-151, GHC 9.12.4, Cabal 3.16.1.0, soft open-file limit 1,048,576) passed all 6323 cases in 5,021.94 seconds over the final sources, every case above among them, and the focused `CLISpec` group passed 168 cases in 100.98 seconds there. That run is a whole-suite gate over compiled fixtures and drives no live `up`; the live observation stays with the sprint named below.
+
+#### Remaining Work
+
+None.
+
+The live observation of `up`, `down`, `up`, `down`, `destroy` is owed by
+[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-active).
+
+Three bounded limits stand and are not fixed here.
+
+A crash after the rebinding `up` acquired the Production mode and before it deleted the intent row leaves the mode at the
+new epoch beside the old intent row, so a `destroy` before the retried `up` refuses with `ModeEvidenceMismatch`, and the
+retried `up` clears it. A crash after the rearm deleted the intent row and before it wrote the unbound lease leaves the
+mode and the broker counter at the new generation beside the old bound lease and no row; `up` then refuses with
+`ModeEpochMismatch` and `destroy` refuses with a broker generation mismatch, each leaving the store unchanged, so neither
+recovers it. The rearm of a closed lease after a `destroy` has the same window. No case drives either crash.
+
+A rebinding `up` refused after the rearm has deleted the intent row cannot be followed by the `destroy` that would have
+continued the earlier `down`; a successful `up` over the recorded configuration and then a `destroy` settle the run, which
+"project up after a refused rearm leaves a store the next up and destroy settle" asserts.
+
+The process fixture seeds the retained cluster's ownership record by hand and never recreates it, so a sequence with a
+`destroy` before the rebinding `up` and a second seeding of that record is not asserted. A longer run of that shape in
+one environment failed at its final `destroy` with "release retained cluster: the cluster ownership record is absent",
+two probes failed at the second seeding with `NodeVanished` before any rebind, and the cause was not traced further.
+
+### Sprint 24.111: A reverse child reports a refusal made before its effect [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/internal/reverse-executor/HostBootstrap/Teardown/Executor/Internal.hs`,
+`core/hostbootstrap-core/test/TeardownSpec.hs`, `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
+**Production modules**: `HostBootstrap.Teardown.Executor.Internal` (1; cap 3)
+**Sprint budget**: no new named contract; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+A reverse child that refuses a node in its render pre-flight reports the refusal as an observed failure and runs no effect
+([the rationale](rationale.md#a-reverse-child-reports-a-refusal-made-before-its-effect)). The root settles the operation
+it journaled, the node stays outstanding and its parent blocked, and the next verb offers the node again. The child
+raises the refusal only when no failure row can carry it.
+
+#### Deliverables
+
+- `runStorelessReversePreparedKernel` reports a refusal its render pre-flight makes before the effect as an observed
+  failure and runs no effect. It raises the refusal only when no failure row can carry it.
+- The lifecycle state document and the rationale state that a child refusing before its effect reports the refusal, and
+  that a child which stops without reporting leaves the operation unknown.
+
+#### Validation
+
+Every run below was made on 2026-12-16 on native x86_64 Ubuntu 24.04.5 LTS (Linux 7.0.0-44-generic) with GHC 9.12.4 and
+Cabal 3.16.1.0, offline and under `-Werror`. The primary cases are in-process and call the executor directly, so the
+refusal is provoked by a wrapper of the test's own. The fixture-process case corroborates them over real root, VM and
+container processes.
+
+`core/hostbootstrap-core/test/TeardownSpec.hs`: "a reverse pre-flight refusal is reported as an observed failure without
+running its effect" opens the worked-demo-shaped down forest, takes its first outstanding operation and drives
+`runStorelessReversePreparedKernel` with a wrapper that refuses a decoded released row with "release predecessor is not
+owned". It observes one row for that operation, a failed outcome carrying the executor's refusal text, that operation
+still outstanding with that failure recorded and no foreign result, and an effect counter of 0. "a reverse whose failure
+row cannot be rendered stays refused by the executor" has the wrapper refuse every row and keeps the executor's
+refusal with the counter at 0. "a reverse whose outcomes all render still runs its effect once" observes the released row
+and a counter of 1.
+
+`core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`: "a released prerequisite refuses the next grant and failed-Up
+cleanup refuses the foreign release" gained assertions. After the refused cleanup the root's store holds no `op.` row at
+`EffectOutcomeUnknown`, and the cleanup node `core.deploy-kind` is recorded at `StepObservedTerminal`. A `destroy` then
+exits 0, leaves no unknown row and records that node as released. It is a step appended to an existing case, not a new
+case: `core/hostbootstrap-core/test/CoverageManifest.hs` declares that family's size and is an input of Phase 2's
+evidence, so a new case would have expired it.
+
+One existing assertion of that case changed. It read `attempts @?= []`, on the understanding that cleanup refused before
+reversing anything, because the refused node used to end the child. The refused node is now a failed node, which blocks
+its parent and leaves its unrelated siblings schedulable, so the sibling `container` is reversed and the assertion reads
+`["container"]`. The foreign-released record is still left as written, and the diagnostic assertions are unchanged.
+
+Red first, on the production code before the change. "a reverse pre-flight refusal is reported as an observed failure
+without running its effect" failed with the refusal raised ("teardown: reverse descent refused: release predecessor is not
+owned") where a reported failure was expected. The other two cases passed, as the guards they are. The fixture case with
+only the unknown-row scan added failed on exactly one row, the operation of `core.deploy-kind`, so the fixture does reach
+the pre-flight and discriminates.
+
+Six mutants were each applied alone to the scratch copy, rebuilt, run against these cases and restored byte for byte.
+Raising the refusal again failed the first case with the message above and the fixture case at `attempts`, which read `[]`
+as it did before the change. Reporting a refused outcome instead of a failed one failed the first case on the reported row
+and the fixture case at the assertion that failed-Up cleanup ran, because the refused node then settles, the unwind
+completes and no cleanup failure is reported. Running the effect before the pre-flight failed the first two cases on
+their effect counters and passed the fixture case, whose cluster node is core-managed and leaves no attempt to count.
+Dropping the guard on the failed row failed the second case alone. Refusing every template failed all four cases.
+Reporting the failure without the refusal's text failed the first case and the fixture case, which shows that the text
+reaches the root's diagnostic through the settlement.
+
+The existing cases that must not move stayed green: "an interrupted reverse child leaves its operation unknown", "an
+interrupted root reverse refuses to repeat its unknown effect", "a routed cluster cleanup releases its root lease after
+backend refusal", "a failed reverse operation is settled once and terminates the child", "a completed legacy child failure
+permits one separately addressed retry" and the three refusals of "the storeless reverse executor refuses mismatched
+Prepared and Descend responses without running work". In `core/hostbootstrap-core/test/HandoffSpec.hs`, "the reverse
+lifecycle child is storeless and exact" holds the executor's export list, import allow-list, fragment order and 400-line
+bound over the changed module, and `core/hostbootstrap-core/test/ProjectPlanSpec.hs` holds "exactly one private module
+renders the canonical reverse adapter". No pin needed an edit.
+
+`cabal build --offline all --enable-tests` from `core/` and `cabal build --offline all` from `demo/` pass under `-Werror`.
+The whole `hostbootstrap-core-test` suite passed 6132 of 6132 cases in 3322 seconds on a shared host, including the
+conditional-family completion check at 45 row completions for the process fixture family; that run preceded the three
+cases `LifecycleSpec` and `CLISpec` gained for Sprint 24.110. One selection of `hostbootstrap-core-test` over the final
+sources passed 1285 of 1285 cases in 352 seconds: the whole `TeardownSpec`, `HandoffSpec`, `PortabilitySpec`,
+`SpecIndexSpec`, `ProjectPlanSpec`, `LifecycleSpec`, `AuthoritySpec` and `CLISpec` groups, the coverage manifest without
+its whole-suite completion check, and the four process cases of `RecursiveLifecycleSpec` that run `up`, `down` and
+failed-`up` cleanup, among them "a released prerequisite refuses the next grant and failed-Up cleanup refuses the foreign
+release". `cabal test hostbootstrap-demo-test` from `demo/` passed 350 of 350. The documentation validator passed, and so
+did `quality/test-support/DocValidatorSpec.hs`: "governed documentation conforms to the standard". Each Done phase's
+declared evidence digest, phases 1 to 18 and 21, matches its recorded value. No Python file changed, and no virtual
+machine, provider or live guest was used.
+
+Final gate. On 2026-12-16 the unfiltered `cabal test all` from `core/` in the dedicated x86_64 Ubuntu 24.04.5 CPU guest (Linux 6.8.0-151, GHC 9.12.4, Cabal 3.16.1.0, soft open-file limit 1,048,576) passed all 6323 cases in 5,021.94 seconds over the final sources, among them the 116 cases of `TeardownSpec` and every case above. That run drives no live `up`; the live confirmation stays with the sprint named below.
+
+#### Remaining Work
+
+None.
+
+The live confirmation was made with
+[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-active) on 2026-12-17. No
+product verb provokes a refusal before the effect on its own, so an edit of the retained VM's owner claim made a
+`project up` after a `project down` refuse at the provider node, and the `project down` that followed was refused at the
+kind-cluster node because its record already read released. The store then held that node's operation at
+`StepObservedTerminal`, its settlement failed with the refusal's text and no operation unknown, and every later
+`project down` offered the node again. The real-process fixture above stays the evidence for what the report carries.
+
+Three limits stand and are not fixed here. An operation an older binary left at `EffectOutcomeUnknown` stays there, and
+only a reset of the guest recovers it. The demo declares no recovery observer, which is a separate contract with its own
+proof of absence. A stranded operation is still reported as "is at unrecognised phase" although its phase is recognised;
+rewording that message in `Session.hs` is an optional follow-up.
+
+### Sprint 24.112: The command module's plan chains, deployment actions and host accelerator daemon [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`
+**Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
+**Sprint budget**: no new named contract; at most 400 added production Haskell code lines (blank and comment lines not counted).
+**Substrates**: linux-cpu
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md).
+
+#### Objective
+
+Hold the first half of the demo's command module to the structural policy. It covers two regions: the cluster region, from the
+declared plan chains through the Kind, object-store and registry actions to the image push, and the service region, from the
+blob route through the chart deployment and the service exposure to the host accelerator daemon's start and stop. What
+the module does is unchanged.
+
+#### Deliverables
+
+- The 64 Hard measurements of the cluster region (15 bindings) and the 62 of the service region (20 bindings) are removed.
+  A long step list is a list of named steps, and an over-deep expression, an over-long expression and a callback over the
+  limit are each a named step of their own.
+- Nothing else changes. The module's export list and every message it renders are those of the checkout before, and the
+  demo suite's test inventory is unchanged.
+
+#### Validation
+
+Every run below was made on 2026-12-16 on native x86_64 Ubuntu 24.04.5 LTS with GHC 9.12.4 and Cabal 3.16.1.0, offline and
+under `-Werror`. Each region was corrected in a scratch mirror of the checkout of its own that differed from it in this one
+file, and the numbers below are those mirrors'. The assembled candidate is measured in
+[Sprint 24.118](#sprint-24118-the-demos-one-readability-roster-done).
+
+The readability tool measured 64 Hard measurements in the cluster region and 62 in the service region before, and none after.
+`cabal test hostbootstrap-demo-test` from `demo/` passed 405 of 405 in each mirror, the test inventory identical to the
+checkout's, and fourmolu in check mode and hlint reported nothing on the file. The cluster region added 200 production Haskell
+code lines and removed 103, and the service region added 178 and removed 109: 378 added against the cap of 400. The cluster
+region's string literals are, as a multiset, those of the checkout's file. The two outputs merged with a three-way merge over the
+checkout's file without a conflict. An independent verification pass over each mirror re-measured the tool, re-ran the suite,
+compared the inventory and read every hunk of the diff, and found no blocker or major defect. Its minor notes were the
+three imports added inside existing import lists and the stage helpers that are still let-bound inside the cluster
+deployment's callbacks.
+
+The command suite holds the textual order of several declarations of this module, and the service region's first full run
+failed three of its cases until the order of the chart deployment's stages, of the activation installation inside its
+codec callback and of the host exposure helper's stages was restored, so those orders are load-bearing for the suite.
+
+Boundary: no unit test drives the launch of the host accelerator daemon and its cleanup on failure, which this sprint
+restructured (the start under a mask, the detached child and the abort of a tracked or an untracked launch). Its equivalence
+rests on a reading of every hunk by the implementer and by the verification pass, who found the order of effects, the
+masking, the cleanup order, the messages and the argument order unchanged. Its live run belongs to the acceptance phases
+that declare a host accelerator: [Phase 26](phase-26-apple-silicon-substrate.md) and
+[Phase 28](phase-28-windows-and-wsl2-substrate.md).
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.113: A retained VM, its share and its guest alias report one generation for every incarnation [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/test/CommandsSpec.hs`
+**Production modules**: `HostBootstrapDemo.Commands` (1; cap 3)
+**Sprint budget**: one call-site adoption; at most 400 production Haskell lines.
+**Substrates**: linux-cpu
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
+
+#### Objective
+
+The `project up` after a `project down` finds the VM the down retained under the generation its owner claim carries and
+starts it again. The demo observes its provider, its durable share and its guest alias at one stable generation instead of
+the prepared gate's fence, which rotates between lifecycle commands
+([the rationale](rationale.md#a-recreated-resource-reacquires-its-released-record-at-its-stable-generation) already holds
+that a provider, its share and its guest alias report one generation for every incarnation).
+
+#### Deliverables
+
+- The exact VM provider, the exact VM share, the guest alias and the Direct provider observe one named generation, and the
+  demo's command module reads the gate's fence nowhere.
+- A case of the demo's command suite names the four observation sites and the absence of the fence.
+
+#### Validation
+
+The failure it corrects is the first live `up` after a `down`, recorded in Sprint 24.101's Validation.
+
+`demo/test/CommandsSpec.hs`, case "a provider, its share and its guest alias report one generation for every incarnation":
+the exact VM provider, the exact VM share and the Direct provider each observe their resource once at the named
+generation, the guest alias reports the same one, and the command module reads the gate's fence nowhere. The demo suite
+ran 406 tests, the 405 before it and this case, and all passed under `-Werror` in 31.57 seconds on the candidate, built
+cold in a scratch mirror of the checkout that differed from it in the two Implementation files only. Fourmolu in check
+mode and hlint report nothing on both files. With the gate's fence restored at one of the two provider sites of that
+mirror, the case alone fails with “every provider-family observation names the one stable generation”.
+
+The two Implementation files are those of the landed checkout. The correction stands in `HostBootstrapDemo.Commands` beside the
+structural work of Sprints 24.112 and 24.114, and the case stands in `demo/test/CommandsSpec.hs` beside the structural work of Sprint
+24.116. `cabal test hostbootstrap-demo-test` from `demo/` over the checkout passed 406 of 406 in 18.86 seconds of test time under
+`-Werror`, among them that case.
+
+#### Remaining Work
+
+None.
+
+The live observation of `up`, `down`, `up`, `down`, `destroy` over the correction belongs to
+[Sprint 24.101](#sprint-24101-the-demos-docker-install-and-image-build-use-the-managed-daemon-active), which owns the live
+observation of the first `up` after a `down`.
+
+### Sprint 24.114: The command module's probes, provisioning and reverse children, and the configuration and server summaries [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Commands.hs`, `demo/src/HostBootstrapDemo/Config.hs`,
+`demo/src/HostBootstrapDemo/Web/Server.hs`
+**Production modules**: `HostBootstrapDemo.Commands`, `HostBootstrapDemo.Config`, `HostBootstrapDemo.Web.Server` (3; cap 3)
+**Sprint budget**: no new named contract; at most 400 added production Haskell code lines (blank and comment lines not counted).
+**Substrates**: linux-cpu
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md).
+
+#### Objective
+
+Hold the second half of the demo's command module, and the two other modules whose bindings carry the policy's Hard
+limits, to the structural policy. The command module's second half covers the harness probes and verdicts and the waits on
+a provider (the probe region) and the exact VM and Direct providers, the image build and the reverse children (the
+provisioning region). What the three modules do is unchanged.
+
+#### Deliverables
+
+- The 74 Hard measurements of the probe region (33 bindings) and the 51 of the provisioning region (21 bindings; one
+  binding, the exact VM share, belongs to both) are removed from the command module, and the 10 of the configuration
+  module and the web service module (5 bindings) with them. A rendered text that was one expression is a named piece, and the
+  one summary that joined its pieces with an operator joins them with a concatenation of the same pieces in the same order.
+- Nothing else changes. The three modules' export lists and every message and rendered summary are those of the checkout
+  before, and the demo suite's test inventory is unchanged.
+
+#### Validation
+
+Every run below was made on 2026-12-16 on native x86_64 Ubuntu 24.04.5 LTS with GHC 9.12.4 and Cabal 3.16.1.0, offline and
+under `-Werror`. Each region was corrected in a scratch mirror of the checkout of its own that differed from it in its own
+files only, and the numbers below are those mirrors'. The assembled candidate is measured in
+[Sprint 24.118](#sprint-24118-the-demos-one-readability-roster-done).
+
+The readability tool measured 74, 51 and 10 Hard measurements before in the three mirrors, and none after.
+`cabal test hostbootstrap-demo-test` from `demo/` passed 405 of 405 in each, the test inventory identical to the checkout's, and
+fourmolu in check mode and hlint reported nothing on the changed files. The probe region added 141 production Haskell code
+lines and removed 151, the provisioning region added 104 and removed 101, and the configuration and server modules added 24
+and removed 18: 269 added over three modules against the cap of 400. The configuration and server summaries were compared
+with the checkout's over 3,248 generated inputs and rendered the same text for every one. An independent verification pass over each mirror
+found no blocker or major defect in any of the three. Its minor notes were two single call lines of over 200 characters and
+one flattening helper applied at two types in the probe region, and, in the provisioning region, a source guard of the command
+suite that the refactor had left empty, which [Sprint 24.116](#sprint-24116-the-command-suites-cases-are-named-assertions-done)
+retargets.
+
+The provisioning region's step helpers are arranged so that the command suite's slices of the module keep the text they
+read: every helper of that region is a local binding, and the one new top-level helper follows a declaration no case slices.
+
+Boundary: the exact VM share's guest-alias branch drops a refusal. The result it receives for the alias still carries
+the alias reconcile's own outcome, a refusal included, and the branch continues without reading it, as though the alias were
+settled. This sprint preserved that behavior exactly and fixes none of it; the finding is recorded in the phase's
+Remaining Work.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.115: The accelerator daemon, its wire protocol and the container pull [Done]
+
+**Status**: Done
+**Implementation**: `demo/src/HostBootstrapDemo/Accelerator/Daemon.hs`, `demo/src/HostBootstrapDemo/Accelerator/Protocol.hs`,
+`demo/src/HostBootstrapDemo/Container.hs`
+**Production modules**: `HostBootstrapDemo.Accelerator.Daemon`, `HostBootstrapDemo.Accelerator.Protocol`,
+`HostBootstrapDemo.Container` (3; cap 3)
+**Sprint budget**: no new named contract; at most 400 added production Haskell code lines (blank and comment lines not counted).
+**Substrates**: linux-cpu
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md).
+
+#### Objective
+
+Hold the accelerator daemon, its CBOR wire protocol and the container pull to the structural policy. What they do, and
+what they put on the wire, is unchanged.
+
+#### Deliverables
+
+- The 17 Hard measurements of the three modules (13 bindings) are removed. The worker session's setup, its masked section
+  and its restore are separate named helpers that run inside the same masked scope as before, a big-endian word is
+  read as two halves of its high half first, and the two refusal texts of the pull are named pieces.
+- Nothing else changes. The export lists and imports of the three modules, every message and every byte the protocol writes are
+  those of the checkout before, and the demo suite's test inventory is unchanged.
+
+#### Validation
+
+Every run below was made on 2026-12-16 on native x86_64 Ubuntu 24.04.5 LTS with GHC 9.12.4 and Cabal 3.16.1.0, offline and
+under `-Werror`, in a scratch mirror of the checkout that differed from it in these three files. The assembled candidate is
+measured in [Sprint 24.118](#sprint-24118-the-demos-one-readability-roster-done).
+
+The readability tool measured 17 Hard measurements before and none after. `cabal test hostbootstrap-demo-test` from `demo/`
+passed 405 of 405, the test inventory identical to the checkout's, and fourmolu in check mode and hlint reported nothing.
+The sprint added 86 production Haskell code lines and removed 81 over three modules against the cap of 400. A differential
+over 2.5 million inputs found the two big-endian readers returning the same result and the same error text as before,
+and seven scenarios of the worker session, with its buffering setup, its restart and its masked section, behaved as before.
+An independent verification pass re-measured the tool, re-ran the suite, compared the inventory and read every hunk, and
+found no blocker or major defect.
+
+Boundary: the branch that builds the Windows CUDA worker moved without a change of text, and no test on this host
+executes it; it is checked for compilation only, and its live run belongs to [Phase 28](phase-28-windows-and-wsl2-substrate.md).
+A worker whose buffering setup itself throws was not exercised by the differential.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.116: The command suite's cases are named assertions [Done]
+
+**Status**: Done
+**Implementation**: `demo/test/CommandsSpec.hs`
+**Production modules**: none (0; cap 3)
+**Sprint budget**: no new named contract and no production change.
+**Substrates**: linux-cpu
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md).
+
+#### Objective
+
+Hold the demo's command suite to the structural policy without changing which cases it runs, what any case asserts, or
+the text a case reports when it fails, and keep every one of its source-text guards over the command module as strong as
+it was.
+
+#### Deliverables
+
+- The 71 Hard measurements of the suite (five bindings, chiefly the list of the suite's cases) are removed. Each case body is a
+  named assertion beside the list, and each list entry is the case's exact name and the assertion's name; the names, the
+  nesting of the groups and the order are unchanged.
+- The two source guards over the command module that the refactors of Sprints 24.112 and 24.114 would have left empty
+  are retargeted at the text that now holds what they guard, and each is shown to fail when the text it guards is planted.
+
+#### Validation
+
+Every run below was made on 2026-12-16 on native x86_64 Ubuntu 24.04.5 LTS with GHC 9.12.4 and Cabal 3.16.1.0, offline and
+under `-Werror`. The suite was corrected in a scratch mirror of the checkout of its own, and the numbers of its first two paragraphs are
+that mirror's. The assembled candidate is measured in
+[Sprint 24.118](#sprint-24118-the-demos-one-readability-roster-done).
+
+The readability tool measured 71 Hard measurements in `demo/test/CommandsSpec.hs` before and none after. `cabal test
+hostbootstrap-demo-test` from `demo/` passed 405 of 405, the test inventory identical to the checkout's, and fourmolu in
+check mode and hlint reported nothing. The file added 692 code lines and removed 276. An independent verification pass found no blocker or
+major defect, and two advisory notes of the tool on assertions whose bodies delegate to several helpers.
+
+The suite reads the command module as text, so a refactor of that module can empty a guard that says a thing is absent. Each guard was
+re-measured over the module as the command-module sprints leave it, with the slice of text it reads before and after. Two lost what they
+guarded. `demo/test/CommandsSpec.hs`, case "Incus reverse re-enters the retained provider ownership record", read the text of
+the provider reverse up to its final alternative, which no longer holds the helpers of the Incus branch, and now reads those helpers
+as well and asserts that the retained provider delete is among them. Case "application-facing host clients open only their semantic
+resolved exposure" looked for a fixed local endpoint in the body of each adopter, and now reads the helpers the object-store and registry
+adopters hand their endpoint work to. Each retargeting was proved by planting the thing it guards in a scratch mirror and running the case alone, and
+restoring the file byte for byte (cmp): a raw provider delete plan planted in the reverse child failed the first case with “Incus
+reverse still reaches the raw provider delete plan”, a fixed `127.0.0.1:` endpoint planted in the object-store installation
+failed the second with “deployObjectStoreAction stepCfg execution constructs a fixed local endpoint”, and the healthy
+control passed the three cases it ran, those two and the case of Sprint 24.113.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.117: The other suites' cases are named assertions [Done]
+
+**Status**: Done
+**Implementation**: `demo/test/ClusterConfigSpec.hs`, `demo/test/NestedLayout.hs`, `demo/test/AcceleratorSpec.hs`,
+`demo/test/AcceleratorRuntimeSpec.hs`, `demo/test/WebServerSpec.hs`, `demo/test/RootSelectionSpec.hs`,
+`demo/test/GovernanceSpec.hs`, `demo/test/PackageSpec.hs`, `demo/test/ConfigSpec.hs`
+**Production modules**: none (0; cap 3)
+**Sprint budget**: no new named contract and no production change.
+**Substrates**: linux-cpu
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md).
+
+#### Objective
+
+Hold the demo's other nine test modules to the structural policy without changing which cases they run or what any case asserts.
+
+#### Deliverables
+
+- The 66 Hard measurements of the four cluster-configuration, layout and accelerator modules (16 bindings) and the 51 of the
+  five web service, root selection, governance, package and configuration modules (13 bindings) are removed. A case
+  body is a named top-level assertion, or a named helper beside the list, and each list entry keeps the case's exact name,
+  its group and its order.
+- The configuration suite's module gains the extension for ambiguous types, because its decode-rejection rows fix the decoded type
+  by type application alone.
+
+#### Validation
+
+Every run below was made on 2026-12-16 on native x86_64 Ubuntu 24.04.5 LTS with GHC 9.12.4 and Cabal 3.16.1.0, offline and
+under `-Werror`. Each set was corrected in a scratch mirror of the checkout of its own that differed from it in its files only, and the numbers
+below are those mirrors'. The assembled candidate is measured in
+[Sprint 24.118](#sprint-24118-the-demos-one-readability-roster-done).
+
+The readability tool measured 66 and 51 Hard measurements before in the two mirrors, and none after. `cabal test
+hostbootstrap-demo-test` from `demo/` passed 405 of 405 in each, the test inventory identical to the checkout's, and fourmolu in check mode and hlint reported nothing on the
+changed files. The first set added 185 lines and removed 99, and the second added 412 and removed 218. The string and numeric
+literals are those of the checkout's files, except that the two fake daemons of the web service suite, which each spelled the
+same answer, now share one, so four of its string literals occur once instead of twice. The two source guards that read these
+files, the guard of `PackageSpec.hs` over the compiler options and the guard of `RootSelectionSpec.hs` over repository-root
+lookups and relative literals, passed in the full run. An independent verification pass over each mirror found no blocker or major defect.
+Its minor notes were the module-wide extension for ambiguous types in the configuration suite, which core modules and core tests already use, and that a few one-line cases that were not Hard sources were moved into named bindings too, so that every row of a table has one shape.
+
+#### Remaining Work
+
+None.
+
+### Sprint 24.118: The demo's one readability roster [Done]
+
+**Status**: Done
+**Implementation**: `demo/quality/scopes/demo-readability.txt`, `demo/test/QualityRouteSpec.hs`,
+`demo/documents/engineering/demo_quality.md`, `demo/DEVELOPMENT_PLAN/system-components.md`, `quality/scopes/24.yaml`
+**Production modules**: none (0; cap 3)
+**Sprint budget**: no new named contract and no production change.
+**Substrates**: linux-cpu
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md).
+
+#### Objective
+
+The demo's structural check reads one roster that names every Haskell input of its two components as a whole file.
+
+#### Deliverables
+
+- `demo/quality/scopes/demo-readability.txt` names the 28 Haskell inputs of the executable and the test suite, one whole file to a
+  line.
+- A case of the quality route suite holds that the roster names the Haskell inputs of the components, each as a whole file
+  and once.
+- The demo's quality document, its component inventory and the plan scope file name the one roster.
+
+#### Validation
+
+Every run below was made on 2026-12-16 on native x86_64 Ubuntu 24.04.5 LTS with GHC 9.12.4 and Cabal 3.16.1.0, offline and
+under `-Werror`, on the candidate assembled from the five sprints before this one and the correction of Sprint 24.113, built
+in a scratch mirror of the checkout that differed from it in the files these sprints name and nothing else.
+
+`demo/test/QualityRouteSpec.hs`, case "the readability roster names the Haskell inputs of the components", holds the roster
+whole-file and complete. `cabal test hostbootstrap-demo-test` from `demo/` passed 406 of 406 in 18.77
+seconds of test time: the suite of 405 before, the case of Sprint 24.113 and the roster case under its new name, with the
+inventory differing from the checkout's in those two lines only. The readability tool over the whole demo without `--sources` exits 0:
+28 inputs analyzed, none excluded and none failed, 0 Hard measurements, 1,041 Warning and 25 Advisory (466 Hard measurements in
+140 bindings across 16 files were counted before Sprint 24.112). fourmolu in check mode over `app`, `src` and `test` and hlint
+over `app` and `src` report nothing.
+
+A comparison of the string and numeric literals of every changed source file with the checkout's found the web service, accelerator
+daemon and container modules identical. The command module's differ in 21 strings, which are pieces of messages that are now
+shared (a text spelled twice is spelled once, and the other texts of such a message are assembled from the shared piece), and
+in one numeric literal, the constant of Sprint 24.113. The configuration module splits one summary line into two pieces, and the
+protocol module reads a big-endian word by halves, so six of its numeric literals occur less often.
+
+Through the project binary's check-code verb, run from `demo/` after `project init` on a mirror of the candidate that carries a
+read-only copy of the Git metadata, with fourmolu 0.19.0.1 and hlint 3.10 on the path, all five legs ran and the verb exited 0 in
+705 seconds: the source audit printed 13 authored inputs for the executable and 27 for the test suite, the formatter and the
+linter reported nothing, the structural check read 28 analyzed inputs with no Hard finding, and the warning-clean build with tests
+and benchmarks succeeded. A sha256 over every file of `demo/` outside the build directories was identical before and after.
+
+Over the landed checkout itself, on the same desktop and toolchain, offline: `cabal test all` from `demo/` exited 0 between 21:46:28 and
+22:47:00 UTC on 2026-12-16, with the demo suite passing 406 of 406 in 31.01 seconds, the core suite 6,323 of 6,323 in 3,502.90 seconds,
+the quality package's two suites 1 of 1 and 3 of 3, and the live provider suite, which declines without its confirmation variable,
+passing; `cabal test all` from `core/` exited 0 between 22:47:12 and 23:49:24 UTC, its core suite passing 6,323 of 6,323 in
+3,520.52 seconds; `poetry run python -m hostbootstrap.check_code` exited 0 and `poetry run python -m hostbootstrap.test_all` passed
+463 tests. The readability tool exits 0 over the quality package's sources and over the foundation's owned roster. The lifecycle
+sequence of Sprint 24.101 ran over the same checkout in the linux-cpu guest.
+
+Five independent reviews, read-only on the checkout, compared every hunk of the diff from the code before Sprint 24.112 to the
+landed code (the command module in four ranges and the five smaller modules) and none found a behaviour difference beyond the
+generation constant of Sprint 24.113 and the shared message pieces, which render the same text. Each compared effect order, the
+placement of exception handlers and cleanup, the results returned on every failure path, and the message, argument and constant text,
+by token and literal comparison and by reading. Differential harnesses compiled the verbatim old and new text against stubs of the
+foundation and compared results, effect traces and failures: 2,097,152 scenarios of the exact VM share, 6,968 comparisons over 24
+helpers of the command module's middle range, 4,077,172 comparisons of the protocol module's readers (with the arithmetic also
+worked through for every word width), 49 scenarios of the accelerator daemon, each run as a process on both sides, and 380,437 checks
+over the container and web-server extracts. Mutants planted in the harnesses were caught, except one regression of the accelerator
+daemon (a cleanup skipped when a buffering call throws) that no input provokes on a fresh pipe, whose block was compared statement by
+statement instead. The stubs fix the foundation's answers, the
+host accelerator daemon's launch and cleanup was compared by reading, by its literal text and by its effect order only, the Windows
+CUDA worker builder ran only as recorded arguments, and no Windows host ran the Windows branches.
+
+The declared gate over the landed checkout: on the linux-cpu guest (x86_64 Ubuntu 24.04.5 with nested KVM and Incus, 10 CPU, 23 GiB of
+memory, 214 GiB of disk with 193 GiB free before and after), from a reset demo state and a mirror of the checkout made after this sprint
+landed, `hostbootstrap run --project-root demo test init` exited 0 in 4 seconds and `test run --gate worked-demo all` exited 0 between
+00:27:15 and 06:09:55 UTC on 2026-12-17 (5 h 42 min), reporting “test report: 10/10 passed” and “gate worked-demo passed all 10 expected
+rows”: pristine-bootstrap, web-build, e2e-tabs, registry-persistence and durable-readback each passed under the variants hello-world
+(run run-4d1369b757c4) and hello-universe (run run-573794a4d243). The browser journeys printed their receipts for chromium, firefox and
+webkit under each variant (accelerator-add with 5 hits and budget-content, overview-content, status-content and tabs-navigation with 3
+each) beside the request receipts (accelerator-refusal, budget-api, bundle-served, marker-lifecycle, marker-method-refusal and
+unknown-route). Afterwards the guest held no virtual machine, container or Kind cluster, the 12 resource records the two runs left were
+`released` except the two daemon records, `owned`, and 193 GiB of disk was free.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-10-20 ; `MacBookPro`, native arm64 macOS 26.6.2 (build 25G83),
+Apple M1 Max, 64 GiB memory, GHC 9.12.4, Cabal 3.16.1.0, Poetry 2.3.2, Python 3.14.3,
+live universal `linux-cpu` realized through native VZ/aarch64 Lima 2.1.2 guests ;
+`cabal build all` and `cabal test all` from `core/`,
+`cabal build all -j1`, `cabal test all`, and
+`cabal test hostbootstrap-demo-test --test-show-details=direct --test-options=--hide-successes`
+from `demo/`, `poetry run python -m hostbootstrap.check_code` and
+`poetry run python -m hostbootstrap.test_all` from the repository root,
+plus repository Python-bootstrapper
+`poetry run hostbootstrap run --project-root demo project init`,
+`poetry run hostbootstrap run --project-root demo project up`,
+`poetry run hostbootstrap run --project-root demo project down`,
+`poetry run hostbootstrap run --project-root demo project destroy`,
+`poetry run hostbootstrap run --project-root demo test init`, and
+`poetry run hostbootstrap run --project-root demo test run all`
+reporting `10/10 passed`, followed by terminal ownership,
+Production-data preservation, ambient-state, and covered-source audits ;
+pass ; covers 0b27634921cf2e486ef70fcefcc27943206f30197760b685a60ec81d247f80e7
+
 ## Remaining Work
 
-- Sprint 24.46: the live Incus-lane run, to a completed `up` after `destroy` and a closing `destroy`.
 - Sprint 24.68: the demo's WSL global wall applied and released through the provider wall reservation and
   settlement, with Sprint 24.93. Held on a core decision: the `project destroy` descent re-applies the wall from a
   reverse effect that has no gate to reserve with.
@@ -8831,25 +9858,56 @@ None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopt
   `HostBootstrap.Detached`, with no PowerShell text in the demo.
 - Sprint 24.79: the whole-module interpreter-argv guard over `Commands.hs`, scoped to argument vectors, and
   the core `powerShellQuoteArg` deleted.
-- Sprint 24.80: verify prepared root cluster and chart cleanup against real tools on an owned Linux cluster.
+- Sprint 24.80: the live observation of absent chart ownership retained, of corrupt ownership refused, and of a failed `project up`
+  that unwinds the cluster it reached.
 - Sprint 24.93: the core WSL provider start and the lease recovery its release needs. It lands with Sprint 24.68; only
   its live observation needs Windows.
-- Sprint 24.99: the live observation of the registry record and of the VM chains' release of it.
-- Sprint 24.101: the live observation of the demo's managed Docker daemon.
+- Sprint 24.99: the live observation of a Production migration over a registry record, of the Direct chain's registry,
+  and of the VM chains' release that tells its change from its absence.
+- Sprint 24.101: the live observation of a guest whose clock gives a later daemon an earlier start.
 - Open finding, observed 2026-12-12 on linux-cpu and not yet assigned a sprint: a Harness bring-up that fails part
   way leaves the run's store unrecoverable. The reverse descent enters a frame whose binary or image was never
   built and reports unsettled work, mode close then refuses, and every later `test run` refuses with
   `resource record set membership differs from the snapshot`, because recovery requires a record for every plan
   member. Removing the guest VM and the demo's state was the only way to run again.
-- Open findings, observed 2026-12-14 on linux-cpu and not yet assigned a sprint (detail in Sprint 24.46): `project up`
-  directly after a successful `project down` refuses `ModeReverseRootInProgress`, and a reverse refused after its
-  operation was prepared leaves that operation `EffectOutcomeUnknown`, which no verb recovers.
-- Before the phase closes: the host static gate and the demo matrix `test run all` again, over source that has changed
+- Open finding, observed 2026-12-16 and reproduced 2026-12-17 on linux-cpu, not yet assigned a sprint: after a `project down`,
+  a refused `project up` is recovered by `project destroy` run first, and the recovery the demo runbook names, `project down` or
+  `project destroy`, wedges the project when `down` comes first. The retried `up` is refused as “already been consumed”,
+  because a forward reservation is single-use (2026-12-16). A `down` finds the VM that the earlier `down` stopped and cannot
+  enter it, and leaves a durable reverse-root intent. A further `down`, with the VM started by hand and the claim restored, is
+  refused at the kind-cluster node, whose record the earlier `down` had already released (“release predecessor is not owned”),
+  and each refusal adds 18 to 20 records. `destroy` is refused because that intent “owns ordinary lifecycle admission”: a Destroy
+  is admitted only over a terminal Down. Resetting the guest's demo state was then the only way to run again. `project destroy`
+  as the first command after the refused `up` recovered the project in 43 seconds (2026-12-17). A `down` on a project that is
+  already down exits 0 and writes nothing (2026-12-17); the case with no sound outcome is a `down` that continues a refused
+  `up`, which reached none of the nodes the `down` then offers. Which way a correction goes, a `down` that settles what the
+  refused `up` never reached or a `down` that starts the VM and treats the released record as `destroy` does, is a design
+  decision of the lifecycle's owner and this finding does not make it.
+- Open finding, found 2026-12-16 by reading and not yet assigned a sprint: the exact VM share's guest-alias branch drops a
+  refusal. The alias reconcile returns its refusal inside the success of the provider discovery that carries it, and the
+  branch binds that success without reading it, so a refused alias reconcile continues as a settled alias and the share's
+  settlement is carried and registered over it. Correcting it changes a step every `up` takes, so it needs its own live
+  observation.
+- Open findings, found 2026-12-17 by independent reads of the Sprint 24.112 to 24.118 modules and not yet assigned a sprint;
+  none is introduced by that restructuring, and each stands the same in the code before it. The protected-store entry catches
+  every I/O exception its action raises, so the host accelerator daemon launch's own refusals and any real I/O failure inside
+  it read as “could not enter the protected store”. A readiness failure whose cleanup also fails reports only the cleanup
+  refusal, not the readiness cause or the daemon's retained output. An interrupt during the masked cleanup becomes that
+  refusal instead of propagating, and a failed terminate of the daemon child is discarded, so the refusal cannot name it. The
+  Windows launch abort decides whether the daemon is tracked from the pid file's existence alone, so a launch killed between
+  the process start and the pid write releases the claim while a daemon may still run (not verifiable without a Windows
+  host). The registry bucket step sets its credential environment variable before the scope that removes it opens. The
+  substrate wait and the Docker readiness wait drop the poll error's detail from their refusal. A message helper of the
+  accelerator daemon takes two texts of one type, and its cases use one cause for both, so a call site that swapped them
+  would pass every case.
+- Before the phase closes: the host static gate and the demo matrix `test run --gate worked-demo all` again, over source that has changed
   since both last passed.
+
+- Sprint 24.108: Run the gates that Sprint 24.109 declared, on the final candidate once every sprint that edits demo source has closed, and record the receipts.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/unrepresentable_state.md` — the surface this phase changes in it.
 - `documents/architecture/ownership_invariant.md` — the surface this phase changes in it.
 - `documents/architecture/hostbootstrap_core_library.md` — the surface this phase changes in it.
@@ -8863,7 +9921,7 @@ None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopt
 - `documents/architecture/composition_methodology.md` — the exact provider, cluster, workload, reverse, and
   projector composition order.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/resource_budgeting.md` — the surface this phase changes in it.
 - `documents/engineering/derived_project_standards.md` — the surface this phase changes in it.
 - `documents/engineering/derived_dockerfile.md` — the surface this phase changes in it.
@@ -8873,7 +9931,7 @@ None. The live observation is owed by [Sprint 24.99](#sprint-2499-the-demo-adopt
 - `documents/engineering/accelerator_daemon.md` — the per-substrate placement.
 - `documents/engineering/build_release.md` — published-base provenance and authenticated derived-image build.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 
 - `documents/operations/demo_runbook.md` — the operator sequence, duration envelope, exact `Unsupported` Direct
   reverse boundary, and disposable-host requirement.

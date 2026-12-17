@@ -1,0 +1,9 @@
+{
+  "id": "admit-foreign-endpoint-scope",
+  "source": "core/hostbootstrap-core/internal/network-scope/HostBootstrap/Network/Reachability.hs",
+  "original_line": "    withScopeName client $ \\c -> withScopeName endpoint $ \\e -> isJust (decideReachability c e)",
+  "replacement_line": "    withScopeName client $ \\c -> withScopeName endpoint $ \\_ -> isJust (decideReachability c c)",
+  "case": "hostbootstrap-core.RegistryPlanSpec.the reachability relation.every supported pair is reachable and every other pair is not",
+  "expected_refusal": "expected: [(HostLocal,HostLocal),(VmLocal,VmLocal),(VmLocal,ClusterOnly),(ClusterOnly,ClusterOnly)]",
+  "observed_mutation": "but got: [(HostLocal,HostLocal),(HostLocal,VmLocal),(HostLocal,ClusterOnly),(VmLocal,HostLocal),(VmLocal,VmLocal),(VmLocal,ClusterOnly),(ClusterOnly,HostLocal),(ClusterOnly,VmLocal),(ClusterOnly,ClusterOnly)]"
+}

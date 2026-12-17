@@ -14,6 +14,7 @@
 
 packages:
   hostbootstrap-core/hostbootstrap-core.cabal
+  ../quality/hostbootstrap-quality.cabal
 
 with-compiler: ghc-9.12.4
 
@@ -31,3 +32,6 @@ package *
 
 package hostbootstrap-core
   build-info: True
+
+package hostbootstrap-quality
+  flags: +strict-warnings

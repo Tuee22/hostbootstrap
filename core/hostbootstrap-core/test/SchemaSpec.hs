@@ -693,7 +693,8 @@ tests =
                 SourceGuard.recordFieldNames "ProjectSpec" cliSource
                     @?= Right
                         [ "psTestSuite"
-                        , "psCheckCode"
+                        , "psCommonQuality"
+                        , "psCheckExtension"
                         , "psArtifacts"
                         , "psTestCodec"
                         , "psAssemblyInputs"

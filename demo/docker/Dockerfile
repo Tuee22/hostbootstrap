@@ -38,6 +38,7 @@ WORKDIR /workspace
 # The demo is L0-direct: it needs hostbootstrap-core's source (the in-repo
 # cabal.project references ../core/hostbootstrap-core).
 COPY core/hostbootstrap-core /workspace/core/hostbootstrap-core
+COPY quality /workspace/quality
 COPY demo /workspace/demo
 # The committed style contract, at the root both tools search upward to. Without
 # it the in-image `check-code` below would run the formatter and linter on

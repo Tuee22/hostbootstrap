@@ -22,11 +22,11 @@ through the canonical renderers, caps cluster nodes from the cluster slice, and 
 
 ## Current Status
 
-[Cluster.Cordon.Foundation](../../core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon/Foundation.hs)
+Cluster.Cordon.Foundation (`core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon/Foundation.hs`)
 owns opaque canonical-unit `ResourceBudget`, `parseQuantity`, capacity reads, exact sizing renderers, and
-storage policy. [Cluster.Cordon](../../core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon.hs) adapts
+storage policy. Cluster.Cordon (`core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon.hs`) adapts
 project configuration and supplies descriptive helpers such as `fitsBudget`.
-[Cluster.Budget](../../core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs) owns exact plan-indexed
+Cluster.Budget (`core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`) owns exact plan-indexed
 admission. These are distinct layers: a static helper result is not the capability for applying a wall.
 
 Budget-capable configuration families implement the optional `BudgetCfg` class, whose pure
@@ -66,7 +66,7 @@ matching on rendered text and the diagnostic cannot drift from the answer. The c
 admission carries that value as `InvalidQuantity` rather than interpolating it into a string.
 
 Core's `PlanOwnedClusterConfig`
-([Cluster.Lifecycle](../../core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs)) retains the
+(Cluster.Lifecycle (`core/hostbootstrap-core/src/HostBootstrap/Cluster/Lifecycle.hs`)) retains the
 selected Kind/nvkind driver, canonical config bytes and digest, state/config paths, exposure intents, node
 mapping, and declared workload. The demo builds it from its own cluster-config rendering through
 `withExactPlanOwnedClusterConfig`; a derived project does not redefine the type. Cluster preparation consumes
@@ -283,7 +283,7 @@ See [applied cordon](applied_cordon.md) for the same limit at the operation boun
 Run `cabal test all` from `core/`. Quantity, budget, provider, cluster, and compile-fail
 cases cover exact parsing, complete partitions, rejected cross-plan evidence, raw-observation refusal,
 prepared settlement, and identity substitution. `CordonSpec` pins constructor bounds, reader values, and
-the preserved `Show` rendering. [RecordUpdateBudget.hs](../../core/hostbootstrap-core/test/compile-fail/RecordUpdateBudget.hs)
+the preserved `Show` rendering. `core/hostbootstrap-core/test/compile-fail/RecordUpdateBudget.hs`
 probes record-update refusal with the real reader in scope. `BudgetSpec` compares prepared mechanisms and
 unsupported reasons with the canonical policy. The demo's cluster-config cases check that rendered driver,
 node mapping, workload, and exposure data remain bound to the same package.

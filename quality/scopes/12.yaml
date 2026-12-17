@@ -1,0 +1,63 @@
+phase: 12
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/node-identities
+    argv: [cabal, test, --offline, node-identities-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.StepSpec.plan validation.duplicate typed identities are rejected
+  - node-identities-controls:the duplicate-identity assertion detects the compiled step-algebra mutation
+mutations:
+  - admit-duplicate-node-identities
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/ProjectNodeIdentitySpec.hs
+  - quality/node-identities/cabal.project
+  - quality/node-identities/fixture
+  - quality/node-identities/hostbootstrap-node-identities-proof.cabal
+  - quality/node-identities/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HostBootstrap.Step"
+    end: "      HostBootstrap.Substrate"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      ProjectNodeIdentitySpec"
+    end: "      StepSpec"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs
+    start: "import Data.List (elemIndex, group, isPrefixOf, sort)"
+    end: "import Data.List.NonEmpty (NonEmpty ((:|)))"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs
+    start: "-- | Core and project identities cannot collide even when they render alike."
+    end: "{- | What one reverse step does to its resource."
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs
+    start: "stepIdentity :: Step -> StepIdentity"
+    end: "stepReversePolicy :: Step -> ReversePolicy"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs
+    start: "    | DuplicateStepIdentities [StepIdentity]"
+    end: "    | ConflictingFrameLabels String [String]"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs
+    start: "    | not (null duplicateIdentities) ="
+    end: "    | Just (fid, labels) <- conflictingLabels ="
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs
+    start: "    duplicateIdentities = duplicates (map stepIdentity steps)"
+    end: "    framePairs = [(frameId frame, frameLabel frame) | frame <- map stepFrame steps]"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs
+    start: "stepPlanSteps :: StepPlan -> NonEmpty Step"
+    end: "-- | The destinations retained by the exact admitted step declaration."
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs
+    start: "duplicates :: (Ord a) => [a] -> [a]"
+    end: "firstReturnedFrame :: [String] -> Maybe String"
+  - path: core/hostbootstrap-core/test/StepSpec.hs
+    start: "import ProjectNodeIdentitySpec (duplicateIdentitiesRefused)"
+    end: "import qualified SourceGuard"
+  - path: core/hostbootstrap-core/test/StepSpec.hs
+    start: "    , duplicateIdentitiesRefused"
+    end: "    , testCase \"core and project identities remain disjoint despite equal presentation\" $ do"
+oracles:
+  - quality/node-identities/mutation.json

@@ -1,0 +1,9 @@
+{
+  "id": "accept-swapped-handoff-payload",
+  "source": "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff.hs",
+  "original_line": "            | childConfigDigest payload /= handoffChildConfigDigest expected ->",
+  "replacement_line": "            | childConfigDigest payload /= childConfigDigest payload ->",
+  "case": "hostbootstrap-core.HandoffSpec.the signed handoff protocol.a payload swapped after signing fails its bound digest",
+  "expected_refusal": "expected: \"{ message = \\\"Hello, world!\\\" }\"",
+  "observed_mutation": "but got: \"message = \\\"attacker\\\"\""
+}

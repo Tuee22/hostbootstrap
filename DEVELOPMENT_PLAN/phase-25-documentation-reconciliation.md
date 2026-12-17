@@ -3,58 +3,37 @@
 **Status**: Active
 **Depends on**: Phase 24 (the worked demo)
 **Substrates**: none (static)
-**Gate**: `DocValidatorSpec` inside `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-10-22 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 Home
-10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ;
-`cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` ;
-pass ; covers in-gate
-**Gate evidence**: 2026-09-14 ; `matt-junction`, native x86_64 Ubuntu 24.04.4 LTS, Linux 7.0.0-28-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+**Gate**: Run complete-checkout documentation and source-conformance checks, all four host static legs (§ JJ), mandatory quality scans on foundation and demo, and the owned interpreter and evidence integrity controls.
+**Gate kind**: deferred
+**Evidence covers**: `quality/scopes/25.yaml`
 
-> **Purpose**: After the baseline narrative is built, reconcile the governed `documents/` suite, comments, and help
-> text with what the code actually does — and install the guards that keep them reconciled.
+> **Purpose**: Verify the assembled baseline against the authored contracts, including source comments, help,
+> generated output hygiene and the foundation’s own quality gate.
 
 ## Phase Objective
 
-The governed documents describe supported behaviour, and § J requires them to agree with the plan. While phases
-are still open they legitimately describe contracts that are not yet fully wired. This phase is the sweep that
-closes that gap once, and then makes it mechanically hard to reopen.
-
-It is the last baseline phase because its subject is every phase below it, and it precedes the terminal
-acceptance phases because its drift guards are source: landing them after a hardware run would expire that
-run's evidence. Each acceptance phase keeps its own documents aligned under § C; this phase's guards then
-hold every page, including theirs. It adds nothing else to the build.
+This phase checks the assembled checkout against contracts already complete in Phase 0. Governance owns
+all documentation rules and their minimal controls. This phase supplies implementation observations that
+cannot exist in that prefix. It compares the actual commands, exported declarations, test registrations
+and sources with the declared contracts. Defects return to their owners. It adds no planned authorship
+to the documentation gate. Dated Validation paragraphs identify only the checks and source they exercised.
 
 ## Sprints
 
-### Sprint 25.1: Reconcile the governed documents [Done]
+### Sprint 25.1: Governed contracts agree with the assembled baseline [Done]
 
 **Status**: Done
 **Implementation**: `documents/**`
 **Substrates**: none
-**Docs to update**: every governed document
+**Contracts checked**: every governed document
 
 #### Objective
 
-Make each governed document describe what the code does.
+Governed contracts agree with the assembled baseline.
 
 #### Deliverables
 
-- Every architecture document's contracts match the implemented surfaces, with no target-only statement left
-  presented as current behaviour.
-- Every engineering document's commands and paths are the real ones.
-- Each document's `**Referenced by**` list is accurate, and each family's canonical home is the one
-  `documents/README.md` names.
-- Every `documents/` reference to a phase is **by name and link** (§ J). A bare number in prose is an
-  execution position that a renumbering falsifies, and a bare *sprint* number falsifies faster still —
-  a citation naming a sprint the owning phase no longer declares points at nothing at all.
-- Duration and capacity figures are the observed ones, and any figure another document *derives* from them is
-  recomputed rather than left resting on a stale input.
-- [legacy_tracking_for_deletion.md](legacy_tracking_for_deletion.md) is empty, because every shape it named
-  has been deleted by the phase that owned it. An empty ledger is this phase's closing condition for that
-  document, not a document to keep populated.
-- Every ledger row that still exists names a deleting phase that resolves, which `DocValidatorSpec`
-  enforces mechanically — an unowned row is how a ledger rots into the repair log § I forbids.
+Compare each architecture, engineering and operations contract with its actual component, public command or operating procedure. Attribute each discrepancy to its implementation owner.
 
 #### Validation
 
@@ -84,24 +63,20 @@ including `DocValidatorSpec`; the final plan carries both completed Windows evid
 
 None.
 
-### Sprint 25.2: Reconcile comments and help text [Done]
+### Sprint 25.2: Public help and comments match observed behavior [Done]
 
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/**`, `demo/src/**`, `hostbootstrap/**`
 **Substrates**: none
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-Make in-code references and operator-visible text accurate.
+Public help and comments match observed behavior.
 
 #### Deliverables
 
-- Source comments cite phases by name and link, never by execution number.
-- Command help and refusal messages use the actual typed vocabulary.
-- Operator entry refusals identify the installed root command as the supported route.
-- Convenience actions describe the completion observations they actually provide and do not claim managed
-  ownership, readiness, or idempotence evidence.
+Capture public help, missing-config errors and selected commands from the built binary. Compare the observed text with the published CLI contract and source comments.
 
 #### Validation
 
@@ -113,30 +88,22 @@ with negative prose and source fixtures. Both are included in the complete gate 
 
 None.
 
-### Sprint 25.3: Install the drift guards [Done]
+### Sprint 25.3: Assembly exercises drift guards [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
-`core/hostbootstrap-core/test/DocValidatorSpec.hs`,
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/test-support/DocValidatorSpec.hs`,
 `core/hostbootstrap-core/test/RecursiveLifecycleSpec.hs`
 **Substrates**: none
-**Docs to update**: `DEVELOPMENT_PLAN/development_plan_standards.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/development_plan_standards.md`
 
 #### Objective
 
-Make the reconciled state mechanically hard to lose.
+Assembly exercises drift guards.
 
 #### Deliverables
 
-- Architecture absence guards name the owning constructive phase and the matching rationale entry.
-- Existing doctrine checks enforce dependency order, reversal vocabulary, sprint structure, substrate budget,
-  status harmony, and contiguous phase numbering.
-- Script/interpreter (§ KK), frame-table (§ LL), path-frame (§ MM), and host-harness (§ JJ) guards remain
-  in their lower owning suites and run in the aggregate gate.
-- A new architecture fixture detects removed authority modules, unbounded service definitions, and obsolete
-  root closure tokens; a valid named-phase link is accepted while numeric prose/source references refuse.
-- Provider nonce replay is a behavioral assertion: the second request refuses before another observation,
-  rather than a test that merely searches its own source for claimed coverage labels.
+Apply each released metadata and architecture guard to the assembled repository and execute its matching malformed fixture. Record the rule identity that rejected each fixture.
 
 #### Validation
 
@@ -180,31 +147,21 @@ boundary guards stay with their owners; this phase adds no second interpreter or
 None. The sprint-structure, header-block, ledger and contract-heading gaps in the doctrine checks are
 Sprint 25.18.
 
-### Sprint 25.4: The reachability page describes the algebra that exists [Done]
+### Sprint 25.4: Reachability declarations agree with the public API [Done]
 
 **Status**: Done
 **Implementation**: `documents/architecture/network_reachability.md`,
 `documents/documentation_standards.md`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-This page is cited as the canonical contract for scope-indexed endpoints and clients, and its Haskell
-blocks describe types the compiler has never seen: a client sum, an exposure type, and a reachability
-witness that are not in the tree, two delivery constructors under names that do not exist, and a scope
-set of four tags where the code has three. A reader designing against it designs against nothing. The
-cardinality is the part to fix first, because it is the part someone would build on.
+Reachability declarations agree with the public API.
 
 #### Deliverables
 
-- The scope set on the page is the three the code has, and the two tags that exist nowhere are gone.
-- The client, exposure, reachability, plan and route types are named and parameterised as they are in the source.
-- The delivery strategy constructors are the real ones.
-- The page adopts the policy its sibling already states: describe the contract, do not carry a second set of signatures that can drift from the compiled API.
-- Every identifier the page names in backticks resolves in the tree.
-- Every count the page states matches the table or source beside it: the exposure mints are the three
-  `HostBootstrap.Network` exports, resolvedHostExposure, resolvedVmExposure and `clusterServiceExposure`.
+Resolve the public reachability constructors, projections and function signatures against the compiled network API. Verify examples use the same scopes as the implementation.
 
 #### Validation
 
@@ -241,7 +198,7 @@ passed 384/384. `DocValidatorSpec` was green.
 
 None.
 
-### Sprint 25.5: Governed prose names what exists [Done]
+### Sprint 25.5: Governed references resolve against assembled sources [Done]
 
 **Status**: Done
 **Implementation**: `documents/architecture/run_models.md`,
@@ -252,24 +209,15 @@ None.
 `documents/engineering/secrets.md`, `documents/engineering/testing.md`,
 `documents/engineering/wsl2.md`, `documents/operations/demo_runbook.md`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-Beyond the reachability page, four service entry points, a POSIX wall module, a cluster
-specification type, a run-lease name in a boundary table, and a chain signature are all named in
-governed prose and absent from the tree. Several are in pages that describe them as current behaviour,
-and one phase describes a closed piece of work in the future tense.
+Governed references resolve against assembled sources.
 
 #### Deliverables
 
-- The service entry points named across three pages are the ones the source exports.
-- The wall module, the cluster specification, the boundary-table lease row, and the chain signature name real things.
-- A page describing closed work says so in the present tense.
-- Where two governed pages disagree about one signature, the one that matches the source survives.
-- A Haskell construction is named by its Haskell name: harness plaintext is built by the smart constructor
-  `testPlaintextSecret` into the hidden `ScopedTestPlaintext` constructor of `HostBootstrap.Config.Vocab`,
-  and `TestPlaintext` names only the Dhall wire alternative of `Core.dhall`.
+Resolve source references against the complete set of shipped modules and declarations. Record any reference that can resolve only through an obsolete export or a different package.
 
 #### Validation
 
@@ -326,7 +274,7 @@ passed 384/384. `DocValidatorSpec` was green.
 
 None.
 
-### Sprint 25.6: Dated evidence lives in the plan [Done]
+### Sprint 25.6: Validation claims resolve to owner evidence [Done]
 
 **Status**: Done
 **Implementation**: `documents/engineering/build_release.md`, `documents/engineering/testing.md`,
@@ -335,20 +283,15 @@ None.
 `documents/engineering/cluster_lifecycle.md`, `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-The documentation standard keeps dated implementation evidence in the plan, and eleven governed pages
-carry it anyway. Three of those state the rule and then break it within a few lines — one says live
-publication evidence belongs in the owning sprint and then records a run and a digest, another says
-dated totals belong in phase records and then records dated totals.
+Validation claims resolve to owner evidence.
 
 #### Deliverables
 
-- The dated runs, totals and digests in governed pages move to the phases that own them.
-- Each page keeps the contract and drops the chronology.
-- The three self-contradicting pages are done first, because a rule broken beside its own statement is the least defensible instance.
+For each governed assertion about validation, identify the owning phase, gate and observed host or substrate. Refuse claims that exceed the recorded selection.
 
 #### Validation
 
@@ -371,28 +314,20 @@ and `cabal test all` from `core/` passed 2,536/2,536, `cabal build all` and
 
 None.
 
-### Sprint 25.7: The three ambiguous terms are defined once [Done]
+### Sprint 25.7: Shared vocabulary agrees across the implemented boundaries [Done]
 
 **Status**: Done
 **Implementation**: `documents/README.md`, `documents/documentation_standards.md`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-The corpus has no glossary, and three load-bearing terms mean different things in different places.
-*Substrate* has three vocabularies — a five-value code enumeration, a plan header field whose closed set
-includes two tokens that appear nowhere else, and a baseline that means one of them. *Frame* has six
-spellings across the documents against an eight-constructor kind in the source and an unbounded string
-elsewhere. *Cordon* is defined nowhere and silently inverts the meaning it has in the system this
-project drives: here it applies resource limits, there it marks a node unschedulable.
+Shared vocabulary agrees across the implemented boundaries.
 
 #### Deliverables
 
-- Each of the three terms has one canonical definition with one home.
-- The plan's substrate header field is described as what it is — a hardware-context declaration — rather than sharing a word with the code's enumeration unremarked.
-- The cordon definition states the divergence from the Kubernetes term explicitly, because a reader who knows that system will otherwise read the page backwards.
-- Pages using a term in a narrower sense say which sense they mean.
+Trace the index glossary terms for substrates, host families and lifecycle scopes to the implementations and command outputs that use them.
 
 #### Validation
 
@@ -416,27 +351,20 @@ and `cabal test all` from `core/` passed 2,536/2,536, `cabal build all` and
 
 None.
 
-### Sprint 25.8: The contradictory closure claims are settled [Done]
+### Sprint 25.8: Ownership and closure claims agree with observations [Done]
 
 **Status**: Done
 **Implementation**: `documents/architecture/ownership_invariant.md`, `documents/architecture/ownership_seam.md`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-Two contradictions need a decision rather than an edit. The direct-provider boundary is described as
-non-closing by one architecture page, as implemented and gate-closed by another, and as closed by a
-third. And the seam's three-row structure is argued *from* the premise that every frame this project
-reaches is Linux, while the same page — and the source — describe a live Darwin publication branch. If
-the premise holds the branch is dead code; if the branch is live the premise is false.
+Ownership and closure claims agree with observations.
 
 #### Deliverables
 
-- The three closure claims are reconciled to the plan, which is the status authority.
-- The Linux-only premise is resolved: either the argument is restated without it, or the Darwin row is accounted for within it.
-- Whichever way it goes, the page says why, since this premise carries the whole three-row argument.
-- No page states implementation status that the plan does not.
+Compare each present-tense closure claim with the owning gate, outstanding work and evidence. A projected accelerator outcome remains a target until the matching run exists.
 
 #### Validation
 
@@ -464,25 +392,20 @@ and `cabal test all` from `core/` passed 2,536/2,536, `cabal build all` and
 
 None.
 
-### Sprint 25.9: The overview agrees with the headers it summarizes [Done]
+### Sprint 25.9: Overview responsibilities agree with phase headers [Done]
 
 **Status**: Done
 **Implementation**: `DEVELOPMENT_PLAN/00-overview.md`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-The overview states three things the phase headers contradict: a dependency edge that says one phase
-depends on everything where its header names one, a sprint count of three against four, and a
-dependency list of two against four. The dependency field is machine-read, so the prose claim is simply
-false rather than a different emphasis.
+Overview responsibilities agree with phase headers.
 
 #### Deliverables
 
-- The dependency claims match the headers.
-- The gate-host family count matches the phase's own sprints and the architecture split the testing page states.
-- The overview summarizes and points rather than restating what a header owns.
+Compare overview dependencies and ownership statements with the actual phase headers and component inventory. Include the terminal acceptance phases in the comparison.
 
 #### Validation
 
@@ -506,29 +429,21 @@ and `cabal test all` from `core/` passed 2,536/2,536, `cabal build all` and
 
 None.
 
-### Sprint 25.10: The remaining stale references [Done]
+### Sprint 25.10: Tool and configuration references resolve in the checkout [Done]
 
 **Status**: Done
 **Implementation**: `core/cabal.project`, `core/hostbootstrap-core/dhall/Core.dhall`,
 `DEVELOPMENT_PLAN/phase-7-dhall-configuration-and-project-model.md`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-Three small stale references with one thing in common: each names a path or a mechanism that does not
-exist, and each would send a reader somewhere that is not there. A build configuration cites a sibling
-path that exists only inside the container; a phase deliverable describes the configuration vocabulary
-as generated from the Haskell types when it is hand-written and held by a judgmental-equality test, and
-a source comment names the dependency direction the other way round; and a build configuration explains
-one of its settings by citing files in a different repository on one machine.
+Tool and configuration references resolve in the checkout.
 
 #### Deliverables
 
-- The build configuration cites the warm-store project by its in-repository path.
-- The vocabulary's generation direction is described as the equality test that actually holds it, in the phase deliverable and in the source comment.
-- The cross-repository citation is replaced by the reason it was making.
-- No governed page or build file names a path that does not resolve.
+Resolve the workspace, warm-store and toolchain references in the checkout, then verify the build inputs use the named files. Report broken paths and competing configuration owners.
 
 #### Validation
 
@@ -555,20 +470,16 @@ and `cabal test all` from `core/` passed 2,536/2,536, `cabal build all` and
 
 None.
 
-### Sprint 25.11: The identifier-resolution check [Done]
+### Sprint 25.11: Identifier resolution on the assembled corpus [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-A backticked identifier in governed prose names something that exists. This is the check with the
-widest reach in this phase: the reachability page could describe a vocabulary the compiler had never
-seen while every existing check passed, and the same is true of four other pages. It is also the
-hardest, because prose legitimately names types by shortened names — the plan standard says so about
-its own — so the check carries an explicit reviewed allowlist rather than a silent skip.
+Identifier resolution on the assembled corpus.
 
 #### Deliverables
 
@@ -603,18 +514,16 @@ None. This sprint's check reads `documents/` against a word corpus. Resolution a
 over `DEVELOPMENT_PLAN/` and the root documents, is Sprint 25.21, and a fenced-block fixture that can fail
 is Sprint 25.17.
 
-### Sprint 25.12: The root-document status check [Done]
+### Sprint 25.12: Root status agrees with the completed plan [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-A root document may summarize status and must not restate it. Nothing compares root-document prose
-against the plan's table, which is how the front page came to describe eight closed contracts as
-planned repairs while every phase header and the table agreed they were done.
+Root status agrees with the completed plan.
 
 #### Deliverables
 
@@ -642,18 +551,16 @@ and `cabal test all` from `core/` passed 2,546/2,546 in 200.71 seconds, `cabal b
 None. The agreeing-restatement fixture is Sprint 25.17, and pairing each status word with its own phase
 reference on a line naming several phases is Sprint 25.19.
 
-### Sprint 25.13: The entry-document agreement check [Done]
+### Sprint 25.13: Agent entries select the same project contract [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-The two agent entry documents are one document with two audiences, kept in step by hand. They are
-in step today and nothing enforces it; the pair is long enough that a one-sided edit would not be
-obvious.
+Agent entries select the same project contract.
 
 #### Deliverables
 
@@ -681,29 +588,27 @@ and `cabal test all` from `core/` passed 2,546/2,546 in 200.71 seconds, `cabal b
 
 None.
 
-### Sprint 25.14: The link-anchor check [Done]
+### Sprint 25.14: Local anchors resolve in the assembled suite [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-Relative links are validated by stripping the anchor and resolving the path, so a link to a heading
-that does not exist resolves clean. Two such links exist today, and both point at headings that were
-renamed.
+Local anchors resolve in the assembled suite.
 
 #### Deliverables
 
 - A link carrying a fragment resolves that fragment against the target document's own headings.
-- The two existing dead anchors are corrected in the same change.
+- The assembled suite resolves links to the consumer-project and host-sized warm-store sections under their actual headings.
 - A negative fixture proves the check fires on a fragment naming no heading.
 
 #### Validation
 
 The host static gate. `checkLinkAnchors` resolves a cross-document link's `#fragment` against the target
-document's own headings under `headingSlug`. It found both dead anchors the sprint predicted — a `warm_store.md` section
+document's own headings under heading slug generation. It found both dead anchors the sprint predicted — a `warm_store.md` section
 renamed to `Consumer project` and a `base_image.md` section renamed to `Host-sized warm-store budget` —
 each of which the existing path check had resolved clean because it strips the fragment first.
 
@@ -719,23 +624,21 @@ and `cabal test all` from `core/` passed 2,546/2,546 in 200.71 seconds, `cabal b
 None. Same-page fragments, headings inside fenced blocks, and the renderer's underscore and
 duplicate-heading slug rules are Sprint 25.19.
 
-### Sprint 25.15: The phase-header field-set check [Done]
+### Sprint 25.15: Phase headers conform to the adopted schema [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-A phase header carries the fields the standard declares. Six phases carry an undeclared field in
-three different spellings, two of which restate the status field beside it — a convention one phase
-invented and the others do not share.
+Phase headers conform to the adopted schema.
 
 #### Deliverables
 
 - A phase header carrying a field the standard does not declare is a violation.
-- The six undeclared fields are removed in the same change.
+- Enumerate the real phase headers against the closed schema and require zero undeclared fields.
 - A negative fixture proves the check fires on an invented field.
 
 #### Validation
@@ -756,19 +659,16 @@ and `cabal test all` from `core/` passed 2,546/2,546 in 200.71 seconds, `cabal b
 
 None.
 
-### Sprint 25.16: The gate-evidence completeness check, and the drift guard's reach [Done]
+### Sprint 25.16: Evidence legs cover the declared integration gates [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-§ G says an evidence row records every leg its gate names, and a row parser that checks only that the
-command contains a backtick lets a phase name a composed gate and record one half of it. Separately, an
-architecture drift guard that reads the source tree and not the test tree lets a phase citation by number
-sit in a spec file against the rule that forbids it.
+Evidence legs cover the declared integration gates.
 
 #### Deliverables
 
@@ -778,8 +678,7 @@ sit in a spec file against the rule that forbids it.
 - The drift guard reads the suites as well as the source, with `DocValidatorSpec.hs` the one by-name
   exemption.
 - The composed gates of the test-harness, test-and-context-commands, service-runtime and worked-demo
-  phases have evidence rows recording each of their command legs, and the one numeric citation is
-  corrected in the same change.
+  phases record every required leg when claiming closure. Public documentation identifies owners by name.
 - A negative fixture proves the gate-leg check fires.
 
 #### Validation
@@ -810,25 +709,16 @@ and `cabal test all` from `core/` passed 2,546/2,546 in 200.71 seconds, `cabal b
 None. The drift guard's test-tree fixture is Sprint 25.17; legs through any command, legs qualified by
 their directory, and focused spec legs are Sprint 25.20.
 
-### Sprint 25.17: Every validator rule has a fixture that fails without it [Done]
+### Sprint 25.17: The released validator controls execute on the integrated package [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/test/DocValidatorSpec.hs`, `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`
+**Implementation**: `quality/test-support/DocValidatorSpec.hs`, `quality/src/HostBootstrap/Quality/Documentation.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-A check nothing has seen fail is a check nobody has tested. `realRepoCase` asserts only that the real tree
-produces no violation, so a check whose guard is deleted or inverted keeps it green. Every rule therefore
-needs a miniature-repository fixture in `DocValidatorSpec` that turns red when its guard goes. This sprint
-completes the fixtures for the deferred-evidence rules of `checkGateEvidence`, the phase-level Remaining Work rules,
-the drift guard's reading of the suites, the fence exclusion of `checkIdentifierResolution`, and the
-agreeing half of `checkRootDocStatus`. It also makes three violation and comment texts name things that
-exist. The drift-guard message names `phase-29-documentation-reconciliation.md`, a file the tree does not
-have, and the export list and the reconciliation banner cite a `documentation_standards.md` section,
-"Rules the validator grows to enforce", that the standard does not have. And `identifierAllowlist` carries
-DemoConfig, which no governed page cites, so the reviewed list holds an entry that excuses nothing.
+The released validator controls execute on the integrated package.
 
 #### Deliverables
 
@@ -919,27 +809,16 @@ roots only was not run separately: the test-tree citation case in `architectureC
 
 None.
 
-### Sprint 25.18: The doctrine checks read the plan without gaps [Done]
+### Sprint 25.18: Every assembled plan is included in the declared scope [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`
 
 #### Objective
 
-Each plan-doctrine check reads the plan the way the standard states the rule. Today several checks pass a
-shape the rule forbids:
-
-- an Active sprint with no `#### Remaining Work` section at all;
-- a sprint with no body `**Status**`, whose title tag nothing reads;
-- a missing phase status filled in by a sprint's, because the header block ends only at a literal `## `;
-- evidence rows and `**Evidence covers**` taken from anywhere in the document;
-- a later phase cited in prose inside a Remaining Work section;
-- a suffixed sprint citation read as its unsuffixed sibling, so the actual owner is never checked;
-- a renamed contracts heading that leaves nothing to check;
-- a malformed ledger row with a missing `Deleted by` cell;
-- a combined substrate declaration that the standard permits, which the check refuses.
+Every assembled plan is included in the declared scope.
 
 #### Deliverables
 
@@ -1011,25 +890,16 @@ the sealed-export inventory. The full `cabal test all` from `core/` passed all 5
 
 None.
 
-### Sprint 25.19: Link, anchor and status reading agree on every host [Done]
+### Sprint 25.19: Portable links and status checks observe the same checkout [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-The validator's verdict on a tree is the same on Linux, macOS and Windows, and its link and status checks
-hold the reach their Haddocks claim. Today several things vary or fall short:
-
-- path resolution inherits the host filesystem's case rule;
-- files decode under the process locale and its native newline mode;
-- `checkReadmeRefs` reads lazily and leaves its handle open;
-- same-page anchors go unchecked;
-- the anchor set counts `#` lines inside fenced code;
-- the slug rule drops `_` and has no duplicate suffixes;
-- a root-document line naming two phases pairs every phase with every status word.
+Portable links and status checks observe the same checkout.
 
 #### Deliverables
 
@@ -1042,7 +912,7 @@ hold the reach their Haddocks claim. Today several things vary or fall short:
   `identifierViolations`, `checkLinkAnchors` and `checkReadmeRefs`. A decode failure becomes a
   `Violation` naming the file ("is not valid UTF-8"), not an exception.
 - `checkLinkAnchors` resolves a same-page `#fragment` against the linking file's own headings.
-- The anchor set is built from `stripFencedCode`d lines. `headingSlug` keeps `_`, and repeated headings
+- The anchor set is built from `stripFencedCode`d lines. heading slug generation keeps `_`, and repeated headings
   take the renderer's `-1`, `-2` suffixes in document order.
 - `rootDocStatusViolations` pairs each status word with the nearest phase reference before it on the
   line, and ignores a status word that precedes every reference.
@@ -1071,7 +941,7 @@ resolveTarget use it; a path that leaves the root keeps the plain existence test
 through `Data.ByteString.readFile`, decodes UTF-8 without consulting the locale (undecodable bytes become the replacement
 character) and folds CRLF to LF, and every read in the module goes through it; `checkUtf8Encoding`, run by `validateRepo`
 over the governed files, reports a file that is not valid UTF-8 as one violation naming it. `checkLinkAnchors` resolves a
-bare `#fragment` against the linking page's own headings; `headingAnchors` strips fenced code first, `headingSlug` keeps
+bare `#fragment` against the linking page's own headings; the heading index strips fenced code first, heading slug generation keeps
 `_`, and a repeated heading takes `-1`, `-2` suffixes in document order. `phaseStatusPairs` pairs each status word on a
 root-document line with the nearest phase reference before it and ignores a status word that precedes every reference.
 `DocValidatorSpec` carries `exactCaseCase` (a link to Target.md for `target.md`, and an implementation path with one
@@ -1089,24 +959,16 @@ not run: this host's filesystem is case-sensitive, so `exactCaseCase` exercised 
 
 None.
 
-### Sprint 25.20: Gate legs carry where they run and what they focus [Done]
+### Sprint 25.20: Evidence records identify actual commands and directories [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`
 
 #### Objective
 
-An evidence row records every leg its gate declares (§ G). `checkGateEvidenceLegs` falls short of that in
-three ways:
-
-- it compares only legs whose first word is one of six recognized commands;
-- it identifies a leg by its tokens alone, so `cabal test all` from `core/` and from `demo/` collapse into
-  one leg that a core-only row satisfies;
-- it cannot see a focused spec run the gate names by spec name.
-
-This sprint makes the comparison cover every command a gate declares, where it runs, and what it focuses.
+Evidence records identify actual commands and directories.
 
 #### Deliverables
 
@@ -1123,8 +985,7 @@ This sprint makes the comparison cover every command a gate declares, where it r
   token satisfies it, for example in `--pattern HandoffSpec` or `-p HandoffSpec`, with quotes allowed. A
   spec span the gate writes as running inside a following command span (`DocValidatorSpec` inside
   `cabal test all`) is covered by that command leg rather than counted as a focus leg.
-- The check lands with every phase document passing. A phase whose current row misses a leg under the new
-  reading is listed in this sprint's Validation together with the owning phase that re-records it.
+- Run the check on every phase. A closure claim missing a leg fails. Record the phase and missing observation in the integration result.
 - `gateLegCase` fixtures cover each case: a gate naming `cabal test all` from `core/` and from `demo/`
   with a row recording only `core/` gives one refusal naming `demo/`; a gate focus leg `HandoffSpec` with
   no row mention gives one refusal; a project-binary leg such as `hostbootstrap-demo test run all` with no
@@ -1158,24 +1019,16 @@ validation.
 
 None.
 
-### Sprint 25.21: Identifier resolution reads declarations across every governed document [Done]
+### Sprint 25.21: Current implementation claims bind to declarations [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-A backticked identifier in governed prose names something the tree declares. The standard states that for
-modules, types, functions, constructors and CLI flags. `checkIdentifierResolution` covers less:
-
-- it reads only `documents/`;
-- it resolves against every word of every source file, comments and string literals included, so a name
-  that appears only in the validator's own `identifierAllowlist` literals or in `DocValidatorSpec`'s
-  invented fixture names (vanishedProducer, NoSuchTypeAtAll) resolves, and the allowlist decides
-  nothing;
-- it never makes a flag or a `snake_case` name a candidate.
+Current implementation claims bind to declarations.
 
 #### Deliverables
 
@@ -1200,8 +1053,7 @@ modules, types, functions, constructors and CLI flags. `checkIdentifierResolutio
   because an Active or Planned sprint names what it is about to build.
 - Every `identifierAllowlist` entry is live. A case asserts that each entry resolves nowhere in the
   corpus, so an entry that has become a declaration fails until it is removed.
-- Every citation that the wider reach refuses in the real repository is corrected to the declared name, or
-  allowlisted with its reason, in the same change.
+- Every source citation on the assembled checkout resolves to its declaration or has an independently reviewed, scoped exception with a reason.
 
 #### Validation
 
@@ -1243,18 +1095,16 @@ reach is Sprint 25.29's rather than this sprint's.
 
 None.
 
-### Sprint 25.22: A sprint's Validation cites suites and cases that exist [Done]
+### Sprint 25.22: Completed validation records cite actual cases [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-A Done sprint's `#### Validation` is the record of what proved it, and nothing checks that the suites and
-cases it names exist. A renamed spec or a deleted case leaves the record citing a proof that is no longer
-in the tree, while every status stays coherent.
+Completed validation records cite actual cases.
 
 #### Deliverables
 
@@ -1299,28 +1149,21 @@ including governed documentation validation. The `demo/`, `check_code` and `test
 
 None.
 
-### Sprint 25.23: Governed pages carry no Haskell signature sketch [Done]
+### Sprint 25.23: Published Haskell examples agree with the source policy [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`, `core/hostbootstrap-core/test/DocValidatorSpec.hs`,
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`, `quality/test-support/DocValidatorSpec.hs`,
 `documents/architecture/generic_project_model.md`,
 `documents/architecture/composition_methodology.md`, `documents/architecture/hostbootstrap_core_library.md`,
 `documents/architecture/library_hierarchy.md`, `documents/architecture/run_models.md`,
 `documents/engineering/derived_project_standards.md`, `documents/engineering/linking_and_optimization.md`,
 `documents/engineering/testing.md`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-`documents/documentation_standards.md` says the owning module, linked, is the signature reference, and a
-fenced `haskell` block restating declarations is not a supported way to describe an API. No check enforces
-that, and the identifier check skips fenced blocks, so a declaration in a fence can name a type or
-constructor the tree does not have without any check noticing. 15 `haskell` fences sit across eight governed
-pages: `composition_methodology.md` (2), `generic_project_model.md` (4, all inside `>` blockquotes),
-`hostbootstrap_core_library.md` (2), `library_hierarchy.md` (1), `run_models.md` (2),
-`derived_project_standards.md` (2), `linking_and_optimization.md` (1) and `testing.md` (1).
-`secrets.md` and `demo_runbook.md` carry none.
+Published Haskell examples agree with the source policy.
 
 #### Deliverables
 
@@ -1338,8 +1181,7 @@ pages: `composition_methodology.md` (2), `generic_project_model.md` (4, all insi
   `library_hierarchy.md`, `run_models.md`, `derived_project_standards.md`,
   `linking_and_optimization.md` and `testing.md`. A block with no declaration line stays as a usage
   example.
-- `documentation_standards.md` lists `checkFencedHaskell` in its governed-documents check table and drops
-  the fenced-`haskell` row from "Rules held by review".
+- `documentation_standards.md` classifies `checkFencedHaskell` as machine-checked. Confirm the released suite actually executes it.
 - `fencedHaskellCase` covers four cases. A `haskell` block holding `foo :: Int` is refused. A blockquoted
   `haskell` block holding `data X = X` is refused. A `haskell` block holding only `main = runDemo`
   passes. A `text` block holding `foo :: Int` passes.
@@ -1376,7 +1218,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/PortabilitySpec.hs`
 **Substrates**: none
-**Docs to update**: `DEVELOPMENT_PLAN/system-components.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/system-components.md`
 
 #### Objective
 
@@ -1418,7 +1260,7 @@ None.
 `core/hostbootstrap-core/test/SourceGuard.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Ensure/GuestBootstrap.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1472,7 +1314,7 @@ until those lower-phase removals land; landing it earlier would only enumerate t
 **Implementation**: `core/hostbootstrap-core/test/PortabilitySpec.hs`,
 `core/hostbootstrap-core/test/SourceGuard.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`, `documents/languages/haskell.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/languages/haskell.md`
 
 #### Objective
 
@@ -1522,7 +1364,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/PortabilitySpec.hs`,
 `core/hostbootstrap-core/test/SourceGuard.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1560,19 +1402,17 @@ occurrence. The full `cabal test all` from `core/` passed all 5840 tests in 1805
 
 None.
 
-### Sprint 25.28: Source citation policy reads documentation prose [Done]
+### Sprint 25.28: Documentation citations resolve on the real source corpus [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
-`core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/test-support/DocValidatorSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/documentation_standards.md`, `DEVELOPMENT_PLAN/rationale.md`
+**Contracts checked**: `documents/documentation_standards.md`, `DEVELOPMENT_PLAN/rationale.md`
 
 #### Objective
 
-The numbered-phase citation policy applies to documentation prose and source documentation comments.
-Ordinary source identifiers, term applications and runtime string literals retain their code meaning.
-Source classification preserves line positions so a refused comment names its actual location.
+Documentation citations resolve on the real source corpus.
 
 #### Deliverables
 
@@ -1597,19 +1437,17 @@ comment. `DocValidatorSpec` passed 39 of 39. The four host static commands passe
 
 None.
 
-### Sprint 25.29: The plan documents' identifiers resolve against the declaration corpus [Done]
+### Sprint 25.29: Implementation references resolve at their owning boundary [Done]
 
 **Status**: Done
-**Implementation**: `core/hostbootstrap-core/src/HostBootstrap/DocValidator.hs`,
-`core/hostbootstrap-core/test/DocValidatorSpec.hs`
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`,
+`quality/test-support/DocValidatorSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/documentation_standards.md`
+**Contracts checked**: `documents/documentation_standards.md`
 
 #### Objective
 
-A backticked identifier in a plan document names something the tree declares, the way one in `documents/` does. The
-declaration corpus and the root-document read are in place (Sprint 25.21); the plan documents are the part of its reach
-that was measured and left out.
+Implementation references resolve at their owning boundary.
 
 #### Deliverables
 
@@ -1647,21 +1485,56 @@ demo tests and, in the same run, the 6068 core tests (2689.90 s); `check_code` w
 
 None.
 
+### Sprint 25.30: Whole-checkout source and policy audit [Planned]
+
+**Status**: Planned
+**Substrates**: none (static)
+**Contracts checked**: [documentation standard](../documents/documentation_standards.md), [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [mutation and gate evidence](../documents/engineering/gate_evidence.md).
+
+#### Objective
+
+Run the released rules against their own implementation, the full foundation tree and the separately scoped demo. Verify every in-scope owned contract, including policy and artifact provenance.
+
+#### Deliverables
+
+An inventory and verdict for every required component, platform profile and static rule. Reconcile findings and reviewed exceptions, prove a bad candidate fails, and record the foundation, quality package, Python floor and demo results separately.
+
+#### Validation
+
+Require zero skipped required inputs, zero unresolved hard findings and no migration baseline debt without a separately accepted scoped exception. Reject incomplete source discovery, fake receipt and candidate-authored waiver. Verify the ledger has no remaining baseline shapes and audit all code against the complete static gate.
+
+#### Remaining Work
+
+Qualify the assembled checkout and record the actual per-component and per-policy results.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-10-22 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 Home
+10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ;
+`cabal test all --test-show-details=direct --test-options=--hide-successes` from `core/` ;
+pass ; covers in-gate
+**Gate evidence**: 2026-09-14 ; `matt-junction`, native x86_64 Ubuntu 24.04.4 LTS, Linux 7.0.0-28-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` from `core/` ; pass ; covers in-gate
+
 ## Remaining Work
 
 - Sprint 25.25: an `EffectSpec` guard holds interpreter tokens to the guest-bootstrap module and a named
   non-invocation list.
 
+- Sprint 25.30: Qualify the assembled checkout and record the actual per-component and per-policy results.
+
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - every document under `documents/architecture/` — reconciled against the implemented surfaces.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - every document under `documents/engineering/` and `documents/operations/` — reconciled against the real
   commands and observed figures.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `documents/documentation_standards.md` — the surface this phase changes in it.
 - `README.md`, `AGENTS.md`, `CLAUDE.md`, `DEVELOPMENT_PLAN/README.md`, `00-overview.md`, and
   `system-components.md` all agree on the phase names and defer status to the README table.

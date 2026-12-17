@@ -4,9 +4,11 @@
 **Depends on**: Phase 10 (versioned sessions, the project journal, and durable fences)
 **Substrates**: linux-cpu
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-09-06 ; arm64 macOS 26.6.2 (build 25G83), GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --ghc-options=-Werror` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-30 ; MATT-JUNCTION x86_64 Linux CPU container, kernel 6.18.33.2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+and `cabal test --offline prepared-preconditions-controls --test-show-details=direct` from `quality/prepared-preconditions/` to
+qualify the journal-graph commit assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all -j1 --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline prepared-preconditions-controls --test-show-details=direct` from `quality/prepared-preconditions/` ; pass ; covers 01f9a5fdddf64789959ea7d9bd247ecca20982766676e9df648d601750c5df19
+**Evidence covers**: `quality/scopes/11.yaml`
 
 > **Purpose**: Make every external effect require a value whose only lawful origin is one protected
 > compare-and-swap taken immediately before it, over freshly re-probed evidence.
@@ -44,7 +46,7 @@ obligations remain explicit in their owning phases.
 `core/hostbootstrap-core/test/compile-fail/RecordUpdatePreparedGateAttempt.hs`,
 `core/hostbootstrap-core/test/compile-fail/RecordUpdatePreparedGateJournalVersion.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -145,7 +147,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Prepared.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -235,7 +237,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/PrepareFixture.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`, `core/hostbootstrap-core/test/ColimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -321,7 +323,7 @@ None.
 `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/engineering/testing.md`
 
 #### Objective
@@ -468,7 +470,7 @@ None.
 `core/hostbootstrap-core/internal/ownership/HostBootstrap/Protected.hs`,
 `core/hostbootstrap-core/test/SessionSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/composition_methodology.md`
+**Contracts checked**: `documents/architecture/composition_methodology.md`
 
 #### Objective
 
@@ -554,7 +556,7 @@ None.
 `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/engineering/testing.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -655,7 +657,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/ImportOperationPreconditions.hs`,
 `core/hostbootstrap-core/test/compile-fail/MismatchPreparedPairRoles.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`, `documents/engineering/testing.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
@@ -765,7 +767,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/ForgeDependencySnapshot.hs`,
 `core/hostbootstrap-core/test/compile-fail/CoerceReconcilePlanRoles.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/unrepresentable_state.md`, `documents/engineering/testing.md`, `DEVELOPMENT_PLAN/rationale.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`, `documents/architecture/readiness.md`,
 `documents/architecture/durable_state.md`, `documents/architecture/composition_methodology.md`
@@ -858,21 +860,78 @@ acceptance.
 
 None.
 
+### Sprint 11.9: Prepared-operation preconditions mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/JournalCommitGraphSpec.hs`, `core/hostbootstrap-core/test/ReconcileSpec.hs`,
+`quality/prepared-preconditions/mutation.json`, `quality/prepared-preconditions/test/Main.hs`, `quality/scopes/11.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which a changed observation is accepted by a prepared operation to one exact case in ReconcileSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same journal-graph case. The mutation catalog identifies the
+reconciler source line that admits a repair that observed its target into the repair commit phase, the exact
+replacement that also admits a repair that observed an unexpected state, the case path and the observed failure
+expected from the variant. The independent assertion pairs every unsuccessful observation phase with every commit
+phase and compares the pairs the graph admits with the literal empty list, so the expected value is not
+derived from the graph it checks. The isolated fixture compiles the 48 production sources the reconciler
+imports, unchanged, with the shared case and nothing else.
+
+#### Validation
+
+On the unmodified candidate prove that the journal graph admits no unsuccessful observation into a commit phase. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline prepared-preconditions-controls --test-show-details=direct` from `quality/prepared-preconditions/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.ReconcileSpec.journal graphs admit only observed success into commit”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: []” and the observed “but got: [(RepairObservedUnexpected,RepairCommitted)]”. The qualification passed in
+73.36 seconds and removed its temporary prefix.
+
+The original reconcile journal source had SHA-256
+8d438464c6ecb081800c9ebb2027a421db7a1abf6d6cfbc355d6ff2bde9fd78e.
+The scratch variant had SHA-256
+b2ee4d027158a3ce64f6b47af797d1e7fbe0079e0e666fdd4b7395d2f3021965.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, Phase 8, Phase 9 and Phase 10 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,121 core cases in
+3865.84 seconds, run once in a build copy of the checkout that held every isolated-proof file landed for Phases 7 to 18 and 21 and the same covered-scope digest for this phase.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-09-06 ; arm64 macOS 26.6.2 (build 25G83), GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --ghc-options=-Werror` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-30 ; MATT-JUNCTION x86_64 Linux CPU container, kernel 6.18.33.2, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/lifecycle_state_model.md` — gate coordinate opacity, exact fields, canonical fixture addresses, pure zero-edge and fresh snapshot preparation, the prepare compare-and-swap and the prepared pair.
 - `documents/architecture/unrepresentable_state.md` — ordinary gate readers, typed record-update boundaries and the private precondition-set representation/producers.
 - `documents/architecture/composition_methodology.md` — the plan-minted execution descriptor.
 - `documents/architecture/readiness.md` — canonical snapshot preparation and the pure zero-edge family.
 - `documents/architecture/durable_state.md` — the alias consumer's single fresh snapshot traversal.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the durable-before-adapter control, counted fresh observations and prepared-pair compiler boundaries.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - `development_plan_standards.md` § EE and § CC name this phase as the owner of the prepare gate.

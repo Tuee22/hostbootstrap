@@ -128,7 +128,7 @@ let builder =
                 (demoChainFor substrate)
                 ( addServices
                     demoServices
-                    (projectSpec demoTestSuite demoCheckCode demoArtifacts testConfigCodec demoTestInit demoAssemble)
+                    (projectSpec demoTestSuite demoCommonQuality (projectActionExtension demoCheckCode) demoArtifacts testConfigCodec demoTestInit demoAssemble)
                 )
             )
 spec <- either (die . show) pure (finalizeProjectSpec builder)
@@ -142,7 +142,7 @@ The core command surface (`project init|up|down|destroy`, `test init|run`, `serv
 `context`, `check-code`) shares one parser and dispatch shape between the bare `hostbootstrap` binary and
 project binaries. Behavior is intentionally different. The bare entrypoint (`runBareHostBootstrapCLI`)
 has no Production steps, so `project up` refuses its plan as empty (`EmptyStepPlan`), and it ships one
-core-owned `cluster-live` Harness case: `test run all` on the bare binary creates a run-scoped Kind cluster
+core-owned `cluster-live` Harness case: `test run cluster-live` on the bare binary creates a run-scoped Kind cluster
 on the host (a 2 CPU, 2 GiB memory, 8 GiB storage envelope), observes it read-only, and deletes it on
 reverse. A project entrypoint must finalize a non-empty test suite, at least one step contribution, and
 exactly one forward-child projector (`addForwardChildPlan`); artifacts, inputs, typed step identities, and

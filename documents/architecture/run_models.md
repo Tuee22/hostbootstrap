@@ -74,7 +74,7 @@ Current status and cleanup ownership live in
 This table is a taxonomy. It does not imply that a separate value controls those paths.
 
 The four names are not `ContextKind` values. `ContextKind`, in
-[`Context`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs), is the binary-context field that
+`Context` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Context.hs`), is the binary-context field that
 records which topology frame a process occupies. A parent derives it when it writes a child's context
 (`deriveOneShotContext`, `deriveHostDaemonContext`, `deriveClusterDaemonContext`, `deriveServiceContext`),
 `validateContext` refuses a context whose kind differs from its current topology frame's kind, and the
@@ -95,8 +95,8 @@ chooses no work; the chain still decides what runs. The names relate to it as fo
 Admission then binds that graph to the exact scope, specification, configuration, root, and generative plan
 identity. The public forward representation is `forward`, the non-empty projection of planned steps that one `ProjectPlan`
 exposes. The signatures live in
-[`HostBootstrap.Step`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs) and
-[`HostBootstrap.ProjectPlan`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs).
+`HostBootstrap.Step` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`) and
+`HostBootstrap.ProjectPlan` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/ProjectPlan.hs`).
 
 The plan's rows determine:
 
@@ -116,7 +116,7 @@ say `HostNative` while the interpreter still executes a container step. Keeping 
 violate the single-representation contract.
 
 Raw step and plan constructors are hidden. `mkStepPlan` returns a
-[`StepPlanError`](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs) before effects for each of
+`StepPlanError` (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs`) before effects for each of
 these rejection classes:
 
 | Class | Constructors |

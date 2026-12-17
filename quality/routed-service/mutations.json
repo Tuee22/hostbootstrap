@@ -1,0 +1,20 @@
+[
+  {
+    "id": "admit-route-without-journey",
+    "source": "core/hostbootstrap-core/src/HostBootstrap/Service/Routed.hs",
+    "original_line": "    uncovered = Set.toList (declared `Set.difference` covered)",
+    "replacement_line": "    uncovered = Set.toList (declared `Set.difference` (declared `Set.union` covered))",
+    "case": "hostbootstrap-core.RoutedServiceSpec.admission.a registered route without a journey refuses admission",
+    "expected_refusal": "expected: Left [SurfaceWithoutJourney",
+    "observed_mutation": "but got: Right"
+  },
+  {
+    "id": "admit-missing-engine-result",
+    "source": "core/hostbootstrap-core/src/HostBootstrap/Service/Routed.hs",
+    "original_line": "    notCollected = Set.toAscList (planned `Set.difference` collected)",
+    "replacement_line": "    notCollected = Set.toAscList (planned `Set.difference` (planned `Set.union` collected))",
+    "case": "hostbootstrap-core.RoutedServiceSpec.closure.dropping one required engine result refuses closure and issues no receipt",
+    "expected_refusal": "expected: Left [NotCollected",
+    "observed_mutation": "but got: Right"
+  }
+]

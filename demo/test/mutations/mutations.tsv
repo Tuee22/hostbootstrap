@@ -1,0 +1,3 @@
+id	file	preimage	replacement	case	designated
+route-budget-renamed	src/HostBootstrapDemo/Web/Server.hs	["api", "budget"]	["api", "budgets"]	BudgetContract	GET /api/budget status
+budget-cpu-lowered	src/HostBootstrapDemo/Web/Api.hs	V.Budget 6 10 80	V.Budget 1 10 80	BudgetContract	budget cpu

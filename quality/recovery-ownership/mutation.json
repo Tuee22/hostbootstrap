@@ -1,0 +1,9 @@
+{
+  "id": "adopt-foreign-config-on-recovery",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Harness/GeneratedConfig.hs",
+  "original_line": "                            matched <- payloadStillMatches row target record",
+  "replacement_line": "                            matched <- Right Nothing <$ payloadStillMatches row target record",
+  "case": "hostbootstrap-core.GeneratedConfigSpec.recovery — the recorded origin is the authority.a kill in that window over foreign bytes is refused, not adopted",
+  "expected_refusal": "expected: [(\"demo.dhall\",\"-- a stranger's config\\n\")]",
+  "observed_mutation": "but got: []"
+}

@@ -110,7 +110,7 @@ with its local `ExecutionNode` and durable coordinates. The routed gate retains 
 generation separately from the local operation fence; its absent fence makes fence-dependent consumers
 refuse until [the recursive lifecycle command phase](../../DEVELOPMENT_PLAN/phase-17-recursive-lifecycle-command.md) supplies the root-owned fence.
 
-The [private authority kernel](../../core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs)
+The private authority kernel (`core/hostbootstrap-core/internal/authority/HostBootstrap/Authority/Kernel.hs`)
 also gives the command-reservation boundary four descriptive coordinate types: `CommandPlanDigest`,
 `CommandFrameName`, `CommandProjectName` and `CommandStoreIdentity`. They remain distinct in reservation
 fields, origin comparison and canonical identity framing. Callers wrap at the actual read point;
@@ -243,7 +243,7 @@ only the selected private unit changes. No duplicated gate type or injected sele
 
 Canonical operation and generic phase preparation accept a dependency snapshot and own its fresh
 traversal in IO. The sealed set's traversal and empty-set producers are private;
-[`ImportOperationPreconditions.hs`](../../core/hostbootstrap-core/test/compile-fail/ImportOperationPreconditions.hs)
+`core/hostbootstrap-core/test/compile-fail/ImportOperationPreconditions.hs`
 pins the genuine missing-export boundary. `ForgePreconditionSet.hs` requires the private set's
 missing-export diagnostic; `ForgeDependencySnapshot.hs` independently requires its snapshot-constructor
 refusal. No missing type import can mask that constructor proof. `MismatchPreparedPairRoles.hs` keeps
@@ -269,8 +269,8 @@ not prove the effectful boundary. [Binary-context admission](binary_context_conf
 The public Harness authority retains its descriptive run text; the narrower configuration authority is an
 opaque token without a stored copy of that text. Their hidden constructors and run-index coercion fixtures
 hold the scope boundary even when their runtime representation carries no index:
-[CoerceHarnessAuthorityRun.hs](../../core/hostbootstrap-core/test/compile-fail/CoerceHarnessAuthorityRun.hs)
-and [CoerceHarnessConfigAuthorityRun.hs](../../core/hostbootstrap-core/test/compile-fail/CoerceHarnessConfigAuthorityRun.hs).
+`core/hostbootstrap-core/test/compile-fail/CoerceHarnessAuthorityRun.hs`
+and `core/hostbootstrap-core/test/compile-fail/CoerceHarnessConfigAuthorityRun.hs`.
 
 The project-mode boundary likewise uses empty `ProductionMode` and `HarnessMode runId` type tags,
 with a nominal Harness run parameter. They have no term constructors to expose. The real capability is
@@ -315,7 +315,7 @@ Indices are only as strong as the values that carry them. An index on a type who
 returns plain `Text` is documentation, not enforcement — worth writing when a future consumer will
 need the pairing checked, but it should be described as such until then.
 
-The private [rooted codec](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Rooted.hs)
+The private rooted codec (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Handoff/Rooted.hs`)
 owns its own `PayloadDigest` for the complete payload commitment. `mkPayloadDigest` checks exactly 64
 lowercase hexadecimal characters through the existing digest validation; `payloadDigestText` is its total
 eliminator. The constructor stays hidden. The monomorphic scalar has no parameter roles; its `Eq` and

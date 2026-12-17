@@ -13,6 +13,7 @@ so a case cannot assert about a record shape the store could never hold.
 -}
 module ClusterResumeSpec (tests) where
 
+import ClusterReleaseIdentitySpec (replacementRefusedUnderEitherListing)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
 import HostBootstrap.Cluster.Report (ClusterPresence (ClusterAbsent, ClusterPresent))
@@ -257,9 +258,7 @@ releaseResumptionTests =
             @?= replicate 2 (Right (ClusterOwned ours))
     , testCase "a remaining bound container resumes even when the cluster is unlisted" $
         clusterReleaseStanding ourClaim (Just bound) ClusterAbsent (OriginPresent ours) @?= Right (ClusterOwned ours)
-    , testCase "release preserves replacement identity refusal under either listing" $
-        map (\presence -> clusterReleaseStanding ourClaim (Just bound) presence (OriginPresent theirs)) [ClusterAbsent, ClusterPresent]
-            @?= replicate 2 (Left (NodeReplaced ours theirs))
+    , replacementRefusedUnderEitherListing
     , testCase "release never relaxes the stored generation" $
         clusterReleaseStanding otherClaim (Just bound) ClusterAbsent OriginAbsent @?= Left RecordClaimedByAnotherGeneration
     , testCase "an absent bound worker carries its retained identity" $

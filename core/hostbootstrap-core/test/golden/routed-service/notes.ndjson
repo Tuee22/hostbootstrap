@@ -1,0 +1,7 @@
+{"text":"hello routed world","token":"cap1.chromium.create-note.ascii"}
+{"text":"café ✓ routed","token":"cap1.chromium.create-note.unicode"}
+{"text":"hello routed world","token":"cap1.firefox.create-note.ascii"}
+{"text":"café ✓ routed","token":"cap1.firefox.create-note.unicode"}
+{"text":"hello routed world","token":"cap1.webkit.create-note.ascii"}
+{"text":"café ✓ routed","token":"cap1.webkit.create-note.unicode"}
+{"text":"readback routed note","token":"cap1.request.readback-note.default"}

@@ -4,10 +4,11 @@
 **Depends on**: Phase 5 (operator, root, and command authority)
 **Substrates**: none (static)
 **Gate**: `cabal test all` from `core/`
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-27 ; native Windows 11 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` ; pass ; covers in-gate
-**Gate evidence**: 2026-10-27 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` ; pass ; covers in-gate
+and `cabal test --offline budget-arithmetic-controls --test-show-details=direct` from `quality/budget-arithmetic/` to
+qualify the host capacity comparison assertion on the isolated prefix.
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal test --offline budget-arithmetic-controls --test-show-details=direct` from `quality/budget-arithmetic/` ; pass ; covers 4da799c6173dc1bd746b59d615684fc6c51fd8c9ea2f492451a2a75466a88267
+**Evidence covers**: `quality/scopes/6.yaml`
 
 > **Purpose**: Supply one canonical parser for every quantity, the provider-neutral capacity and cordon
 > foundation, opaque generative readiness bound to a hidden probe, and the ownership- and phase-indexed
@@ -33,7 +34,7 @@ that distinguishes what we own from what we merely found.
 `core/hostbootstrap-core/test/compile-fail/RecordUpdateBudget.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -97,7 +98,7 @@ None. Docker-specific numeric bounds and their admission propagation are owned b
 `core/hostbootstrap-core/test/compile-fail/CoerceReadyPlan.hs`,
 `core/hostbootstrap-core/test/compile-fail/CoerceProbePlan.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -153,7 +154,7 @@ None. Private backend-only injection is owned by Sprint 6.7, after the shared pl
 `core/hostbootstrap-core/test/ReconcileSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -214,7 +215,7 @@ None.
 `core/hostbootstrap-core/internal/cluster-ownership/HostBootstrap/Cluster/Cordon.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/resource_budgeting.md`
+**Contracts checked**: `documents/engineering/resource_budgeting.md`
 
 #### Objective
 
@@ -262,7 +263,7 @@ step-algebra phase (phase 12) owns.
 `core/hostbootstrap-core/test/compile-fail/MemorySourceAsCpu.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportWindowsCapacity.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
@@ -321,7 +322,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportPlanResource.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/readiness.md`,
+**Contracts checked**: `documents/architecture/readiness.md`,
 `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
@@ -370,7 +371,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/CallerMintedBackendProbe.hs`,
 `core/hostbootstrap-core/test/compile-fail/ImportReadinessKernel.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/readiness.md`,
+**Contracts checked**: `documents/architecture/readiness.md`,
 `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/hostbootstrap_core_library.md`
 
@@ -427,7 +428,7 @@ None.
 `core/hostbootstrap-core/test/CordonSpec.hs`,
 `core/hostbootstrap-core/test/ClusterOwnershipSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -475,7 +476,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Cluster/Budget.hs`,
 `core/hostbootstrap-core/test/BudgetSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/resource_budgeting.md`,
+**Contracts checked**: `documents/engineering/resource_budgeting.md`,
 `documents/engineering/applied_cordon.md`
 
 #### Objective
@@ -517,23 +518,81 @@ Linux; no unsupported branch disappeared. Demo consumer validation includes the 
 None.
 
 
+### Sprint 6.10: Resource budget arithmetic mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/BudgetCapacityLimitSpec.hs`, `core/hostbootstrap-core/test/CordonSpec.hs`,
+`quality/budget-arithmetic/mutation.json`, `quality/budget-arithmetic/test/Main.hs`, `quality/scopes/6.yaml`
+**Substrates**: none (static)
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which the capacity comparison admits a request one unit over the limit to one exact case in CordonSpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same over-capacity case. The mutation catalog identifies the
+capacity-verification source line that refuses a budget wanting more CPU cores than the host reports, the exact
+replacement that admits one core over the limit, the case path and the observed failure expected from the variant.
+The independent assertion states as literals the refusal sentence for a host one core short of the budget and the
+success for a host with exactly the budgeted cores, so the expected answers do not come from the comparison they
+check. CordonSpec holds the host capacity assertions; the arithmetic cases of BudgetSpec run behind plan-indexed
+admission, whose source closure the isolated prefix does not stage.
+
+#### Validation
+
+On the unmodified candidate prove that the over-budget request is refused and the boundary value is accepted. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline budget-arithmetic-controls --test-show-details=direct` from `quality/budget-arithmetic/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.CordonSpec.verifyBudget.cpu over capacity fails naming cpu”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“[Left "resource budget exceeds host capacity: cpu wants 4 cores, host has 3 cores",Right ()]” and the observed “[Right (),Right ()]”. The qualification passed in
+28.21 seconds and removed its temporary prefix.
+
+The original cluster budget source had SHA-256
+7e29cd1ed75e7506622cda7c2119d8620b673f389a0bf20112a08031c2bb3aa4.
+The scratch variant had SHA-256
+bbdbdafb7b3b707333c2a0ce2ae82ee795ffb69e2b250aef82bc8b718588df14.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the Phase 3, Phase 4 and Phase 5 scope digests matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component on this host.
+
+On 2026-12-15, the unfiltered native core gate passed all 6,082 core cases in
+5557.00 seconds, run in a build copy of the checkout that held the landed Phase 5 and Phase 6 files and the same covered-scope digest.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-09-12 ; x86_64 Ubuntu 24.04.4 LTS, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-27 ; native Windows 11 x86_64, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` ; pass ; covers in-gate
+**Gate evidence**: 2026-10-27 ; native-filesystem Ubuntu 24.04.4 x86_64 CPU container, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal test all --test-options=--hide-successes` ; pass ; covers in-gate
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/readiness.md` — opaque generative readiness and total probes.
 - `documents/architecture/lifecycle_state_model.md` — the ownership/phase index and the result algebra.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/resource_budgeting.md` — opaque canonical-unit `ResourceBudget`, capacity
   verification, and exact sizing renderers.
 - `documents/engineering/applied_cordon.md` — how the lower sizing and storage policies are applied, with
   plan-indexed proof consumption attributed to Phase 12.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - [system-components.md](system-components.md) records the three private kernel modules under this phase.
 - `development_plan_standards.md` § O and § CC name this phase as the owner of the provider-neutral quantity,
   capacity, storage-policy, and readiness contracts.

@@ -12,10 +12,12 @@ and
 `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all
 --test-show-details=direct` from `core/` on native Linux/x86_64 with KVM and
 Incus — the suite is built by the ordinary gate on every host and decides at runtime whether its
-subject is present
+subject is present,
+and `cabal test --offline provider-frame-controls --test-show-details=direct` from `quality/provider-frame/` to
+qualify the carried provider frame identity assertion on the isolated prefix.
 **Gate kind**: deferred
-**Gate evidence**: 2026-12-14 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest (6077 of 6077 cases in 4,687 s, and `provider-live: PASS`) ; pass ; covers 88ca88468a8e5964c7f22c110ac5472f5926b5e965de8e1485a5fee9f6fd4c65
-**Evidence covers**: `core/hostbootstrap-core/src/HostBootstrap/Incus.hs`
+**Gate evidence**: 2026-12-15 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest with the soft open-file limit at 1,048,576 (6123 of 6123 cases in 5,985.90 s, and `provider-live: PASS`) and `cabal test --offline provider-frame-controls --test-show-details=direct` from `quality/provider-frame/` ; pass ; covers c52278310f917c4c56efa25cca1d6d82f849c3704f219c72c3843d777e674b8b
+**Evidence covers**: `quality/scopes/15.yaml` `core/hostbootstrap-core/src/HostBootstrap/Incus.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider`
 `core/hostbootstrap-core/provider-live`
@@ -60,7 +62,7 @@ fixture and declared Incus host.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`,
 `core/hostbootstrap-core/test/ProviderSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -91,7 +93,7 @@ None.
 `core/hostbootstrap-core/test/Wsl2Spec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`, `documents/engineering/wsl2.md`,
+**Contracts checked**: `documents/architecture/build_and_run_model.md`, `documents/engineering/wsl2.md`,
 `documents/architecture/durable_state.md`, `documents/architecture/readiness.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
@@ -197,7 +199,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Incus.hs`,
 `core/hostbootstrap-core/test/IncusSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -226,7 +228,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Lima.hs`,
 `core/hostbootstrap-core/test/LimaSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/lima.md`
+**Contracts checked**: `documents/engineering/lima.md`
 
 #### Objective
 
@@ -255,7 +257,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Wsl2.hs`,
 `core/hostbootstrap-core/test/Wsl2Spec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -294,7 +296,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ConstructProviderProbeRequest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`,
+**Contracts checked**: `documents/architecture/readiness.md`,
 `documents/architecture/durable_state.md`, `documents/engineering/incus.md`
 
 #### Objective
@@ -405,7 +407,7 @@ None.
 `core/hostbootstrap-core/test/compile-fail/`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/incus.md`
 
 #### Objective
 
@@ -499,7 +501,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Observation/Internal.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -606,7 +608,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Observation/Internal.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -646,7 +648,7 @@ None.
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`,
 `core/hostbootstrap-core/test/ProviderCommandSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -728,7 +730,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`, `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`, `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -824,7 +826,7 @@ None.
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/durable_state.md`,
+**Contracts checked**: `documents/architecture/durable_state.md`,
 `documents/architecture/ownership_invariant.md`, `documents/engineering/testing.md`
 
 #### Objective
@@ -936,7 +938,7 @@ None.
 `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -1017,7 +1019,7 @@ None.
 `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/engineering/incus.md`
 
 #### Objective
@@ -1058,7 +1060,7 @@ created but never bound, are the clause-holding delete driver's and are owed in 
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`,
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`,
 `documents/architecture/hostbootstrap_core_library.md`, `documents/engineering/testing.md`
 
 #### Objective
@@ -1135,7 +1137,7 @@ None.
 `core/hostbootstrap-core/test/ProviderAliasSpec.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1223,7 +1225,7 @@ None.
 `core/hostbootstrap-core/test/ProviderAliasSpec.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`,
 `core/hostbootstrap-core/test/FakeProvider.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -1304,7 +1306,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`,
 `core/hostbootstrap-core/test/ProviderAliasSpec.hs`, `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -1345,7 +1347,7 @@ None.
 `core/hostbootstrap-core/test/FakeProvider.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`, `documents/engineering/testing.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`, `documents/engineering/testing.md`
 
 #### Objective
 
@@ -1438,7 +1440,7 @@ None.
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -1525,7 +1527,7 @@ None.
 `core/hostbootstrap-core/test/CoverageManifest.hs`, `core/hostbootstrap-core/test/Fixture.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -1614,7 +1616,7 @@ None.
 `core/hostbootstrap-core/provider-live/ProviderLiveAliasFixture.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -1772,7 +1774,7 @@ None.
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`,
 `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`, `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/engineering/incus.md`
 
 #### Objective
 
@@ -1832,7 +1834,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Wsl2.hs`,
 `core/hostbootstrap-core/test/ProviderSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`, `documents/engineering/lima.md`,
+**Contracts checked**: `documents/engineering/incus.md`, `documents/engineering/lima.md`,
 `documents/engineering/wsl2.md`
 
 #### Objective
@@ -1917,7 +1919,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -2008,7 +2010,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -2083,7 +2085,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs`, `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`, `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`, `core/hostbootstrap-core/test/ProviderAliasSpec.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -2184,7 +2186,7 @@ None.
 `core/hostbootstrap-core/test/HandoffSpec.hs`,
 `core/hostbootstrap-core/test/ProviderAliasSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -2283,7 +2285,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -2388,7 +2390,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Ownership/Shipped.hs`,
 `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -2471,7 +2473,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Frame.hs`,
 `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -2553,7 +2555,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`,
 `DEVELOPMENT_PLAN/rationale.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -2636,7 +2638,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`,
 `core/hostbootstrap-core/test/ProviderAliasSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`, `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -2766,7 +2768,7 @@ None.
 `core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Windows.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -2836,7 +2838,7 @@ sprints that follow.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/compile-fail/ConstructEmptyProviderConfigValue.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -2954,7 +2956,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
 `core/hostbootstrap-core/test/ProviderCommandSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -3068,7 +3070,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipObjectSpec.hs`,
 `core/hostbootstrap-core/test/OwnershipSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`
+**Contracts checked**: `documents/architecture/ownership_seam.md`
 
 #### Objective
 
@@ -3125,7 +3127,7 @@ follows.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Resume.hs`,
 `core/hostbootstrap-core/test/ProviderResumeSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -3213,7 +3215,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -3307,7 +3309,7 @@ None.
 `core/hostbootstrap-core/test/ProviderAliasSpec.hs`, `core/hostbootstrap-core/test/Spec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -3432,7 +3434,7 @@ None.
 `core/hostbootstrap-core/test/OwnershipSpec.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`,
 `core/hostbootstrap-core/test/FakeProvider.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/ownership_seam.md`
 
 #### Objective
@@ -3532,7 +3534,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/test/FakeProvider.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -3633,7 +3635,7 @@ None.
 `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`, `core/hostbootstrap-core/test/FakeProvider.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/build_and_run_model.md`
+**Contracts checked**: `documents/architecture/build_and_run_model.md`
 
 #### Objective
 
@@ -3729,7 +3731,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`,
+**Contracts checked**: `documents/engineering/incus.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -3824,7 +3826,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
 `core/hostbootstrap-core/test/ProviderSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`,
+**Contracts checked**: `documents/architecture/ownership_invariant.md`,
 `documents/architecture/durable_state.md`
 
 #### Objective
@@ -3919,7 +3921,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -3949,7 +3951,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/lima.md`, `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/lima.md`, `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -4050,7 +4052,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Dependency/Internal.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -4097,7 +4099,7 @@ None.
 **Sprint budget**: the retained readiness contract and its stop/delete peers, no new type; at most 35
 production Haskell lines.
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -4187,7 +4189,7 @@ None.
 `core/hostbootstrap-core/test/ProviderAliasSpec.hs`, `core/hostbootstrap-core/test/OwnershipShippedSpec.hs`,
 `core/hostbootstrap-core/test/CoverageManifest.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`, `documents/architecture/durable_state.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`, `documents/architecture/durable_state.md`
 
 #### Objective
 
@@ -4299,7 +4301,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Report.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/FakeProvider.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/lima.md`, `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/lima.md`, `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -4391,7 +4393,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/test/CompileFailSpec.hs`, `core/hostbootstrap-core/test/compile-fail/`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_invariant.md`
+**Contracts checked**: `documents/architecture/ownership_invariant.md`
 
 #### Objective
 
@@ -4494,7 +4496,7 @@ None.
 `core/hostbootstrap-core/test/Wsl2Spec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -4578,7 +4580,7 @@ None.
 `core/hostbootstrap-core/test/ProviderCommandSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/lima.md`, `documents/engineering/wsl2.md`
+**Contracts checked**: `documents/engineering/lima.md`, `documents/engineering/wsl2.md`
 
 #### Objective
 
@@ -4665,7 +4667,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/FakeProvider.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/lima.md`, `documents/engineering/wsl2.md`,
+**Contracts checked**: `documents/engineering/lima.md`, `documents/engineering/wsl2.md`,
 `documents/architecture/ownership_invariant.md`
 
 #### Objective
@@ -4735,7 +4737,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/FakeProvider.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/lima.md`, `documents/engineering/wsl2.md`,
+**Contracts checked**: `documents/engineering/lima.md`, `documents/engineering/wsl2.md`,
 `documents/architecture/ownership_invariant.md`, `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -4814,7 +4816,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Reconcile.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/CompileFailSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/lifecycle_state_model.md`
+**Contracts checked**: `documents/architecture/lifecycle_state_model.md`
 
 #### Objective
 
@@ -4907,7 +4909,7 @@ None.
 `core/hostbootstrap-core/test/CompileFailSpec.hs`,
 `core/hostbootstrap-core/test/Wsl2Spec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`,
+**Contracts checked**: `documents/engineering/testing.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`
 
 #### Objective
@@ -5010,7 +5012,7 @@ None.
 `core/hostbootstrap-core/test/ProviderReportSpec.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/FakeProvider.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`,
+**Contracts checked**: `documents/engineering/incus.md`,
 `documents/engineering/cluster_lifecycle.md`, `documents/engineering/resource_budgeting.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`
 
@@ -5113,7 +5115,7 @@ None.
 `core/hostbootstrap-core/test/ProviderReportSpec.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/FakeProvider.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/lima.md`,
+**Contracts checked**: `documents/engineering/lima.md`,
 `documents/engineering/cluster_lifecycle.md`, `documents/engineering/resource_budgeting.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`
 
@@ -5205,7 +5207,7 @@ None.
 `core/hostbootstrap-core/test/SealedExportInventory.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/wsl2.md`,
+**Contracts checked**: `documents/engineering/wsl2.md`,
 `documents/engineering/cluster_lifecycle.md`, `documents/engineering/resource_budgeting.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`
 
@@ -5290,7 +5292,7 @@ None.
 `core/hostbootstrap-core/test/IncusSpec.hs`, `core/hostbootstrap-core/test/ProviderSpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -5357,7 +5359,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/ProviderSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/ownership_seam.md`,
+**Contracts checked**: `documents/architecture/ownership_seam.md`,
 `DEVELOPMENT_PLAN/development_plan_standards.md`
 
 #### Objective
@@ -5417,7 +5419,7 @@ owns the finished-tree confirmation.
 
 None.
 
-## Static Validation Evidence
+### Static Validation Evidence
 
 On 2026-08-08, macOS 26.5 arm64 with GHC 9.12.4 and Cabal 3.16.1.0 passed
 `cabal test all --ghc-options=-Werror` from `core/`: all 1,709 tests passed in 126.71 seconds. The run
@@ -5458,7 +5460,7 @@ same host passed `poetry run python -m hostbootstrap.check_code` and
 substrate declaration: it is the host static gate run natively on a Windows outer host, and it neither
 substitutes for the declared native Linux/x86_64 component build nor for the live KVM/Incus run.
 
-## Phase-Level Baseline Acceptance
+### Phase-Level Baseline Acceptance
 
 After every implementation sprint is statically closed, run the phase's opt-in provider test on a disposable
 native Linux/x86_64 host with readable/writable `/dev/kvm` and a ready Incus daemon. The run requires
@@ -5550,7 +5552,7 @@ confirmation after its remaining implementation sprints.
 `core/hostbootstrap-core/test/ProviderReportSpec.hs`, `core/hostbootstrap-core/test/LifecycleDependencySpec.hs`,
 `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -5624,7 +5626,7 @@ None.
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/ProviderReconcileSpec.hs`,
 `core/hostbootstrap-core/test/ProviderReportSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -5689,7 +5691,7 @@ None.
 `core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Execution/Internal.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -5743,7 +5745,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider.hs`,
 `core/hostbootstrap-core/test/ProviderSpec.hs`, `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -5788,7 +5790,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint records the composed gate
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`, `documents/engineering/testing.md`,
+**Contracts checked**: `documents/engineering/incus.md`, `documents/engineering/testing.md`,
 `DEVELOPMENT_PLAN/README.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`,
 `DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md`, `README.md`,
 `documents/architecture/lifecycle_state_model.md`, `documents/architecture/hostbootstrap_core_library.md`,
@@ -5846,7 +5848,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -5882,7 +5884,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -5918,7 +5920,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -5953,7 +5955,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -5988,7 +5990,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6023,7 +6025,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6058,7 +6060,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6093,7 +6095,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6128,7 +6130,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6163,7 +6165,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6198,7 +6200,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6233,7 +6235,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6268,7 +6270,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6303,7 +6305,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6338,7 +6340,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6373,7 +6375,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6408,7 +6410,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6443,7 +6445,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6478,7 +6480,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the composed phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6512,7 +6514,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/test/SealedExportInventory.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/architecture/readiness.md`
+**Contracts checked**: `documents/architecture/readiness.md`
 
 #### Objective
 
@@ -6553,7 +6555,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6584,7 +6586,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6616,7 +6618,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6693,7 +6695,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint revalidates the phase gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6725,7 +6727,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6770,7 +6772,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/GuestVm.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6806,7 +6808,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/GuestVm.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6841,7 +6843,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/GuestVm.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6873,7 +6875,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6907,7 +6909,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6938,7 +6940,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -6969,7 +6971,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Backend.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`, `documents/engineering/incus.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`, `documents/engineering/incus.md`
 
 #### Objective
 
@@ -7042,7 +7044,7 @@ None.
 **Status**: Done
 **Implementation**: none; this sprint reruns the phase's declared gate
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -7085,7 +7087,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/EffectSpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `DEVELOPMENT_PLAN/README.md`
+**Contracts checked**: `DEVELOPMENT_PLAN/README.md`
 
 #### Objective
 
@@ -7133,7 +7135,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Ownership.hs`,
 `core/hostbootstrap-core/test/ProviderBackendSpec.hs`, `core/hostbootstrap-core/provider-live`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -7174,7 +7176,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -7212,7 +7214,7 @@ None.
 **Status**: Done
 **Implementation**: none — this sprint records a run
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -7244,7 +7246,7 @@ None.
 `core/hostbootstrap-core/test/ProjectPlanSpec.hs`,
 `core/hostbootstrap-core/src/HostBootstrap/Substrate/Provider/Alias.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/incus.md`
+**Contracts checked**: `documents/engineering/incus.md`
 
 #### Objective
 
@@ -7296,6 +7298,66 @@ with its 349 demo cases, `check_code`, and the Python suite 387 of 387.
 
 None.
 
+### Sprint 15.70: Provider frame identity mutation proof [Done]
+
+**Status**: Done
+**Implementation**: `core/hostbootstrap-core/test/ProviderFrameIdentitySpec.hs`,
+`core/hostbootstrap-core/test/LifecycleDependencySpec.hs`, `quality/provider-frame/mutation.json`,
+`quality/provider-frame/test/Main.hs`, `quality/scopes/15.yaml`
+**Substrates**: linux-cpu
+**Contracts checked**: [mutation and gate evidence](../documents/engineering/gate_evidence.md), [plan standard](development_plan_standards.md).
+
+#### Objective
+
+Bind a reviewed, buildable source variant in which a provider observation for a different frame is accepted to one exact case in LifecycleDependencySpec.
+
+#### Deliverables
+
+The core suite and isolated fixture register the same carried-opener case. The mutation catalog identifies the
+runtime dependency package source line that wires the carried provider opener to the frame comparison, the exact
+replacement that compares the package's sealed frame with itself so that an observation for any other frame is
+admitted, the case path and the observed failure expected from the variant. The independent assertion reads the
+frame the producer sealed from the package's canonical bytes and states the refusal sentence as a literal, so the
+observation does not pass through the opener's own comparison. LifecycleDependencySpec holds the opener cases;
+ProviderSpec registers no frame observation case, and the provider reconcilers that call the opener carry source
+closures the isolated prefix does not stage.
+
+#### Validation
+
+On the unmodified candidate prove that the selected frame refuses the foreign observation. In isolated scratch run the same case and require its designated assertion to detect the variant. Record source, selector, build, assertion, result and cleanup. A build or setup failure supplies no kill.
+
+On 2026-12-15, native x86_64 Ubuntu 24.04.5 LTS on matt-caledon-desktop ran
+`cabal test --offline provider-frame-controls --test-show-details=direct` from `quality/provider-frame/`
+with GHC 9.12.4 and Cabal 3.16.1.0. Both isolated candidates built under the core warning policy.
+The healthy executable listed and passed exactly “hostbootstrap-core.runtime dependency package.carried openers check every coordinate and the exclusive expiry”.
+The rebuilt variant had a different executable digest. The same single case failed with the expected
+“expected: Left "runtime dependency frame mismatch"” and the observed “but got: Right ("origin","runtime://provider/reprobe")”. The qualification passed in
+13.98 seconds and removed its temporary prefix.
+
+The original runtime dependency source had SHA-256
+e6d32b6930e93fb8bc06bde58c10e1e08554475991cf5b9ca3ff2c69a7742e0d.
+The scratch variant had SHA-256
+30f25d2918463ba123cc2d1df5b987a396c2cd40822a81633d35d9019ac00979.
+The checkout's source digest still matched the healthy candidate after the run. The documentation
+gate passed and the scope digests of Phase 3, Phase 4, Phase 5, Phase 6, Phase 7, Phase 8, Phase 9, Phase 10, Phase 11, Phase 12, Phase 13 and Phase 14 matched their recorded evidence.
+The same fully qualified case also passed through the assembled core test component in the CPU guest.
+
+On 2026-12-15, the unfiltered core gate run in the dedicated x86_64 Ubuntu 24.04.5 CPU guest passed all 6,123 core cases in
+5985.90 seconds, with the live provider confirmation on.
+
+On 2026-12-15, from 21:29 to 23:11 EST, the same candidate ran `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the dedicated CPU guest (6,149 seconds in all). The guest is an Incus 6.0.0 virtual machine on the desktop with 10 vCPU, 24 GiB of memory and a 214 GB root disk, running Ubuntu 24.04.5 with Linux 6.8.0-151-generic, QEMU 8.2.2 with nested KVM, GHC 9.12.4, Cabal 3.16.1.0 and Docker 29.1.3. Beside the 6,123 core cases the command ran the live provider suite, which printed `provider-live: PASS` after its Incus lifecycle, share, alias, restart and delete steps and its mutation-free Direct refusal. The first attempt at the guest's default soft open-file limit of 1,024 failed 95 of 6,123 cases with “Too many open files”, so this run raised the soft limit to 1,048,576 in the launching shell. A sampler of the test process every 10 seconds saw 15 to 20 descriptors at rest and a high-water of 790, and the process held about 1.4 GB resident. Sprint 29.6 owns the repair of the suite's open-file appetite. Every covered source of this phase is byte-identical in the tree the guest ran and in the final tree: the two differ only in plan documents, and measuring the final sources under the earlier document layout reproduces the digest the guest measured when the gate ran, 83b79eb33a2c4d4fcc9c2c719180aa30ab3813a5912c21ed9d4b1225439725d8. This phase's document had two stray level-2 headings inside its sprint region, which made the covers digest depend on the text of every later sprint. Demoting them to level 3 moves the covers digest to c52278310f917c4c56efa25cca1d6d82f849c3704f219c72c3843d777e674b8b without touching a covered source, and closing a sprint no longer moves it. The focused case “governed documentation conforms to the standard” then passed in the guest on the repaired tree in 66.00 seconds, where the guest and the checkout measured the same digest, and passed on the closed tree on the desktop in 52.28 seconds.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-12-14 ; x86_64 Ubuntu 24.04 desktop with Linux 7.0.0-44-generic and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0 ; `HOSTBOOTSTRAP_PROVIDER_LIVE_CONFIRM=incus-direct-host cabal test all --test-show-details=direct` from `core/` in the CPU guest (6077 of 6077 cases in 4,687 s, and `provider-live: PASS`) ; pass ; covers 88ca88468a8e5964c7f22c110ac5472f5926b5e965de8e1485a5fee9f6fd4c65
+
 ## Remaining Work
 
 None.
@@ -7329,5 +7391,5 @@ None.
 - Phase 24 owns the demo call-site adoption and destroy-to-up readback.
 - Phases 26–28 own native Lima, NVIDIA/Direct, and WSL2 acceptance respectively.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/testing.md` — the gate kinds this phase closes on and the run it records.

@@ -1,0 +1,51 @@
+phase: 9
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: quality/mode-acquisition
+    argv: [cabal, test, --offline, mode-acquisition-controls, --test-show-details=direct]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.AuthoritySpec.project mode and run leases.a mismatched mode cannot reach the harness planner or snapshot write
+  - mode-acquisition-controls:the held-mode assertion detects the compiled mode-acquisition mutation
+mutations:
+  - admit-contender-for-held-mode
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/ModeAcquisitionSpec.hs
+  - quality/mode-acquisition/cabal.project
+  - quality/mode-acquisition/fixture
+  - quality/mode-acquisition/hostbootstrap-mode-acquisition-proof.cabal
+  - quality/mode-acquisition/test
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      ModeAcquisitionSpec"
+    end: "      HarnessSpec"
+  - path: core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Mode.hs
+    start: "{- | Take or retain the project-wide mode."
+    end: "-- | The mode currently recorded, if any."
+  - path: core/hostbootstrap-core/test/AuthoritySpec.hs
+    start: "import ModeAcquisitionSpec (heldModeRefusesContender)"
+    end: "import HostBootstrap.Lifecycle.Session ("
+  - path: core/hostbootstrap-core/test/AuthoritySpec.hs
+    start: '    , testCase "production takes the mode and retains it across a second entry" $'
+    end: '    , testCase "the harness bracket refuses when a production config exists" $'
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/CoerceLifecycleProfileScope.hs
+  - core/hostbootstrap-core/test/compile-fail/CoerceRunId.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeActiveProjectMode.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeBoundRunLease.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeLifecycleProfile.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeProjectModeLease.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeRunId.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeRunLease.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeVerifiedPlanSnapshot.hs
+  - core/hostbootstrap-core/test/compile-fail/OpenGenericProjectModeMutation.hs
+  - core/hostbootstrap-core/test/compile-fail/OpenRunIdFromText.hs
+  - core/hostbootstrap-core/test/compile-fail/OpenRunKeyParser.hs
+  - quality/mode-acquisition/mutation.json

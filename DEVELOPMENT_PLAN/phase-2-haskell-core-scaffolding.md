@@ -4,12 +4,21 @@
 **Depends on**: Phase 1 (Python pre-binary floor)
 **Substrates**: none (static)
 **Gate**: `cabal build all` and `cabal test all` from `core/`, on the gate host
-that runs it — § C forbids a baseline phase owing evidence from a family it does not declare, and
-cross-family confirmation belongs to the
-[host-portability acceptance phase](phase-29-host-portability-acceptance.md)
-**Gate kind**: self-verifying
-**Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all && cabal test all --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
-**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all && cabal test all --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
+that runs it. From `quality/`, run `cabal test --offline core-prefix-controls --test-show-details=direct`
+to build and test the isolated core foundation and qualify its command dispatch case. Also run
+`cabal build --offline -fsource-analysis --enable-tests all` and
+`cabal test --offline -fsource-analysis source-inventory-controls source-parser-controls --test-show-details=direct`.
+Run `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package quality/hostbootstrap-quality.cabal --components quality/scopes/quality-components.txt --flag +governance-controls --flag +strict-warnings --flag +source-analysis` and
+`cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --components quality/scopes/core-components.txt`.
+Feed the merged census to `cabal run -v0 --offline hostbootstrap-source-quality -- verify --root ..` and
+verify a fresh copy of the audited files with the copy as the root. Run the qualified READ001–READ010 checker using
+`cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package quality/hostbootstrap-quality.cabal --catalog quality/policy/readability.json --flag +governance-controls --flag +strict-warnings --flag +source-analysis --json` and
+`cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --sources quality/scopes/core-readability.txt --catalog quality/policy/readability.json --json`
+from `quality/`. Cross-family confirmation belongs to the
+[host-portability acceptance phase](phase-29-host-portability-acceptance.md).
+**Gate kind**: deferred
+**Gate evidence**: 2026-12-16 ; matt-caledon-desktop (native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic) and a dedicated x86_64 Ubuntu 24.04.5 CPU guest with Linux 6.8.0-151, nested KVM, Incus 6.0.0 and QEMU 8.2.2, GHC 9.12.4 and Cabal 3.16.1.0, Docker 29.1.3, Kind 0.32.0, Kubernetes and kubectl 1.36.1 and Helm 4.3.1 ; `cabal build all` and `cabal test all --test-show-details=direct` from guest `core/` with the soft open-file limit at 1,048,576 (6323 of 6323 cases in 5,021.94 s) and `cabal test --offline core-prefix-controls --test-show-details=direct` and `cabal build --offline -fsource-analysis --enable-tests all` and `cabal test --offline -fsource-analysis source-inventory-controls source-parser-controls --test-show-details=direct` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package quality/hostbootstrap-quality.cabal --components quality/scopes/quality-components.txt --flag +governance-controls --flag +strict-warnings --flag +source-analysis` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --components quality/scopes/core-components.txt` and `cabal run -v0 --offline hostbootstrap-source-quality -- verify --root ..` (merged census on standard input, then again over a fresh copy of the audited files as the root) and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package quality/hostbootstrap-quality.cabal --catalog quality/policy/readability.json --flag +governance-controls --flag +strict-warnings --flag +source-analysis --json` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --sources quality/scopes/core-readability.txt --catalog quality/policy/readability.json --json` from `quality/` on the desktop ; pass ; covers d97dccf3357ba27320b6097f3f46f5449a2da0ba09ac17d791bc73d8f9f4c77a
+**Evidence covers**: `quality/scopes/2.yaml`
 
 > **Purpose**: Establish the `hostbootstrap-core` package, its pinned compiler, and the generic CLI
 > entrypoint every consuming project binary is built from.
@@ -45,7 +54,7 @@ built is gone, and only that phase can make it gone.
 **Implementation**: `core/cabal.project`, `core/hostbootstrap-core/hostbootstrap-core.cabal`,
 `core/hie.yaml`
 **Substrates**: none
-**Docs to update**: `documents/engineering/cabal_layout.md`
+**Contracts checked**: `documents/engineering/cabal_layout.md`
 
 #### Objective
 
@@ -81,9 +90,10 @@ None. Revalidated 2026-08-23 against the current Hackage index from an empty bui
 
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/src/HostBootstrap/CLI.hs`,
+`core/hostbootstrap-core/src/HostBootstrap/CLI/CommandLine.hs`,
 `core/hostbootstrap-core/app/Main.hs`, `core/hostbootstrap-core/test/CLISpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/architecture/hostbootstrap_core_library.md`
+**Contracts checked**: `documents/architecture/hostbootstrap_core_library.md`
 
 #### Objective
 
@@ -101,7 +111,7 @@ where the last verb exists.
   carries no installed project config family.
 - The two are distinct functions rather than one function with a mode flag, so a bare invocation cannot
   present itself as a project.
-- Argument parsing is `optparse`-based and the command tree is closed at this layer.
+- Both entrypoints use the core's shared `optparse` runner. The core supplies the closed command tree.
 
 #### Validation
 
@@ -119,7 +129,7 @@ None.
 `core/hostbootstrap-core/test/PortabilitySpec.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal` (test `other-modules` only)
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`, `documents/languages/haskell.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/languages/haskell.md`
 
 #### Objective
 
@@ -214,6 +224,7 @@ None.
 
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/test/CoverageManifest.hs`,
+`core/hostbootstrap-core/test/CoverageCheck.hs`,
 `core/hostbootstrap-core/test/PortabilitySpec.hs`, `core/hostbootstrap-core/test/Spec.hs`,
 `core/hostbootstrap-core/test/WslGlobalWallHostSpec.hs`,
 `core/hostbootstrap-core/test/WslGlobalWallWindowsSpec.hs`,
@@ -222,7 +233,7 @@ None.
 `core/hostbootstrap-core/src/HostBootstrap/Handoff/Process.hs`,
 `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`, `documents/languages/haskell.md`
+**Contracts checked**: `documents/engineering/testing.md`, `documents/languages/haskell.md`
 
 #### Objective
 
@@ -272,7 +283,8 @@ disappearing, and give the gate the two § NN absence guards whose shapes are th
 
 #### Validation
 
-`core/hostbootstrap-core/test/CoverageManifest.hs` contains:
+The manifest in `core/hostbootstrap-core/test/CoverageManifest.hs` uses the checks and controls in
+`core/hostbootstrap-core/test/CoverageCheck.hs`:
 
 - The structural per-family inventory checks over the same suite list supplied to the runner.
 - "branch comparisons reject missing, opposite, and excess completions", which applies the count
@@ -311,7 +323,7 @@ None.
 `core/hostbootstrap-core/test/ClusterBackendSpec.hs`,
 `core/hostbootstrap-core/test/ProviderAliasSpec.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -367,7 +379,7 @@ None.
 **Status**: Done
 **Implementation**: `core/hostbootstrap-core/hostbootstrap-core.cabal`, `core/hostbootstrap-core/test/PortabilitySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/cabal_layout.md`, `documents/engineering/code_check_doctrine.md`
+**Contracts checked**: `documents/engineering/cabal_layout.md`, `documents/engineering/code_check_doctrine.md`
 
 #### Objective
 
@@ -422,7 +434,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/SourceGuard.hs`, `core/hostbootstrap-core/test/SpecIndexSpec.hs`, `core/hostbootstrap-core/test/CordonSpec.hs`,
 `core/hostbootstrap-core/test/PortabilitySpec.hs`
 **Substrates**: linux-cpu
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -474,7 +486,7 @@ None.
 **Implementation**: `core/hostbootstrap-core/test/CoverageManifest.hs`,
 `core/hostbootstrap-core/test/Expect.hs`, `core/hostbootstrap-core/hostbootstrap-core.cabal`
 **Substrates**: none
-**Docs to update**: `documents/engineering/testing.md`
+**Contracts checked**: `documents/engineering/testing.md`
 
 #### Objective
 
@@ -519,7 +531,7 @@ None.
 **Status**: Done
 **Implementation**: `fourmolu.yaml`, `.hlint.yaml`, `core/hostbootstrap-core/app/Main.hs`
 **Substrates**: none
-**Docs to update**: `documents/engineering/code_check_doctrine.md`, `documents/languages/haskell.md`
+**Contracts checked**: `documents/engineering/code_check_doctrine.md`, `documents/languages/haskell.md`
 
 #### Objective
 
@@ -547,17 +559,531 @@ accepted `core/hostbootstrap-core/app/Main.hs`. HLint 3.10 checked the same file
 
 None.
 
+### Sprint 2.10: Component and artifact inventory [Done]
+
+**Status**: Done
+**Implementation**: `quality/source/HostBootstrap/Quality/Components.hs`,
+`quality/source/HostBootstrap/Quality/Artifacts.hs`, `quality/source-app/Main.hs`,
+`quality/source-test/Main.hs`, `quality/scopes/core-components.txt`,
+`quality/scopes/quality-components.txt`, `quality/hostbootstrap-quality.cabal`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Resolve Cabal component roots and CPP profiles and audit working-tree sources, tracked paths, binary content and generator-owned outputs.
+
+#### Deliverables
+
+A read-only inventory shared by the build and checkers. It reports authored, generated, excluded, missing and unanalyzable inputs by component and configuration, and reconciles Git tracking with the working tree.
+
+#### Validation
+
+On 2026-12-14 on native Ubuntu 24.04.5 x86_64 with GHC 9.12.4 and Cabal 3.16.1.0,
+`cabal build --offline exe:hostbootstrap-source-quality` and
+`cabal test source-inventory-controls --offline --test-show-details=direct` passed from `quality/`.
+The three controls exercised enabled CPP options, omission of a private component, untracked
+authored source, changed copies, tracked ignored files, renamed binary content and misplaced
+generated text. The normal inventory command agreed with the reviewed rosters and verified
+20 inputs across seven quality components and 1,077 inputs across 34 core components. Its
+scratch copy control verified the audited bytes without Git metadata at the destination.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.11: Source parser and normalized regions [Done]
+
+**Status**: Done
+**Implementation**: `quality/parser/HostBootstrap/Quality/Expressions.hs`, `quality/parser/HostBootstrap/Quality/SourceParser.hs`, `quality/parser-test/Main.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Build a GHC-compatible parser adapter with component extensions, fixities, required CPP branches, binding regions and useful source spans.
+
+#### Deliverables
+
+A pinned source parser, a small normalized expression representation and fixtures pairing original spans and bindings with the regions the metrics measure.
+
+#### Validation
+
+On 2026-12-14, `cabal test source-parser-controls --offline -fsource-analysis --test-show-details=direct`
+from `quality/` passed four controls with GHC 9.12.4 and warnings treated as errors.
+The controls checked equivalent grouping and standard application, shadowing and local
+binding budgets, Linux and Windows CPP selections with original source spans, and analysis
+failures for unreadable files and unsupported expressions.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.12: Expression and callback metrics [Done]
+
+**Status**: Done
+**Implementation**: `quality/parser/HostBootstrap/Quality/Metrics.hs`, `quality/parser/HostBootstrap/Quality/Report.hs`, `quality/parser-test/MetricsSpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Implement READ001 through READ004 on the normalized source tree with grouped, versioned human and JSON diagnostics.
+
+#### Deliverables
+
+Four implemented rule IDs, source-located grouped diagnostics and fixtures on each side of the node, computation, decision and callback ceilings.
+
+#### Validation
+
+On 2026-12-14, `cabal test source-parser-controls --offline -fsource-analysis --test-show-details=direct`
+from `quality/` passed 12 cases with GHC 9.12.4 and warnings treated as errors. The eight new cases
+checked the exact working and hard thresholds, guarded alternatives, separate statement budgets and
+aggregate callback size, the named-helper boundary, grouped rendering and stable fingerprints after
+formatting.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.13: Pipeline analysis [Done]
+
+**Status**: Done
+**Implementation**: `quality/parser/HostBootstrap/Quality/Expressions.hs`, `quality/parser/HostBootstrap/Quality/SourceParser.hs`, `quality/parser/HostBootstrap/Quality/Metrics.hs`, `quality/parser-test/PipelineSpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Count homogeneous resolved pipelines for READ005 and show changes in family or direction through READ009.
+
+#### Deliverables
+
+An operator-identity and fixity-aware pipeline count and a mixed-pipeline advisory.
+
+#### Validation
+
+On 2026-12-14, `cabal test source-parser-controls --offline -fsource-analysis --test-show-details=direct`
+passed all 15 cases from `quality/`. The three pipeline controls covered anonymous stages at the
+working and hard boundaries, shadowing and qualified imports, explicit grouping, and mixed pipeline
+families and directions.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.13a: Callback, argument, clone and helper advisories [Done]
+
+**Status**: Done
+**Implementation**: `quality/parser/HostBootstrap/Quality/Expressions.hs`, `quality/parser/HostBootstrap/Quality/SourceParser.hs`, `quality/parser/HostBootstrap/Quality/Metrics.hs`, `quality/parser-test/AdvisorySpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md).
+
+#### Objective
+
+Report READ006, READ007, READ008 and READ010 for nested callbacks, inline arguments, clones and local helper chains.
+
+#### Deliverables
+
+A versioned advisory catalog and clone fingerprints with representative nonoverlapping locations.
+
+#### Validation
+
+On 2026-12-14, `cabal test source-parser-controls --offline -fsource-analysis --test-show-details=direct`
+passed all 20 cases from `quality/`. Five advisory controls checked the nested-callback, substantial-argument
+and helper thresholds, disjoint alpha-normalized matches, and distinct free names, pattern scopes and
+visible type applications. Clone comparisons stay within a normalization scope when pattern or statement
+bindings prevent a comparison across scopes.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14: Trusted readability policy [Done]
+
+**Status**: Done
+**Implementation**: `quality/parser/HostBootstrap/Quality/ReadabilityPolicy.hs`, `quality/parser/HostBootstrap/Quality/Report.hs`, `quality/readability-app/Main.hs`, `quality/policy/readability.json`, `quality/parser-test/PolicySpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Bind baselines, thresholds and scoped exceptions to trusted rule and source identities and expose them through the diagnostic executable.
+
+#### Deliverables
+
+Rule-versioned baselines and narrow, expiring exception records. Render human and machine-readable results with distinct violation and analysis-failure exits.
+
+#### Validation
+
+On 2026-12-14, `cabal test source-parser-controls source-inventory-controls --offline -fsource-analysis --test-show-details=direct`
+passed 25 parser, metric and policy cases and three inventory cases from `quality/`. The executable
+returned 0 for a warning, 1 for a hard finding and 2 for a parse or command configuration error. Policy
+controls refused changed review bytes, the wrong profile, wildcard scope, duplicate review records and
+ambiguous matches. They also checked a worsened baseline, an expired exception and a retained warning.
+The CLI control exercised a Cabal package with the default source directory.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14a: Calibration and prefix selection [Done]
+
+**Status**: Done
+**Implementation**: `quality/policy/readability-calibration.json`, `quality/policy/readability-holdout.json`, `quality/parser-test/CalibrationSpec.hs`, `quality/scopes/2.yaml`, `quality/scopes/core-readability.txt`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Calibrate the checker on 15–30 examples with explicit review judgments and confirm the decisions on a disjoint holdout. Declare the owned prefix selection.
+
+#### Deliverables
+
+A calibration corpus and holdout, a reproducible source selection, and initial diagnostics for the governance package and owned core sources.
+
+#### Validation
+
+On 2026-12-14, `cabal build --offline -fsource-analysis --enable-tests all` from `quality/` passed
+with warnings treated as errors. The source inventory and parser controls passed all 52 cases, including
+15 calibration examples and six reserved holdout examples. The readability executable analyzed all 26
+selected quality files and all 18 selected core files without analysis failures. Both selections exited 1
+with hard findings, including 150 measurements in quality and 680 in core. These observations inform
+the enforcement sprint.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14b: Checker self-application [Done]
+
+**Status**: Done
+**Implementation**: `quality/parser/HostBootstrap/Quality/SourceParser.hs`, `quality/parser/HostBootstrap/Quality/Metrics.hs`, `quality/readability-app/Main.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Apply the qualified readability rules to the parser, diagnostics and executable. Name the source-loading, AST normalization, fingerprinting and command configuration boundaries.
+
+#### Deliverables
+
+The checker implementation passes its own hard readability ceilings under the quality package's selected configuration.
+
+#### Validation
+
+On 2026-12-14, `cabal test --offline -fsource-analysis source-parser-controls --test-show-details=direct`
+passed all 49 cases from `quality/`. The quality selection reported 141 hard findings across the rest of
+the package and zero hard findings in `quality/parser/` and `quality/readability-app/`. The prior census
+reconciled 10 quality and 34 core components and the verifier checked 1,112 copied input files in a scratch directory.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14c: Inventory self-application [Done]
+
+**Status**: Done
+**Implementation**: `quality/source/HostBootstrap/Quality/Artifacts.hs`, `quality/source/HostBootstrap/Quality/Components.hs`, `quality/source-app/Main.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Apply the qualified readability rules to the inventory executable and libraries, keeping the component and input census unchanged.
+
+#### Deliverables
+
+Named boundaries for Cabal profile resolution, path enumeration and census reporting.
+
+#### Validation
+
+On 2026-12-14, the 52 source controls, Fourmolu and HLint passed. The executable reconciled all
+44 declared components and verified all 1,112 copied inputs. The readability run reported no hard
+findings in the inventory libraries or executable and 132 hard findings across the remaining quality files.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14d: Qualification fixture readability [Done]
+
+**Status**: Done
+**Implementation**: `quality/source-test/Main.hs`, `quality/parser-test/Main.hs`, `quality/parser-test/CalibrationSpec.hs`, `quality/parser-test/PolicySpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Apply the qualified readability rules to the source inventory, parser, calibration and policy fixtures.
+
+#### Deliverables
+
+Named fixture operations with the original case identities and acceptance conditions.
+
+#### Validation
+
+On 2026-12-14, the CLI exit-code control passed in isolation and the combined replay passed all 52
+source controls from `quality/`. HLint reported no hints in the affected tests. The readability run
+reported no hard findings in `quality/source-test/` and `quality/parser-test/` and 120 hard findings in
+the inherited governance implementation and fixtures.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14e: Governance profile, scope and digest readability [Done]
+
+**Status**: Done
+**Implementation**: `quality/src/HostBootstrap/Quality/Digest.hs`, `quality/src/HostBootstrap/Quality/GateScope.hs`, `quality/src/HostBootstrap/Quality/Policy.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Apply the qualified rules to governance profile decoding, phase scope validation and source measurement while preserving policy semantics and evidence identity.
+
+#### Deliverables
+
+Named profile decoding, evidence checks and filesystem diagnostics, with preserved phase-scope measurements.
+
+#### Validation
+
+On 2026-12-14, the standalone documentation check and all 60 governance controls passed, including the
+compiled forward-dependency mutant. After the final scope-reader extraction, all six phase-identity controls
+passed. The Phase 1 digest matched the recorded value. The readability run reported no hard findings in the
+profile, scope or digest modules and 101 hard findings in five other governance files.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14f: Documentation validator readability [Done]
+
+**Status**: Done
+**Implementation**: `quality/src/HostBootstrap/Quality/Documentation.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Apply the qualified rules to the documentation validator while preserving diagnostics, validation scope and the checked forward-dependency mutation.
+
+#### Deliverables
+
+Named check groups, phase table and citation parsing operations, and bounded diagnostic assembly.
+
+#### Validation
+
+On 2026-12-14, the standalone documentation check and all 60 governance controls passed, including the
+compiled forward-dependency mutant. The readability run reported no hard findings in the documentation
+validator and 69 hard findings in four inherited governance fixture files.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14g: Governance fixture readability [Done]
+
+**Status**: Done
+**Implementation**: `quality/test-support/DocValidatorSpec.hs`, `quality/test/Main.hs`, `quality/test/QualificationSpec.hs`, `quality/test/ScopeSpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Apply the qualified rules to inherited governance fixtures while retaining their case identities and acceptance conditions.
+
+#### Deliverables
+
+Named fixture operations and a clean readability run for the entire quality package.
+
+#### Validation
+
+On 2026-12-14, the warning-clean package build, standalone documentation check and all 112 combined
+governance, inventory and parser controls passed. HLint reported no hints in the changed fixtures. The
+quality package was analyzed across all 26 files with zero hard findings and zero failed inputs.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14h: Shared-source ownership selection [Done]
+
+**Status**: Done
+**Implementation**: `quality/parser/HostBootstrap/Quality/SourceParser.hs`, `quality/readability-app/Main.hs`, `quality/parser-test/PolicySpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [Haskell quality](../documents/engineering/haskell_quality.md), [code checks](../documents/engineering/code_check_doctrine.md), [source hygiene](../documents/engineering/gitignore_guardrails.md).
+
+#### Objective
+
+Select complete owned declarations in shared files. Preserve whole-file parsing, component resolution and the complete core build and test gate.
+
+#### Deliverables
+
+An exact declaration selector that retains all local bindings, checks for missing owners and records its selection in the report configuration.
+
+#### Validation
+
+On 2026-12-14, the executable control checked a clean selected declaration, a hard finding in a selected
+local binding, missing declarations, overlapping selection and the whole-file analysis outcome. All 50
+parser and readability controls passed. The quality package's complete readability scan still exited 0.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14i: Evidence for shared source ownership [Done]
+
+**Status**: Done
+**Implementation**: `quality/src/HostBootstrap/Quality/GateScope.hs`, `quality/test/ScopeSpec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [development plan standards](development_plan_standards.md), [Haskell quality](../documents/engineering/haskell_quality.md).
+
+#### Objective
+
+Measure the authored parts of shared inputs owned by the phase. Keep scope evidence responsive to edits inside those parts and to changes in the declared selection.
+
+#### Deliverables
+
+A phase manifest can select `fragments` with a project-relative `path` and exact `start` and `end`
+lines. The region includes the start line and extends to the end line. The digest seals the selected
+bytes and the declared boundaries. Missing or repeated markers, overlapping ranges and whole-file
+coverage of the same fragment are refused.
+
+#### Validation
+
+On 2026-12-14, all eight phase identity controls passed from `quality/`. The fragment controls checked
+that edits outside a range preserve evidence, edits inside expire it, and conflicting or unavailable
+ranges are refused. The Phase 1 digest remained unchanged and the complete quality package scan exited 0.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14j: Core scope and enforcement [Done]
+
+**Status**: Done
+**Implementation**: `quality/core-prefix/Main.hs`, `quality/core-prefix/cases.txt`,
+`quality/core-prefix/fixture/hostbootstrap-core.cabal`, `quality/core-prefix/fixture/Spec.hs`
+**Substrates**: none (static)
+**Contracts checked**: [development plan standards](development_plan_standards.md), [Haskell quality](../documents/engineering/haskell_quality.md).
+
+#### Objective
+
+Record and check the core declarations owned by Sprints 2.1–2.9 and close the complete phase gate.
+
+#### Deliverables
+
+Qualify the owned source declarations using named CLI entry and test operations. Keep the conditional
+case registration order, expected branches and test names. The readability roster identifies complete
+owned declarations in shared files. The phase evidence manifest records their byte ranges and covers
+the standalone core scaffolding modules as whole files.
+
+The isolated foundation builds the shared parser, fixture path renderer, source reader and conditional
+completion checker from their authored sources using the pinned core workspace and warning stanza.
+The fixture registers commands and conditional callbacks with those same components. Its isolated
+compiled variant drops one registered command and is expected to fail the dispatch assertion.
+
+#### Validation
+
+On 2026-12-14, the warning-enabled core build passed on native x86_64 Ubuntu 24.04.5 with GHC 9.12.4
+and Cabal 3.16.1.0. The initial complete suite finished 6,082 cases with six failures in 3,082.91
+seconds. Retained output identifies the conditional completion manifest and the governed documentation
+case. The recursive family recorded 45 of its expected 46 branch completions in that run. All 51 cases
+selected by the recursive lifecycle group passed when replayed in isolation. The exact documentation
+case passed after the checker options were moved into a fenced command example. The standalone
+documentation gate also passed.
+
+The owned core readability trial reported 44 hard findings on 15 selected source files. After
+extracting named operations and retaining the shared declaration boundaries, the selection reported
+zero hard findings and zero failed inputs.
+The preliminary combined runner selection passed 59 cases. The quality package passed 62 governance,
+three inventory and 50 source parser cases, and the working-tree and copied-artifact censuses verified
+1,112 inputs before the isolated fixture was added.
+
+The isolated foundation built with the pinned compiler and the core warning stanza. Its executable
+listed the 13 reviewed case paths in the declared order and passed all 13. The rebuilt command-omission
+variant had a different executable digest, selected exactly one case and failed it with
+“registered command refused: check-code”. The final focused native Cabal selection passed 249 core
+cases in 119.03 seconds. The complete native inventory retained 6,082 distinct case paths in their
+original order after the parser and conditional completion extraction.
+
+On the current candidate, the quality build, all 50 parser cases, all three inventory cases and both
+documentation gate legs passed. The quality and core inventories covered 45 Cabal components and
+1,118 inputs. Artifact verification passed against the checkout and against a fresh copy. The
+readability runs analyzed 27 quality files and 17 owned core files with zero hard findings and zero
+failed inputs. The reports retain 408 quality warning measurements and 122 core warning measurements
+below the catalog's hard ceilings. The check used zero review allowances.
+
+On 2026-12-15, the unfiltered native replay finished all 6,082 cases in 2,837.56 seconds with six
+failures. The recursive family counted a root-only provider cycle as a POSIX guest callback. The
+authority closure omitted the standalone quality digest source, the documentation facade remained
+pinned without a declared supplemental entry, and the private CLI dispatch check still named the
+previous parser call site. The plan digest check expected the SHA-256 implementation inside the core
+facade. The rooted resource check expected the abandoned-release write at the former call site.
+The guards now check the actual owner boundaries and keep the existing export, digest and dispatch
+assertions. The recursive manifest preserves the root-only case and measures its guest cases separately.
+The five individual failing cases and the root-only provider cycle all passed in a focused replay.
+The revised manifest label is the only change to the 6,082 native case paths. The working-tree and
+copied-artifact censuses again accounted for all 1,118 inputs, and the owned core readability
+selection again reported zero hard findings and zero failed inputs.
+The aggregate completion check passed alongside the 589 cases in its 56 declared conditional
+families. All 590 selected cases passed in 344.25 seconds.
+
+On 2026-12-15, the warning-enabled native build and the unfiltered core suite passed.
+All 6,082 core cases passed in 3642.02 seconds. The provider suite reported its expected unrequested
+result, and the prefix and source inventory controls also passed through the core workspace.
+
+#### Remaining Work
+
+None.
+
+### Sprint 2.14k: Refresh evidence after the coverage manifest formatting [Done]
+
+**Status**: Done
+**Implementation**: none — this sprint records a run
+**Substrates**: none (static)
+**Contracts checked**: `documents/engineering/code_check_doctrine.md`
+
+#### Objective
+
+Re-run the declared gate against the covered source that changed when the committed formatter placed a comment inside the recursive-lifecycle conditional family row: `core/hostbootstrap-core/test/CoverageManifest.hs`.
+
+#### Deliverables
+
+- Record the re-run's host, command, and the new covered-source digest as a `**Gate evidence**` row.
+
+#### Validation
+
+Evidence expiry under § C, not a design-error reopening. On 2026-12-16 the committed formatter (`fourmolu` 0.19.0.1 with `fourmolu.yaml`) moved the two comment lines before the row-case count of the recursive-lifecycle conditional family in `core/hostbootstrap-core/test/CoverageManifest.hs` to follow the leading comma, a change of comment placement only, and the publisher's formatter and linter gates, replayed over the audited census, then passed all eleven groups with none failed.
+
+The declared gate was re-run over the final tree. In the dedicated x86_64 Ubuntu 24.04.5 CPU guest, `cabal build all` from `core/` exited 0 in 59.7 seconds, and the unfiltered `cabal test all` from `core/` passed all 6323 cases of the core suite, the coverage manifest aggregate among them, in 5,021.94 seconds of test time (94 minutes of wall time with the build), with the soft open-file limit at 1,048,576, and its `core-prefix-controls` and `source-inventory-controls` component suites passed as well. From `quality/` on the native desktop, `core-prefix-controls`, the source-analysis build, `source-inventory-controls` and `source-parser-controls` passed. The quality and core inventories merged to 1,163 audited files (39 quality and 1,124 core), and `verify` accepted the merged census read from standard input twice, with the checkout as the root and with a fresh copy of exactly the audited files as the root (“Verified 1163 copied inputs” both times). The READ001–READ010 checker reported no failed input for either package: 27 inputs analyzed and 3 excluded for the quality package, 17 analyzed and 322 excluded for the core package. The documentation gate passed at the outer root and at the demo root, and the recorded covers digest of every Done phase was re-measured and matched.
+
+#### Remaining Work
+
+None.
+
+## Recorded runs
+
+These dated rows cover the commands and inputs recorded at the time. The current gate additionally
+requires the open qualifications above.
+
+**Gate evidence**: 2026-10-26 ; `DESKTOP-R6BTBVS`, native x86_64 Windows 11 10.0.26300.9457, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all && cabal test all --test-options=--hide-successes` from `core/` ; pass ; covers in-gate
+**Gate evidence**: 2026-12-07 ; dedicated x86_64 Ubuntu 24.04.5 CPU guest, Linux 6.8.0-151, nested KVM, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all && cabal test all --test-options=--hide-successes` from `core/` (5,972 of 5,972 cases, 2,273 s) ; pass ; covers in-gate
+**Gate evidence**: 2026-12-15 ; matt-caledon-desktop, native x86_64 Ubuntu 24.04.5 LTS, Linux 7.0.0-44-generic, GHC 9.12.4, Cabal 3.16.1.0 ; `cabal build all` and `cabal test all --test-show-details=direct --test-option=--hide-successes --test-option=--hide-progress --test-option=--color=never` from `core/` and `cabal build --offline -fsource-analysis --enable-tests all` and `cabal test --offline -fsource-analysis source-inventory-controls source-parser-controls --test-show-details=direct` and `cabal test --offline core-prefix-controls --test-show-details=direct` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package quality/hostbootstrap-quality.cabal --components quality/scopes/quality-components.txt --flag +governance-controls --flag +strict-warnings --flag +source-analysis` and `cabal run -v0 --offline hostbootstrap-source-quality -- inventory --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --components quality/scopes/core-components.txt` and `cabal run -v0 --offline hostbootstrap-source-quality -- verify --root ..` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package quality/hostbootstrap-quality.cabal --catalog quality/policy/readability.json --flag +governance-controls --flag +strict-warnings --flag +source-analysis --json` and `cabal run -v0 --offline -fsource-analysis hostbootstrap-readability -- --root .. --package core/hostbootstrap-core/hostbootstrap-core.cabal --sources quality/scopes/core-readability.txt --catalog quality/policy/readability.json --json` from `quality/` ; pass ; covers a193eb92e58c588ff0d56e9665f5397fade9e2e7deba518c2d5a040b8404ae8e
+
 ## Remaining Work
 
 None.
 
 ## Documentation Requirements
 
-**Architecture docs to create/update:**
+**Architecture contracts:**
 - `documents/architecture/hostbootstrap_core_library.md` — the library's surfaced command tree and the two
   entrypoints.
 
-**Engineering docs to create/update:**
+**Engineering contracts:**
 - `documents/engineering/code_check_doctrine.md` — the committed Haskell source style and its scope.
 - `documents/engineering/cabal_layout.md` — the workspace layout, compiler pin, and optimisation level.
 - `documents/engineering/testing.md` — the gate kinds and the harness portability rules.
@@ -565,6 +1091,6 @@ None.
 **Language docs to create/update:**
 - `documents/languages/haskell.md` — the host-portability idioms a suite uses.
 
-**Cross-references to add:**
+**Cross-references to verify:**
 - root `README.md` names the repository layout and the hosts the fast suites run on.
 - `CLAUDE.md` and `AGENTS.md` name the `core/`-rooted build and test commands.

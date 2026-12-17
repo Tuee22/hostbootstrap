@@ -1,0 +1,21 @@
+cabal-version: 3.12
+name: routed-fixture-service
+version: 0.1.0.0
+synopsis: The note service the routed service proof deploys and drives
+license: MIT
+build-type: Simple
+tested-with: GHC ==9.12.4
+
+executable routed-fixture-service
+  main-is: Main.hs
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -Wpartial-fields -Werror -threaded
+  build-depends:
+      aeson
+    , base >=4.18 && <5
+    , bytestring
+    , filepath
+    , http-types
+    , text
+    , wai
+    , warp

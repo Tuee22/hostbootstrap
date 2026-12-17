@@ -1,0 +1,9 @@
+{
+  "id": "admit-duplicate-node-identities",
+  "source": "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Step.hs",
+  "original_line": "duplicates values = [value | value : _ : _ <- group (sort values)]",
+  "replacement_line": "duplicates values = [value | value : _ : _ : _ <- group (sort values)]",
+  "case": "hostbootstrap-core.StepSpec.plan validation.duplicate typed identities are rejected",
+  "expected_refusal": "expected: []",
+  "observed_mutation": "but got: [ProjectStepIdentity (ProjectStepId \"duplicate\"),ProjectStepIdentity (ProjectStepId \"duplicate\")]"
+}

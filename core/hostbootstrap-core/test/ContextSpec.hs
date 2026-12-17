@@ -30,6 +30,7 @@ import HostBootstrap.CLI (
     addForwardChildPlan,
     addSteps,
     finalizeProjectSpec,
+    projectActionExtension,
     projectSpec,
  )
 import qualified HostBootstrap.CLI as CLI
@@ -253,7 +254,8 @@ fixtureSpecWithCheckCode progName checkAction =
                 ( addForwardChildPlan Fixture.refusingForwardChildPlan $
                     projectSpec
                         passingSuite
-                        checkAction
+                        Fixture.fixtureCommonQuality
+                        (projectActionExtension checkAction)
                         []
                         Fixture.testConfigCodec
                         (const (Fixture.defaultTestConfig (Fixture.Resources 4 "8GiB" "20GiB")))
@@ -931,15 +933,25 @@ tests =
                     "binary context: command ServiceCommand is not allowed in HostOrchestrator"
         , testCase "normal CLI commands run when the sibling project config authorizes them" $ do
             projectName <- executableProjectName
-            path <- Schema.siblingProjectConfigPath projectName
-            let cfg = Fixture.defaultProjectConfig projectName "." HostOrchestrator
-                spec = fixtureSpec (T.unpack projectName)
-            withRestoredFiles [path] $ do
-                Schema.writeProjectConfigFile Fixture.projectConfigCodec path cfg
+            let spec = fixtureSpec (T.unpack projectName)
+            Fixture.withCheckCodeProject HostOrchestrator ["src"] $ \_ -> do
                 result <-
                     try (withArgs ["check-code"] (runHostBootstrapCLI spec)) ::
                         IO (Either ExitCode ())
                 result @?= Right ()
+        , testCase "check-code refuses before any check when the sibling config is absent" $ do
+            projectName <- executableProjectName
+            path <- Schema.siblingProjectConfigPath projectName
+            checked <- newIORef False
+            let spec = fixtureSpecWithCheckCode (T.unpack projectName) (writeIORef checked True)
+            withRestoredFiles [path] $ do
+                removeIfPresent path
+                (result, diagnostic) <-
+                    captureSiblingGateStderr $
+                        withArgs ["check-code"] (runHostBootstrapCLI spec)
+                result @?= Left (ExitFailure 1)
+                T.unpack diagnostic @?= "project config: missing " <> path <> "; run `" <> T.unpack projectName <> " project init`\n"
+                readIORef checked >>= (@?= False)
         , testCase "service-role siblings refuse project gates and check-code before callbacks" $ do
             projectName <- executableProjectName
             path <- Schema.siblingProjectConfigPath projectName

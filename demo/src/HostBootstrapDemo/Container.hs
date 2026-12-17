@@ -135,7 +135,7 @@ resolvePublishedBase hostCfg tag = do
         Left failure -> pure (Left ("pulling the published base failed: " ++ failure))
         Right (code, _, err)
             | code /= ExitSuccess ->
-                pure (Left ("pulling the published base " ++ tag ++ " failed: " ++ trim err))
+                pure (Left (pullFailure err))
             | otherwise -> do
                 inspected <- runTool hostCfg Docker (baseDigestArgs tag)
                 pure $ case inspected of
@@ -144,6 +144,8 @@ resolvePublishedBase hostCfg tag = do
                         | inspectCode /= ExitSuccess ->
                             Left ("inspecting the published base failed: " ++ trim inspectErr)
                         | otherwise -> publishedReferenceFromInspect tag out
+  where
+    pullFailure err = "pulling the published base " ++ tag ++ " failed: " ++ trim err
 
 {- | Select the published reference out of @docker image inspect@ RepoDigests
 output. Pure.
@@ -159,15 +161,7 @@ digest.
 publishedReferenceFromInspect :: String -> String -> Either String String
 publishedReferenceFromInspect tag out =
     case nub [digest | (repository, digest) <- entries, normaliseRepository repository == wanted] of
-        [] ->
-            Left
-                ( "the base image "
-                    ++ tag
-                    ++ " has no repository digest for "
-                    ++ wanted
-                    ++ ", so it is a local image rather "
-                    ++ "than the published base; rebuild and push it, then retry"
-                )
+        [] -> Left staleLocalRefusal
         [digest] -> pinnedBaseReference tag digest
         digests ->
             Left
@@ -179,6 +173,13 @@ publishedReferenceFromInspect tag out =
   where
     wanted = normaliseRepository (repositoryOf tag)
     entries = [entry | line <- lines out, Just entry <- [splitRepoDigest (trim line)]]
+    staleLocalRefusal =
+        "the base image "
+            ++ tag
+            ++ " has no repository digest for "
+            ++ wanted
+            ++ ", so it is a local image rather "
+            ++ "than the published base; rebuild and push it, then retry"
 
 -- | Split @repository\@digest@ at its last @\@@; a line with no @\@@ is no entry.
 splitRepoDigest :: String -> Maybe (String, String)

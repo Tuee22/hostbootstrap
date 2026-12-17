@@ -30,8 +30,8 @@ The fixed surface is:
 
 ```text
 <project> test init
-<project> test run <case-id>
-<project> test run all
+<project> test run [--variant <variant-id>] <case-id>
+<project> test run --gate <gate-id> all
 ```
 
 `test init` writes the executable-sibling `<project>.test.dhall` without requiring a production
@@ -44,6 +44,9 @@ exact Harness plan through common forward interpretation, assertions, and the ma
 It unlinks the config only when its bound kernel identity **and** recorded payload still match. A found
 config is refused before any mutation, an edited or replaced one is a structured conflict that is left
 intact, and an abandoned run's config is reclaimed by the next run's sweep from the same durable record.
+Before any of that, `test run` resolves its request into one immutable run plan (the exact rows, and for the whole
+matrix the declared phase gate whose roster equals the compiled registry) and prints the expected roster,
+prerequisites and cost; a request that no declared gate authorizes is refused at that point, so nothing is acquired.
 
 At the lifecycle boundary, `withHarnessRoot` mints an opaque nominal `RunId runId` only inside its
 rank-2 continuation and returns the matching `HarnessMode runId` lease, Harness root authority, and
@@ -97,7 +100,7 @@ phase](../../DEVELOPMENT_PLAN/phase-24-worked-demo.md) owns their projection fro
 ## What `<project>.test.dhall` means today
 
 For the demo, the decoded type is `TestConfig` in
-[HostBootstrapDemo.Config](../../demo/src/HostBootstrapDemo/Config.hs):
+HostBootstrapDemo.Config (`demo/src/HostBootstrapDemo/Config.hs`):
 
 | Record | Field | Meaning |
 |---|---|---|
@@ -379,7 +382,7 @@ owned by the
 The session, journal, fence, prepare, and terminal-acknowledgement protocol, and the terms it uses (broker
 generation, fence epoch, project journal state, Closing epoch), are defined in
 [sessions, fences, and terminal acknowledgement](lifecycle_state_model.md#sessions-fences-and-terminal-acknowledgement)
-and implemented in [Lifecycle.Session](../../core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs).
+and implemented in Lifecycle.Session (`core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Session.hs`).
 The rest of this subsection summarizes how the Harness path relies on that protocol and adds the
 Harness-specific abandoned-run recovery and mode exclusion.
 
@@ -567,6 +570,116 @@ parent. Independent failures are aggregated, and destructive actions consume own
 close/recovery algebra is described in
 [lifecycle_state_model](lifecycle_state_model.md).
 
+## Mutation execution
+
+`HostBootstrap.Harness.Mutation.Run` (`core/hostbootstrap-core/src/HostBootstrap/Harness/Mutation/Run.hs`) binds one
+reviewed source edit, a baseline build, one scoped case and its failing assertion to one run-owned candidate.
+The checkout is only read. The candidate's files are measured, then copied into a fresh workspace that
+`HostBootstrap.Harness.Supervised` opens through the protected store as an owned data-root generation and removes
+with an independent check that the path is gone. The executor builds the unedited copy and runs the designated
+case, which must pass exactly once. It then applies the one-line edit to the copy alone, rebuilds, runs the same
+case, and measures the checkout and the executable again. Every child is one bounded step: a wall-time ceiling,
+an output ceiling and a closed environment. Staging is bounded by file count and byte total. A step returns what its
+child printed on standard output beside everything it printed, and the executor reads the summary and the failure
+detail from standard output alone, where a test program prints them, so a line on standard error cannot hide a
+summary.
+
+The pure `classifyMutation` reads that observation and gives exactly one outcome. A mutant is **killed** only
+when the variant built, its rebuilt executable differs from the baseline's and did not change through the run,
+the checkout did not change, the designated case failed once and its standard output carries both declared fragments,
+and the workspace was released. A pass is **survived**, or **reviewed equivalent** when a recorded review names the
+same mutation and both lines. A failed variant build is **compile-invalid**. Another failing assertion is a
+**wrong assertion**. A variant step that overran its wall-time or output ceiling is **timed out**. A baseline
+that does not pass, an unrebuilt or drifting executable, a changed checkout, a variant step that cannot be
+launched, a passing run without a one-test summary and an unexpected exit status are **infrastructure
+errors**, each with its own cause. An edit its source refuses, a candidate that cannot be staged within its
+bounds and a workspace that cannot be opened are **not run**, with the reason. A workspace that is not
+observed released is a **cleanup failure**, which dominates every other result, including a kill. The journal of an
+attempt and the independent admission of a run are described under [run evidence](#run-evidence).
+
+## Run evidence
+
+`HostBootstrap.Harness.Evidence.Supervise` (`core/hostbootstrap-core/src/HostBootstrap/Harness/Evidence/Supervise.hs`)
+runs one attempt of a sweep and writes down what the supervisor saw, so a success is something it observed and no
+child said. Before anything runs it measures the program, each tool, the sources, the oracle, the lane and the host,
+takes the attempt's run-liveness lock, and opens the journal with the reviewed inventory and the plan. It opens a
+run-owned workspace, runs the program's own test listing as one bounded step, records the names it listed, and
+for each planned case claims it, runs it as one bounded step selected by its exact full name, and records the
+process's exit status and last summary line; the names and the summary are read from standard output alone. It closes
+by releasing the workspace with an independent check that the
+path is gone, hashing the program again and writing the close. The child's environment is closed, its working
+directory is the owned workspace, and it is never given the store's path.
+
+`HostBootstrap.Harness.Evidence.Store` keeps the journal. Every entry and every claim is one immutable record
+published through the protected store against an absent key, so a second writer of one key loses and nothing is
+rewritten. The store root may not equal, contain or lie inside a directory a child can write. A record that does not
+decode, sits under a key its own fields do not name, or breaks the order opened, collected, case records, closed is
+unreadable, and unreadable evidence refuses its attempt and is never skipped. A claim names a sweep, a case and a
+generation. A live attempt that has not finished a case keeps it; a peer that finds the attempt's liveness lock free
+treats it as dead and takes the case at the next generation.
+
+The pure and total `admitAttempt` in `HostBootstrap.Harness.Evidence` reads one journal and reports every refusal. It
+refuses a journal that was not opened, collected and closed, and one whose identity differs in lane, host, build (the
+digest at the close included), source, oracle or tools from the identity measured now. It refuses an inventory or a
+collection that differs from the reviewed one, a planned case with neither a result nor a recorded refusal to run,
+a case recorded twice, a case that was not planned, a result without the claim that granted it, and a workspace that
+was not observed released. A case passes only on a zero exit status together with a one-test summary line, so
+printed text can refuse a run and never admit one. `AdmittedAttempt` has no exported constructor and no exported
+field: its parts are read through plain accessor functions, because a field selector that is exported can be used to
+update a value and so to forge one.
+
+The records are unsigned local evidence: the store resists a candidate by placement and ownership, not by
+cryptography, and a claim about another host needs the independent verification that
+[gate evidence](../engineering/gate_evidence.md) requires.
+
+## Repair and resume
+
+`HostBootstrap.Harness.Resume` (`core/hostbootstrap-core/src/HostBootstrap/Harness/Resume.hs`) decides what a sweep
+runs next from the journals of its attempts and from nothing else, so a restart of the process, the observer or the
+host loses no progress. `loadSweepView` in `HostBootstrap.Harness.Evidence.Supervise` measures the identity now,
+lists the sweep's attempts, probes each owner's liveness lock and only then reads that attempt's journal, and hands
+the lot to the pure `foldSweep`. A lock that cannot be probed is a live owner, never a dead one.
+
+The fold sorts the attempts before it counts anything. An attempt of another lane, host, oracle or tools, one that
+never opened and one whose records are unreadable are **excluded** and listed, and their results are never combined
+with the rest. An attempt of another source or build stays as **earlier** progress: its passes show what to diagnose
+and never count toward the verdict. Each case then takes one standing from the claim of the highest generation among
+the kept attempts (of two claims of one generation, which one store never grants, the later key's): **unrun** (no
+claim), **in flight** (its owner is alive and no result is recorded), **interrupted** (its owner is gone and no result
+is recorded), **passed**, or **failed** (a recorded result was not a pass). An unrun or interrupted case whose prerequisite has not passed is **blocked**. A case the reviewed inventory
+has gained since is unrun, and one it has lost is listed as removed and selects nothing. A `SweepView` has no
+exported constructor, so `selectNext` reads only views that `foldSweep` built.
+
+`selectNext` takes the first rule that applies. An admitted whole run of this source and build completes the sweep,
+and one whose owner is alive is awaited. Every observed failure is repaired together, before any case that never
+ran. The cases that never ran or were interrupted follow, the blocked ones excepted. The cases a live peer holds are
+awaited and never handed out twice. Only then, every case having passed, one whole confirmation is chosen, unless the
+whole run of this revision already failed, which is reviewed and which a changed source or build replaces. Every
+selection lists its cases in the order of the reviewed inventory, so the first case that has not passed is never
+blocked and a sweep with work outstanding always selects something.
+
+A confirmation is one **whole** attempt. Its journal is opened, collected, records one run of the program's own
+arguments, and is closed; it holds no claim, per-case result or refusal, it plans every reviewed case and it owns
+none. An argument that selects cases is refused for a whole attempt before anything is recorded. The verdict
+`FullRunVerdict` has no exported constructor: `confirmFullRun` makes one only from one admitted whole attempt whose
+process exited zero and reported every case of exactly the reviewed inventory as passing, so the passes of several
+attempts or of earlier revisions never add up to it.
+
+`reclaimDeadAttempts` settles an attempt whose owner died before it closed. It releases the attempt's workspace
+through its ownership record and writes the closing entry only once that release is observed, so an attempt whose
+workspace could not be released stays open and the next reclaim tries again. Of two reclaimers one publishes the
+closing entry and the other loses the write and stops. A dead attempt whose journal cannot be read still has its
+workspace released and is reported, but its damaged journal is never written to, so every later reclaim reports it
+again; a fault of the store that is not damage to a record is an error.
+
+Two limits are known. Claims are per sweep and case and carry no lane, so a sweep id names one lane on one host: a
+second lane that shares the id is declined the cases the first holds until the first finishes them, although the
+standing of every case is read per lane and nothing is credited to the wrong one. A supervisor that is killed hard
+leaves its case's process group running, because nothing tears the group down: the dead attempt's workspace is released
+and its interrupted case is selected again while the orphan may still run, so cases that share a port or another
+resource need run-scoped fixtures. Both limits follow from how the code is built, and neither has been observed on
+Windows.
+
 ## Validation
 
 The static authority suite proves distinct stable run identities across successive Harness
@@ -608,7 +721,7 @@ The workflow validation surface is:
 - Interruption tests prove teardown removes only resources for which the run holds ownership receipts,
   with no production fault hook: they either kill a real process (`RecoveryInterruptionSpec`) or write
   the durable state an interrupted transaction leaves through
-  [`HostBootstrap.Lifecycle.Session.Testing`](../../core/hostbootstrap-core/src/HostBootstrap/Lifecycle/Session/Testing.hs)
+  `HostBootstrap.Lifecycle.Session.Testing` (`core/hostbootstrap-core/src/HostBootstrap/Lifecycle/Session/Testing.hs`)
   and re-enter the ordinary entry point.
 - Handoff tests prove a valid token works once and reject replay/recorded transcripts, wrong
   project/verb/phase/frame/scope/config digest, stale generation, truncation, reuse during teardown, and

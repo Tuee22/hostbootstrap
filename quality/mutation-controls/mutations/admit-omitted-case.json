@@ -1,0 +1,11 @@
+{
+  "id": "admit-omitted-case",
+  "owner": "a planned case that was neither run nor declined refuses admission, so an omitted case is never a pass",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Harness/Evidence.hs",
+  "original_line": "            , [OmittedCases omitted | not (null omitted)]",
+  "replacement_line": "            , [OmittedCases omitted | False]",
+  "target": "test:evidence-oracle",
+  "case": "hostbootstrap-core.EvidenceOracle.an omitted planned case refuses admission",
+  "expected_refusal": "expected: [OmittedCases",
+  "observed_mutation": "but got: []"
+}

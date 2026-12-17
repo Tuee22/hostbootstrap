@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import json
+import os
 import re
 
 from pathlib import Path
@@ -10,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from hostbootstrap import base_image, bootstrap, docker_ops, resources
+from hostbootstrap import base_image, bootstrap, docker_ops, resources, source_census
 from hostbootstrap.base_image import Flavor
 from hostbootstrap.substrate import Arch
 
@@ -390,8 +392,9 @@ def _cabal_build_depends(path: Path) -> set[str]:
 def test_core_warm_manifest_lists_every_direct_non_boot_dependency() -> None:
     """The core closure is warm by listing, not by a transitive path."""
     repo = Path(__file__).resolve().parent.parent
-    # GHC boot packages, `Win32` (Windows-only) and the package's own libraries.
-    exempt = {"bytestring", "file-io", "Win32", "hostbootstrap-core"}
+    # GHC boot packages, `Win32` (Windows-only), the package's own libraries and the shared quality
+    # package, which the base ships as audited source rather than resolving it from the warm store.
+    exempt = {"bytestring", "file-io", "Win32", "hostbootstrap-core", "hostbootstrap-quality"}
     direct = _cabal_build_depends(repo / "core/hostbootstrap-core/hostbootstrap-core.cabal")
     listed = _cabal_build_depends(repo / "core/warm-deps/core/basecontainer-core-deps.cabal")
     assert sorted(direct - exempt - listed) == []
@@ -495,7 +498,7 @@ def test_demo_path_check_refuses_a_segment_spelling() -> None:
         'path = "build/demo/Dockerfile"',
     ):
         assert _demo_path_constants(source) != []
-    roots = '_FORMATTER_ROOTS = (("demo", "src"),)'
+    roots = '_CONSUMER_ROOTS = (("demo", "src"),)'
     assert _demo_path_constants(roots) == ["demo"]
 
 
@@ -515,3 +518,441 @@ def test_one_ghc_version_governs_host_and_image() -> None:
 
     core_project = (repo_root / "core" / "cabal.project").read_text(encoding="utf-8")
     assert f"with-compiler: ghc-{version}" in core_project
+
+
+_QUALITY_BEGIN = "# common quality release: begin"
+_QUALITY_END = "# common quality release: end"
+
+
+def _quality_block(body: str) -> str:
+    """The Dockerfile lines between the two marker comments of the shipped quality release."""
+    assert body.count(_QUALITY_BEGIN) == 1 and body.count(_QUALITY_END) == 1
+    return body.split(_QUALITY_BEGIN)[1].split(_QUALITY_END, maxsplit=1)[0]
+
+
+def _first_line(lines: list[str], needle: str, after: int = -1) -> int:
+    """The index of the first line past ``after`` that contains ``needle``."""
+    found = [index for index, line in enumerate(lines) if index > after and needle in line]
+    assert found, f"no line after {after} contains {needle!r}"
+    return found[0]
+
+
+def test_quality_release_layers_follow_the_compiler_and_precede_the_style_tools() -> None:
+    """The verifier runs right after the compiler, before any expensive layer of the image."""
+    repo = Path(__file__).resolve().parent.parent
+    lines = (repo / "docker/basecontainer.Dockerfile").read_text(encoding="utf-8").splitlines()
+    compiler = _first_line(lines, 'ghcup install ghc "${GHC_VERSION}"')
+    begin = _first_line(lines, _QUALITY_BEGIN, compiler)
+    copy = _first_line(lines, f"COPY {source_census.STAGE_DIRECTORY.as_posix()}/ ", begin)
+    verify = _first_line(lines, "hostbootstrap-source-quality verify --root", copy)
+    readability = _first_line(lines, "exe:hostbootstrap-readability", verify)
+    end = _first_line(lines, _QUALITY_END, readability)
+    style = _first_line(lines, "fourmolu", end)
+    warm = _first_line(lines, "COPY core/warm-deps/", style)
+    assert [compiler, begin, copy, verify, readability, end, style, warm] == sorted(
+        {compiler, begin, copy, verify, readability, end, style, warm}
+    )
+
+
+def test_quality_release_is_copied_only_from_the_staged_audit() -> None:
+    """The image takes the publisher's audited files and nothing else of the quality tree."""
+    repo = Path(__file__).resolve().parent.parent
+    body = (repo / "docker/basecontainer.Dockerfile").read_text(encoding="utf-8")
+    code = [
+        line
+        for line in _quality_block(body).splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    root = source_census.BASECONTAINER_QUALITY_ROOT
+    stage = source_census.STAGE_DIRECTORY.as_posix()
+    manifest = source_census.MANIFEST_NAME
+    assert f"ENV BASECONTAINER_QUALITY_ROOT={root}" in code
+    assert [line for line in body.splitlines() if re.match(r"COPY\s+\S*quality", line)] == [
+        f"COPY {stage}/ ${{BASECONTAINER_QUALITY_ROOT}}/"
+    ]
+    verify = (
+        'hostbootstrap-source-quality verify --root "${BASECONTAINER_QUALITY_ROOT}"'
+        f' < "${{BASECONTAINER_QUALITY_ROOT}}/{manifest}"'
+    )
+    assert any(verify in line for line in code)
+    assert [line for line in code if line.startswith("ARG ")] == []
+    assert [line for line in code if "|" in line] == []
+    # `cabal install` builds every executable of the package from its source distribution, which
+    # would build the verifier last instead of alone and first.
+    assert [line for line in code if "cabal install" in line] == []
+    alone = [
+        line for line in code if "cabal build" in line and "hostbootstrap-source-quality" in line
+    ]
+    assert len(alone) == 1 and alone[0].count("exe:") == 1
+
+
+#: The three shared quality tools the image puts on ``PATH``, and the smoke probes by name.
+_QUALITY_TOOLS = (
+    "hostbootstrap-source-quality",
+    "hostbootstrap-quality",
+    "hostbootstrap-readability",
+)
+
+
+def _fold(text: str) -> str:
+    """*text* on one line: each backslash continuation becomes a single space."""
+    return re.sub(r"\s*\\\n\s*", " ", text).strip()
+
+
+def _folded_runs(text: str) -> list[str]:
+    """The ``RUN`` instructions of *text*, in order, each folded onto one line."""
+    return [
+        _fold(instruction.split("\n\n")[0])
+        for instruction in re.split(r"^RUN ", text, flags=re.MULTILINE)[1:]
+    ]
+
+
+def test_quality_release_block_pins_its_build_decisions() -> None:
+    """Each decision of the two quality layers is stated, in order, so that none can be dropped quietly.
+
+    A dropped job or heap cap, a lost build flag, a wrong package path, a missing symlink or a kept build
+    tree shows only inside the image build, after the compiler layers.
+    """
+    repo = Path(__file__).resolve().parent.parent
+    body = (repo / "docker/basecontainer.Dockerfile").read_text(encoding="utf-8")
+    root = "${BASECONTAINER_QUALITY_ROOT}"
+    package = source_census.QUALITY.package.as_posix()
+    build = 'GHCRTS="${GHC_RTS_OPTS}" cabal build -j${CABAL_BUILD_JOBS}'
+    verifier, *built = _QUALITY_TOOLS
+    install = 'install -m 0755 "$(cabal list-bin {target})" "${{HASKELL_STYLE_TOOLS_DIR}}/{tool}"'
+    assert _folded_runs(_quality_block(body)) == [
+        "; ".join(
+            [
+                "set -eux",
+                'mkdir -p "${HASKELL_STYLE_TOOLS_DIR}"',
+                f'chmod -R a+rX "{root}"',
+                f'cd "{root}"',
+                f"printf '%s\\n' 'packages: {package}' 'package hostbootstrap-quality'"
+                " '  flags: +source-analysis' > cabal.project",
+                "cabal update",
+                f"{build} exe:{verifier}",
+                install.format(target=f"exe:{verifier}", tool=verifier),
+                f'{verifier} verify --root "{root}" < "{root}/{source_census.MANIFEST_NAME}"',
+            ]
+        ),
+        "; ".join(
+            [
+                "set -eux",
+                f'cd "{root}"',
+                f"{build} " + " ".join(f"exe:{tool}" for tool in built),
+                f"for tool in {' '.join(built)}; do "
+                + install.format(target='"exe:${tool}"', tool="${tool}")
+                + "; done",
+                f"for tool in {' '.join(_QUALITY_TOOLS)}; do "
+                'ln -sf "${HASKELL_STYLE_TOOLS_DIR}/${tool}" "/usr/local/bin/${tool}"; done',
+                f'rm -rf "{root}/dist-newstyle" "{root}/cabal.project"',
+                f"{_QUALITY_TOOLS[2]} --help >/dev/null",
+            ]
+        ),
+    ]
+
+
+def _dockerignore_matches(pattern: str, path: str) -> bool:
+    """Whether a ``.dockerignore`` pattern removes ``path``, or a directory above it, from the context."""
+    expression = ""
+    body = pattern.strip("/")
+    index = 0
+    while index < len(body):
+        if body.startswith("**/", index):
+            expression, index = expression + "(?:.*/)?", index + 3
+        elif body.startswith("**", index):
+            expression, index = expression + ".*", index + 2
+        elif body[index] == "*":
+            expression, index = expression + "[^/]*", index + 1
+        elif body[index] == "?":
+            expression, index = expression + "[^/]", index + 1
+        else:
+            expression, index = expression + re.escape(body[index]), index + 1
+    parts = path.split("/")
+    return any(
+        re.fullmatch(expression, "/".join(parts[: count + 1])) for count in range(len(parts))
+    )
+
+
+def test_dockerignore_matcher_follows_the_context_root_anchoring() -> None:
+    staged = "docker/build/quality-release/quality/app/Main.hs"
+    assert _dockerignore_matches("build/", "build/output.txt")
+    assert not _dockerignore_matches("build/", staged)
+    assert _dockerignore_matches("**/build/", staged)
+    assert _dockerignore_matches("docker/", staged)
+    assert _dockerignore_matches("docker/build", staged)
+    assert not _dockerignore_matches("*.lock", "docker/build/quality-release/a.lock")
+    assert _dockerignore_matches("**/*.hs", staged)
+    assert _dockerignore_matches("docker/build/quality-release/quality/app/Main.h?", staged)
+    assert not _dockerignore_matches("**/dist-newstyle/", staged)
+
+
+def test_staged_release_path_is_git_ignored_and_reaches_the_build_context() -> None:
+    """The staged audit is never committed by accident and is never dropped from the Docker context."""
+    repo = Path(__file__).resolve().parent.parent
+    stage = source_census.STAGE_DIRECTORY.as_posix()
+    ignored = [
+        line.strip() for line in (repo / ".gitignore").read_text(encoding="utf-8").splitlines()
+    ]
+    assert "build/" in ignored
+    assert [line for line in ignored if line.startswith("!")] == []
+    patterns = [
+        line.strip()
+        for line in (repo / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    staged = [f"{stage}/{source_census.MANIFEST_NAME}"]
+    for directory, names, files in os.walk(repo / "quality"):
+        names[:] = [name for name in names if name != "dist-newstyle"]
+        relative = Path(directory).relative_to(repo / "quality").as_posix()
+        prefix = f"{stage}/quality" + ("" if relative == "." else f"/{relative}")
+        staged.extend(f"{prefix}/{name}" for name in files)
+    assert len(staged) > 1
+    dropped = [
+        f"{pattern} drops {path}"
+        for pattern in patterns
+        for path in staged
+        if _dockerignore_matches(pattern, path)
+    ]
+    assert dropped == []
+
+
+def _smoke_steps(body: str) -> list[str]:
+    """The ``RUN`` instructions of the compatibility smoke, each with its continuation lines."""
+    return [
+        instruction.split("\n\n")[0]
+        for instruction in re.split(r"^RUN ", body, flags=re.MULTILINE)[1:]
+    ]
+
+
+def _smoke_quality_steps(body: str) -> list[str]:
+    """The ``RUN`` instructions that observe the shipped quality release."""
+    return [step for step in _smoke_steps(body) if "BASECONTAINER_QUALITY_ROOT" in step]
+
+
+def test_smoke_probes_pair_each_failure_with_a_control_and_assert_status_and_text() -> None:
+    """A refusal probe states its exit status and its diagnostic; none can pass by failing otherwise."""
+    repo = Path(__file__).resolve().parent.parent
+    body = (repo / "docker/compatibility-smoke.Dockerfile").read_text(encoding="utf-8")
+    steps = _smoke_quality_steps(body)
+    assert len(steps) == 5
+    assert "|| true" not in body and "| true" not in body
+    root = 'root="${BASECONTAINER_QUALITY_ROOT:?the base ships no quality release}"'
+    for step in steps:
+        assert step.startswith(f"set -eu; \\\n    {root}"), step[:120]
+        lines = [line for line in step.splitlines() if line.strip()]
+        assert re.fullmatch(r'    echo "compatibility smoke: [^"]+"', lines[-1]), lines[-1]
+        assert not any(line.lstrip().startswith("!") for line in lines)
+        statements = re.split(r";\s*\\\n\s*", step)
+        for number, statement in enumerate(statements):
+            if "|| rc=$?" not in statement:
+                continue
+            assert statement.startswith("rc=0; out="), statement
+            assert re.match(r'test "\$\{rc\}" -eq [0-9]$', statements[number + 1]), statement
+            assert statements[number + 2].startswith('case "${out}" in '), statement
+        assert step.count("|| rc=$?") == step.count('test "${rc}" -eq')
+    other = [step for step in _smoke_steps(body) if step not in steps]
+    assert len([step for step in other if "ghc --version" in step]) == 1
+    assert len([step for step in other if "package.db/*.conf" in step]) == 1
+    for step in steps:
+        assert "ghc --version" not in step and "package.db/*.conf" not in step
+        assert "'  build-depends:'" not in step
+
+
+_SETPRIV = "setpriv --reuid=65534 --regid=65534 --clear-groups -- "
+_FAIL = """printf '%s\\n' "${out}"; exit 1"""
+_UNMATCHED = f"*) {_FAIL} ;; esac"
+_INVENTORY_ARGS = (
+    "--root /tmp/quality-consumer --package consumer.cabal --components components.txt"
+)
+_INVENTORY_CONTROL = (
+    f'out="$(hostbootstrap-source-quality inventory {_INVENTORY_ARGS} 2>/dev/null)"'
+)
+_INVENTORY_REFUSAL = (
+    f'rc=0; out="$(hostbootstrap-source-quality inventory {_INVENTORY_ARGS} 2>&1)" || rc=$?'
+)
+_READABILITY = "hostbootstrap-readability --root /tmp/quality-consumer --package consumer.cabal"
+_MODULE = "printf '%s\\n' 'module Consumer (subject) where' '' "
+_DOCS = 'rc=0; out="$(hostbootstrap-quality docs --root "${work}" 2>&1)" || rc=$?'
+_VERIFY_AS_ROOT = (
+    'out="$(hostbootstrap-source-quality verify --root "${root}" < "${root}/source-manifest.json")"'
+)
+_STALE_PROFILE = (
+    """sed 's/^release:.*/release: "0.0.0.0"/' "${root}/quality/policy/example-consumer.yaml" """
+    '> "${work}/quality/profile.yaml"'
+)
+
+
+def _accepts(pattern: str) -> str:
+    """The ``case`` statement that lets a probe pass only when its output matches *pattern*."""
+    return f'case "${{out}}" in {pattern}) ;; {_UNMATCHED}'
+
+
+def _statements(step: str) -> list[str]:
+    """The shell statements of one smoke ``RUN`` step, each folded onto one line."""
+    return [_fold(statement) for statement in re.split(r";\s*\\\n\s*", step)]
+
+
+def _smoke_quality_statements() -> list[list[str]]:
+    """The statements of the five quality steps of the compatibility smoke, in order."""
+    repo = Path(__file__).resolve().parent.parent
+    body = (repo / "docker/compatibility-smoke.Dockerfile").read_text(encoding="utf-8")
+    return [_statements(step) for step in _smoke_quality_steps(body)]
+
+
+def _refusal_probes(statements: list[str]) -> list[tuple[int, str]]:
+    """Each probe that expects a failure: its exit status and the statement that checks its output."""
+    probes: list[tuple[int, str]] = []
+    for index, statement in enumerate(statements):
+        if "|| rc=$?" in statement:
+            status = re.fullmatch(r'test "\$\{rc\}" -eq ([0-9])', statements[index + 1])
+            assert status is not None, statement
+            probes.append((int(status.group(1)), statements[index + 2]))
+    return probes
+
+
+def _happens_in_order(statements: list[str], expected: list[str]) -> bool:
+    """Whether every statement of *expected* occurs among *statements*, in that order."""
+    remaining = iter(statements)
+    return all(any(statement == wanted for statement in remaining) for wanted in expected)
+
+
+def test_smoke_probes_expect_one_exit_status_and_one_diagnostic_each() -> None:
+    """Deleting a probe or one of a pair, or loosening a status or a diagnostic, changes a list below."""
+    tamper = (
+        "quality/policy/readability.json: copied bytes disagree with the audited source manifest"
+    )
+    usage = _accepts('*"Usage: hostbootstrap-quality docs --root"*')
+    unknown = f'case "${{out}}" in *"unknown policy release"*) {_FAIL} ;; '
+    expected = [
+        [(1, usage), (1, usage)],
+        [(1, _accepts(f'*"{tamper}"*'))],
+        [
+            (1, _accepts('*"source has no owning component: src/Fresh.hs"*')),
+            (1, _accepts('*"missing component: exe:consumer-tool"*')),
+        ],
+        [(1, _accepts('*"READ003 Hard (outstanding)"*')), (2, _accepts('"configuration error"*'))],
+        [
+            (1, unknown + '*"has no governed contract at"*) ;; ' + _UNMATCHED),
+            (1, _accepts('*"unknown policy release 0.0.0.0; expected ${release}"*')),
+        ],
+    ]
+    assert [_refusal_probes(statements) for statements in _smoke_quality_statements()] == expected
+
+
+def test_smoke_tools_start_as_root_and_as_the_other_uid_and_match_the_machine() -> None:
+    """Every probe of the first two steps runs as root and again as uid 65534, and only those do."""
+    tools, verify, *_ = _smoke_quality_statements()
+    probes = {
+        "tools": [
+            "hostbootstrap-source-quality --help >/dev/null",
+            "hostbootstrap-readability --help >/dev/null",
+            'rc=0; out="$(hostbootstrap-quality 2>&1)" || rc=$?',
+        ],
+        "verify": [_VERIFY_AS_ROOT],
+    }
+    for name, statements in (("tools", tools), ("verify", verify)):
+        lowered = [
+            statement.replace(_SETPRIV, "") for statement in statements if _SETPRIV in statement
+        ]
+        assert lowered == probes[name]
+        assert [statements.count(probe) for probe in probes[name]] == [1] * len(probes[name])
+    assert verify.count('test "${out}" = "Verified ${n} copied inputs"') == 2
+    machine = (
+        f'for tool in {" ".join(_QUALITY_TOOLS)}; do kind="$(file -bL "$(command -v "${{tool}}")")"; '
+        'case "$(uname -m):${kind}" in x86_64:*"ELF 64-bit"*"x86-64"*) ;; '
+        'aarch64:*"ELF 64-bit"*"ARM aarch64"*) ;; '
+        """*) printf '%s\\n' "${tool}: ${kind}"; exit 1 ;; esac; done"""
+    )
+    assert machine in "; ".join(tools)
+
+
+def test_smoke_probes_prepare_their_subject_before_refusing_it() -> None:
+    """The bad subject of each refusal exists before its probe, and is undone before the next one."""
+    repo = Path(__file__).resolve().parent.parent
+    holdout = json.loads(
+        (repo / "quality/policy/readability-holdout.json").read_text(encoding="utf-8")
+    )
+    sample = next(record for record in holdout if record["id"] == "nested-statement-predicate")
+    _tools, verify, census, readability, release = _smoke_quality_statements()
+    catalog = f"{_READABILITY} --catalog quality/policy"
+    prepared = {
+        "verify": (
+            verify,
+            [
+                'cp -R "${root}/quality" "${copy}/quality"',
+                "printf ' ' >> \"${copy}/quality/policy/readability.json\"",
+                'rc=0; out="$(hostbootstrap-source-quality verify --root "${copy}"'
+                ' < "${root}/source-manifest.json" 2>&1)" || rc=$?',
+                'rm -rf "${copy}"',
+            ],
+        ),
+        "census": (
+            census,
+            [
+                _INVENTORY_CONTROL,
+                "printf '%s\\n' 'module Fresh where' > src/Fresh.hs",
+                _INVENTORY_REFUSAL,
+                "rm -f src/Fresh.hs",
+                "printf '%s\\n' 'lib' 'exe:consumer-tool' > components.txt",
+                _INVENTORY_REFUSAL,
+                "printf '%s\\n' 'lib' > components.txt",
+            ],
+        ),
+        "readability": (
+            readability,
+            [
+                f'out="$({catalog}/readability.json)"',
+                f"{_MODULE}'{sample['source']}' > src/Consumer.hs",
+                f'rc=0; out="$({catalog}/readability.json 2>&1)" || rc=$?',
+                f"{_MODULE}'subject :: Int' 'subject = 0' > src/Consumer.hs",
+                f'rc=0; out="$({catalog}/absent.json 2>&1)" || rc=$?',
+            ],
+        ),
+        "release": (
+            release,
+            [
+                'cp "${root}/quality/policy/example-consumer.yaml" "${work}/quality/profile.yaml"',
+                _DOCS,
+                _STALE_PROFILE,
+                _DOCS,
+            ],
+        ),
+    }
+    assert {
+        name: _happens_in_order(statements, expected)
+        for name, (statements, expected) in prepared.items()
+    } == dict.fromkeys(prepared, True)
+
+
+def test_smoke_failing_rule_is_the_calibrated_holdout_sample() -> None:
+    """The module the smoke feeds the readability check is the shipped policy's own rejected sample."""
+    repo = Path(__file__).resolve().parent.parent
+    smoke = (repo / "docker/compatibility-smoke.Dockerfile").read_text(encoding="utf-8")
+    records = json.loads(
+        (repo / "quality/policy/readability-holdout.json").read_text(encoding="utf-8")
+    )
+    sample = [record for record in records if record["id"] == "nested-statement-predicate"]
+    assert len(sample) == 1
+    record = sample[0]
+    assert record["outcome"] == "rejected"
+    assert record["source"] in smoke
+    assert f"{record['rule']} {record['level']} (outstanding)" in smoke
+
+
+def test_smoke_runs_quality_probes_before_the_derived_consumer_plan() -> None:
+    """The quality questions follow the style-tool step, and the derived plan stays last."""
+    repo = Path(__file__).resolve().parent.parent
+    body = (repo / "docker/compatibility-smoke.Dockerfile").read_text(encoding="utf-8")
+    labels = [
+        "compatibility smoke: the style tools the base guarantees both start",
+        "compatibility smoke: the quality tools start as root",
+        "compatibility smoke: the copied inputs verify against the source manifest",
+        "compatibility smoke: the census admits a clean consumer",
+        "compatibility smoke: the readability check passes a clean module",
+        "compatibility smoke: the shipped quality release is ",
+        "compatibility smoke: a derived consumer resolves a complete build plan",
+    ]
+    positions = [body.index(label) for label in labels]
+    assert positions == sorted(positions)
+    assert all(body.count(label) == 1 for label in labels)

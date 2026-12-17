@@ -36,7 +36,7 @@ The image also carries these Ubuntu development packages for native builds: `lib
 `python3-dev`, and `protobuf-compiler`.
 
 The LLVM major is a fixed constant, `LLVM_MAJOR` (`19`), in
-[`hostbootstrap/base_image.py`](../../hostbootstrap/base_image.py), passed to the Dockerfile as a build
+`hostbootstrap/base_image.py`, passed to the Dockerfile as a build
 argument. It does not roll and no command-line flag selects it; the Dockerfile contains no apt-cache
 probing. [base_image.md](../engineering/base_image.md#rolling-input-policy) lists it among the selections
 that do not roll.

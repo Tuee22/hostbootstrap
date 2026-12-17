@@ -16,6 +16,12 @@
 # dependency list, and it names the dependency shape a real derived project has
 # rather than the store's.
 #
+# The base also ships the common quality release: the shared quality tools and the audited
+# manifest of the source they were built from. The probes after the style-tool step observe it
+# directly. The tools start as root and as another uid, every copied input verifies, the shipped
+# inventory and readability check refuse controlled bad inputs by name, and the release is the
+# one the shipped package declares.
+#
 # It is deliberately NOT the demo's Dockerfile. That one needs the
 # `hostbootstrap-builder` named build context, the `hostbootstrap-build-config`
 # secret, and a `check-code` step whose one RUN presents the
@@ -64,6 +70,124 @@ RUN set -eu; \
     fourmolu --version; \
     hlint --version; \
     echo "compatibility smoke: the style tools the base guarantees both start"
+
+# The common quality release the base ships. Each probe that expects a refusal is paired with a
+# control that succeeds on the same subject, and each asserts the exit status and the diagnostic
+# text itself, so a tool that merely fails, or fails for another reason, fails the smoke. The
+# base is published only if it carries the release, so an older tag fails here until it is
+# republished.
+#
+# The quality tools start as root and as an arbitrary non-root uid, and each is a native binary
+# for the machine this image runs on.
+RUN set -eu; \
+    root="${BASECONTAINER_QUALITY_ROOT:?the base ships no quality release}"; \
+    test -f "${root}/source-manifest.json"; \
+    hostbootstrap-source-quality --help >/dev/null; \
+    hostbootstrap-readability --help >/dev/null; \
+    rc=0; out="$(hostbootstrap-quality 2>&1)" || rc=$?; \
+    test "${rc}" -eq 1; \
+    case "${out}" in *"Usage: hostbootstrap-quality docs --root"*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    setpriv --reuid=65534 --regid=65534 --clear-groups -- hostbootstrap-source-quality --help >/dev/null; \
+    setpriv --reuid=65534 --regid=65534 --clear-groups -- hostbootstrap-readability --help >/dev/null; \
+    rc=0; out="$(setpriv --reuid=65534 --regid=65534 --clear-groups -- hostbootstrap-quality 2>&1)" || rc=$?; \
+    test "${rc}" -eq 1; \
+    case "${out}" in *"Usage: hostbootstrap-quality docs --root"*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    for tool in hostbootstrap-source-quality hostbootstrap-quality hostbootstrap-readability; do \
+      kind="$(file -bL "$(command -v "${tool}")")"; \
+      case "$(uname -m):${kind}" in \
+        x86_64:*"ELF 64-bit"*"x86-64"*) ;; \
+        aarch64:*"ELF 64-bit"*"ARM aarch64"*) ;; \
+        *) printf '%s\n' "${tool}: ${kind}"; exit 1 ;; \
+      esac; \
+    done; \
+    echo "compatibility smoke: the quality tools start as root and as a non-root uid and match the image machine"
+
+# Every shipped input verifies against the audited manifest, and one changed byte is refused by
+# name. The verifier needs no Git metadata, as in this image.
+RUN set -eu; \
+    root="${BASECONTAINER_QUALITY_ROOT:?the base ships no quality release}"; \
+    n="$(jq length "${root}/source-manifest.json")"; \
+    test "${n}" -gt 0; \
+    out="$(hostbootstrap-source-quality verify --root "${root}" < "${root}/source-manifest.json")"; \
+    test "${out}" = "Verified ${n} copied inputs"; \
+    out="$(setpriv --reuid=65534 --regid=65534 --clear-groups -- hostbootstrap-source-quality verify --root "${root}" < "${root}/source-manifest.json")"; \
+    test "${out}" = "Verified ${n} copied inputs"; \
+    copy="$(mktemp -d)"; \
+    cp -R "${root}/quality" "${copy}/quality"; \
+    printf ' ' >> "${copy}/quality/policy/readability.json"; \
+    rc=0; out="$(hostbootstrap-source-quality verify --root "${copy}" < "${root}/source-manifest.json" 2>&1)" || rc=$?; \
+    test "${rc}" -eq 1; \
+    case "${out}" in *"quality/policy/readability.json: copied bytes disagree with the audited source manifest"*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    rm -rf "${copy}"; \
+    echo "compatibility smoke: the copied inputs verify against the source manifest and a changed byte is refused"
+
+# A consumer package is audited by the shipped inventory: a clean package is admitted, a source no
+# component owns is refused by path, and a roster naming a component the package lacks is refused
+# by name. The consumer is built here, from the base alone.
+RUN set -eu; \
+    root="${BASECONTAINER_QUALITY_ROOT:?the base ships no quality release}"; \
+    rm -rf /tmp/quality-consumer; \
+    mkdir -p /tmp/quality-consumer/src /tmp/quality-consumer/quality/policy; \
+    cd /tmp/quality-consumer; \
+    git init -q; \
+    printf '%s\n' 'cabal-version: 2.4' 'name: consumer' 'version: 0.1.0.0' 'build-type: Simple' '' 'library' '  default-language: Haskell2010' \
+      '  hs-source-dirs: src' '  exposed-modules: Consumer' '  build-depends: base' > consumer.cabal; \
+    printf '%s\n' 'lib' > components.txt; \
+    printf '%s\n' 'module Consumer (subject) where' '' 'subject :: Int' 'subject = 0' > src/Consumer.hs; \
+    cp "${root}/quality/policy/readability.json" quality/policy/readability.json; \
+    out="$(hostbootstrap-source-quality inventory --root /tmp/quality-consumer --package consumer.cabal --components components.txt 2>/dev/null)"; \
+    case "${out}" in *'"consumer.cabal"'*'"src/Consumer.hs"'*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    printf '%s\n' 'module Fresh where' > src/Fresh.hs; \
+    rc=0; out="$(hostbootstrap-source-quality inventory --root /tmp/quality-consumer --package consumer.cabal --components components.txt 2>&1)" || rc=$?; \
+    test "${rc}" -eq 1; \
+    case "${out}" in *"source has no owning component: src/Fresh.hs"*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    rm -f src/Fresh.hs; \
+    printf '%s\n' 'lib' 'exe:consumer-tool' > components.txt; \
+    rc=0; out="$(hostbootstrap-source-quality inventory --root /tmp/quality-consumer --package consumer.cabal --components components.txt 2>&1)" || rc=$?; \
+    test "${rc}" -eq 1; \
+    case "${out}" in *"missing component: exe:consumer-tool"*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    printf '%s\n' 'lib' > components.txt; \
+    echo "compatibility smoke: the census admits a clean consumer and refuses a fresh source and a missing component"
+
+# The shipped readability check passes the clean consumer, rejects a module that breaks a common
+# rule, and refuses to run without the policy catalog. The breaking module is the calibrated
+# holdout sample of the shipped policy, so the rule that fires is the one the policy rejects.
+RUN set -eu; \
+    root="${BASECONTAINER_QUALITY_ROOT:?the base ships no quality release}"; \
+    cd /tmp/quality-consumer; \
+    out="$(hostbootstrap-readability --root /tmp/quality-consumer --package consumer.cabal --catalog quality/policy/readability.json)"; \
+    case "${out}" in *"1 analyzed inputs"*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    printf '%s\n' 'module Consumer (subject) where' '' 'subject = do { value <- load; if (if p then (if q then (if r then yes else no) else no) else no) then emit value else skip }' > src/Consumer.hs; \
+    rc=0; out="$(hostbootstrap-readability --root /tmp/quality-consumer --package consumer.cabal --catalog quality/policy/readability.json 2>&1)" || rc=$?; \
+    test "${rc}" -eq 1; \
+    case "${out}" in *"READ003 Hard (outstanding)"*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    printf '%s\n' 'module Consumer (subject) where' '' 'subject :: Int' 'subject = 0' > src/Consumer.hs; \
+    rc=0; out="$(hostbootstrap-readability --root /tmp/quality-consumer --package consumer.cabal --catalog quality/policy/absent.json 2>&1)" || rc=$?; \
+    test "${rc}" -eq 2; \
+    case "${out}" in "configuration error"*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    echo "compatibility smoke: the readability check passes a clean module, rejects a rule violation and refuses a missing policy"
+
+# The shipped policy release is the release the package declares: a profile that names it passes
+# the release check, and a stale release is refused with the release this image expects. The tree
+# is empty, so the control ends on the missing governed contract and not on a clean pass; what
+# differs between the two runs is the release check alone. The release this image ships is
+# recorded by the last line of the step.
+RUN set -eu; \
+    root="${BASECONTAINER_QUALITY_ROOT:?the base ships no quality release}"; \
+    release="$(sed -n 's/^version:[[:space:]]*//p' "${root}/quality/hostbootstrap-quality.cabal")"; \
+    test -n "${release}"; \
+    work="$(mktemp -d)"; \
+    mkdir -p "${work}/documents" "${work}/DEVELOPMENT_PLAN" "${work}/quality"; \
+    cp "${root}/quality/policy/example-consumer.yaml" "${work}/quality/profile.yaml"; \
+    rc=0; out="$(hostbootstrap-quality docs --root "${work}" 2>&1)" || rc=$?; \
+    test "${rc}" -eq 1; \
+    case "${out}" in *"unknown policy release"*) printf '%s\n' "${out}"; exit 1 ;; *"has no governed contract at"*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    sed 's/^release:.*/release: "0.0.0.0"/' "${root}/quality/policy/example-consumer.yaml" > "${work}/quality/profile.yaml"; \
+    rc=0; out="$(hostbootstrap-quality docs --root "${work}" 2>&1)" || rc=$?; \
+    test "${rc}" -eq 1; \
+    case "${out}" in *"unknown policy release 0.0.0.0; expected ${release}"*) ;; *) printf '%s\n' "${out}"; exit 1 ;; esac; \
+    rm -rf "${work}"; \
+    echo "compatibility smoke: the shipped quality release is ${release} on $(uname -m)"
 
 # A derived project resolves a complete build plan on this image. Resolution
 # alone is the check: a full build would measure the store's contents rather

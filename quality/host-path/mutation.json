@@ -1,0 +1,9 @@
+{
+  "id": "accept-relative-host-executable",
+  "source": "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/HostTool.hs",
+  "original_line": "    | otherwise = Left (\"not an absolute path: \" ++ fp)",
+  "replacement_line": "    | otherwise = Right (AbsExe fp)",
+  "case": "hostbootstrap-core.HostToolSpec.AbsExe.relative path rejected",
+  "expected_refusal": "expected: Left \"not an absolute path: ./bin/docker\"",
+  "observed_mutation": "but got: Right (AbsExe \"./bin/docker\")"
+}

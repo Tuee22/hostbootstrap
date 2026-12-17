@@ -82,7 +82,7 @@ describe the separate Main-only and thinned core-test contexts.
 
 ## Package Stanzas
 
-[`core/hostbootstrap-core/hostbootstrap-core.cabal`](../../core/hostbootstrap-core/hostbootstrap-core.cabal)
+`core/hostbootstrap-core/hostbootstrap-core.cabal`
 is the source of truth for every stanza, its modules, and its dependencies. It declares:
 
 | Stanza | Source directory | Contents |
@@ -148,7 +148,7 @@ entry files; a nested module cannot stand in for a missing parent module. See
 
 ## Dependency Surface
 
-The [`.cabal` file](../../core/hostbootstrap-core/hostbootstrap-core.cabal) is the source of truth for
+The `.cabal` file (`core/hostbootstrap-core/hostbootstrap-core.cabal`) is the source of truth for
 each component's `build-depends`. The public library takes `optparse-applicative` (the composable command
 tree) and `dhall` (the in-process project-local config decoder/generator) as its defining dependencies,
 plus `aeson`, `base`, `bytestring`, `containers`, `crypton`, `directory`, `file-io`, `filepath`, `memory`, `network`,

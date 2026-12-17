@@ -1,0 +1,9 @@
+{
+  "id": "reinstall-satisfied-dependency",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Ensure.hs",
+  "original_line": "    satisfied <- probe cfg0",
+  "replacement_line": "    satisfied <- False <$ probe cfg0",
+  "case": "hostbootstrap-core.EnsureSpec.install-and-verify driver.absent dependency runs every step, verifies, then a second invocation is a no-op",
+  "expected_refusal": "expected: \"Brew install demo\\nGhcup install demo\\n\"",
+  "observed_mutation": "but got: \"Brew install demo\\nGhcup install demo\\nBrew install demo\\nGhcup install demo\\n\""
+}

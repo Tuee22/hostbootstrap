@@ -1,0 +1,22 @@
+cabal-version: 3.12
+name: hostbootstrap-network-reachability-fixture
+version: 0.1.0.0
+synopsis: Isolated network reachability scope admission fixture
+license: MIT
+build-type: Simple
+tested-with: GHC ==9.12.4
+
+test-suite network-reachability-fixture
+  type: exitcode-stdio-1.0
+  hs-source-dirs: src, test
+  main-is: Spec.hs
+  other-modules:
+      EndpointScopeAdmissionSpec
+      HostBootstrap.Network.Reachability
+      HostBootstrap.Network.Scope
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -Wpartial-fields -Werror
+  build-depends:
+      base >=4.18 && <5
+    , tasty
+    , tasty-hunit

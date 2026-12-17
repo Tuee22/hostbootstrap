@@ -1,0 +1,53 @@
+release: "0.1.0.0"
+taxonomy: [architecture, operations]
+broad_categories: [architecture]
+contract_heading: Example project contracts
+source:
+  corpus: [src]
+  drift: [src, test]
+  production: [src]
+  haskell_tests: [test]
+  python_tests: []
+  cabal: [example-project.cabal]
+topics:
+  - id: architecture
+    contract: documents/architecture/service.md
+    owner: DEVELOPMENT_PLAN/phase-0-governance.md
+    prerequisites: [development-plan]
+    acceptance: The service contract includes the documented component boundaries.
+  - id: public-behavior
+    contract: documents/architecture/service.md
+    owner: DEVELOPMENT_PLAN/phase-0-governance.md
+    prerequisites: [architecture]
+    acceptance: The public routes are listed with independent observations.
+  - id: recovery
+    contract: documents/architecture/service.md
+    owner: DEVELOPMENT_PLAN/phase-0-governance.md
+    prerequisites: [architecture]
+    acceptance: The contract identifies how the persisted state is recovered.
+  - id: operations
+    contract: documents/architecture/service.md
+    owner: DEVELOPMENT_PLAN/phase-0-governance.md
+    prerequisites: [public-behavior]
+    acceptance: The runbook records startup and shutdown checks.
+  - id: platforms
+    contract: documents/architecture/service.md
+    owner: DEVELOPMENT_PLAN/phase-0-governance.md
+    prerequisites: [testing]
+    acceptance: The local standard names the gate host.
+  - id: source-policy
+    contract: documents/architecture/service.md
+    owner: DEVELOPMENT_PLAN/phase-0-governance.md
+    prerequisites: [development-plan]
+    acceptance: The repository identifies the authored source and test roots.
+  - id: testing
+    contract: documents/architecture/service.md
+    owner: DEVELOPMENT_PLAN/phase-0-governance.md
+    prerequisites: [source-policy]
+    acceptance: The validation section names the expected service observations.
+  - id: development-plan
+    contract: DEVELOPMENT_PLAN/development_plan_standards.md
+    owner: DEVELOPMENT_PLAN/phase-0-governance.md
+    prerequisites: []
+    acceptance: The local plan validates offline with the common checker.
+local_rules: [local.require-validation-section]

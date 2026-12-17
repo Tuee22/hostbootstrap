@@ -1,0 +1,9 @@
+{
+  "id": "accept-stale-journal-revision",
+  "source": "core/hostbootstrap-core/internal/handoff-implementation/HostBootstrap/Lifecycle/Transaction.hs",
+  "original_line": "transactionPermitVersion (TransactionPermit version) = recordVersionWord version",
+  "replacement_line": "transactionPermitVersion (TransactionPermit _) = 0",
+  "case": "hostbootstrap-core.SessionSpec.the project journal.a retained older permit cannot advance the journal a second time",
+  "expected_refusal": "expected: \"hbps1 7\\ntransaction-v1\\tidle\\t3\"",
+  "observed_mutation": "but got: \"hbps1 9\\ntransaction-v1\\tidle\\t4\""
+}

@@ -19,6 +19,7 @@ import HostBootstrap.HostConfig (
  )
 import HostBootstrap.HostTool
 import HostBootstrap.Substrate (Arch (..), Substrate (..), SubstrateName (..))
+import HostToolAdmissionSpec (relativePathRejected)
 import PlatformPath (hostFixturePath)
 import qualified SourceGuard
 import System.Directory (doesFileExist, pathIsSymbolicLink)
@@ -73,8 +74,7 @@ absExeCases =
         fmap absExePath (mkAbsExe dockerPath) @?= Right dockerPath
     , testCase "bare command name rejected" $
         isLeft (mkAbsExe "docker") @?= True
-    , testCase "relative path rejected" $
-        isLeft (mkAbsExe "./bin/docker") @?= True
+    , relativePathRejected
     , testCase "WSL receives its resolved basename as the serialized program-name token" $ do
         let executable = mustAbs dockerPath
         hostToolProcessArguments Wsl executable ["-d", "demo"]

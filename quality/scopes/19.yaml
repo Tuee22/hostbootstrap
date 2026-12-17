@@ -1,0 +1,101 @@
+phase: 19
+release: "0.1.0.0"
+commands:
+  - directory: core
+    argv: [cabal, test, all]
+  - directory: core
+    argv: [cabal, test, "hostbootstrap-core:test:hostbootstrap-core-test", "--test-options=--pattern recovery-interruption"]
+cases:
+  - core/hostbootstrap-core:all default-enabled suites
+  - hostbootstrap-core.MutationExecutionSpec.standing mutants.a classifier that ignores the evidence fragments is killed through the executor
+  - hostbootstrap-core.RunEvidenceSpec.standing mutants.an admission that ignores an omitted case is killed through the executor
+  - hostbootstrap-core.RunEvidenceSpec.standing mutants.an admission that ignores the lane is killed through the executor
+  - hostbootstrap-core.RunEvidenceSpec.standing mutants.an admission that reads a printed success without the exit is killed through the executor
+  - hostbootstrap-core.ResumeSelectionSpec.standing mutants.a repair that also runs the cases that never ran is killed through the executor
+  - hostbootstrap-core.ResumeSelectionSpec.standing mutants.a confirmation chosen while a case is outstanding is killed through the executor
+  - hostbootstrap-core.ResumeSelectionSpec.standing mutants.a selection that combines the receipts of another lane is killed through the executor
+  - hostbootstrap-core.MutationExecutionSpec.standing mutants.a classifier that ignores the artifact identity is killed through the executor
+  - hostbootstrap-core.MutationExecutionSpec.standing mutants.a classifier that ignores cleanup is killed through the executor
+  - evidence-oracle:hostbootstrap-core.EvidenceOracle.a printed success with a failing exit is a failed case
+  - evidence-oracle:hostbootstrap-core.EvidenceOracle.an omitted planned case refuses admission
+  - evidence-oracle:hostbootstrap-core.EvidenceOracle.evidence recorded for another lane is refused
+  - mutation-fixture:hostbootstrap-core.MutationFixture.the designated case
+  - mutation-oracle:hostbootstrap-core.MutationOracle.a failing run without the intended fragments is a wrong assertion
+  - mutation-oracle:hostbootstrap-core.MutationOracle.a variant executable identical to the baseline is not a kill
+  - mutation-oracle:hostbootstrap-core.MutationOracle.an unreleased workspace dominates a kill
+  - resume-oracle:hostbootstrap-core.ResumeOracle.a repair selects only the cases observed to fail
+  - resume-oracle:hostbootstrap-core.ResumeOracle.no confirmation is chosen while a case is outstanding
+  - resume-oracle:hostbootstrap-core.ResumeOracle.receipts of another lane are set aside and never combined
+mutations:
+  - admit-omitted-case
+  - admit-other-lane
+  - admit-printed-success
+  - kill-ignores-fragments
+  - kill-ignores-artifact-identity
+  - kill-ignores-cleanup
+  - repair-includes-unrun
+  - confirm-before-clean-sweep
+  - combine-incompatible-lane
+tools:
+  - [ghc, "9.12.4"]
+  - [cabal, "3.16.1.0"]
+inputs:
+  - .gitattributes
+  - core/cabal.project
+  - core/hostbootstrap-core/test/MutationExecutionSpec.hs
+  - core/hostbootstrap-core/test/ResumeSelectionSpec.hs
+  - core/hostbootstrap-core/test/RunEvidenceSpec.hs
+  - quality/mutation-controls/cores
+  - quality/mutation-controls/fixture
+oracles:
+  - core/hostbootstrap-core/test/compile-fail/ForgeAdmittedAttempt.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeAdmittedAttemptByUpdate.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeFullRunVerdict.hs
+  - core/hostbootstrap-core/test/compile-fail/ForgeSweepView.hs
+  - quality/mutation-controls/cases/five-cases.txt
+  - quality/mutation-controls/mutations/admit-omitted-case.json
+  - quality/mutation-controls/mutations/admit-other-lane.json
+  - quality/mutation-controls/mutations/admit-printed-success.json
+  - quality/mutation-controls/mutations/combine-incompatible-lane.json
+  - quality/mutation-controls/mutations/confirm-before-clean-sweep.json
+  - quality/mutation-controls/mutations/invalid-build.json
+  - quality/mutation-controls/mutations/kill-ignores-artifact-identity.json
+  - quality/mutation-controls/mutations/kill-ignores-cleanup.json
+  - quality/mutation-controls/mutations/kill-ignores-fragments.json
+  - quality/mutation-controls/mutations/known-kill.json
+  - quality/mutation-controls/mutations/repair-includes-unrun.json
+  - quality/mutation-controls/mutations/survivor.json
+  - quality/mutation-controls/mutations/timeout.json
+  - quality/mutation-controls/mutations/unhealthy-baseline.json
+  - quality/mutation-controls/mutations/wrong-assertion.json
+fragments:
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HostBootstrap.Harness.Ownership"
+    end: "      HostBootstrap.DocValidator"
+  - path: core/hostbootstrap-core/hostbootstrap-core.cabal
+    start: "      HarnessSpec"
+    end: "      IncusSpec"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "import qualified MutationExecutionSpec"
+    end: "import qualified OwnershipManifestSpec"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "                    , HarnessSpec.tests"
+    end: "                    , IncusSpec.tests"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "import qualified ResumeSelectionSpec"
+    end: "import qualified RoleLifecycleSpec"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "import qualified RunEvidenceSpec"
+    end: "import qualified SchemaSpec"
+  - path: core/hostbootstrap-core/test/Spec.hs
+    start: "            HarnessSpec.runRecoveryInterruptionSuccessor stateRoot resultPath boundary"
+    end: "        -- A real child launched through the sealed detached-launch boundary, so"
+  - path: core/hostbootstrap-core/test/AuthoritySpec.hs
+    start: "                , \"HostBootstrap.Harness.Evidence\""
+    end: "                , \"HostBootstrap.Lifecycle.Closure\""
+  - path: core/hostbootstrap-core/test/SealedExportInventory.hs
+    start: "        ( \"HostBootstrap.Harness.Mutation.Run\""
+    end: "        ( \"HostBootstrap.Recovery.Provider\""
+  - path: core/hostbootstrap-core/test/CompileFailSpec.hs
+    start: "        \"ForgeAdmittedAttempt.hs\""
+    end: "        \"ImportRawHostWallLocation.hs\""

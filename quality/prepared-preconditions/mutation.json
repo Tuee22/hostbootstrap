@@ -1,0 +1,9 @@
+{
+  "id": "accept-unexpected-repair-observation",
+  "source": "core/hostbootstrap-core/src/HostBootstrap/Reconcile.hs",
+  "original_line": "               , (RepairObservedTarget, RepairCommitted)",
+  "replacement_line": "               , (RepairObservedTarget, RepairCommitted), (RepairObservedUnexpected, RepairCommitted)",
+  "case": "hostbootstrap-core.ReconcileSpec.journal graphs admit only observed success into commit",
+  "expected_refusal": "expected: []",
+  "observed_mutation": "but got: [(RepairObservedUnexpected,RepairCommitted)]"
+}

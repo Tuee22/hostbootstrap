@@ -1,0 +1,9 @@
+{
+  "id": "release-record-held-by-another-owner",
+  "source": "core/hostbootstrap-core/internal/ownership/HostBootstrap/Ownership/Tape.hs",
+  "original_line": "            Right _ -> deleteExpected (maybe (protectedRecordVersion stored) id requested)",
+  "replacement_line": "            Right _ -> deleteExpected (protectedRecordVersion stored)",
+  "case": "hostbootstrap-core.OwnershipSpec.the shared record tape.version-qualified forget refuses a real intervening write without changing it",
+  "expected_refusal": "expected: Just \"hbps1 2\\nownership 1 directory 616e6f746865722d6f626a656374 - -\\n\"",
+  "observed_mutation": "but got: Nothing"
+}

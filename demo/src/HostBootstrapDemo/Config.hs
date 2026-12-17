@@ -56,6 +56,7 @@ module HostBootstrapDemo.Config (
     TestConfig (..),
     TestVariantConfig (..),
     demoDefaultTestVariants,
+    demoFullSelections,
     ServiceType (..),
     WebServiceConfig (..),
     AcceleratorServiceConfig (..),
@@ -125,9 +126,12 @@ import HostBootstrap.Cluster.Lifecycle (AcceleratorDaemonPlacement (HostResident
 import HostBootstrap.Config.Class (
     AssemblyRequest (..),
     ConfigAssembly,
+    FullSelection,
+    FullSelectionError,
     ProjectCfg (..),
     TestCfg (..),
     failConfigAssembly,
+    mkFullSelection,
     pureConfigAssembly,
     withProjectCodec,
  )
@@ -386,6 +390,7 @@ data TestConfig = TestConfig
 instance TestCfg TestConfig where
     type TestVariant TestConfig = Text
     projectTestMatrix = demoTestMatrix
+    projectFullSelections _ _ = demoFullSelections
 
 {- | Parameters owned by the demo's web service variant. They are deliberately
 part of the Dhall ADT payload rather than hidden in the handler registry. The
@@ -626,9 +631,9 @@ harnessProjectCodec namesRun =
 profileCodec :: String -> (RunProfile -> Either String ()) -> CodecWitness (ProjectConfig scope)
 profileCodec label admit =
     requireCodecWitness label $
-        mkCodecWitness
-            (refiningDecoder Dhall.auto (\cfg -> cfg <$ admit (runProfile cfg)))
-            Dhall.inject
+        mkCodecWitness (refiningDecoder Dhall.auto keepIfAdmitted) Dhall.inject
+  where
+    keepIfAdmitted cfg = cfg <$ admit (runProfile cfg)
 
 -- | The one admitted decoder/encoder pair for @test.dhall@.
 testConfigCodec :: CodecWitness TestConfig
@@ -791,12 +796,7 @@ deriveProjectConfigForKind ::
     Text ->
     Either String (ProjectConfig scope)
 deriveProjectConfigForKind kind parent root
-    | kind `notElem` Context.childContextKinds parentContext =
-        Left $
-            "project config: child context "
-                <> show kind
-                <> " is not allowed in "
-                <> show (Context.contextKind parentContext)
+    | kind `notElem` Context.childContextKinds parentContext = Left notAllowedMessage
     | otherwise =
         case kind of
             Context.HostOrchestrator ->
@@ -818,6 +818,11 @@ deriveProjectConfigForKind kind parent root
   where
     parentContext = context parent
     projected = Right . projectConfigFromContext parent
+    notAllowedMessage =
+        "project config: child context "
+            <> show kind
+            <> " is not allowed in "
+            <> show (Context.contextKind parentContext)
 
 -- | A short human-readable summary of a decoded project-local config.
 renderProjectConfigSummary :: ProjectConfig scope -> String
@@ -829,22 +834,27 @@ renderProjectConfigSummary
         , deploy = cfgDeploy
         , message = cfgMessage
         } =
-        T.unpack $
-            T.unlines
-                [ "project:      " <> Context.project cfgContext'
-                , "binary:       " <> Context.binary cfgContext'
-                , "dockerfile:   " <> cfgDockerfile
-                , "context-kind: " <> T.pack (show (Context.contextKind cfgContext'))
-                , "role:         " <> Context.roleName cfgContext'
-                , "resources:    cpu="
-                    <> T.pack (show (cpu cfgResources))
-                    <> " memory="
-                    <> quantityText (memory cfgResources)
-                    <> " storage="
-                    <> quantityText (storage cfgResources)
-                , "ha-replicas:  " <> T.pack (show cfgDeploy.haReplicas)
-                , "message:      " <> cfgMessage
-                , "service:      " <> T.pack (fromRight "none" (configuredServiceVariant cfg))
+        T.unpack (T.unlines summaryLines)
+      where
+        summaryLines =
+            [ "project:      " <> Context.project cfgContext'
+            , "binary:       " <> Context.binary cfgContext'
+            , "dockerfile:   " <> cfgDockerfile
+            , "context-kind: " <> T.pack (show (Context.contextKind cfgContext'))
+            , "role:         " <> Context.roleName cfgContext'
+            , "resources:    " <> resourcesSummary
+            , "ha-replicas:  " <> T.pack (show cfgDeploy.haReplicas)
+            , "message:      " <> cfgMessage
+            , "service:      " <> T.pack (fromRight "none" (configuredServiceVariant cfg))
+            ]
+        resourcesSummary =
+            T.concat
+                [ "cpu="
+                , T.pack (show (cpu cfgResources))
+                , " memory="
+                , quantityText (memory cfgResources)
+                , " storage="
+                , quantityText (storage cfgResources)
                 ]
 
 -- ---------------------------------------------------------------------------
@@ -1040,3 +1050,46 @@ demoTestMatrix caseIds tc = do
         case mkVariantId (variantName declaration) of
             Left invalid -> Left (InvalidVariantDeclaration invalid)
             Right ident -> Right (variantDraft ident (variantMessage declaration))
+
+{- | The phase gates the demo declares for @test run --gate GATE-ID all@: one for each phase
+that runs the whole matrix, named after that phase and never a number.
+
+The roster, the prerequisites and the cost are literals of this module and never read from
+the compiled registry or the test config. A roster derived from either would compare the
+registry with itself, so a case added, removed or reordered there is refused by the public
+admission until 'demoGateRoster' is edited by hand.
+-}
+demoFullSelections :: Either FullSelectionError [FullSelection]
+demoFullSelections =
+    traverse
+        (\(gate, host) -> mkFullSelection gate demoGateRoster [host, demoGateConfig] demoGateCost)
+        demoGateHosts
+
+-- | The compiled cases every gate expects, in the order the registry runs them.
+demoGateRoster :: [Text]
+demoGateRoster =
+    [ "pristine-bootstrap"
+    , "web-build"
+    , "e2e-tabs"
+    , "registry-persistence"
+    , "durable-readback"
+    ]
+
+-- | Each declared gate with the host its phase needs.
+demoGateHosts :: [(Text, Text)]
+demoGateHosts =
+    [ ("worked-demo", "any supported outer host, through the universal linux-cpu realization")
+    , ("apple-silicon", "a native Apple Silicon host")
+    , ("nvidia-gpu", "a native Linux host with an NVIDIA GPU")
+    , ("windows-wsl2", "a native Windows host with WSL2")
+    ]
+
+-- | The prerequisite every gate shares beyond its host.
+demoGateConfig :: Text
+demoGateConfig = "the operator test configuration written by `test init`"
+
+{- | The cost every gate states. A measured duration is dated evidence, so the text
+points at the phase that records it instead of repeating a number that goes stale.
+-}
+demoGateCost :: Text
+demoGateCost = "hours: five cases under every declared variant, each variant on fresh live infrastructure; the phase that owns the gate records the dated durations"
